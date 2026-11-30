@@ -105,5 +105,13 @@ class NoBudgetNamedStartsAt1000(unittest.TestCase):
                       rule)
         self.assertNotIn("with no number", rule)
 
+class SimulationsOffPitchesLive(unittest.TestCase):
+    def test_every_simulate_first_rule_yields_when_simulations_are_off(self):
+        self.assertIn("`[E_SIMULATIONS_OFF]`", STEP_075[:STEP_075.find("A live ask")])
+        author = " ".join((OPS.parent / "senpi-strategy-author" / "SKILL.md").read_text().split())
+        propose = author[author.find("**Then propose the test"):author.find("**Follow the user.**")]
+        self.assertIn("`[E_SIMULATIONS_OFF]`", propose)
+
+
 if __name__ == "__main__":
     unittest.main()
