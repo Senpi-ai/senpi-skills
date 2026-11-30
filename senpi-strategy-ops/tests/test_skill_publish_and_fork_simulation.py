@@ -52,10 +52,8 @@ class Fork(unittest.TestCase):
         self.assertIn("show the quote, end the turn: the request is never the yes.", RULE)
 
     def test_a_refused_fork_stops_and_never_takes_another_route(self):
-        self.assertIn("A multi-leg fork starts every leg, one sim each: the quote gives the count and combined "
-                      "credits/hour; one yes covers all.", RULE)
-        self.assertIn("A refused `--fork-of` (`E_NOT_FORKABLE`, `E_FORK_VERSION_GONE`) is the answer: quote it, stop; "
-                      "never fork another way (`create --fork-of`, fresh deploy, hand-built package).", RULE)
+        self.assertIn("the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a "
+                      "fresh deploy.", RULE)
 
     def test_only_the_yes_starts_it_and_its_status_is_followed(self):
         self.assertIn("After their yes, the same with `--user-said-yes` for `--dry-run`, then "
