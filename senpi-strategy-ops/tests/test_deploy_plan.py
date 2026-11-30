@@ -328,6 +328,21 @@ class Plan(unittest.TestCase):
         self.assertIn("v17: unknown setting key", err)
         self.assertEqual(list((self.root / deploy.PLAN_RECORD_DIR).glob("*.json")), [])
 
+    def test_a_quote_that_fails_in_a_later_batch_leaves_nothing_to_start(self):
+        self.batch = lambda params: (_answer("timeout", None, "the gateway did not answer in 40s")
+                                     if params["requestId"].endswith("-3") else _batch_quote(params))
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY)
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(out, "")
+        self.assertEqual(list((self.root / deploy.PLAN_RECORD_DIR).glob("*.json")), [])
+
+    def test_labels_that_differ_only_in_case_are_refused_before_any_quote(self):
+        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY[:8],
+                                    "--variant", "V1|leverage=99|again")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("each variation needs its own label", err)
+        self.assertEqual(self.calls, [])
+
     def test_every_budget_choice_quotes_every_batch(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY, "--budget-choices", "100,500")
         self.assertEqual(code, 0, err)
@@ -736,6 +751,10 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         _code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(variation))
         self.assertIn("quote each batch of 4 as its own dry run in the same turn", err)
         self.assertIn("start them all after one yes", err)
+        priced = [{**v, "budgetUsd": 50 + i} for i, v in enumerate(ten)]
+        _code, _out, err = self._call_start(variants=priced)
+        self.assertIn("quote each batch of 5 as its own dry run in the same turn", err)
+        self.assertNotIn("deploy.py plan", err)
 
     def test_five_variations_of_a_running_simulation_through_call_are_refused(self):
         five = [{"label": f"v{i}", "settings": {"leverage": i + 1}} for i in range(5)]
@@ -797,8 +816,61 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         waited = [p["requestId"] for m, p in self.calls if m == "senpi.simulations.batchStatus"]
         self.assertEqual([w[-1] for w in waited], ["1", "2", "4", "5"])
         self.assertIn("Batch 3 of 5 (v10, v11, v12, v13, v14) was not started: [E_NO_QUOTE]", err)
-        self.assertIn("Never run `deploy.py plan` or `start-plan` again for this request", err)
+        self.assertIn("re-run this same `deploy.py start-plan hawk --user-said-yes` once", err)
+        self.assertIn("Never run `deploy.py plan` again for this request", err)
         self.assertEqual(out.count("as-designed: live (simulation-1)"), 4)
+
+    def test_a_send_killed_for_memory_stops_there_with_the_out_of_memory_stop(self):
+        self._plan_twenty()
+        orig = _cli.gateway_call
+
+        def _gateway(method, params=None, **kw):
+            if method == BATCH and not (params or {}).get("dryRun") and params["requestId"].endswith("-2"):
+                self.calls.append((method, dict(params)))
+                return {**_answer("error", None, "killed"), "rc": -9}
+            return orig(method, params, **kw)
+        _cli.gateway_call = _gateway
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, _cli.EXIT_OOM)
+        self.assertEqual([s["requestId"][-1] for s in self._starts()], ["1", "2"])
+        self.assertEqual([m for m, _p in self.calls if m == "senpi.simulations.batchStatus"], [])
+        self.assertIn("out of memory", err)
+        self.assertNotIn("batch-wait", err)
+
+    def test_batches_still_starting_never_hold_the_command_past_its_budget(self):
+        clock = [1000.0]
+        fake_time = types.SimpleNamespace(monotonic=lambda: clock[0], time=time.time)
+        orig_time, orig_sleep = deploy.time, deploy._sleep
+        self.addCleanup(lambda: setattr(deploy, "time", orig_time))
+        self._plan_twenty()
+        deploy.time = fake_time
+        deploy._sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+        orig = _cli.gateway_call
+
+        def _gateway(method, params=None, **kw):
+            clock[0] += 1
+            if method == "senpi.simulations.batchStatus":
+                self.calls.append((method, dict(params)))
+                return _answer("ok", {"requestId": params["requestId"], "rows": [
+                    {"label": "as-designed", "status": "started", "phase": "validating"}]})
+            return orig(method, params, **kw)
+        _cli.gateway_call = _gateway
+        code, out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_PENDING)
+        self.assertLessEqual(clock[0] - 1000.0, deploy.START_WALL_S * 5 + deploy.BATCH_WAIT_BUDGET)
+        self.assertEqual(len(self._starts()), 5)
+        at = int(json.loads((self.root / deploy.PLAN_RECORD_DIR / "hawk.json").read_text())["at"])
+        self.assertIn(f"deploy.py batch-wait plan-hawk-{at}-5", out + err)
+
+    def test_a_plan_recorded_before_batches_starts_what_it_quoted(self):
+        rec = {"at": time.time() - deploy.PLAN_MIN_GAP_S - 1, "package": "hawk", "budgets": [1000.0],
+               "local": False, "variants": [{"label": "lev3", "settings": {"leverage": 3}},
+                                            {"label": "lev4", "settings": {"leverage": 4}}]}
+        (self.root / deploy.PLAN_RECORD_DIR).mkdir(parents=True)
+        (self.root / deploy.PLAN_RECORD_DIR / "hawk.json").write_text(json.dumps(rec))
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([[v["label"] for v in s["variants"]] for s in self._starts()], [["as-designed", "lev3", "lev4"]])
 
     def test_twenty_variations_started_in_the_same_turn_as_their_plan_start_nothing(self):
         self._plan(*TWENTY, age=0)

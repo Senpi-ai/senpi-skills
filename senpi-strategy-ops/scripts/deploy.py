@@ -783,8 +783,10 @@ def cmd_call(a):
                 f"running simulation being the design" if params.get("parentId") else
                 f"{count} simulations in one batch; a batch takes at most {PLAN_MAX_SIMULATIONS} (the design and "
                 f"{PLAN_MAX_VARIATIONS} variations)")
-        nxt = (f"quote each batch of {PLAN_MAX_VARIATIONS} as its own dry run in the same turn, show them together, "
-               f"and start them all after one yes in the user's next message" if params.get("parentId") else
+        own_budgets = any(isinstance(v, dict) and "budgetUsd" in v for v in params["variants"])
+        nxt = (f"quote each batch of {PLAN_MAX_VARIATIONS if params.get('parentId') else PLAN_MAX_SIMULATIONS} as "
+               f"its own dry run in the same turn, show them together, and start them all after one yes in the "
+               f"user's next message" if params.get("parentId") or own_budgets else
                f"put every variation in one `deploy.py plan {params.get('strategy') or '<catalog id>'}` (a --variant "
                f"line each): it quotes them all in batches of {PLAN_MAX_SIMULATIONS}, and on the user's yes "
                f"`start-plan` starts them all")
@@ -2913,7 +2915,7 @@ def cmd_plan(a):
         if len(variants) > 1 and not (a.design and a.trades):
             raise PlanInputError("a test plan needs --design (one sentence) and --trades (how often it "
                                  "should trade)")
-        if len({v["label"] for v in variants}) != len(variants):
+        if len({v["label"].lower() for v in variants}) != len(variants):
             raise PlanInputError("each variation needs its own label")
         for v in variants:
             for key, value in v["settings"].items():
@@ -2949,7 +2951,8 @@ def _plan_quote_and_print(a, variants, budgets):
             print(f"The cost could not be quoted ({error}). Nothing was started. Do not show a plan without "
                   f"its cost and never estimate one: tell the user each simulation is billed by the hour "
                   f"until it is stopped, with no number, and ask.", file=sys.stderr)
-            _write_plan_record(a.package, budgets, variants)
+            if local or len(_plan_batches(variants)) == 1:
+                _write_plan_record(a.package, budgets, variants)
             return EXIT_INTERNAL
         quotes[b] = (each, after)
     print(render_plan(name, a.design, a.trades, variants, quotes))
@@ -3036,7 +3039,7 @@ def cmd_start_plan(a):
         print(f"[INVALID_REQUEST] {a.package} is the user's own package: start it with `deploy.py create "
               f"{a.package} --simulation --user-said-yes`. Nothing was started.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    batches = rec.get("batches")
+    batches = rec["batches"] if "batches" in rec else _plan_batches(rec.get("variants") or [])
     if not (isinstance(batches, list) and batches and all(isinstance(b, list) and b for b in batches)):
         _no_plan_exit(a.package, budget_flag, "no plan was shown for it")
     key, k = _plan_key(a.package), len(batches)
@@ -3049,6 +3052,10 @@ def cmd_start_plan(a):
             r = _gw("senpi.simulations.startBatch", {"requestId": rid, "strategy": key, "budgetUsd": budget,
                                                      "dryRun": False, "userSaidYes": True, "variants": batch},
                     START_RPC_MS, START_WALL_S)
+            if _cli.is_sigkill(r["rc"]):
+                return _cli.emit_oom("  " + _cli.oom_stop(
+                    f"Whether batch {n} of {k} started is not known, and no batch after it was sent.",
+                    "the box is out of memory"))
             if r["kind"] in ("refused", "budget_spent"):
                 refused.append(f"{what} was not started: {r['message'] or r['kind']}")
             elif r["kind"] != "ok":
@@ -3060,7 +3067,11 @@ def cmd_start_plan(a):
         wait_until = time.monotonic() + BATCH_WAIT_BUDGET
         for what, rid in sent:
             print(f"Started the plan as request {rid}." if k == 1 else f"{what}, request {rid}:")
-            left = max(_cli.READ_WALL_S + KILL_RESERVE_S + 2, wait_until - time.monotonic())
+            left = wait_until - time.monotonic()
+            if left < _cli.READ_WALL_S + KILL_RESERVE_S:
+                print(f"  Not read: this command's wait ran out. Run `deploy.py batch-wait {rid}` once.")
+                codes.append(EXIT_PENDING)
+                continue
             codes.append(cmd_batch_wait(argparse.Namespace(request_id=rid, budget=left, json=False)))
             if codes[-1] == _cli.EXIT_OOM:
                 break
@@ -3071,9 +3082,11 @@ def cmd_start_plan(a):
                   f"relay it as given, and end your turn; start only on a yes in their next message. Never start "
                   f"it another way.", file=sys.stderr)
         elif refused:
-            print("  Next: tell the user which simulations are running and which did not start, with the reason "
-                  "above. Never run `deploy.py plan` or `start-plan` again for this request: the batches that "
-                  "started are running, and a new plan would start them twice.", file=sys.stderr)
+            print(f"  Next: tell the user which simulations are running and which did not start, with the reason "
+                  f"above. To retry the ones that did not start, re-run this same `deploy.py start-plan "
+                  f"{a.package}{budget_flag} --user-said-yes` once: the batches that started answer as started. "
+                  f"Never run `deploy.py plan` again for this request: a new plan would start them twice.",
+                  file=sys.stderr)
         for code in (_cli.EXIT_OOM, EXIT_INTERNAL, EXIT_CODES["refused"], BATCH_NOT_STARTED, EXIT_PENDING):
             if code in codes:
                 return code

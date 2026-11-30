@@ -7,9 +7,10 @@ is a recommendation, never a gate: they can take it live as it is at any point.
 
 ## How many
 
-The strategy as designed plus two to four variations. When they ask for more ("test 10 versions"), every
-variation they asked for goes in ONE `plan`: it splits them into batches and quotes them all; relay it; on the yes,
-ONE `start-plan` starts them all. Never quote or start a batch at a time, and never run `plan` again after the yes. Each
+The strategy as designed plus two to four variations. When they ask for more ("test 10 versions") of a catalog
+strategy, every variation they asked for goes in ONE `plan`: it splits them into batches and quotes them all; relay
+it; on the yes, ONE `start-plan` starts them all. Never quote or start a batch at a time, and never run `plan` again
+after the yes. A package of their own takes at most 4 in its plan: offer the rest after that plan's yes. Each
 simulation uses credits every hour it runs and room on their agent's box, so a small set that answers real
 questions beats a sweep.
 
