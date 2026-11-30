@@ -773,6 +773,8 @@ def _call_start_budget(params):
 
 def _call_needs_its_dry_run(params):
     """A batch `plan` cannot quote: a variation of a running simulation, or a catalog batch whose budgets differ."""
+    if any(params.get(k) for k in ("packageId", "forkOf", "packageDir")):
+        return True   # a start by package or fork: plan does not quote it, so its own dry run must be shown
     return bool(params.get("parentId")) or (
         isinstance(params.get("strategy"), str) and bool(params["strategy"]) and _call_start_budget(params) is None)
 
@@ -3323,7 +3325,8 @@ def _no_plan_exit(ref, budget_flag, why):
 
 def _plan_request_id(key, rec, budget, n):
     """The same plan at the same budget is the same requests, so a re-run answers the batches that started."""
-    return f"plan-{key}-{int(rec['at'])}-{budget:g}-{n}"
+    money = f"{budget:.2f}".rstrip("0").rstrip(".")   # the runtime takes [A-Za-z0-9._:-]: never "1e+06"
+    return f"plan-{key}-{int(rec['at'])}-{money}-{n}"
 
 
 def cmd_start_plan(a):
