@@ -7,8 +7,9 @@ is a recommendation, never a gate: they can take it live as it is at any point.
 
 ## How many
 
-The strategy as designed plus two to four variations: at most 4 variations in a batch. When they ask for more
-("test 10 versions"), start the first batch and offer the rest as a second batch, after its own quote and yes. Each
+The strategy as designed plus two to four variations. When they ask for more ("test 10 versions"), every
+variation they asked for goes in ONE `plan`: it splits them into batches and quotes them all; relay it; on the yes,
+ONE `start-plan` starts them all. Never quote or start a batch at a time, and never run `plan` again after the yes. Each
 simulation uses credits every hour it runs and room on their agent's box, so a small set that answers real
 questions beats a sweep.
 
