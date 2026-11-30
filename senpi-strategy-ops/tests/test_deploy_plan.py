@@ -325,8 +325,8 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.addCleanup(lambda: [setattr(deploy, n, f) for n, f in orig.items()])
         self.addCleanup(lambda: setattr(_cli, "gateway_call", orig_gw))
         deploy.run_deploy = lambda p, a, log: self.started.append((a.package, a.budget)) or 0
-        deploy.ensure_pkg = lambda *a, **k: types.SimpleNamespace(id="dip-gift", dir=self.pkg_dir,
-                                                                    instances=self.instances)
+        deploy.ensure_pkg = lambda arg, *a, **k: types.SimpleNamespace(
+            id=Path(arg).name, dir=deploy._pkg.resolve_pkg_dir(arg), instances=self.instances)
         deploy._fork_for_deploy = lambda p, a, log: p
         deploy.outside_durable_root = lambda p, cmd, simulation=False, **k: None
         deploy.full_validate = lambda p: []

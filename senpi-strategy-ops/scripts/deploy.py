@@ -82,6 +82,7 @@ the verdict, never the invariant.
 """
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -2451,28 +2452,40 @@ def outside_durable_root(pkg, cmd, simulation=False, from_simulation=None, varia
             f"Nothing was created, funded, installed or changed.")
 
 
-def _fork_for_deploy(pkg, a, log):
-    """`create`/`runtime` of a template: fork it under the user's name and deploy THE FORK — their Senpi
-    username unless --owner/--name says otherwise. When the username cannot be read, a bare template id is
-    refused and the agent asks what to call it; an explicit directory is the author's own package and is never
-    second-guessed."""
-    owner, name = getattr(a, "owner", None), getattr(a, "name", None)
-    explicit_dir = (Path(a.package) / "strategy.yaml").is_file()
-    manifest = getattr(pkg, "manifest", None) or {}
-    catalog = getattr(pkg, "catalog", None) or {}
+def _forks_as_template(pkg, ref):
+    """`create <ref>` forks `pkg` under the user's name: a catalog template named by bare id."""
     # a catalog template carries a `catalog.tier`; a fork carries `forked_from`; an authored package may
     # carry either but deploys by DIRECTORY — the refusal names that path
-    is_template = bool(catalog.get("tier")) and not manifest.get("forked_from")
-    if not (owner or name):
-        if not (a.cmd == "create" and not explicit_dir and is_template):
-            return pkg
-        owner = _username()
-        if not owner:
-            print(f"✗ {pkg.id}: a template deploys under the user's name, never as the bare template, and their Senpi "
-                  f"username could not be read. Ask what to call it, then re-run with\n"
-                  f"    python3 {Path(__file__).name} create {a.package} --name \"<their words>\" --budget <usd>{_rerun_sfx(a)}\n"
-                  f"  A user ID is never a name. Nothing was created, funded or installed.", file=sys.stderr)
-            sys.exit(EXIT_CODES["refused"])
+    return (not (Path(ref) / "strategy.yaml").is_file() and bool((getattr(pkg, "catalog", None) or {}).get("tier"))
+            and not (getattr(pkg, "manifest", None) or {}).get("forked_from"))
+
+
+def _fork_names(pkg, a):
+    """`(owner, name)` a `create`/`runtime` forks `pkg` under, or None when it deploys `pkg` itself: their
+    Senpi username unless --owner/--name says otherwise. When the username cannot be read, a bare template
+    id is refused and the agent asks what to call it; an explicit directory is the author's own package and
+    is never second-guessed."""
+    owner, name = getattr(a, "owner", None), getattr(a, "name", None)
+    if owner or name:
+        return owner, name
+    if not (a.cmd == "create" and _forks_as_template(pkg, a.package)):
+        return None
+    owner = _username()
+    if not owner:
+        print(f"✗ {pkg.id}: a template deploys under the user's name, never as the bare template, and their Senpi "
+              f"username could not be read. Ask what to call it, then re-run with\n"
+              f"    python3 {Path(__file__).name} create {a.package} --name \"<their words>\" --budget <usd>{_rerun_sfx(a)}\n"
+              f"  A user ID is never a name. Nothing was created, funded or installed.", file=sys.stderr)
+        sys.exit(EXIT_CODES["refused"])
+    return owner, None
+
+
+def _fork_for_deploy(pkg, a, log):
+    """`create`/`runtime` of a template: fork it under the user's name (`_fork_names`) and deploy THE FORK."""
+    names = _fork_names(pkg, a)
+    if names is None:
+        return pkg
+    owner, name = names
     try:
         dest, info = _fork.fork(pkg, _pkg.strategies_root(), owner=owner, name=name, log=log,
                                 simulation=getattr(a, "simulation", False))
@@ -2663,26 +2676,38 @@ def _plan_money(v):
     return f"${v:,.0f}" if float(v).is_integer() else f"${v:,.2f}"
 
 
-def _plan_is_local(ref):
-    """Quoted as a package (`senpi.deploy.startSimulation`), not as a catalog batch: a path, or a
-    package of several wallets on this box, which a batch refuses."""
+def _plan_source(ref):
+    """`(dir, copy)`: the package directory `plan` quotes through `senpi.deploy.startSimulation`, or None
+    for a catalog batch; `copy` names the user's fork when `dir` is it. A path quotes as itself, and so does
+    a package of several wallets on this box, which a batch refuses. `create <template>` starts the user's
+    existing fork of it untouched, edits and all, so that fork is what the quote prices."""
     if "/" in ref or Path(ref).is_dir():
-        return True
+        return _pkg.resolve_pkg_dir(ref), None
     try:
-        return len(_pkg.load(ref).instances) > 1
+        pkg = _pkg.load(ref)
     except Exception:  # noqa: BLE001 — not on this box: the catalog batch quotes it
-        return False
+        return None, None
+    owner = _username() if _forks_as_template(pkg, ref) else None
+    if owner:
+        try:
+            dest, reused = _fork.resolve(pkg, _pkg.strategies_root(), owner=owner, simulation=True)
+        except _fork.ForkError:
+            reused = False
+        if reused:
+            return dest, dest.name
+    return (Path(pkg.dir), None) if len(pkg.instances) > 1 else (None, None)
 
 
 def _plan_quote(ref, variants, budget, local):
-    """One quote at `budget` for the design and every variation. Returns (per_hour_each, total_after,
-    refusals, error): per_hour_each is a list (one per simulation, design first) or None."""
+    """One quote at `budget` for the design and every variation: of the package directory `local`, else
+    of the catalog batch `ref`. Returns (per_hour_each, total_after, refusals, error): per_hour_each is a
+    list (one per simulation, design first) or None."""
     if local:
         kind, caps = _deploy_capabilities(False)
         if not (isinstance(caps, dict) and caps.get("simulationYesGate") is True):
             return None, None, [], "this runtime cannot quote a simulation"
         r = _gw("senpi.deploy.startSimulation",
-                {"packageDir": str(_pkg.resolve_pkg_dir(ref)), "budget": budget, "dryRun": True},
+                {"packageDir": str(local), "budget": budget, "dryRun": True},
                 START_RPC_MS, START_WALL_S)
         payload = r["payload"] if isinstance(r["payload"], dict) else {}
         if r["kind"] != "ok" or payload.get("dryRun") is not True:
@@ -2793,7 +2818,7 @@ def _plan_after_yes(ref, variants, local):
            "the question again. On \"live\", the live walkthrough takes over; never start a simulation. "
            "A simulation needs no deposit and no funds: never tell them to deposit first.")
     if local:
-        how = ("After the yes: start the design with `deploy.py create <dir> --simulation --user-said-yes "
+        how = (f"After the yes: start the design with `deploy.py create {ref} --simulation --user-said-yes "
                "--budget <their budget>`, then each variation as its own fork (`deploy.py fork <dir> --name "
                "<label>`, set its one setting, `create <fork dir> --simulation --user-said-yes --variant-of "
                "<the design's simulation id> --batch <one id>`).")
@@ -2812,7 +2837,7 @@ def cmd_plan(a):
             raise PlanInputError("a test plan has two to four variations (--variant), each changing one "
                                  "setting; one --variant quotes one simulation with that setting, none the "
                                  "strategy as it is")
-        if len(variants) == 1 and _plan_is_local(a.package):
+        if len(variants) == 1 and _plan_source(a.package)[0] is not None:
             raise PlanInputError("the user's own package takes a setting by editing it: change it in the "
                                  "package, then plan it with no --variant")
         if len(variants) > 1 and not (a.design and a.trades):
@@ -2840,7 +2865,7 @@ def cmd_plan(a):
 
 
 def _plan_quote_and_print(a, variants, budgets):
-    local = _plan_is_local(a.package)
+    local, copy = _plan_source(a.package)
     name = a.name or Path(a.package.rstrip("/")).name
     quotes = {}
     for b in budgets:
@@ -2856,6 +2881,8 @@ def _plan_quote_and_print(a, variants, budgets):
                   f"your turn.", file=sys.stderr)
             return EXIT_INTERNAL
         quotes[b] = (each, after)
+    if copy:
+        print(f"This quotes your own copy, {copy}, edits and all, because that copy is what a start runs.")
     print(render_plan(name, a.design, a.trades, variants, quotes))
     print("\n" + _plan_after_yes(a.package, variants, local), file=sys.stderr)
     _write_plan_record(a.package, list(quotes), variants, local)
@@ -2877,14 +2904,30 @@ def _plan_record_path(ref):
     return _pkg.strategies_root() / PLAN_RECORD_DIR / f"{_plan_key(ref)}.json"
 
 
-def _write_plan_record(ref, budgets, variants, local):
+def _package_fingerprint(pkg_dir):
+    """sha256 over every file a simulation of `pkg_dir` runs (relative path and bytes), leaving out the
+    proof, fetch, backup and cache files that validate and fetch write, so proving a package keeps it."""
+    root, h = Path(pkg_dir), hashlib.sha256()
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root)
+        if not p.is_file() or any(s.startswith(".") or s == "__pycache__" or ".bak-" in s for s in rel.parts):
+            continue
+        data = p.read_bytes()
+        h.update(f"{rel.as_posix()}\0{len(data)}\0".encode())
+        h.update(data)
+    return h.hexdigest()
+
+
+def _write_plan_record(ref, budgets, variants, quoted):
     """What `plan` quoted, so `create --simulation --user-said-yes` can tell a start the user saw quoted
-    from one the agent made up. Best-effort: a record that cannot be written makes the start refuse."""
+    from one the agent made up: `quoted` is the package directory it priced, or None for a catalog batch.
+    Best-effort: a record that cannot be written makes the start refuse."""
     path = _plan_record_path(ref)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"at": time.time(), "package": str(ref), "budgets": budgets,
-                                    "local": local,
+                                    "local": quoted is not None,
+                                    "fingerprint": _package_fingerprint(quoted) if quoted else None,
                                     "variants": [{"label": v["label"], "settings": {v["key"]: v["value"]}}
                                                  for v in variants]}))
     except OSError as e:
@@ -2962,9 +3005,31 @@ def _start_needs_its_plan(pkg, a):
     if getattr(a, "dry_run", False) or getattr(a, "variant_of", None):
         return
     budget = a.budget if a.budget is not None else PLAN_BUDGET_USD
-    why = _plan_on_record(a.package, budget)
+    why = _plan_on_record(a.package, budget) or _start_differs_from_its_quote(pkg, a)
     if why is not None:
         _no_plan_exit(a.package, "" if a.budget is None else f" --budget {a.budget:g}", why)
+
+
+def _start_differs_from_its_quote(pkg, a):
+    """Why the package this start runs is not the one its plan quoted, or None. It runs the user's existing
+    fork of `pkg` untouched when there is one, else `pkg` itself or a fresh copy of it."""
+    names = _fork_names(pkg, a)
+    start, reused = Path(pkg.dir), False
+    if names is not None:
+        a.owner = names[0]  # the fork that follows lands where this looked, with no second username read
+        try:
+            dest, reused = _fork.resolve(pkg, _pkg.strategies_root(), *names, simulation=True)
+        except _fork.ForkError:
+            return None  # the fork refuses it on its own, before anything starts
+        if reused:
+            start = dest
+    quoted = json.loads(_plan_record_path(a.package).read_text()).get("fingerprint")
+    if quoted is None:
+        return (f"its plan quoted the catalog strategy, and a start runs the user's own copy {start.name}"
+                if reused else None)
+    if _package_fingerprint(start) != quoted:
+        return f"{start.name} is not the package its plan quoted (it changed, or a different copy would start)"
+    return None
 
 
 def _design_value(ref, key):
