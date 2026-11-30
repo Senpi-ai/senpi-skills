@@ -40,7 +40,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.12"
+  version: "3.43.13"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -117,7 +117,7 @@ fresh `senpi validate` before the next `create`. **`UNPROVEN` (exit 2) is not a 
 package that has not returned `PASS`. The proof: [`references/lifecycle.md`](references/lifecycle.md).
 
 **Step 0.75 — the walkthrough (REQUIRED before a live deploy's budget question).**
-**Simulate first, unless asked for live:** a new start gets `deploy.py plan` (as is plus 2–4 variations, quoted), relayed as given. A live ask ("deploy spider live with $50") or taking a simulation live: no pitch. A bare "install spider" gets it in one line. `status.py --recent` mostly straight live: ask "go live now, or simulate a few options first?". The package is on disk (Step 0.5). Read their username first (`user_get_me` → `userName`; none → ask what to call it). Before you ask for a dollar, read `strategy.yaml` (`catalog:`)
+**Simulate first, unless asked for live:** a new start gets `deploy.py plan` (as is plus 2–4 variations, quoted), relayed as given. If it exits `[E_SIMULATIONS_OFF]`: no simulation pitch or question, live only. A live ask ("deploy spider live with $50") or taking a simulation live: no pitch. A bare "install spider" gets it in one line. `status.py --recent` mostly straight live: ask "go live now, or simulate a few options first?". The package is on disk (Step 0.5). Read their username first (`user_get_me` → `userName`; none → ask what to call it). Before you ask for a dollar, read `strategy.yaml` (`catalog:`)
 and each instance's `runtime.yaml` and say it **all in bullets — plain words, no YAML, no config keys**:
 **what it does** (three bullets: the signal · when it enters · how it exits), **how it is set** (the
 post-live block's four lines), **two levers** worth a look (one for `tier: starter`) — each named by what
