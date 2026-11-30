@@ -2679,13 +2679,16 @@ def _plan_money(v):
 def _plan_source(ref):
     """`(dir, copy)`: the package directory `plan` quotes through `senpi.deploy.startSimulation`, or None
     for a catalog batch; `copy` names the user's fork when `dir` is it. A path quotes as itself, and so does
-    a package of several wallets on this box, which a batch refuses. `create <template>` starts the user's
-    existing fork of it untouched, edits and all, so that fork is what the quote prices."""
+    a package of several wallets on this box, which a batch refuses. Such a package starts by
+    `create <template>`, which runs the user's existing fork of it untouched, edits and all, so that fork is
+    what the quote prices."""
     if "/" in ref or Path(ref).is_dir():
         return _pkg.resolve_pkg_dir(ref), None
     try:
         pkg = _pkg.load(ref)
     except Exception:  # noqa: BLE001 — not on this box: the catalog batch quotes it
+        return None, None
+    if len(pkg.instances) <= 1:
         return None, None
     owner = _username() if _forks_as_template(pkg, ref) else None
     if owner:
@@ -2695,7 +2698,7 @@ def _plan_source(ref):
             reused = False
         if reused:
             return dest, dest.name
-    return (Path(pkg.dir), None) if len(pkg.instances) > 1 else (None, None)
+    return Path(pkg.dir), None
 
 
 def _plan_quote(ref, variants, budget, local):
