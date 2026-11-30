@@ -67,12 +67,12 @@ class BatchIsShownWithItsCostBeforeAnyCreate(unittest.TestCase):
     def test_a_package_of_several_books_counts_each_book_as_a_simulation(self):
         self.assertIn("Each book (`instances`) is its own simulation: 2 books × 5 variations = 10, so the list, the cost and the reply give both counts.", VARIATIONS)
 
-    def test_a_refused_dry_run_still_shows_the_batch_and_waits(self):
+    def test_a_refused_dry_run_starts_nothing(self):
         self.assertIn("nothing starts before the user says yes to the list, on every start path", VARIATIONS)
         self.assertLess(VARIATIONS.find("on every start path"), VARIATIONS.find("takes the fork path"))
-        refused = VARIATIONS[VARIATIONS.find("Quote refused or unreadable"):]
-        self.assertIn("still show every variation, its budget and the total", refused)
-        self.assertIn("never a reason to start another way", refused)
+        refused = VARIATIONS[VARIATIONS.find("A refused or unreadable quote"):]
+        self.assertIn("starts nothing on any path", refused)
+        self.assertNotIn("billed by the hour", SKILL)
 
     def test_the_description_holds_the_rule_for_a_refused_dry_run(self):
         description = " ".join(SKILL[SKILL.find("description:"):SKILL.find("license:")].split())
@@ -104,6 +104,14 @@ class NoBudgetNamedStartsAt1000(unittest.TestCase):
         self.assertIn("`plan <id>`, relayed, end the turn; on the yes, `create <id> --simulation --user-said-yes`",
                       rule)
         self.assertNotIn("with no number", rule)
+
+class SimulationsOffPitchesLive(unittest.TestCase):
+    def test_every_simulate_first_rule_yields_when_simulations_are_off(self):
+        self.assertIn("`[E_SIMULATIONS_OFF]`", STEP_075[:STEP_075.find("A live ask")])
+        author = " ".join((OPS.parent / "senpi-strategy-author" / "SKILL.md").read_text().split())
+        propose = author[author.find("**Then propose the test"):author.find("**Follow the user.**")]
+        self.assertIn("`[E_SIMULATIONS_OFF]`", propose)
+
 
 if __name__ == "__main__":
     unittest.main()

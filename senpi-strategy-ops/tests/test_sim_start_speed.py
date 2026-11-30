@@ -3,7 +3,8 @@
 
 - The validate before a simulation start measures (`--measure`), so the deploy job does not run the
   scanner again to size it. A live deploy validates as before.
-- A package's instance directories are validated side by side, and their messages stay in dir order.
+- A package's instance directories are validated one at a time, in dir order: each `openclaw senpi
+  validate` peaks at over 1 GB, and four at once measured about 5.3 GB on a 4 GiB box.
 - `deploy.py batch-wait <requestId>` reads the batch until no row is still starting, in one command.
 
     python3 -m pytest senpi-strategy-ops/tests/test_sim_start_speed.py -q
@@ -30,17 +31,25 @@ from test_deploy_wrapper import FakeCli, _ok, _proof_refused, _status  # noqa: E
 class _RunCli:
     """Stubs `_cli.run_cli`: answers per directory, records every argv and timeout."""
 
-    def __init__(self, answers=None, barrier=None):
-        self.answers, self.barrier = answers or {}, barrier
+    def __init__(self, answers=None, barrier=None, each=None):
+        self.answers, self.barrier, self.each = answers or {}, barrier, each
         self.calls, self.timeouts = [], []
         self.lock = threading.Lock()
+        self.running = self.most_at_once = 0
 
     def __call__(self, args, timeout=60):
         with self.lock:
             self.calls.append(["openclaw", "senpi", *args[args.index("validate"):]])
             self.timeouts.append(timeout)
+            self.running += 1
+            self.most_at_once = max(self.most_at_once, self.running)
         if self.barrier is not None:
-            self.barrier.wait()
+            with contextlib.suppress(threading.BrokenBarrierError):
+                self.barrier.wait()
+        if self.each is not None:
+            self.each()
+        with self.lock:
+            self.running -= 1
         return self.answers.get(args[args.index("validate") + 1], (0, "PASS", ""))
 
 
@@ -89,14 +98,23 @@ class ASimulationValidateMeasures(_Patched):
                          [["validate", "/pkg/spider", "--stage", "live", "--measure"]])
 
 
-class InstancesValidateSideBySide(_Patched):
+class InstancesValidateOneAtATime(_Patched):
     DIRS = ["/pkg/spider/swing", "/pkg/spider/scalp"]
 
-    def test_both_instances_run_at_once(self):
-        # Each validate waits until the other has started: one after another never gets there.
-        _cli.run_cli = _RunCli(barrier=threading.Barrier(2, timeout=5))
+    def test_one_validate_runs_at_a_time(self):
+        # Each validate waits briefly for the other to start: validates run side by side would both get there.
+        cli = _cli.run_cli = _RunCli(barrier=threading.Barrier(2, timeout=0.5))
         ok, text, cut_short, killed = deploy.revalidate(self.DIRS, lambda m: None, measure=True)
         self.assertEqual((ok, text, cut_short, killed), (True, "", False, None))
+        self.assertEqual([c[3] for c in cli.calls], self.DIRS)
+        self.assertEqual(cli.most_at_once, 1)
+
+    def test_a_failing_dir_stops_the_rest(self):
+        cli = _cli.run_cli = _RunCli({"/pkg/spider/swing": (1, "", "swing FAIL")})
+        ok, text, _cut, _killed = deploy.revalidate(self.DIRS, lambda m: None)
+        self.assertFalse(ok)
+        self.assertIn("swing FAIL", text)
+        self.assertEqual([c[3] for c in cli.calls], ["/pkg/spider/swing"])
 
     def test_messages_are_in_dir_order(self):
         _cli.run_cli = _RunCli()
@@ -113,21 +131,30 @@ class InstancesValidateSideBySide(_Patched):
         self.assertNotIn("scalp FAIL", text)
         self.assertEqual((cut_short, killed), (False, None))
 
-    def test_a_kill_wins_over_a_plain_fail(self):
-        _cli.run_cli = _RunCli({"/pkg/spider/swing": (1, "", "swing FAIL"),
-                                "/pkg/spider/scalp": (-9, "", _cli.killed_note(-9))})
+    def test_a_kill_is_reported_as_a_kill(self):
+        cli = _cli.run_cli = _RunCli({"/pkg/spider/swing": (-9, "", _cli.killed_note(-9))})
         ok, _text, _cut, killed = deploy.revalidate(self.DIRS, lambda m: None)
         self.assertFalse(ok)
         self.assertEqual(killed, -9)
+        self.assertEqual(len(cli.calls), 1)
 
-    def test_every_dir_shares_the_command_budget(self):
-        cli = _cli.run_cli = _RunCli({d: (-1, "", "timed out after 50s: x") for d in self.DIRS})
+    def test_each_dir_gets_what_is_left_of_the_command_budget(self):
+        clock = [1000.0]
+        cli = _cli.run_cli = _RunCli(each=lambda: clock.__setitem__(0, clock[0] + 10))
+        deploy.time.monotonic = lambda: clock[0]
+        deploy.begin_command_budget(60)
+        clock[0] += 7
+        ok, _text, cut_short, killed = deploy.revalidate(self.DIRS, lambda m: None, measure=True)
+        self.assertEqual(cli.timeouts, [60 - 7 - deploy.KILL_RESERVE_S, 60 - 17 - deploy.KILL_RESERVE_S])
+        self.assertEqual((ok, cut_short, killed), (True, False, None))
+
+    def test_a_dir_cut_short_by_the_command_budget_says_so(self):
+        _cli.run_cli = _RunCli({"/pkg/spider/swing": (-1, "", "timed out after 50s: x")})
         clock = [1000.0]
         deploy.time.monotonic = lambda: clock[0]
         deploy.begin_command_budget(60)
         clock[0] += 7
         ok, _text, cut_short, killed = deploy.revalidate(self.DIRS, lambda m: None, measure=True)
-        self.assertEqual(cli.timeouts, [60 - 7 - deploy.KILL_RESERVE_S] * 2)
         self.assertEqual((ok, cut_short, killed), (False, True, None))
 
     def test_a_spent_budget_runs_nothing(self):

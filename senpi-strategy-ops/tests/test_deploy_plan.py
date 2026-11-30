@@ -78,6 +78,20 @@ exit:
 """
 
 
+SIMULATIONS_OFF = ("strategy_list", "strategy_create_custom_strategy")
+
+
+def _use_mcp(case, tools):
+    """The account's Senpi MCP tools/list as `deploy.py` reads it, or the error reading it raises."""
+    def _list_tools(self, timeout=12):
+        if isinstance(tools, Exception):
+            raise tools
+        return list(tools)
+    orig = deploy.MCPClient.list_tools
+    case.addCleanup(lambda: setattr(deploy.MCPClient, "list_tools", orig))
+    deploy.MCPClient.list_tools = _list_tools
+
+
 def _write_pkg(root, name="dip-gift"):
     pkg = root / name
     pkg.mkdir()
@@ -387,6 +401,30 @@ class Plan(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_INTERNAL)
         self.assertEqual(out, "")
         self.assertIn("never estimate", err)
+
+    def test_with_simulations_off_plan_quotes_nothing_and_offers_live(self):
+        _use_mcp(self, SIMULATIONS_OFF)
+        code, out, err = self._catalog()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(out, "")
+        self.assertIn("[E_SIMULATIONS_OFF]", err)
+        self.assertIn("`deploy.py create hawk --budget <usd>`", err)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(list(self.root.glob(f"{deploy.PLAN_RECORD_DIR}/*.json")), [])
+
+    def test_when_the_mcp_cannot_be_read_plan_quotes_nothing(self):
+        _use_mcp(self, OSError("connection refused"))
+        code, out, err = self._run("hawk")
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(out, "")
+        self.assertIn("connection refused", err)
+        self.assertIn("`deploy.py create hawk --budget <usd>`", err)
+        self.assertEqual(self.calls, [])
+
+    def test_with_simulations_on_plan_quotes(self):
+        code, _out, err = self._run("hawk")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("E_SIMULATIONS_OFF", err)
 
     def test_budget_choices_each_carry_their_quoted_cost(self):
         code, out, err = self._catalog("--budget-choices", "100,500,1000")
@@ -723,6 +761,7 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self._plan()
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
         self.assertEqual(code, 0, err)
+        self._plan()
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes",
                                      "--name", "Mine", "--fork-of", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
         self.assertEqual(code, 0, err)

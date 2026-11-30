@@ -94,7 +94,6 @@ import shutil
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -775,33 +774,35 @@ def _call_start_budget(params):
 
 
 def _call_needs_its_dry_run(params):
-    """A batch `plan` cannot quote: a variation of a running simulation, or a catalog batch whose budgets differ."""
-    if any(params.get(k) for k in ("packageId", "forkOf", "packageDir")):
-        return True   # a start by package or fork: plan does not quote it, so its own dry run must be shown
-    return bool(params.get("parentId")) or (
-        isinstance(params.get("strategy"), str) and bool(params["strategy"]) and _call_start_budget(params) is None)
+    """A batch `plan` cannot quote: a start by package or fork, a variation of a running simulation, or any
+    batch that is not one catalog strategy at one budget."""
+    return any(params.get(k) for k in ("packageId", "forkOf", "packageDir")) or _call_start_budget(params) is None
 
 
-def _call_start_without_plan(method, params):
-    """Why a real batch start sent through `call` has no quote behind it, or None. A catalog batch `plan`
-    can quote needs that plan; what `plan` cannot quote needs a dry run of this exact batch through `call`,
-    shown before the user's last message. A start whose `forkedFrom` is not the one its plan was quoted
-    with has no plan behind it either."""
+def _call_start_quote(method, params):
+    """`(spend, why)` for a real batch start sent through `call`: the quote it stands on, as `_spend_quote`
+    takes it, or why it has none. A catalog batch `plan` can quote needs that plan, its rows not started yet;
+    every other batch needs a dry run of this exact batch through `call`, shown before the user's last
+    message. A start whose `forkedFrom` is not the one its plan was quoted with has no plan behind it
+    either. Not a start: `(None, None)`."""
     if method != "senpi.simulations.startBatch" or params.get("dryRun") is True:
-        return None
+        return None, None
     if _call_needs_its_dry_run(params):
-        return _call_quote_on_record(params)
+        return (_call_quote_path(params), None), _call_quote_on_record(params)
     budget = _call_start_budget(params)
-    if budget is None:
-        return None
     why = _plan_on_record(params["strategy"], budget) or _forked_from_mismatch(
         params["strategy"], params.get("forkedFrom"), "forkedFrom")
     if why is not None:
-        return why
+        return None, why
     sent = [{"label": v.get("label"), "settings": v.get("settings") or {}}
             for v in params.get("variants") or [] if isinstance(v, dict)]
-    quoted = json.loads(_plan_record_path(params["strategy"]).read_text()).get("batches") or []
-    return None if sent in quoted else "this batch is not one its plan quoted (the same labels and settings)"
+    rec = json.loads(_plan_record_path(params["strategy"]).read_text())
+    if sent not in (rec.get("batches") or []):
+        return None, "this batch is not one its plan quoted (the same labels and settings)"
+    labels = [v["label"] for v in sent]
+    if set(labels) & set(rec.get("started") or []):
+        return None, QUOTE_ALREADY_STARTED
+    return (_plan_record_path(params["strategy"]), labels), None
 
 
 def cmd_call(a):
@@ -845,7 +846,7 @@ def cmd_call(a):
               f"it is: '<their word>|-|the strategy as it is'), relayed as given; end your turn; on their yes, "
               f"`deploy.py start-plan {params['strategy']} --budget {budget:g} --user-said-yes`.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    why = _call_start_without_plan(a.method, params)
+    spend, why = _call_start_quote(a.method, params)
     if why is not None:
         strategy = params.get("strategy")
         if _call_needs_its_dry_run(params):
@@ -863,6 +864,8 @@ def cmd_call(a):
         print(f"[E_NO_PLAN] Nothing was started: {why}. A batch starts only as the user saw it quoted, after "
               f"their yes in a later message.\n  Next: {nxt}.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    if spend is not None:
+        _spend_quote(*spend)
     r = _gw(a.method, params, START_RPC_MS if starts else _cli.READ_RPC_MS,
             START_WALL_S if starts else _cli.READ_WALL_S)
     if _cli.is_sigkill(r["rc"]):
@@ -871,7 +874,11 @@ def cmd_call(a):
             "the box is out of memory"), False, {"method": a.method})
     if r["kind"] == "ok":
         if a.method == "senpi.simulations.startBatch" and params.get("dryRun") is True:
-            _write_call_quote(params)
+            if isinstance(r["payload"], dict) and r["payload"].get("dryRun") is True:
+                _write_call_quote(params)
+            else:
+                print("It answered without a quote, so nothing was recorded and this batch cannot start: tell "
+                      "the user its cost could not be quoted.", file=sys.stderr)
         print(json.dumps(r["payload"], indent=2))
         return 0
     print(r["message"] or f"{a.method}: {r['kind']}", file=sys.stderr)
@@ -1447,8 +1454,6 @@ VALIDATE_TIMEOUT = 180
 # A measuring validate (`--measure`, simulations) also runs the three-tick probe, beside the traced
 # tick or after it depending on the runtime build: up to three more tick budgets.
 VALIDATE_MEASURE_TIMEOUT = 3 * 120 + VALIDATE_TIMEOUT
-# A package's instance dirs validate side by side, at most this many at once.
-VALIDATE_PARALLEL = 4
 
 
 def _refused_steps(snap):
@@ -1528,7 +1533,7 @@ def stale_proof_dirs(snap, pkg):
 
 
 def revalidate(dirs, log, measure=False):
-    """Re-record each directory's proof, all dirs side by side. Returns `(ok, the failing call's own
+    """Re-record each directory's proof, one dir at a time. Returns `(ok, the failing call's own
     words)`. `measure` (a simulation) adds `--measure`, so the proof carries each scanner's size and
     the deploy job does not run the scanner again to size it.
 
@@ -1547,31 +1552,28 @@ def revalidate(dirs, log, measure=False):
     caller to surface unedited.
 
     Returns `(ok, text, cut_short, killed_rc)`. `cut_short`: this command's clock stopped validate;
-    `killed_rc`: a signal did (`rc < -1`). Neither is a verdict on the package. With several
-    failures, a kill is reported first (it is the out-of-memory stop), else the first dir in order."""
+    `killed_rc`: a signal did (`rc < -1`). Neither is a verdict on the package.
+
+    The dirs run one at a time and the first failure stops the rest: each validate is its own node
+    process peaking over 1 GB, and four at once measured about 5.3 GB on a 4 GiB box."""
     flags = ["--stage", "live"] + (["--measure"] if measure else [])
     cap = VALIDATE_MEASURE_TIMEOUT if measure else VALIDATE_TIMEOUT
-    # Clipped to what is left of the command budget (K2), like every gateway call. The dirs start
-    # together, so each gets the same clip.
-    left = _remaining()
-    timeout = cap if left is None else min(cap, left - KILL_RESERVE_S)
-    if timeout < 1:
-        return False, (f"senpi validate {dirs[0]} was not run: this command's budget is "
-                       f"spent {_budget_note()}."), True, None
     for d in dirs:
+        # Clipped to what is left of the command budget (K2), like every gateway call.
+        left = _remaining()
+        timeout = cap if left is None else min(cap, left - KILL_RESERVE_S)
+        if timeout < 1:
+            return False, (f"senpi validate {d} was not run: this command's budget is "
+                           f"spent {_budget_note()}."), True, None
         log(f"  re-proving {d} (senpi validate {' '.join(flags)})…")
-    with ThreadPoolExecutor(max_workers=min(len(dirs), VALIDATE_PARALLEL)) as pool:
-        results = list(pool.map(
-            lambda d: _cli.run_runtime_cli(["validate", str(d), *flags], timeout=timeout), dirs))
-    failed = [(d, rc, out, err) for d, (rc, out, err) in zip(dirs, results) if rc != 0]
-    if not failed:
-        return True, "", False, None
-    d, rc, out, err = next((f for f in failed if f[1] < -1), failed[0])
-    # A timeout under a clipped budget is this command's clock, not a validate verdict.
-    cut_short = timeout < cap and rc == -1 and str(err or "").startswith("timed out after")
-    return False, (_cli.error_tail(err, out, limit=2000)
-                   or f"senpi validate {d} exited {rc} and printed nothing."), \
-        cut_short, (rc if rc < -1 else None)
+        rc, out, err = _cli.run_runtime_cli(["validate", str(d), *flags], timeout=timeout)
+        if rc != 0:
+            # A timeout under a clipped budget is this command's clock, not a validate verdict.
+            cut_short = timeout < cap and rc == -1 and str(err or "").startswith("timed out after")
+            return False, (_cli.error_tail(err, out, limit=2000)
+                           or f"senpi validate {d} exited {rc} and printed nothing."), \
+                cut_short, (rc if rc < -1 else None)
+    return True, "", False, None
 
 
 def _validate_killed(rc, retry, state=""):
@@ -3107,11 +3109,36 @@ def cmd_plan(a):
     except (PlanInputError, _fork.ForkError) as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    off = _simulations_off(a.package)
+    if off is not None:
+        print(off[1], file=sys.stderr)
+        return off[0]
     begin_command_budget(START_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label)) + 1))
     try:
         return _plan_quote_and_print(a, variants, budgets, design_label, replaces)
     finally:
         end_command_budget()
+
+
+# The create every simulation start ends in. The MCP lists it only with simulations switched on;
+# `strategy_list {simulation: true}`, the runtime's routing probe, still answers with them off.
+SIMULATION_CREATE_TOOL = "strategy_create_simulation_strategy"
+
+
+def _simulations_off(ref):
+    """`(exit code, what to tell the agent)` when this account's Senpi MCP cannot start a simulation, or
+    None. An MCP that cannot be read counts as off: a start would need it too."""
+    live = (f"Offer the live deploy instead (Step 0.75's walkthrough, then `deploy.py create {ref} --budget "
+            f"<usd>` on their yes), and never offer a simulation.")
+    try:
+        tools = MCPClient().list_tools()
+    except Exception as e:  # noqa: BLE001 — any failure to read is an unread MCP, reported with its cause
+        return EXIT_INTERNAL, (f"Whether simulations are on could not be read (the MCP tools/list failed: {e}). "
+                               f"Nothing was quoted or started. Run plan once more; if it fails again: {live}")
+    if SIMULATION_CREATE_TOOL in tools:
+        return None
+    return EXIT_CODES["refused"], (f"[E_SIMULATIONS_OFF] Simulations are not available on this account yet, so "
+                                   f"nothing was quoted or started. {live}")
 
 
 def _replaced_simulation(sid):
@@ -3281,6 +3308,30 @@ def _plan_on_record(ref, budget):
     return _why_record_unfit(rec, budget)
 
 
+QUOTE_ALREADY_STARTED = "its quote already started it, and a new start needs a new quote the user saw"
+
+
+def _quote_rows(rec):
+    return [r.get("label") for b in rec.get("batches") or [] for r in b if isinstance(r, dict)]
+
+
+def _spend_quote(path, rows=None, start_plan_budget=None):
+    """A start spends the quote it stands on, so the next start needs the user to see a quote again. A
+    `call` dry run's record goes; a plan keeps the rows it started (`start-plan` its budget too, the one
+    its retry may send again), so its rows not started yet still start on it."""
+    try:
+        if rows is None:
+            path.unlink(missing_ok=True)
+            return
+        rec = json.loads(path.read_text())
+        rec["started"] = sorted(set(rec.get("started") or []) | set(rows))
+        if start_plan_budget is not None:
+            rec["start_plan_budget"] = start_plan_budget
+        path.write_text(json.dumps(rec))
+    except (OSError, ValueError) as e:
+        print(f"note: the quote record {path} could not be marked as started ({e}).", file=sys.stderr)
+
+
 def _why_record_unfit(rec, budget):
     if not isinstance(rec, dict) or not isinstance(rec.get("at"), (int, float)):
         return "no plan was shown for it"
@@ -3388,6 +3439,10 @@ def cmd_start_plan(a):
               + ". Nothing was started.", file=sys.stderr)
         return EXIT_CODES["refused"]
     batches = _plan_batches(rec.get("variants") or [], rec.get("design_label"))
+    retry = rec.get("start_plan_budget")
+    if rec.get("started") and not (isinstance(retry, (int, float)) and abs(retry - budget) < 0.005):
+        _no_plan_exit(a.package, budget_flag, QUOTE_ALREADY_STARTED)
+    _spend_quote(_plan_record_path(a.package), _quote_rows(rec), budget)
     key, k = _plan_key(a.package), len(batches)
     forked = {"forkedFrom": rec["forked_from"]} if rec.get("forked_from") else {}
     begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
@@ -3488,11 +3543,13 @@ def _replacement_of(a):
 
 def _start_needs_its_plan(pkg, a):
     """A simulation the user says yes to is one `plan` quoted at that budget. On dev an agent skipped the
-    plan and started three charged simulations on "sounds good"; the yes flag alone is the agent's word."""
+    plan and started three charged simulations on "sounds good"; the yes flag alone is the agent's word.
+    Returns the plan row this start spends, as `_spend_quote` takes it, or None when it starts no
+    simulation."""
     if not (getattr(a, "simulation", False) and getattr(a, "user_said_yes", False)):
-        return
+        return None
     if getattr(a, "dry_run", False):
-        return
+        return None
     fork_of = getattr(a, "fork_of", None)
     fork_of = fork_of.strip() if isinstance(fork_of, str) and fork_of.strip() else None
     budget = a.budget if a.budget is not None else PLAN_BUDGET_USD
@@ -3505,6 +3562,9 @@ def _start_needs_its_plan(pkg, a):
               f"together.\n  Next: `deploy.py start-plan {_plan_key(a.package)}{budget_flag} --user-said-yes`.",
               file=sys.stderr)
         sys.exit(EXIT_CODES["refused"])
+    first_row = _quote_rows(rec)[:1]
+    if why is None and set(first_row) & set(rec.get("started") or []):
+        why = QUOTE_ALREADY_STARTED
     quoted = rec.get("forked_from")
     # A catalog template is forked here, and the fork's parent is the --fork-of its plan was quoted with. A
     # local package's design starts from its own directory, whose manifest carries its parent, unless its
@@ -3515,15 +3575,19 @@ def _start_needs_its_plan(pkg, a):
             _fork_of_exit("E_NO_PLAN", "started", why, quoted)
     if why is None:
         why = _start_differs_from_its_quote(pkg, a)
-    if why is not None and getattr(a, "variant_of", None) and _a_plan_row_is_this_fork(pkg, budget):
-        return
+    if why is not None and getattr(a, "variant_of", None):
+        spend = _a_plan_row_is_this_fork(pkg, budget)
+        if spend is not None:
+            return spend
     if why is not None:
         _no_plan_exit(a.package, budget_flag + (f" --forked-from {fork_of}" if fork_of else ""), why)
+    return _plan_record_path(a.package), first_row
 
 
 def _a_plan_row_is_this_fork(pkg, budget):
     """A variation of the user's own package is quoted as a row of that package's plan and started as its fork:
-    the fork counts only when it is the parent as planned with exactly that row's settings changed."""
+    the fork counts only when it is the parent as planned with exactly that row's settings changed, and that
+    row has not started yet. Returns that row, as `_spend_quote` takes it, or None."""
     fork = _recipe_docs(Path(pkg.dir))
     for path in (_pkg.strategies_root() / PLAN_RECORD_DIR).glob("*.json"):
         try:
@@ -3542,15 +3606,16 @@ def _a_plan_row_is_this_fork(pkg, budget):
         if set(base) != set(fork) or any(base[f] != fork[f] for f in fork if f.endswith(".py")):
             continue
         moved = [d for f in fork if not f.endswith(".py") for d in _leaf_diffs(base[f], fork[f])]
-        rows = [r for b in rec.get("batches") or [] for r in b if isinstance(r, dict)]
-        if not any((settings := r.get("settings") or {}) and moved
-                   and all(any(_key_names(k, d) for k in settings) for d in moved)
-                   and all(_same_value(_design_value(str(pkg.dir), k), v) for k, v in settings.items())
-                   for r in rows):
+        started = set(rec.get("started") or [])
+        rows = [r for b in rec.get("batches") or [] for r in b if isinstance(r, dict) and r.get("label") not in started]
+        row = next((r for r in rows if (settings := r.get("settings") or {}) and moved
+                    and all(any(_key_names(k, d) for k in settings) for d in moved)
+                    and all(_same_value(_design_value(str(pkg.dir), k), v) for k, v in settings.items())), None)
+        if row is None:
             continue
         if _why_record_unfit(rec, budget) is None:
-            return True
-    return False
+            return path, [row.get("label")]
+    return None
 
 
 RECIPE_SUFFIXES = (".yaml", ".yml", ".py")
@@ -4027,8 +4092,9 @@ def _main(argv):
     if a.cmd == "fork":
         _copy_needs_its_plans_fork_of(a)
         sys.exit(cmd_fork(pkg, a, log))
+    quote = None
     if a.cmd in ("create", "runtime"):
-        _start_needs_its_plan(pkg, a)
+        quote = _start_needs_its_plan(pkg, a)
         pkg = _fork_for_deploy(pkg, a, log)
         refusal = outside_durable_root(pkg, a.cmd, getattr(a, "simulation", False),
                                        from_simulation=getattr(a, "from_simulation", None),
@@ -4105,6 +4171,8 @@ def _main(argv):
     a.request_ids = (not getattr(a, "dry_run", False)) and start_request_ids_supported(log, a.json)
 
     rep = _replacement_of(a)
+    if quote is not None:
+        _spend_quote(*quote)
     code = run_deploy(pkg, a, log)
     sys.exit(_stop_replaced_once_running(rep, code, "Once `deploy.py status` reads the new one running, tell the "
                                                     "user both run and ask before stopping it", quiet=a.json))

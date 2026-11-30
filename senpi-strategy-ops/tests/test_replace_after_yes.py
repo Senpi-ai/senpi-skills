@@ -65,6 +65,9 @@ class Rig(unittest.TestCase):
         outer = self
 
         class _FakeMCP:
+            def list_tools(self, timeout=12):
+                return ["strategy_list", "strategy_close", "strategy_create_simulation_strategy"]
+
             def mcp_call(self, name, timeout=None, **kw):
                 outer.events.append((name, kw))
                 if name == "strategy_list":
