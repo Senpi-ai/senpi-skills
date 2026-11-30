@@ -785,13 +785,13 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         starts = self._starts()
         self.assertEqual([s["variants"] for s in starts], quoted)
         at = int(rec["at"])
-        self.assertEqual([s["requestId"] for s in starts], [f"plan-hawk-{at}-{n}" for n in range(1, 6)])
+        self.assertEqual([s["requestId"] for s in starts], [f"plan-hawk-{at}-1000-{n}" for n in range(1, 6)])
         self.assertTrue(all(s["userSaidYes"] is True and s["budgetUsd"] == 1000 for s in starts))
         methods = [m for m, _p in self.calls]
         self.assertLess(max(i for i, m in enumerate(methods) if m == BATCH),
                         min(i for i, m in enumerate(methods) if m == "senpi.simulations.batchStatus"))
         self.assertEqual([p["requestId"] for m, p in self.calls if m == "senpi.simulations.batchStatus"],
-                         [f"plan-hawk-{at}-{n}" for n in range(1, 6)])
+                         [f"plan-hawk-{at}-1000-{n}" for n in range(1, 6)])
         self.assertEqual(out.count("as-designed: live (simulation-1)"), 5)
 
     def test_the_same_plan_started_twice_sends_the_same_requests(self):
@@ -860,7 +860,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertLessEqual(clock[0] - 1000.0, deploy.START_WALL_S * 5 + deploy.BATCH_WAIT_BUDGET)
         self.assertEqual(len(self._starts()), 5)
         at = int(json.loads((self.root / deploy.PLAN_RECORD_DIR / "hawk.json").read_text())["at"])
-        self.assertIn(f"deploy.py batch-wait plan-hawk-{at}-5", out + err)
+        self.assertIn(f"deploy.py batch-wait plan-hawk-{at}-1000-5", out + err)
 
     def test_a_plan_recorded_before_batches_starts_what_it_quoted(self):
         rec = {"at": time.time() - deploy.PLAN_MIN_GAP_S - 1, "package": "hawk", "budgets": [1000.0],

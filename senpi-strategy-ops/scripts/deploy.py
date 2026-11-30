@@ -3018,8 +3018,9 @@ def _no_plan_exit(ref, budget_flag, why):
     sys.exit(EXIT_CODES["refused"])
 
 
-def _plan_request_id(key, rec, n):
-    return f"plan-{key}-{int(rec['at'])}-{n}"
+def _plan_request_id(key, rec, budget, n):
+    """The same plan at the same budget is the same requests, so a re-run answers the batches that started."""
+    return f"plan-{key}-{int(rec['at'])}-{budget:g}-{n}"
 
 
 def cmd_start_plan(a):
@@ -3047,7 +3048,7 @@ def cmd_start_plan(a):
     try:
         sent, refused, unconfirmed = [], [], []
         for n, batch in enumerate(batches, start=1):
-            rid = _plan_request_id(key, rec, n)
+            rid = _plan_request_id(key, rec, budget, n)
             what = f"Batch {n} of {k} ({', '.join(str(v.get('label')) for v in batch)})"
             r = _gw("senpi.simulations.startBatch", {"requestId": rid, "strategy": key, "budgetUsd": budget,
                                                      "dryRun": False, "userSaidYes": True, "variants": batch},
