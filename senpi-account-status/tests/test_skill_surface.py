@@ -190,7 +190,7 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
         section = _flat(_section(_split(SKILL)[1], PLANS))
         for needle in (
             "A lapsed plan pauses everything, not just chat",
-            "a renewal payment fails and no credits are left",
+            "a renewal payment fails and the plan ends",
             "every strategy on it stops",
             "a stop-loss already resting on the exchange still triggers",
             "never tell them a subscription is not needed",
@@ -199,21 +199,24 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
         self.assertIn('"no subscription is needed"', _flat(_section(_split(SKILL)[1])))  # Never say
         self.assertIn("what happens when my trial ends?", _flat(_split(SKILL)[0]))  # the router finds it
 
-    def test_running_out_of_credits_stops_the_agent_but_not_the_exchange_stops(self):
-        # at zero credits the agent stops, and with it the strategies that run on it. A user told their
-        # live strategies keep running leaves open positions without the stop management they expect
+    def test_running_out_of_credits_stops_chat_and_simulations_not_the_agent(self):
+        # at zero credits AI chat stops and simulations pause; the agent and its live strategies keep
+        # running. Only a lapsed plan pauses the agent
         text = _flat(_split(SKILL)[1]).lower()
         for stale in (
-            "but live strategies keep running",
-            "but their live strategies keep running",
-            "but your live strategies keep running",
-            "out of credits is not a lapse",
-            "running out of credits does not",
+            "also stops the agent",
+            "strategies that run on the agent stop",
+            "running out of credits stops the strategies",
+            "the agent needs an active plan or credits left",
+            "and no credits are left",
+            "with no credits left",
         ):
             self.assertNotIn(stale, text, stale)
         for needle in (
-            "running out of credits also stops the agent: the ai stops, simulations pause and strategies that run on the agent stop",
-            "stop-losses already on the exchange stay there, mirror strategies keep running, open positions are not closed and funds are untouched",
+            "ai chat stops and every simulation pauses",
+            "the agent and the live strategies it runs keep running",
+            "paused simulations stay paused until the user resumes them",
+            "running out of credits does not stop a live strategy",
             "when `credits.remaining` is 0",
         ):
             self.assertIn(needle, text, needle)
