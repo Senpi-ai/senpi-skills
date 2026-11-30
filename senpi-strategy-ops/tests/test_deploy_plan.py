@@ -723,6 +723,7 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self._plan()
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
         self.assertEqual(code, 0, err)
+        self._plan()
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes",
                                      "--name", "Mine", "--fork-of", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
         self.assertEqual(code, 0, err)

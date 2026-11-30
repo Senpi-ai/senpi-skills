@@ -774,33 +774,35 @@ def _call_start_budget(params):
 
 
 def _call_needs_its_dry_run(params):
-    """A batch `plan` cannot quote: a variation of a running simulation, or a catalog batch whose budgets differ."""
-    if any(params.get(k) for k in ("packageId", "forkOf", "packageDir")):
-        return True   # a start by package or fork: plan does not quote it, so its own dry run must be shown
-    return bool(params.get("parentId")) or (
-        isinstance(params.get("strategy"), str) and bool(params["strategy"]) and _call_start_budget(params) is None)
+    """A batch `plan` cannot quote: a start by package or fork, a variation of a running simulation, or any
+    batch that is not one catalog strategy at one budget."""
+    return any(params.get(k) for k in ("packageId", "forkOf", "packageDir")) or _call_start_budget(params) is None
 
 
-def _call_start_without_plan(method, params):
-    """Why a real batch start sent through `call` has no quote behind it, or None. A catalog batch `plan`
-    can quote needs that plan; what `plan` cannot quote needs a dry run of this exact batch through `call`,
-    shown before the user's last message. A start whose `forkedFrom` is not the one its plan was quoted
-    with has no plan behind it either."""
+def _call_start_quote(method, params):
+    """`(spend, why)` for a real batch start sent through `call`: the quote it stands on, as `_spend_quote`
+    takes it, or why it has none. A catalog batch `plan` can quote needs that plan, its rows not started yet;
+    every other batch needs a dry run of this exact batch through `call`, shown before the user's last
+    message. A start whose `forkedFrom` is not the one its plan was quoted with has no plan behind it
+    either. Not a start: `(None, None)`."""
     if method != "senpi.simulations.startBatch" or params.get("dryRun") is True:
-        return None
+        return None, None
     if _call_needs_its_dry_run(params):
-        return _call_quote_on_record(params)
+        return (_call_quote_path(params), None), _call_quote_on_record(params)
     budget = _call_start_budget(params)
-    if budget is None:
-        return None
     why = _plan_on_record(params["strategy"], budget) or _forked_from_mismatch(
         params["strategy"], params.get("forkedFrom"), "forkedFrom")
     if why is not None:
-        return why
+        return None, why
     sent = [{"label": v.get("label"), "settings": v.get("settings") or {}}
             for v in params.get("variants") or [] if isinstance(v, dict)]
-    quoted = json.loads(_plan_record_path(params["strategy"]).read_text()).get("batches") or []
-    return None if sent in quoted else "this batch is not one its plan quoted (the same labels and settings)"
+    rec = json.loads(_plan_record_path(params["strategy"]).read_text())
+    if sent not in (rec.get("batches") or []):
+        return None, "this batch is not one its plan quoted (the same labels and settings)"
+    labels = [v["label"] for v in sent]
+    if set(labels) & set(rec.get("started") or []):
+        return None, QUOTE_ALREADY_STARTED
+    return (_plan_record_path(params["strategy"]), labels), None
 
 
 def cmd_call(a):
@@ -844,7 +846,7 @@ def cmd_call(a):
               f"it is: '<their word>|-|the strategy as it is'), relayed as given; end your turn; on their yes, "
               f"`deploy.py start-plan {params['strategy']} --budget {budget:g} --user-said-yes`.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    why = _call_start_without_plan(a.method, params)
+    spend, why = _call_start_quote(a.method, params)
     if why is not None:
         strategy = params.get("strategy")
         if _call_needs_its_dry_run(params):
@@ -862,6 +864,8 @@ def cmd_call(a):
         print(f"[E_NO_PLAN] Nothing was started: {why}. A batch starts only as the user saw it quoted, after "
               f"their yes in a later message.\n  Next: {nxt}.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    if spend is not None:
+        _spend_quote(*spend)
     r = _gw(a.method, params, START_RPC_MS if starts else _cli.READ_RPC_MS,
             START_WALL_S if starts else _cli.READ_WALL_S)
     if _cli.is_sigkill(r["rc"]):
@@ -870,7 +874,11 @@ def cmd_call(a):
             "the box is out of memory"), False, {"method": a.method})
     if r["kind"] == "ok":
         if a.method == "senpi.simulations.startBatch" and params.get("dryRun") is True:
-            _write_call_quote(params)
+            if isinstance(r["payload"], dict) and r["payload"].get("dryRun") is True:
+                _write_call_quote(params)
+            else:
+                print("It answered without a quote, so nothing was recorded and this batch cannot start: tell "
+                      "the user its cost could not be quoted.", file=sys.stderr)
         print(json.dumps(r["payload"], indent=2))
         return 0
     print(r["message"] or f"{a.method}: {r['kind']}", file=sys.stderr)
@@ -3275,6 +3283,30 @@ def _plan_on_record(ref, budget):
     return _why_record_unfit(rec, budget)
 
 
+QUOTE_ALREADY_STARTED = "its quote already started it, and a new start needs a new quote the user saw"
+
+
+def _quote_rows(rec):
+    return [r.get("label") for b in rec.get("batches") or [] for r in b if isinstance(r, dict)]
+
+
+def _spend_quote(path, rows=None, start_plan_budget=None):
+    """A start spends the quote it stands on, so the next start needs the user to see a quote again. A
+    `call` dry run's record goes; a plan keeps the rows it started (`start-plan` its budget too, the one
+    its retry may send again), so its rows not started yet still start on it."""
+    try:
+        if rows is None:
+            path.unlink(missing_ok=True)
+            return
+        rec = json.loads(path.read_text())
+        rec["started"] = sorted(set(rec.get("started") or []) | set(rows))
+        if start_plan_budget is not None:
+            rec["start_plan_budget"] = start_plan_budget
+        path.write_text(json.dumps(rec))
+    except (OSError, ValueError) as e:
+        print(f"note: the quote record {path} could not be marked as started ({e}).", file=sys.stderr)
+
+
 def _why_record_unfit(rec, budget):
     if not isinstance(rec, dict) or not isinstance(rec.get("at"), (int, float)):
         return "no plan was shown for it"
@@ -3382,6 +3414,10 @@ def cmd_start_plan(a):
               + ". Nothing was started.", file=sys.stderr)
         return EXIT_CODES["refused"]
     batches = _plan_batches(rec.get("variants") or [], rec.get("design_label"))
+    retry = rec.get("start_plan_budget")
+    if rec.get("started") and not (isinstance(retry, (int, float)) and abs(retry - budget) < 0.005):
+        _no_plan_exit(a.package, budget_flag, QUOTE_ALREADY_STARTED)
+    _spend_quote(_plan_record_path(a.package), _quote_rows(rec), budget)
     key, k = _plan_key(a.package), len(batches)
     forked = {"forkedFrom": rec["forked_from"]} if rec.get("forked_from") else {}
     begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
@@ -3482,11 +3518,13 @@ def _replacement_of(a):
 
 def _start_needs_its_plan(pkg, a):
     """A simulation the user says yes to is one `plan` quoted at that budget. On dev an agent skipped the
-    plan and started three charged simulations on "sounds good"; the yes flag alone is the agent's word."""
+    plan and started three charged simulations on "sounds good"; the yes flag alone is the agent's word.
+    Returns the plan row this start spends, as `_spend_quote` takes it, or None when it starts no
+    simulation."""
     if not (getattr(a, "simulation", False) and getattr(a, "user_said_yes", False)):
-        return
+        return None
     if getattr(a, "dry_run", False):
-        return
+        return None
     fork_of = getattr(a, "fork_of", None)
     fork_of = fork_of.strip() if isinstance(fork_of, str) and fork_of.strip() else None
     budget = a.budget if a.budget is not None else PLAN_BUDGET_USD
@@ -3499,6 +3537,9 @@ def _start_needs_its_plan(pkg, a):
               f"together.\n  Next: `deploy.py start-plan {_plan_key(a.package)}{budget_flag} --user-said-yes`.",
               file=sys.stderr)
         sys.exit(EXIT_CODES["refused"])
+    first_row = _quote_rows(rec)[:1]
+    if why is None and set(first_row) & set(rec.get("started") or []):
+        why = QUOTE_ALREADY_STARTED
     quoted = rec.get("forked_from")
     # A catalog template is forked here, and the fork's parent is the --fork-of its plan was quoted with. A
     # local package's design starts from its own directory, whose manifest carries its parent, unless its
@@ -3509,15 +3550,19 @@ def _start_needs_its_plan(pkg, a):
             _fork_of_exit("E_NO_PLAN", "started", why, quoted)
     if why is None:
         why = _start_differs_from_its_quote(pkg, a)
-    if why is not None and getattr(a, "variant_of", None) and _a_plan_row_is_this_fork(pkg, budget):
-        return
+    if why is not None and getattr(a, "variant_of", None):
+        spend = _a_plan_row_is_this_fork(pkg, budget)
+        if spend is not None:
+            return spend
     if why is not None:
         _no_plan_exit(a.package, budget_flag + (f" --forked-from {fork_of}" if fork_of else ""), why)
+    return _plan_record_path(a.package), first_row
 
 
 def _a_plan_row_is_this_fork(pkg, budget):
     """A variation of the user's own package is quoted as a row of that package's plan and started as its fork:
-    the fork counts only when it is the parent as planned with exactly that row's settings changed."""
+    the fork counts only when it is the parent as planned with exactly that row's settings changed, and that
+    row has not started yet. Returns that row, as `_spend_quote` takes it, or None."""
     fork = _recipe_docs(Path(pkg.dir))
     for path in (_pkg.strategies_root() / PLAN_RECORD_DIR).glob("*.json"):
         try:
@@ -3536,15 +3581,16 @@ def _a_plan_row_is_this_fork(pkg, budget):
         if set(base) != set(fork) or any(base[f] != fork[f] for f in fork if f.endswith(".py")):
             continue
         moved = [d for f in fork if not f.endswith(".py") for d in _leaf_diffs(base[f], fork[f])]
-        rows = [r for b in rec.get("batches") or [] for r in b if isinstance(r, dict)]
-        if not any((settings := r.get("settings") or {}) and moved
-                   and all(any(_key_names(k, d) for k in settings) for d in moved)
-                   and all(_same_value(_design_value(str(pkg.dir), k), v) for k, v in settings.items())
-                   for r in rows):
+        started = set(rec.get("started") or [])
+        rows = [r for b in rec.get("batches") or [] for r in b if isinstance(r, dict) and r.get("label") not in started]
+        row = next((r for r in rows if (settings := r.get("settings") or {}) and moved
+                    and all(any(_key_names(k, d) for k in settings) for d in moved)
+                    and all(_same_value(_design_value(str(pkg.dir), k), v) for k, v in settings.items())), None)
+        if row is None:
             continue
         if _why_record_unfit(rec, budget) is None:
-            return True
-    return False
+            return path, [row.get("label")]
+    return None
 
 
 RECIPE_SUFFIXES = (".yaml", ".yml", ".py")
@@ -4021,8 +4067,9 @@ def _main(argv):
     if a.cmd == "fork":
         _copy_needs_its_plans_fork_of(a)
         sys.exit(cmd_fork(pkg, a, log))
+    quote = None
     if a.cmd in ("create", "runtime"):
-        _start_needs_its_plan(pkg, a)
+        quote = _start_needs_its_plan(pkg, a)
         pkg = _fork_for_deploy(pkg, a, log)
         refusal = outside_durable_root(pkg, a.cmd, getattr(a, "simulation", False),
                                        from_simulation=getattr(a, "from_simulation", None),
@@ -4099,6 +4146,8 @@ def _main(argv):
     a.request_ids = (not getattr(a, "dry_run", False)) and start_request_ids_supported(log, a.json)
 
     rep = _replacement_of(a)
+    if quote is not None:
+        _spend_quote(*quote)
     code = run_deploy(pkg, a, log)
     sys.exit(_stop_replaced_once_running(rep, code, "Once `deploy.py status` reads the new one running, tell the "
                                                     "user both run and ask before stopping it", quiet=a.json))
