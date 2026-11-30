@@ -178,7 +178,7 @@ class SkillTextCarriesTheYes(unittest.TestCase):
 
     def test_every_batch_start_sends_the_yes(self):
         self.assertEqual(self.SKILL.count('"dryRun":false`, `"userSaidYes":true'), 1)  # parentId, differing budgets
-        self.assertIn("`deploy.py start-plan <catalog id> --user-said-yes`", self.SKILL)
+        self.assertIn("`deploy.py start-plan <id or dir> --user-said-yes`", self.SKILL)
         self.assertIn("`deploy.py start-plan <id> --user-said-yes`", self.SKILL)
         self.assertIn('Never send `startBatch` with `"dryRun":false` yourself', self.SKILL)
 
