@@ -1,5 +1,5 @@
 """Discover lists other users' public simulations, and its Fork button opens a chat with "Fork simulation
-<id> for me". Simulations are private until their owner asks, a fork runs only after the forker's yes to
+<id> for me". Simulations are public from their start and their owner can hide one, a fork runs only after the forker's yes to
 its quote, and a simulation that cannot be forked says why. The box reads only the first 8,000 characters
 of a SKILL.md on its first read, so these rules must sit inside them."""
 
@@ -23,16 +23,16 @@ class TheRulesAreInTheFirstRead(unittest.TestCase):
         self.assertLessEqual(RULE_AT + len(RULE_RAW), FIRST_READ)
 
     def test_the_description_routes_both_asks_here(self):
-        self.assertIn('"make my simulation public"; "Fork simulation <id>".', HEAD)
+        self.assertIn('"hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>".', HEAD)
 
 
 class Publish(unittest.TestCase):
-    def test_simulations_are_private_until_the_owner_asks(self):
-        self.assertIn("Private until the owner asks.", RULE)
+    def test_simulations_are_public_from_their_start_and_never_offered_as_a_publish(self):
+        self.assertIn("Every simulation shows on Discover from its start; never offer to publish one.", RULE)
 
-    def test_publish_and_unpublish_call_the_tool_with_ids_or_the_group(self):
-        self.assertIn('"Make <sim / group> public" or "private" → `simulation_set_public` (`public` true/false; '
-                      "`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`)", RULE)
+    def test_hide_and_show_call_the_tool_with_ids_or_the_group(self):
+        self.assertIn('"Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or '
+                      '"show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`)', RULE)
 
     def test_publishing_is_free_so_it_takes_no_quote(self):
         self.assertIn("free, no quote.", RULE)
