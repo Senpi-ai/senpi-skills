@@ -40,7 +40,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.3"
+  version: "3.43.4"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -66,7 +66,7 @@ python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status      
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py                            # what am I running? (+ health)
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all                # teardown one strategy | EVERY open strategy and simulation
 ```
-**Public simulations and forks.** Private until the owner asks. "Make <sim / group> public" or "private" → `simulation_set_public` (`public` true/false; `ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
+**Public simulations and forks.** Private until the owner asks. "Make <sim / group> public" or "private" → `simulation_set_public` (`public` true/false; `ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. A fork of a multi-leg strategy starts only the leg the source runs. A refused `--fork-of` (`E_NOT_FORKABLE`, `E_FORK_VERSION_GONE`) is the answer: quote it and stop; never fork another way (`create --fork-of`, a fresh deploy, a hand-built package). After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
 **"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package,
 run the structural preflight, then start the runtime's `senpi deploy` job, poll it, and relay its
 report **verbatim**. The wrapper's value is resolution, that structural pass and the verbatim relay —
