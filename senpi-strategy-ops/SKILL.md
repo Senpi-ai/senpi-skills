@@ -59,14 +59,14 @@ and you poll until it is terminal. `senpi …` is the runtime's own CLI and work
 
 ```
 senpi validate <recipe-dir>  # 0a. does it RUN? records the proof create needs
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py validate <id>              # 0b. preflight — structurally deploy-ready? (no money, nothing installed; a bare id is fetched to disk)
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py fork <id>                  # 0c. their copy on disk — only when levers move before funding
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py validate <id>  # 0b. preflight — structurally deploy-ready? (no money, nothing installed; a bare id is fetched to disk)
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py fork <id>  # 0c. their copy on disk — only when levers move before funding
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py create <id> --budget <usd> # 1. THE FUNDED PATH: forks it under their username, proves it, starts the deploy
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status                    # 2. read the job until terminal; the verified report (read-only)
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py                            # what am I running? (+ health)
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all                # teardown one strategy | EVERY open strategy and simulation
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status  # 2. read the job until terminal; the verified report (read-only)
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py   # what am I running? (+ health)
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all  # teardown one strategy | EVERY open strategy and simulation
 ```
-**Public simulations and forks.** Private until the owner asks. "Make <sim / group> public" or "private" → `simulation_set_public` (`public` true/false; `ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. A multi-leg fork starts every leg, one sim each: the quote gives the count and combined credits/hour; one yes covers all. A refused `--fork-of` (`E_NOT_FORKABLE`, `E_FORK_VERSION_GONE`) is the answer: quote it, stop; never fork another way (`create --fork-of`, fresh deploy, hand-built package). After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
+**Public simulations and forks.** Private until the owner asks. "Make <sim / group> public" or "private" → `simulation_set_public` (`public` true/false; `ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
 **"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package,
 run the structural preflight, then start the runtime's `senpi deploy` job, poll it, and relay its
 report **verbatim**. The wrapper's value is resolution, that structural pass and the verbatim relay —
@@ -156,7 +156,7 @@ it**. Two tiers, and only the first
 stops anything: below the $10/wallet floor the deploy **refuses**; a wallet left with less than **its
 own** sizing needs still **deploys**, with a `[W_BUDGET_BELOW_STRATEGY_MIN]` warn to relay.
 ```
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py create spider --budget 300   # username PurpleFrog → purplefrog-spider, "PurpleFrog's Spider"
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py create spider --budget 300  # username PurpleFrog → purplefrog-spider, "PurpleFrog's Spider"
 ```
 It validates locally, starts the job — which itself refuses pre-money on a dead universe — then polls
 the job's record (`senpi.deploy.status`, the same read `deploy.py status` does) and prints its report verbatim. Flags: `--decision-model <model>` (only for a
@@ -353,9 +353,9 @@ above) and nothing here is it:
 ## Close — stop → trigger → (agent polls)
 
 ```
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py spider      # stop runtime(s) + trigger strategy_close; re-run to poll
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --all       # close EVERY open strategy and simulation (all packages) + delete runtimes
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --strategy-id <id> | --address <wallet>   # a wallet with NO package at all
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py spider  # stop runtime(s) + trigger strategy_close; re-run to poll
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --all  # close EVERY open strategy and simulation (all packages) + delete runtimes
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --strategy-id <id> | --address <wallet>  # a wallet with NO package at all
 ```
 Per strategy: **stop the runtime** (if live) → **trigger `strategy_close`** (flattens **all** positions
 + closes the strategy, funds returned). `strategy_close` is **async**, so the script **does not wait** —
