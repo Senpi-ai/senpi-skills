@@ -409,7 +409,7 @@ class SkillText(unittest.TestCase):
     SKILL = " ".join((Path(__file__).resolve().parents[1] / "SKILL.md").read_text().split())
 
     def test_a_replacement_stops_only_the_named_simulation_after_the_yes(self):
-        self.assertIn("close only X, the one they named (`close.py --strategy-id <its id>`), after that yes", self.SKILL)
+        self.assertIn("which stops X once the new one runs; never `close.py` X yourself, before or after", self.SKILL)
 
     def test_the_cost_shown_is_the_plans(self):
         self.assertIn("never `create --dry-run` or a catalog `call` dry run", self.SKILL)
