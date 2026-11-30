@@ -243,6 +243,50 @@ class ALocalPackageIsPlannedAsABatch(Rig):
         self.assertEqual(self.created, [])
 
 
+class WhatStartsIsWhatWasQuoted(Rig):
+    def test_a_same_named_copy_does_not_vouch_for_an_edited_package(self):
+        copy = self.root / "elsewhere"
+        copy.mkdir()
+        shutil.copytree(self.pkg, copy / "steady-pullback")
+        self._plan(*VARIANTS)
+        (self.pkg / "runtime.yaml").write_text(RUNTIME_YAML.format(name="edited"))
+        code, _out, err = self._main("start-plan", str(copy / "steady-pullback"), "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("package changed", err)
+        self.assertEqual(self._starts(), [])
+
+    def test_a_dir_name_the_runtime_would_refuse_still_gives_valid_request_ids(self):
+        pkg = _write_pkg(self.root, "my steady pullback " + "x" * 120)
+        self._plan(*VARIANTS, ref=pkg)
+        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        ids = [p["requestId"] for m, p in self.calls if m == BATCH]
+        self.assertEqual(len(ids), 2)
+        for rid in ids:
+            self.assertRegex(rid, r"^[A-Za-z0-9._:-]{1,128}\Z")
+
+    def test_an_unreadable_capability_quotes_nothing_and_says_to_run_plan_again(self):
+        orig = _cli.gateway_call
+        _cli.gateway_call = lambda method, params=None, **kw: (
+            self.calls.append((method, dict(params or {}))) or _answer("timeout", None, "no answer in 10s")
+            if method == HEALTH else orig(method, params, **kw))
+        code, out, err = self._main("plan", str(self.pkg), "--design", "d", "--trades", "t", *FIVE)
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(out, "")
+        self.assertIn("could not be read", err)
+        self.assertIn("Run the same `deploy.py plan` once more", err)
+        self.assertNotIn("two to four variations", err)
+        self.assertEqual([m for m, _p in self.calls if m != HEALTH], [])
+
+    def test_a_plan_with_no_variation_still_starts_with_create(self):
+        _out, err = self._plan()
+        self.assertEqual(self._quotes(), [])
+        self.assertNotIn("start-plan", err)
+        code, _out, err = self._main("create", str(self.pkg), "--simulation", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.created, [str(self.pkg)])
+
+
 class TodaysPathStays(Rig):
     def test_a_runtime_without_the_capability_quotes_and_starts_as_today(self):
         self.caps = {"simulationYesGate": True}
@@ -299,6 +343,13 @@ class VariationsOfARunningDesign(Rig):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("deploy.py start-plan steady-pullback --user-said-yes", err)
         self.assertEqual(self.created, [])
+
+    def test_a_variation_at_the_designs_value_is_refused_without_naming_a_design_row(self):
+        code, _out, err = self._main("plan", str(self.pkg), "--parent", PARENT, "--design", "d", "--trades", "t",
+                                     "--variant", "lev3|strategy.default_leverage=3|3x", *VARIANTS[:2])
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("is already the design's own value", err)
+        self.assertNotIn("|-|", err)
 
     def test_a_design_row_or_a_bad_id_beside_a_parent_is_refused_before_any_quote(self):
         for argv in (("--parent", PARENT, "--variant", "as-is|-|the strategy as it is", *VARIANTS),

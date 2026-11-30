@@ -2813,7 +2813,7 @@ def _plan_quote(ref, variants, budget, source, design_label=None):
         return [each] * n, after, [], None
     stamp, each, refusals = int(time.time()), [], []
     for n, batch in enumerate(_plan_batches(variants, design_label, source.get("parentId")), start=1):
-        params = {"requestId": f"quote-{_plan_key(ref)}-{stamp}-{n}", **source, "budgetUsd": budget,
+        params = {"requestId": f"quote-{_request_key(ref)}-{stamp}-{n}", **source, "budgetUsd": budget,
                   "dryRun": True, "variants": batch}
         r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
         payload = r["payload"] if isinstance(r["payload"], dict) else {}
@@ -2840,21 +2840,29 @@ def _plan_batches(variants, design_label=None, parent=None):
     return [rows[i:i + size] for i in range(0, len(rows), size)]
 
 
-def _plan_source(ref, parent=None):
+class PlanCapabilitiesUnread(Exception):
+    pass
+
+
+def _plan_source(ref, variants, parent=None):
     """What `start-plan` starts the plan's batches from, or None when the user's own package starts one
-    simulation at a time through `create`."""
+    simulation at a time through `create` (always so for a plan of the design alone)."""
     if parent:
         return {"parentId": parent}
     if not _plan_is_local(ref):
         return {"strategy": ref}
+    if not variants:
+        return None
     try:
         pkg = _pkg.load(ref)
     except _pkg.BadPackage:
         return None
     if len(pkg.instances) != 1:
         return None
-    _kind, caps = _deploy_capabilities(False)
-    if not (isinstance(caps, dict) and caps.get("simulationBatchPackageDir") is True):
+    kind, caps = _deploy_capabilities(False)
+    if caps is None:
+        raise PlanCapabilitiesUnread(kind)
+    if caps.get("simulationBatchPackageDir") is not True:
         return None
     return {"packageDir": str(Path(pkg.dir).resolve())}
 
@@ -2978,15 +2986,16 @@ def cmd_plan(a):
             for key, value in v["settings"].items():
                 have = _design_value(a.package, key)
                 if have is not _MISSING and _same_value(have, value):
+                    design_row = ("it already runs as --parent" if a.parent else
+                                  f"that is the design row: '{v['label']}|-|the strategy as it is'")
                     raise PlanInputError(f"--variant {v['label']}: {key} = {value!r} is already the design's "
                                          f"own value, so it changes nothing. If the user asked for the strategy "
-                                         f"as it is, that is the design row: '{v['label']}|-|the strategy as it "
-                                         f"is'; else leave that setting out; never change another setting to "
-                                         f"make it differ")
+                                         f"as it is, {design_row}; else leave that setting out; never change "
+                                         f"another setting to make it differ")
         budgets = [a.budget] if a.budget is not None else parse_budget_choices(a.budget_choices)
         if a.budget is not None and a.budget_choices is not None:
             raise PlanInputError("pass --budget (the user named one) or --budget-choices, not both")
-        source = _plan_source(a.package, a.parent)
+        source = _plan_source(a.package, variants, a.parent)
         if source is None and len(variants) > PLAN_MAX_VARIATIONS:
             raise PlanInputError("a test plan has two to four variations (--variant), each with every "
                                  "setting it changes; one --variant quotes one simulation with its settings, "
@@ -2997,6 +3006,12 @@ def cmd_plan(a):
     except PlanInputError as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    except PlanCapabilitiesUnread as e:
+        print(f"The cost could not be quoted: what this box's runtime supports could not be read "
+              f"(senpi.getHealthStatus: {e}). Nothing was quoted or started. Run the same `deploy.py plan` once "
+              f"more; if it fails again, tell the user each simulation is billed by the hour until it is stopped, "
+              f"with no number, and ask.", file=sys.stderr)
+        return EXIT_INTERNAL
     batches = _plan_batches(variants, design_label, a.parent)
     begin_command_budget(START_WALL_S * (len(budgets) * len(batches) + 1))
     try:
@@ -3083,8 +3098,9 @@ def _plan_on_record(ref, budget):
     except (OSError, ValueError):
         return "no plan was shown for it"
     why = _why_record_unfit(rec, budget)
+    started_from = ((rec.get("source") if isinstance(rec, dict) else None) or {}).get("packageDir") or ref
     if (why is None and (rec.get("local") or rec.get("digest") is not None)
-            and rec.get("digest") != _package_digest(ref)):
+            and rec.get("digest") != _package_digest(started_from)):
         return "the package changed since its plan, so the user has not seen this version quoted"
     return why
 
@@ -3119,7 +3135,12 @@ def _record_source(rec, key):
 
 def _plan_request_id(key, rec, budget, n):
     """The same plan at the same budget is the same requests, so a re-run answers the batches that started."""
-    return f"plan-{key}-{int(rec['at'])}-{budget:g}-{n}"
+    return f"plan-{_request_key(key)}-{int(rec['at'])}-{budget:g}-{n}"
+
+
+def _request_key(ref):
+    """A package's name as the runtime takes it in a request id (letters, digits, `._:-`, 128 in all)."""
+    return re.sub(r"[^A-Za-z0-9._:-]+", "-", _plan_key(ref))[:64]
 
 
 def cmd_start_plan(a):
