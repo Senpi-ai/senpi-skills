@@ -36,11 +36,11 @@ description: >-
   ONE SIMULATION OR SEVERAL: relay `deploy.py plan` as given (budget choices only from its
   `--budget-choices`); no start (batch, `create`, fork) before "yes", "simulate", "go" or a tapped
   budget ("your call" is not one). `create --simulation` needs `--user-said-yes`: only after that.
-  "make my simulation public"; "Fork simulation <id>".
+  "hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>".
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.41.0"
+  version: "3.41.1"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -66,7 +66,7 @@ python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status      
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py                            # what am I running? (+ health)
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all                # teardown one strategy | EVERY open strategy and simulation
 ```
-**Public simulations and forks.** Private until the owner asks. "Make <sim / group> public" or "private" → `simulation_set_public` (`public` true/false; `ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
+**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
 **"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package,
 run the structural preflight, then start the runtime's `senpi deploy` job, poll it, and relay its
 report **verbatim**; the live-universe gate is the verb's own, **pre-money**. Both call `openclaw gateway call senpi.*` (~1 s; the verbs take 30-160 s on 10.x): read the job with **`deploy.py status`**.
