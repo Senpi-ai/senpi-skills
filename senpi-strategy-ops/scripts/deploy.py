@@ -743,7 +743,6 @@ def _call_quote_on_record(params):
 
 
 def _call_plan_ref(params):
-    """The catalog id or package dir a batch sent through `call` would have its `plan` under."""
     return params.get("strategy") or params.get("packageDir")
 
 
@@ -2834,8 +2833,6 @@ def _plan_quote(ref, variants, budget, source, design_label=None):
 
 
 def _plan_batches(variants, design_label=None, parent=None):
-    """The rows each start request carries. Variations of a running simulation (`parent`) leave the design
-    out, and the runtime takes at most 4 of them in a batch."""
     rows = [{"label": v["label"], "settings": v["settings"]} for v in variants]
     if not parent and (design_label or len(rows) != 1):
         rows = [{"label": design_label or "as-designed", "settings": {}}] + rows
@@ -2844,9 +2841,8 @@ def _plan_batches(variants, design_label=None, parent=None):
 
 
 def _plan_source(ref, parent=None):
-    """What a plan's batches start from: `{"parentId"}` for variations of a running simulation, `{"strategy"}`
-    for a catalog id, `{"packageDir"}` for the user's own one-wallet package when the runtime takes one, or
-    None: that package is quoted and started one simulation at a time, as before batches took it."""
+    """What `start-plan` starts the plan's batches from, or None when the user's own package starts one
+    simulation at a time through `create`."""
     if parent:
         return {"parentId": parent}
     if not _plan_is_local(ref):
@@ -2884,25 +2880,24 @@ def _plan_cost(b, each, n_variants):
     return f"{_plan_money(b)} each, {_plan_credits(each)}"
 
 
-def render_plan(name, design, trades, variants, quotes, design_label=None, running=None):
+def render_plan(name, design, trades, variants, quotes, design_label=None, parent=None):
     """The plan the agent relays as given. Every fact sits on the line of the simulation it belongs to
     (what it is, how often it trades, its budget, its credits an hour), so no line can be dropped without
-    dropping a simulation. `quotes` maps each budget to its quote (per_hour_each, after). `running` is the
-    design's own simulation id when only its variations start."""
+    dropping a simulation. `quotes` maps each budget to its quote (per_hour_each, after)."""
     budgets = list(quotes)
     one = budgets[0] if len(budgets) == 1 else None
-    batches = len(_plan_batches(variants, design_label, running))
-    size = PLAN_MAX_VARIATIONS if running else PLAN_MAX_SIMULATIONS
+    batches = len(_plan_batches(variants, design_label, parent))
+    size = PLAN_MAX_VARIATIONS if parent else PLAN_MAX_SIMULATIONS
     together = (f"They start together after one yes, in {batches} batches of up to {size}."
                 if batches > 1 else None)
-    first = 0 if running is None else -1
+    first = 0 if parent is None else -1
 
     def facts(what, pace, i):
         bits = [what] if what else []
         if pace:
             bits.append(f"trades {pace}")
         if i < 0:
-            bits.append(f"already running ({running})")
+            bits.append(f"already running ({parent})")
         elif one is not None:
             each = quotes[one][0][i]
             bits += [_plan_money(one), f"{each:g} credits an hour" + ("" if variants else f" ({each * 24:g} a day)")]
@@ -2925,7 +2920,7 @@ def render_plan(name, design, trades, variants, quotes, design_label=None, runni
     if one is not None:
         each = quotes[one][0]
         if variants:
-            lines.append(f"{'The' if running else 'All'} {len(each)}{' new' if running else ''}: {sum(each):g} "
+            lines.append(f"{'The' if parent else 'All'} {len(each)}{' new' if parent else ''}: {sum(each):g} "
                          f"credits an hour ({sum(each) * 24:g} a day). Nothing has started.")
             lines += [together] if together else []
             lines.append(PLAN_QUESTION)
@@ -3069,8 +3064,7 @@ def _package_digest(ref):
 
 def _write_plan_record(ref, budgets, variants, design_label=None, source=None):
     """What `plan` quoted, so `create --simulation --user-said-yes` can tell a start the user saw quoted
-    from one the agent made up. Best-effort: a record that cannot be written makes the start refuse.
-    `source` is what `start-plan` starts its batches from; None for a package started one at a time."""
+    from one the agent made up. Best-effort: a record that cannot be written makes the start refuse."""
     path = _plan_record_path(ref)
     local = _plan_is_local(ref)
     try:
@@ -3118,6 +3112,11 @@ def _no_plan_exit(ref, budget_flag, why):
     sys.exit(EXIT_CODES["refused"])
 
 
+def _record_source(rec, key):
+    """A record written before plans named their source: a catalog id's, else one started through `create`."""
+    return rec.get("source") or (None if rec.get("local") else {"strategy": key})
+
+
 def _plan_request_id(key, rec, budget, n):
     """The same plan at the same budget is the same requests, so a re-run answers the batches that started."""
     return f"plan-{key}-{int(rec['at'])}-{budget:g}-{n}"
@@ -3137,8 +3136,8 @@ def cmd_start_plan(a):
         _no_plan_exit(a.package, budget_flag, why)
     rec = json.loads(_plan_record_path(a.package).read_text())
     key = _plan_key(a.package)
-    source = rec.get("source") or (None if rec.get("local") else {"strategy": key})
-    if not isinstance(source, dict):
+    source = _record_source(rec, key)
+    if source is None:
         print(f"[INVALID_REQUEST] {a.package} is the user's own package: start it with `deploy.py create "
               f"{a.package} --simulation --user-said-yes`. Nothing was started.", file=sys.stderr)
         return EXIT_CODES["refused"]
@@ -3214,8 +3213,8 @@ def _start_needs_its_plan(pkg, a):
         _no_plan_exit(a.package, budget_flag, why)
     rec = json.loads(_plan_record_path(a.package).read_text())
     rows = sum(len(b) for b in rec.get("batches") or [])
-    source = rec.get("source") or ({} if rec.get("local") else {"strategy": a.package})
-    if source.get("parentId") or (source and rows > 1):
+    source = _record_source(rec, _plan_key(a.package))
+    if source is not None and (source.get("parentId") or rows > 1):
         print(f"[E_NO_PLAN] Nothing was started: its plan quoted {rows} simulations, and the yes starts all of them "
               f"together.\n  Next: `deploy.py start-plan {_plan_key(a.package)}{budget_flag} --user-said-yes`.",
               file=sys.stderr)
@@ -3223,9 +3222,8 @@ def _start_needs_its_plan(pkg, a):
 
 
 def _a_plan_row_is_this_fork(pkg, budget):
-    """A variation of the user's own package that the runtime cannot batch is quoted as a row of that package's
-    plan and started as its fork: the fork counts only when it is the parent as planned with exactly that row's
-    settings changed. A batched plan's rows start only through `start-plan`."""
+    """A variation of the user's own package is quoted as a row of that package's plan and started as its fork:
+    the fork counts only when it is the parent as planned with exactly that row's settings changed."""
     fork = _recipe_docs(Path(pkg.dir))
     for path in (_pkg.strategies_root() / PLAN_RECORD_DIR).glob("*.json"):
         try:
@@ -3233,7 +3231,7 @@ def _a_plan_row_is_this_fork(pkg, budget):
         except (OSError, ValueError):
             continue
         if (path.name.startswith(CALL_QUOTE_PREFIX) or not isinstance(rec, dict) or not rec.get("local")
-                or rec.get("source")
+                or _record_source(rec, None) is not None
                 or _why_record_unfit(rec, budget) is not None or not rec.get("digest")
                 or rec["digest"] != _package_digest(rec.get("package"))):
             continue
