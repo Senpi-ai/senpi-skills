@@ -2908,11 +2908,36 @@ def cmd_plan(a):
     except PlanInputError as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    off = _simulations_off(a.package)
+    if off is not None:
+        print(off[1], file=sys.stderr)
+        return off[0]
     begin_command_budget(START_WALL_S * (len(budgets) + 1))
     try:
         return _plan_quote_and_print(a, variants, budgets)
     finally:
         end_command_budget()
+
+
+# The create every simulation start ends in. The MCP lists it only with simulations switched on;
+# `strategy_list {simulation: true}`, the runtime's routing probe, still answers with them off.
+SIMULATION_CREATE_TOOL = "strategy_create_simulation_strategy"
+
+
+def _simulations_off(ref):
+    """`(exit code, what to tell the agent)` when this account's Senpi MCP cannot start a simulation, or
+    None. An MCP that cannot be read counts as off: a start would need it too."""
+    live = (f"Offer the live deploy instead (Step 0.75's walkthrough, then `deploy.py create {ref} --budget "
+            f"<usd>` on their yes), and never offer a simulation.")
+    try:
+        tools = MCPClient().list_tools()
+    except Exception as e:  # noqa: BLE001 — any failure to read is an unread MCP, reported with its cause
+        return EXIT_INTERNAL, (f"Whether simulations are on could not be read (the MCP tools/list failed: {e}). "
+                               f"Nothing was quoted or started. Run plan once more; if it fails again: {live}")
+    if SIMULATION_CREATE_TOOL in tools:
+        return None
+    return EXIT_CODES["refused"], (f"[E_SIMULATIONS_OFF] Simulations are not available on this account yet, so "
+                                   f"nothing was quoted or started. {live}")
 
 
 def _several_wallets_dir(ref):

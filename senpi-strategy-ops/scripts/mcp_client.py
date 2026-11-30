@@ -162,3 +162,25 @@ class MCPClient:
         if status >= 400:
             raise MCPError(f"{tool} HTTP {status}")
         return _unwrap(_parse(raw, ct))
+
+    def list_tools(self, timeout=12, max_pages=20):
+        """Every tool name the server lists (`tools/list`, every page). Raises MCPError on no answer."""
+        self._initialize(timeout)
+        names, cursor = [], None
+        for _ in range(max_pages):
+            body = {"jsonrpc": "2.0", "id": next(self._id), "method": "tools/list",
+                    "params": {"cursor": cursor} if cursor else {}}
+            status, raw, ct, _sid = _post(self.url, body, self._headers(), timeout)
+            if status >= 400:
+                raise MCPError(f"tools/list HTTP {status}")
+            rpc = _parse(raw, ct)
+            if rpc.get("error"):
+                raise MCPError(f"tools/list: {rpc['error']}")
+            result = rpc.get("result")
+            if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+                raise MCPError("tools/list answered with no tools list")
+            names += [t["name"] for t in result["tools"] if isinstance(t, dict) and isinstance(t.get("name"), str)]
+            cursor = result.get("nextCursor")
+            if not cursor:
+                return names
+        raise MCPError(f"tools/list did not end within {max_pages} pages")
