@@ -82,6 +82,7 @@ the verdict, never the invariant.
 """
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -2959,17 +2960,44 @@ def cmd_plan(a):
         budgets = [a.budget] if a.budget is not None else parse_budget_choices(a.budget_choices)
         if a.budget is not None and a.budget_choices is not None:
             raise PlanInputError("pass --budget (the user named one) or --budget-choices, not both")
+        if a.replaces and _plan_is_local(a.package) and (variants or design_label):
+            raise PlanInputError("a replacement is one simulation: plan the user's package with no --variant")
+        replaces = _replaced_simulation(a.replaces) if a.replaces else None
     except PlanInputError as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
     begin_command_budget(START_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label)) + 1))
     try:
-        return _plan_quote_and_print(a, variants, budgets, design_label)
+        return _plan_quote_and_print(a, variants, budgets, design_label, replaces)
     finally:
         end_command_budget()
 
 
-def _plan_quote_and_print(a, variants, budgets, design_label=None):
+def _replaced_simulation(sid):
+    """The running simulation a plan replaces, as `{id, name, label}`, read from the user's own
+    `strategy_list {simulation: true}`: an id not in it is not theirs."""
+    why = []
+    rows = _cli.strategies_for_or_none(MCPClient(), strategy_id=sid, why=why, simulation=True)
+    if rows is None:
+        raise PlanInputError(f"--replaces: your simulations could not be read ({why[0] if why else 'no cause'}), "
+                             f"so {sid} cannot be checked")
+    if not rows:
+        raise PlanInputError(f"--replaces: {sid} is not one of your simulations (read the id from "
+                             f"`strategy_list {{simulation: true}}`)")
+    if not _cli.strategy_active(rows[0]):
+        raise PlanInputError(f"--replaces: {sid} is not running (it is {_cli.strategy_status(rows[0])}), so "
+                             f"there is nothing to replace: plan the new one without --replaces")
+    o = _cli.strategy_obj(rows[0])
+    ident = o.get("identity") if isinstance(o.get("identity"), dict) else {}
+    return {"id": sid, "name": (ident.get("group") or {}).get("name") or _cli.strategy_name(rows[0]) or sid,
+            "label": (ident.get("variant") or {}).get("label") or o.get("variantLabel")}
+
+
+def _replaced_name(rep):
+    return f"{rep['name']} ({rep['label'] or rep['id']})"
+
+
+def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None):
     local = _plan_is_local(a.package)
     name = a.name or Path(a.package.rstrip("/")).name
     quotes = {}
@@ -2984,12 +3012,18 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None):
                   f"its cost and never estimate one: tell the user each simulation is billed by the hour "
                   f"until it is stopped, with no number, and ask.", file=sys.stderr)
             if local or len(_plan_batches(variants, design_label)) == 1:
-                _write_plan_record(a.package, budgets, variants, design_label)
+                _write_plan_record(a.package, budgets, variants, design_label, replaces)
             return EXIT_INTERNAL
         quotes[b] = (each, after)
-    print(render_plan(name, a.design, a.trades, variants, quotes, design_label))
+    lines = render_plan(name, a.design, a.trades, variants, quotes, design_label).split("\n")
+    if replaces:
+        lines.insert(-1, f"Replaces {_replaced_name(replaces)}: it stops only once this one is running.")
+    print("\n".join(lines))
     print("\n" + _plan_after_yes(a.package, variants, local), file=sys.stderr)
-    _write_plan_record(a.package, list(quotes), variants, design_label)
+    if replaces:
+        print(f"Never close {replaces['id']} yourself, before or after: that start stops it once the new one "
+              f"runs.", file=sys.stderr)
+    _write_plan_record(a.package, list(quotes), variants, design_label, replaces)
     return 0
 
 
@@ -3027,7 +3061,7 @@ def _package_digest(ref):
     return h.hexdigest()
 
 
-def _write_plan_record(ref, budgets, variants, design_label=None):
+def _write_plan_record(ref, budgets, variants, design_label=None, replaces=None):
     """What `plan` quoted, so `create --simulation --user-said-yes` can tell a start the user saw quoted
     from one the agent made up. Best-effort: a record that cannot be written makes the start refuse."""
     path = _plan_record_path(ref)
@@ -3036,7 +3070,7 @@ def _write_plan_record(ref, budgets, variants, design_label=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"at": time.time(), "package": str(ref), "budgets": budgets,
                                     "local": local, "digest": _package_digest(ref),
-                                    "batches": _plan_batches(variants, design_label)}))
+                                    "batches": _plan_batches(variants, design_label), "replaces": replaces}))
     except OSError as e:
         print(f"note: the plan could not be recorded ({e}); a start of this package will ask for plan again.",
               file=sys.stderr)
@@ -3148,12 +3182,52 @@ def cmd_start_plan(a):
                   f"{a.package}{budget_flag} --user-said-yes` once: the batches that started answer as started. "
                   f"Never run `deploy.py plan` again for this request: a new plan would start them twice.",
                   file=sys.stderr)
-        for code in (_cli.EXIT_OOM, EXIT_INTERNAL, EXIT_CODES["refused"], BATCH_NOT_STARTED, EXIT_PENDING):
-            if code in codes:
-                return code
-        return 0
+        code = next((c for c in (_cli.EXIT_OOM, EXIT_INTERNAL, EXIT_CODES["refused"], BATCH_NOT_STARTED,
+                                 EXIT_PENDING) if c in codes), 0)
+        return _stop_replaced_once_running(
+            rec.get("replaces"), code, f"re-run `deploy.py start-plan {a.package}{budget_flag} --user-said-yes`: "
+                                       f"it answers the started batches and then stops it")
     finally:
         end_command_budget()
+
+
+def _stop_replaced_once_running(rep, code, when_pending, quiet=False):
+    """A replacement's stop, after its start: the replaced simulation is closed through close.py's own
+    path only when `code` says the new simulation runs, so nothing of the user's stops before that."""
+    if not rep:
+        return code
+    out = sys.stderr if quiet else sys.stdout
+    if code != 0:
+        print(f"Nothing was stopped: {_replaced_name(rep)} is still running."
+              + (f" Once the new one runs, {when_pending}." if code == EXIT_PENDING else ""), file=out)
+        return code
+    import close
+    print(f"The new simulation is running, so {_replaced_name(rep)} stops now:", file=out)
+    try:
+        with contextlib.redirect_stdout(out):
+            close.main(["close.py", "--strategy-id", rep["id"], "--simulation"])
+        stopped = 0
+    except SystemExit as e:
+        stopped = e.code or 0
+    if stopped == 0:
+        return 0
+    if not isinstance(stopped, int):
+        print(stopped, file=sys.stderr)
+    print(f"The new simulation is running, and {_replaced_name(rep)} is still running: its stop failed (above). "
+          f"Retry the stop: `close.py --strategy-id {rep['id']} --simulation`.", file=sys.stderr)
+    return _cli.EXIT_OOM if stopped == _cli.EXIT_OOM else EXIT_CODES["failed"]
+
+
+def _replacement_of(a):
+    """The simulation a local package's plan replaces, for its own `create --simulation --user-said-yes`."""
+    if not (a.cmd == "create" and getattr(a, "simulation", False) and getattr(a, "user_said_yes", False)
+            and not getattr(a, "dry_run", False) and not getattr(a, "variant_of", None)):
+        return None
+    try:
+        rec = json.loads(_plan_record_path(a.package).read_text())
+    except (OSError, ValueError):
+        return None
+    return rec.get("replaces") if isinstance(rec, dict) and rec.get("local") else None
 
 
 def _start_needs_its_plan(pkg, a):
@@ -3460,6 +3534,8 @@ def _main(argv):
     pp.add_argument("--budget-choices", default=None,
                     help="Two to four budgets to offer as choices (e.g. 100,500,1000), each quoted.")
     pp.add_argument("--name", default=None, help="The strategy's name as the user knows it.")
+    pp.add_argument("--replaces", default=None, metavar="SIMULATION_ID",
+                    help="The running simulation this one replaces: start-plan stops it only once the new one runs.")
 
     pcall = sub.add_parser("call", help="Call one runtime method through the gateway (works in plugin and daemon mode): "
                                          + ", ".join(CALL_METHODS) + ". Prints the answer as JSON.")
@@ -3712,7 +3788,11 @@ def _main(argv):
     # K2: send a request id on START only when this runtime says it honours one.
     a.request_ids = (not getattr(a, "dry_run", False)) and start_request_ids_supported(log, a.json)
 
-    sys.exit(run_deploy(pkg, a, log))
+    rep = _replacement_of(a)
+    code = run_deploy(pkg, a, log)
+    sys.exit(_stop_replaced_once_running(rep, code, f"stop it with `close.py --strategy-id {rep['id']} "
+                                                    f"--simulation` once `deploy.py status` reads the new one live"
+                                         if rep else "", quiet=a.json))
 
 
 def main(argv):
