@@ -35,9 +35,10 @@ class BatchIsShownWithItsCostBeforeAnyCreate(unittest.TestCase):
         self.assertIn("each row's `budgetUsd`", VARIATIONS)
         self.assertIn("except for what `plan` cannot quote (`parentId`, budgets that differ):", VARIATIONS)
 
-    def test_a_batch_holds_at_most_four_variations_and_a_refusal_is_a_stop(self):
-        self.assertIn("**At most 4 variations in a batch**", VARIATIONS)
-        self.assertIn("offer the rest as a second batch, after its own quote and yes", VARIATIONS)
+    def test_every_variation_is_one_plan_and_one_yes_and_a_refusal_is_a_stop(self):
+        self.assertIn("**All variations asked go in ONE `plan`; ONE `start-plan` on the yes starts all**", VARIATIONS)
+        self.assertIn("never batch by batch, never `plan` after the yes", VARIATIONS)
+        self.assertNotIn("second batch", VARIATIONS)
         self.assertIn("`E_BATCH_TOO_LARGE`, `E_NO_QUOTE` or `E_NO_PLAN` = stop: never start it another way", VARIATIONS)
 
     def test_nothing_is_created_before_the_yes(self):
@@ -63,12 +64,15 @@ class BatchIsShownWithItsCostBeforeAnyCreate(unittest.TestCase):
         self.assertIn("the first variation of the list is the parent", VARIATIONS)
         self.assertIn("Never start a base the list did not show; 5 asked = 5 simulations.", VARIATIONS)
 
-    def test_a_refused_dry_run_still_shows_the_batch_and_waits(self):
+    def test_a_package_of_several_books_counts_each_book_as_a_simulation(self):
+        self.assertIn("Each book (`instances`) is its own simulation: 2 books × 5 variations = 10, so the list, the cost and the reply give both counts.", VARIATIONS)
+
+    def test_a_refused_dry_run_starts_nothing(self):
         self.assertIn("nothing starts before the user says yes to the list, on every start path", VARIATIONS)
         self.assertLess(VARIATIONS.find("on every start path"), VARIATIONS.find("takes the fork path"))
-        refused = VARIATIONS[VARIATIONS.find("When the dry run is refused or unreadable"):]
-        self.assertIn("still show every variation, its budget and the total", refused)
-        self.assertIn("never a reason to start another way", refused)
+        refused = VARIATIONS[VARIATIONS.find("A refused or unreadable quote"):]
+        self.assertIn("starts nothing on any path", refused)
+        self.assertNotIn("billed by the hour", SKILL)
 
     def test_the_description_holds_the_rule_for_a_refused_dry_run(self):
         description = " ".join(SKILL[SKILL.find("description:"):SKILL.find("license:")].split())
@@ -88,16 +92,25 @@ class NoBudgetNamedStartsAt1000(unittest.TestCase):
         self.assertIn("No budget named: $1,000 for a new simulation.", STEP_075)
         self.assertNotIn("No budget named: ask for it", SKILL)
 
-    def test_one_simulation_whose_dry_run_is_refused_still_waits_for_the_yes(self):
-        self.assertIn("and waits for the yes; then `create <id> --simulation --user-said-yes`.", STEP_075)
-        self.assertIn("A refused dry run gets the same.", STEP_075)
+    def test_a_quote_that_fails_starts_nothing(self):
+        self.assertIn("A quote that fails starts nothing: say its cost could not be read and nothing was "
+                      "started.", STEP_075)
+        self.assertNotIn("A refused dry run gets the same.", STEP_075)
 
-    def test_a_package_of_several_wallets_is_known_before_any_dry_run_and_skips_it(self):
-        rule = STEP_075[STEP_075.find("A package of several wallets"):STEP_075.find("A refused dry run gets the same.")]
+    def test_a_package_of_several_wallets_is_quoted_and_waits_for_the_yes(self):
+        rule = STEP_075[STEP_075.find("A package of several wallets"):STEP_075.find("**A local package**")]
         self.assertIn("`wallet_count` above 1", rule)
         self.assertIn("`deploy.py validate <id>`", rule)
-        self.assertIn("takes no dry run", rule)
-        self.assertIn('"billed by the hour" with no number, and waits for the yes', rule)
+        self.assertIn("`plan <id>`, relayed, end the turn; on the yes, `create <id> --simulation --user-said-yes`",
+                      rule)
+        self.assertNotIn("with no number", rule)
+
+class SimulationsOffPitchesLive(unittest.TestCase):
+    def test_every_simulate_first_rule_yields_when_simulations_are_off(self):
+        self.assertIn("`[E_SIMULATIONS_OFF]`", STEP_075[:STEP_075.find("A live ask")])
+        author = " ".join((OPS.parent / "senpi-strategy-author" / "SKILL.md").read_text().split())
+        propose = author[author.find("**Then propose the test"):author.find("**Follow the user.**")]
+        self.assertIn("`[E_SIMULATIONS_OFF]`", propose)
 
 
 if __name__ == "__main__":

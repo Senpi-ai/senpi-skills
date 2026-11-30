@@ -62,14 +62,15 @@ class Call(unittest.TestCase):
     def test_every_method_the_skill_names_is_callable(self):
         for method in ("senpi.packages.list", "senpi.packages.get", "senpi.simulations.startBatch",
                        "senpi.simulations.batchStatus"):
-            code, _, err = self._main("call", method, "--params", "{}")
+            params = '{"dryRun": true}' if method == "senpi.simulations.startBatch" else "{}"
+            code, _, err = self._main("call", method, "--params", params)
             self.assertEqual(code, 0, (method, err))
         self.assertEqual([c[0] for c in self.calls], ["senpi.packages.list", "senpi.packages.get",
                                                       "senpi.simulations.startBatch",
                                                       "senpi.simulations.batchStatus"])
 
     def test_a_batch_start_gets_the_start_timeout_not_the_read_one(self):
-        self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1"}')
+        self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1", "dryRun": true}')
         self.assertEqual(self.calls[0][2], deploy.START_RPC_MS)
 
     def test_a_deploy_start_is_refused_with_nothing_sent(self):
@@ -88,13 +89,13 @@ class Call(unittest.TestCase):
 
     def test_a_refusal_is_relayed_with_its_code(self):
         self.answer = _gw("refused", message="[E_NEEDS_USER_YES] Nothing was started.")
-        code, _, err = self._main("call", "senpi.simulations.startBatch", "--params", "{}")
+        code, _, err = self._main("call", "senpi.simulations.startBatch", "--params", '{"dryRun": true}')
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NEEDS_USER_YES]", err)
 
     def test_a_runtime_without_the_method_says_so(self):
         self.answer = _gw("unknown_method", message="unknown method: senpi.simulations.startBatch")
-        code, _, err = self._main("call", "senpi.simulations.startBatch", "--params", "{}")
+        code, _, err = self._main("call", "senpi.simulations.startBatch", "--params", '{"dryRun": true}')
         self.assertEqual(code, deploy.EXIT_INTERNAL)
         self.assertIn("does not have", err)
 
