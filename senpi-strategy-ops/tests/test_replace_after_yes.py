@@ -193,9 +193,10 @@ class StartPlanStopsTheOldOneAfterTheNewOneRuns(Rig):
         self._plan()
         self.close_fails = True
         code, out, err = self._start()
-        self.assertEqual(code, deploy.EXIT_CODES["failed"])
         self.assertEqual(self._closes(), [OLD])
         text = out + err
+        self.assertEqual(code, deploy.REPLACED_STILL_RUNNING)
+        self.assertNotEqual(code, deploy.BATCH_NOT_STARTED)
         self.assertIn("The new simulation is running, and barracuda (Aggressive-10x) is still running", text)
         self.assertIn(f"close.py --strategy-id {OLD} --simulation", text)
 
@@ -254,6 +255,22 @@ class ALocalPackageReplacement(Rig):
         self.assertEqual(code, deploy.EXIT_PENDING)
         self.assertEqual(self._closes(), [])
         self.assertIn("Nothing was stopped: barracuda (Aggressive-10x) is still running", out + err)
+        self.assertNotIn("close.py", out + err)
+
+    def test_a_resumed_start_stops_the_old_one_once_live(self):
+        self._local_plan()
+        code, _out, err = self._main("runtime", str(self.pkg), "--simulation", "--user-said-yes", "--budget", "500")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._closes(), [OLD])
+
+    def test_a_package_changed_since_its_plan_stops_nothing_even_past_the_plan_gate(self):
+        self._local_plan()
+        deploy.ensure_pkg = lambda ref, *a, **k: types.SimpleNamespace(id=Path(ref).name, dir=str(ref),
+                                                                       instances=["a", "b"])
+        (self.pkg / "runtime.yaml").write_text("name: my-barracuda-main\nstrategy:\n  default_leverage: 7\n")
+        code, _out, err = self._create()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._closes(), [])
 
     def test_a_local_test_plan_cannot_replace(self):
         code, _out, err = self._local_plan("--design", "d", "--trades", "t", "--variant", "a|x=1|a",

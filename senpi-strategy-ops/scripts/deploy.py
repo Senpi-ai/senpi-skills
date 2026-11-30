@@ -179,6 +179,8 @@ EXIT_CODES = {
 }
 EXIT_INTERNAL = 1
 EXIT_PENDING = 6
+# A replacement started and runs, but the simulation it replaces could not be stopped: both run.
+REPLACED_STILL_RUNNING = 7
 # Outside the map: `_cli.EXIT_OOM` (9), a call here was SIGKILLed — the out-of-memory stop.
 
 
@@ -3185,8 +3187,8 @@ def cmd_start_plan(a):
         code = next((c for c in (_cli.EXIT_OOM, EXIT_INTERNAL, EXIT_CODES["refused"], BATCH_NOT_STARTED,
                                  EXIT_PENDING) if c in codes), 0)
         return _stop_replaced_once_running(
-            rec.get("replaces"), code, f"re-run `deploy.py start-plan {a.package}{budget_flag} --user-said-yes`: "
-                                       f"it answers the started batches and then stops it")
+            rec.get("replaces"), code, f"Re-run `deploy.py start-plan {a.package}{budget_flag} --user-said-yes` "
+                                       f"once: it waits for the started batches and stops it only when they run")
     finally:
         end_command_budget()
 
@@ -3199,7 +3201,7 @@ def _stop_replaced_once_running(rep, code, when_pending, quiet=False):
     out = sys.stderr if quiet else sys.stdout
     if code != 0:
         print(f"Nothing was stopped: {_replaced_name(rep)} is still running."
-              + (f" Once the new one runs, {when_pending}." if code == EXIT_PENDING else ""), file=out)
+              + (f" {when_pending}." if code == EXIT_PENDING else ""), file=out)
         return code
     import close
     print(f"The new simulation is running, so {_replaced_name(rep)} stops now:", file=out)
@@ -3215,13 +3217,16 @@ def _stop_replaced_once_running(rep, code, when_pending, quiet=False):
         print(stopped, file=sys.stderr)
     print(f"The new simulation is running, and {_replaced_name(rep)} is still running: its stop failed (above). "
           f"Retry the stop: `close.py --strategy-id {rep['id']} --simulation`.", file=sys.stderr)
-    return _cli.EXIT_OOM if stopped == _cli.EXIT_OOM else EXIT_CODES["failed"]
+    return _cli.EXIT_OOM if stopped == _cli.EXIT_OOM else REPLACED_STILL_RUNNING
 
 
 def _replacement_of(a):
-    """The simulation a local package's plan replaces, for its own `create --simulation --user-said-yes`."""
-    if not (a.cmd == "create" and getattr(a, "simulation", False) and getattr(a, "user_said_yes", False)
+    """The simulation a local package's plan replaces, for its own `create`/`runtime --simulation
+    --user-said-yes`: only a plan the start gate would accept, so a stale or edited plan stops nothing."""
+    if not (a.cmd in ("create", "runtime") and getattr(a, "simulation", False) and getattr(a, "user_said_yes", False)
             and not getattr(a, "dry_run", False) and not getattr(a, "variant_of", None)):
+        return None
+    if _plan_on_record(a.package, a.budget if a.budget is not None else PLAN_BUDGET_USD) is not None:
         return None
     try:
         rec = json.loads(_plan_record_path(a.package).read_text())
@@ -3790,9 +3795,7 @@ def _main(argv):
 
     rep = _replacement_of(a)
     code = run_deploy(pkg, a, log)
-    sys.exit(_stop_replaced_once_running(rep, code, f"stop it with `close.py --strategy-id {rep['id']} "
-                                                    f"--simulation` once `deploy.py status` reads the new one live"
-                                         if rep else "", quiet=a.json))
+    sys.exit(_stop_replaced_once_running(rep, code, "Once `deploy.py status` reads the new one running, tell the user both run and ask before stopping it", quiet=a.json))
 
 
 def main(argv):
