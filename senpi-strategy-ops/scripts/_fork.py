@@ -210,11 +210,11 @@ def _ignore(_dir, names):
     return [n for n in names if n in SKIP_NAMES or n.startswith((".senpi-fetch-", ".senpi-fork-")) or ".bak-" in n]
 
 
-def _existing(pkg, dest, parent_ff, fork_of, info, log):
-    """`dest` already exists: reuse it when `pkg` is not itself a fork, `dest` is a fork of `pkg` and, with
-    `fork_of`, `dest` records `fork_of` as its parent; otherwise refuse. A copy of a fork is never reused:
-    with `fork_of`, the refusal offers deploying `dest` by directory only when `dest` records `fork_of` as
-    its parent and the same template as `pkg`. Nothing is written."""
+def _reusable(pkg, dest, parent_ff, fork_of):
+    """`dest` already exists: the package there when it is reused, which is when `pkg` is not itself a fork,
+    `dest` is a fork of `pkg` and, with `fork_of`, `dest` records `fork_of` as its parent; otherwise refuse.
+    A copy of a fork is never reused: with `fork_of`, the refusal offers deploying `dest` by directory only
+    when `dest` records `fork_of` as its parent and the same template as `pkg`. Nothing is written."""
     if parent_ff is not None and fork_of is None:
         raise ForkError(f"{dest} exists — deploy it by directory if it is this copy, or pass --name <another name>")
     try:
@@ -232,6 +232,13 @@ def _existing(pkg, dest, parent_ff, fork_of, info, log):
             raise ForkError(f"{dest} exists and is not a fork of {parent_ff.get('id')} — pass --name <another name>")
         raise ForkError(f"{dest} exists and records {fork_of} as its parent — deploy it by directory if it is "
                         f"this copy, or pass --name <another name>")
+    return have
+
+
+def _existing(pkg, dest, parent_ff, fork_of, info, log):
+    """`dest` already exists: reuse it per `_reusable`, filling `info` from it, or refuse."""
+    have = _reusable(pkg, dest, parent_ff, fork_of)
+    ff = (have.manifest or {}).get("forked_from") or {}
     info["reused"] = True
     info["display"] = (have.catalog or {}).get("name") or info["display"]
     log(f"  fork {info['id']} already exists ({info['display']}, from {ff.get('id')} {ff.get('version')}) — using it")
@@ -254,10 +261,10 @@ def parent_id(value, flag="--fork-of"):
     return value
 
 
-def fork(pkg, root, owner=None, name=None, fork_of=None, authored=False, log=lambda m: None, simulation=False):
-    """Make (or reuse) the user's fork of `pkg` under `root`. Returns `(dir, info)`.
+def resolve(pkg, root, owner=None, name=None, fork_of=None, simulation=False):
+    """`(dest, reused)`: the directory `fork` makes or reuses for `pkg` under `root`, reading only.
 
-    Reuse is by lineage: an existing directory is returned untouched when it is a fork of this same
+    Reuse is by lineage: an existing directory is reused untouched when it is a fork of this same
     template (a live fork keeps its deploy state; a fork is a copy, so a newer template is not grafted
     onto it). Any other occupant of the name is refused rather than overwritten.
 
@@ -268,11 +275,8 @@ def fork(pkg, root, owner=None, name=None, fork_of=None, authored=False, log=lam
     A package that is already a fork is copied, edits and all, only under `name`: that is how a variation
     of a user's own strategy starts. The copy keeps the template lineage and is never reused.
 
-    The copy records `forked_from.parent`: `fork_of` (the strategy id it starts from) when given, else the
-    source's own parent, else `template:<forked_from.id>` for a fork, `custom:<id>` for an `authored` package
-    and `template:<id>` for a catalog one. `fork_of` needs `name`; a reused directory is left as it is, and
-    with `fork_of` it is reused only when its parent is `fork_of`. With `fork_of`, a directory already under
-    `name` that records another parent is refused without offering it for a deploy."""
+    `fork_of` needs `name`; with `fork_of` a directory is reused only when its parent is `fork_of`, and one
+    already under `name` that records another parent is refused without offering it for a deploy."""
     if fork_of is not None:
         fork_of = parent_id(fork_of)
         if not (name and str(name).strip()):
@@ -283,18 +287,36 @@ def fork(pkg, root, owner=None, name=None, fork_of=None, authored=False, log=lam
         ff = parent_ff or {}
         raise ForkError(f"{pkg.id} is already a fork (of {ff.get('id')} {ff.get('version')}) — deploy it by "
                         f"directory, or copy it with its edits under --name <their words>")
-    fid, display = names_for(pkg, owner, name)
+    fid = names_for(pkg, owner, name)[0]
     root = Path(root)
     old = legacy_id(pkg, owner, name)
     if (parent_ff is None and not simulation and old != fid and not (root / fid).exists()
             and (root / old).is_dir() and _same_lineage(root / old, pkg.id)):
         fid = old
     dest = root / fid
+    if not dest.exists():
+        return dest, False
+    _reusable(pkg, dest, parent_ff, fork_of)
+    return dest, True
+
+
+def fork(pkg, root, owner=None, name=None, fork_of=None, authored=False, log=lambda m: None, simulation=False):
+    """Make (or reuse, per `resolve`) the user's fork of `pkg` under `root`. Returns `(dir, info)`.
+
+    The copy records `forked_from.parent`: `fork_of` (the strategy id it starts from) when given, else the
+    source's own parent, else `template:<forked_from.id>` for a fork, `custom:<id>` for an `authored` package
+    and `template:<id>` for a catalog one. A reused directory is left as it is."""
+    dest, reused = resolve(pkg, root, owner, name, fork_of, simulation)
+    if fork_of is not None:
+        fork_of = parent_id(fork_of)
+    parent_ff = (pkg.manifest or {}).get("forked_from")
+    fid, display = dest.name, names_for(pkg, owner, name)[1]
+    root = Path(root)
     lineage = dict(id=str(parent_ff.get("id")), version=str(parent_ff.get("version"))) if parent_ff else \
         dict(id=pkg.id, version=str(pkg.version))
     info = dict(id=fid, display=display, forked_from=lineage,
                 runtimes=[f"{fid}-{i.name}" for i in pkg.instances], dir=str(dest), reused=False)
-    if dest.exists():
+    if reused:
         return _existing(pkg, dest, parent_ff, fork_of, info, log)
     root.mkdir(parents=True, exist_ok=True)
     # The copy is built and validated in a staging directory inside `root`, then renamed to `dest` in
