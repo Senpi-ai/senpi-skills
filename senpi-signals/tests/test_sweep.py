@@ -207,8 +207,9 @@ def test_a_blip_is_retried_once_then_it_is_an_outage():
 
 
 PROD_MCP = "https://mcp.prod.senpi.ai/mcp"
-DEV_MCP = "https://mcp.dev.senpi.ai/mcp"
 DEV_SIGNALS = "https://senpi-agent-bridge.dev.senpi.ai"
+DEV_DOMAIN = DEV_SIGNALS.split("://", 1)[1].split(".", 1)[1]
+DEV_MCP = f"https://mcp.{DEV_DOMAIN}/mcp"
 
 
 def _request_on(monkeypatch, mcp_url, **env):
@@ -247,9 +248,10 @@ def test_a_dev_box_reads_the_dev_backend_that_issued_its_token(monkeypatch):
 
 
 @pytest.mark.parametrize("mcp", [
-    "https://mcp.dev.senpi.ai.example.com/mcp",
-    "https://example.com/.dev.senpi.ai/mcp",
-    "https://evil.example/mcp?h=mcp.dev.senpi.ai",
+    f"https://mcp.{DEV_DOMAIN}.example.com/mcp",
+    f"https://example.com/.{DEV_DOMAIN}/mcp",
+    f"https://evil.example/mcp?h=mcp.{DEV_DOMAIN}",
+    f"https://{DEV_DOMAIN}.example.com/mcp",
     "not a url",
 ])
 def test_only_a_dev_senpi_host_picks_dev_anything_else_is_prod(monkeypatch, mcp):
