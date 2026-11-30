@@ -66,6 +66,25 @@ exit:
 """
 
 
+SIMULATIONS_ON = ("strategy_list", "strategy_create_custom_strategy", "strategy_create_simulation_strategy")
+SIMULATIONS_OFF = ("strategy_list", "strategy_create_custom_strategy")
+
+
+def _use_mcp(case, tools=SIMULATIONS_ON):
+    """The account's Senpi MCP as `deploy.py` reads it: its tools/list, or the error reading it raises."""
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def list_tools(self, timeout=12):
+            if isinstance(tools, Exception):
+                raise tools
+            return list(tools)
+    orig = deploy.MCPClient
+    case.addCleanup(lambda: setattr(deploy, "MCPClient", orig))
+    deploy.MCPClient = _Client
+
+
 def _stub_package(case, instances=("main",)):
     """`ensure_pkg` without the network: the package `plan` reads when the batch cannot quote a strategy."""
     orig = deploy.ensure_pkg
@@ -109,6 +128,7 @@ class Plan(unittest.TestCase):
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
         _stub_package(self)
+        _use_mcp(self)
 
     def tearDown(self):
         _cli.gateway_call = self._orig
@@ -312,6 +332,30 @@ class Plan(unittest.TestCase):
         self.assertIn("never estimate", err)
         self.assertNotIn("billed by the hour", err)
 
+    def test_with_simulations_off_plan_quotes_nothing_and_offers_live(self):
+        _use_mcp(self, SIMULATIONS_OFF)
+        code, out, err = self._catalog()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(out, "")
+        self.assertIn("[E_SIMULATIONS_OFF]", err)
+        self.assertIn("`deploy.py create hawk --budget <usd>`", err)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(list(self.root.glob(f"{deploy.PLAN_RECORD_DIR}/*.json")), [])
+
+    def test_when_the_mcp_cannot_be_read_plan_quotes_nothing(self):
+        _use_mcp(self, OSError("connection refused"))
+        code, out, err = self._run("hawk")
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(out, "")
+        self.assertIn("connection refused", err)
+        self.assertIn("`deploy.py create hawk --budget <usd>`", err)
+        self.assertEqual(self.calls, [])
+
+    def test_with_simulations_on_plan_quotes(self):
+        code, out, err = self._run("hawk")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("E_SIMULATIONS_OFF", err)
+
     def test_a_one_wallet_strategy_the_batch_cannot_quote_is_not_quoted_another_way(self):
         self.batch = lambda params: _answer("error", None, "simulation-service is temporarily unavailable")
         code, out, err = self._run("hawk")
@@ -409,6 +453,7 @@ class AStartNeedsItsPlan(unittest.TestCase):
                                                 "dip-gift has 2 (long, short).")
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
+        _use_mcp(self)
 
     def _main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -573,6 +618,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
         _stub_package(self)
+        _use_mcp(self)
 
     def _main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -831,6 +877,37 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         _code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t")
         self.assertIn("deploy.py start-plan hawk --user-said-yes", err)
         self.assertNotIn("senpi.simulations.startBatch", err)
+
+
+class TheMcpToolListIsReadWhole(unittest.TestCase):
+    """`plan` reads whether simulations are on from the tools the account's MCP lists."""
+
+    def _serve(self, *pages):
+        import mcp_client
+        sent = []
+
+        def _post(url, body, headers, timeout):
+            sent.append(body)
+            if body.get("method") != "tools/list":
+                return 200, b"{}", "application/json", "sid-1"
+            page = pages[sum(1 for b in sent if b.get("method") == "tools/list") - 1]
+            return 200, json.dumps({"jsonrpc": "2.0", "id": body["id"], **page}).encode(), "application/json", None
+        orig = mcp_client._post
+        self.addCleanup(lambda: setattr(mcp_client, "_post", orig))
+        mcp_client._post = _post
+        return mcp_client, sent
+
+    def test_every_page_is_read(self):
+        mcp_client, sent = self._serve({"result": {"tools": [{"name": "strategy_list"}], "nextCursor": "c1"}},
+                                       {"result": {"tools": [{"name": "strategy_create_simulation_strategy"}]}})
+        names = mcp_client.MCPClient(url="http://mcp.test/mcp", token="t").list_tools()
+        self.assertEqual(names, ["strategy_list", "strategy_create_simulation_strategy"])
+        self.assertEqual([b["params"] for b in sent if b.get("method") == "tools/list"], [{}, {"cursor": "c1"}])
+
+    def test_an_error_reply_is_no_answer(self):
+        mcp_client, _sent = self._serve({"error": {"code": -32601, "message": "Method not found"}})
+        with self.assertRaises(mcp_client.MCPError):
+            mcp_client.MCPClient(url="http://mcp.test/mcp", token="t").list_tools()
 
 
 if __name__ == "__main__":
