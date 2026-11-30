@@ -13,6 +13,9 @@ it; on the yes, ONE `start-plan` starts them all. Never quote or start a batch a
 after the yes. A package of their own takes at most 4 in its plan: offer the rest after that plan's yes. Each
 simulation uses credits every hour it runs and room on their agent's box, so a small set that answers real
 questions beats a sweep.
+When their list names the design itself ("3x, standard and 10x"), that one is the design row, under their word
+(`--variant "Standard|-|the strategy as it is"`), never a fourth simulation and never a setting changed to make it
+differ: 3 asked = 3 quoted = 3 started.
 
 ## What to vary: one thing per variation
 

@@ -70,7 +70,7 @@ class BatchIsShownWithItsCostBeforeAnyCreate(unittest.TestCase):
     def test_a_refused_dry_run_still_shows_the_batch_and_waits(self):
         self.assertIn("nothing starts before the user says yes to the list, on every start path", VARIATIONS)
         self.assertLess(VARIATIONS.find("on every start path"), VARIATIONS.find("takes the fork path"))
-        refused = VARIATIONS[VARIATIONS.find("When the dry run is refused or unreadable"):]
+        refused = VARIATIONS[VARIATIONS.find("Quote refused or unreadable"):]
         self.assertIn("still show every variation, its budget and the total", refused)
         self.assertIn("never a reason to start another way", refused)
 

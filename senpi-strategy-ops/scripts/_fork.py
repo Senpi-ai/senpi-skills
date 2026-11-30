@@ -216,7 +216,8 @@ def _reusable(pkg, dest, parent_ff, fork_of):
     A copy of a fork is never reused: with `fork_of`, the refusal offers deploying `dest` by directory only
     when `dest` records `fork_of` as its parent and the same template as `pkg`. Nothing is written."""
     if parent_ff is not None and fork_of is None:
-        raise ForkError(f"{dest} exists — deploy it by directory if it is this copy, or pass --name <another name>")
+        raise ForkError(f"{dest} exists — if it is this copy, start it by its directory (`deploy.py create {dest} "
+                        f"--simulation ...`, after its plan), never by making it again; else pass --name <another name>")
     try:
         have = _pkg.load(dest)
     except _pkg.BadPackage as e:

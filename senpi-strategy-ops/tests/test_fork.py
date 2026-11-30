@@ -683,7 +683,8 @@ def test_a_copy_of_a_fork_without_fork_of_into_a_held_name_is_refused_as_before(
     before = _snapshot(dest)
     with pytest.raises(_fork.ForkError) as e:
         _fork.fork(_pkg.load(src), tmp_path, name="Dog Fork D")
-    assert str(e.value) == f"{dest} exists — deploy it by directory if it is this copy, or pass --name <another name>"
+    assert str(e.value) == (f"{dest} exists — if it is this copy, start it by its directory (`deploy.py create {dest} "
+                            f"--simulation ...`, after its plan), never by making it again; else pass --name <another name>")
     assert _snapshot(dest) == before
 
 
