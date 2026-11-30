@@ -783,6 +783,24 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.calls.clear()
         return rec, quoted
 
+    def test_a_start_through_call_by_package_or_fork_needs_a_dry_run_shown_first(self):
+        for source in ({"packageId": "pkg-55bf95e118dfc9cd"}, {"forkOf": "simulation-1"}):
+            body = {"requestId": "r-9", "budgetUsd": 1000, "dryRun": False, "userSaidYes": True,
+                    "variants": [{"label": "as-designed", "settings": {}}], **source}
+            code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(body))
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], (source, err))
+            self.assertIn("no dry run of this exact batch was shown", err)
+        self.assertEqual(self._starts(), [])
+
+    def test_a_plan_at_a_million_starts_with_request_ids_the_runtime_takes(self):
+        self._plan("--budget", "1000000", *TWENTY[:4])
+        self.calls.clear()
+        code, _out, err = self._main("start-plan", "hawk", "--budget", "1000000", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        ids = [s["requestId"] for s in self._starts()]
+        self.assertEqual(len(ids), 1)
+        self.assertRegex(ids[0], r"^plan-hawk-[0-9]+-1000000-1$")
+
     def test_twenty_variations_start_in_every_quoted_batch_on_one_yes(self):
         rec, quoted = self._plan_twenty()
         self.assertEqual(rec["batches"], quoted)

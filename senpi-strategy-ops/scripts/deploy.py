@@ -766,7 +766,8 @@ def _call_start_without_plan(method, params):
         return _call_quote_on_record(params)
     strategy = _call_plan_ref(params)
     if not isinstance(strategy, str) or not strategy:
-        return None
+        named = any(params.get(k) for k in ("packageId", "forkOf", "packageDir"))
+        return _call_quote_on_record(params) if named else None   # no source at all: the runtime refuses it
     budget = _plan_budget(params)
     if budget is None:
         return _call_quote_on_record(params)
@@ -3135,7 +3136,8 @@ def _record_source(rec, key):
 
 def _plan_request_id(key, rec, budget, n):
     """The same plan at the same budget is the same requests, so a re-run answers the batches that started."""
-    return f"plan-{_request_key(key)}-{int(rec['at'])}-{budget:g}-{n}"
+    money = f"{budget:.2f}".rstrip("0").rstrip(".")   # the runtime takes [A-Za-z0-9._:-]: never "1e+06"
+    return f"plan-{_request_key(key)}-{int(rec['at'])}-{money}-{n}"
 
 
 def _request_key(ref):
