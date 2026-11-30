@@ -129,8 +129,9 @@ class SimulationYesGate(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(self._starts(), [], health)
             self.assertIn("planned:", text)
-            self.assertIn("billed by the hour", text)
+            self.assertNotIn("billed by the hour", text)
             self.assertIn("cannot be quoted", text)
+            self.assertIn("it can't start", text)
 
     def test_a_refused_quote_is_relayed_and_nothing_else_is_sent(self):
         self.quote = _answer("refused", message="[INVALID_REQUEST] budget below the minimum")
@@ -138,7 +139,8 @@ class SimulationYesGate(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertEqual(len(self._starts()), 1)
         self.assertIn("[INVALID_REQUEST] budget below the minimum", text)
-        self.assertIn("billed by the hour", text)
+        self.assertNotIn("billed by the hour", text)
+        self.assertIn("it can't start", text)
         self.assertNotIn("planned:", text)
 
     def test_an_answer_that_is_not_a_quote_is_called_out(self):

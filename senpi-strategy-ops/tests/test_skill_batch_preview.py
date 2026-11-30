@@ -63,12 +63,16 @@ class BatchIsShownWithItsCostBeforeAnyCreate(unittest.TestCase):
         self.assertIn("the first variation of the list is the parent", VARIATIONS)
         self.assertIn("Never start a base the list did not show; 5 asked = 5 simulations.", VARIATIONS)
 
-    def test_a_refused_dry_run_still_shows_the_batch_and_waits(self):
+    def test_a_refused_dry_run_starts_nothing(self):
         self.assertIn("nothing starts before the user says yes to the list, on every start path", VARIATIONS)
         self.assertLess(VARIATIONS.find("on every start path"), VARIATIONS.find("takes the fork path"))
-        refused = VARIATIONS[VARIATIONS.find("When the dry run is refused or unreadable"):]
-        self.assertIn("still show every variation, its budget and the total", refused)
-        self.assertIn("never a reason to start another way", refused)
+        refused = VARIATIONS[VARIATIONS.find("A refused or unreadable dry run"):]
+        self.assertIn("starts nothing on any path", refused)
+        self.assertNotIn("still show every variation", VARIATIONS)
+
+    def test_a_variation_that_changes_code_is_quoted_with_plan(self):
+        fork = VARIATIONS[VARIATIONS.find("takes the fork path"):VARIATIONS.find("**The count is the count:**")]
+        self.assertIn("quote it with `deploy.py plan <dir>`", fork)
 
     def test_the_description_holds_the_rule_for_a_refused_dry_run(self):
         description = " ".join(SKILL[SKILL.find("description:"):SKILL.find("license:")].split())
@@ -88,16 +92,14 @@ class NoBudgetNamedStartsAt1000(unittest.TestCase):
         self.assertIn("No budget named: $1,000 for a new simulation.", STEP_075)
         self.assertNotIn("No budget named: ask for it", SKILL)
 
-    def test_one_simulation_whose_dry_run_is_refused_still_waits_for_the_yes(self):
-        self.assertIn("and waits for the yes; then `create <id> --simulation --user-said-yes`.", STEP_075)
-        self.assertIn("A refused dry run gets the same.", STEP_075)
+    def test_no_simulation_is_offered_without_its_quote(self):
+        self.assertNotIn("billed by the hour", SKILL)
+        self.assertNotIn("A refused dry run gets the same.", SKILL)
+        self.assertIn("No quote, no start.", STEP_075)
 
-    def test_a_package_of_several_wallets_is_known_before_any_dry_run_and_skips_it(self):
-        rule = STEP_075[STEP_075.find("A package of several wallets"):STEP_075.find("A refused dry run gets the same.")]
-        self.assertIn("`wallet_count` above 1", rule)
-        self.assertIn("`deploy.py validate <id>`", rule)
-        self.assertIn("takes no dry run", rule)
-        self.assertIn('"billed by the hour" with no number, and waits for the yes', rule)
+    def test_a_package_of_several_wallets_is_quoted_like_any_other(self):
+        self.assertIn("A package of several wallets is quoted the same", STEP_075)
+        self.assertNotIn("takes no dry run", STEP_075)
 
 
 if __name__ == "__main__":

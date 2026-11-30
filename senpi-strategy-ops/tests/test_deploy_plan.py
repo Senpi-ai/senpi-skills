@@ -66,6 +66,15 @@ exit:
 """
 
 
+def _stub_package(case, instances=("main",)):
+    """`ensure_pkg` without the network: the package `plan` reads when the batch cannot quote a strategy."""
+    orig = deploy.ensure_pkg
+    case.addCleanup(lambda: setattr(deploy, "ensure_pkg", orig))
+    case.pkg_instances = list(instances)
+    deploy.ensure_pkg = lambda arg, ref=None, log=None: types.SimpleNamespace(
+        id=Path(arg).name, dir=case.root / Path(arg).name, instances=case.pkg_instances)
+
+
 def _write_pkg(root, name="dip-gift"):
     pkg = root / name
     pkg.mkdir()
@@ -99,6 +108,7 @@ class Plan(unittest.TestCase):
                 return self.start
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
+        _stub_package(self)
 
     def tearDown(self):
         _cli.gateway_call = self._orig
@@ -300,6 +310,26 @@ class Plan(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_INTERNAL)
         self.assertEqual(out, "")
         self.assertIn("never estimate", err)
+        self.assertNotIn("billed by the hour", err)
+
+    def test_a_one_wallet_strategy_the_batch_cannot_quote_is_not_quoted_another_way(self):
+        self.batch = lambda params: _answer("error", None, "simulation-service is temporarily unavailable")
+        code, out, err = self._run("hawk")
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(out, "")
+        self.assertEqual([p for m, p in self.calls if m == START], [])
+
+    def test_a_strategy_of_several_wallets_is_quoted_by_its_package(self):
+        self.pkg_instances = ["long", "short"]
+        self.batch = lambda params: _answer("refused", None, "[INVALID_REQUEST] a batch takes a strategy with one "
+                                                             "instance; hawk has 2 (long, short).")
+        code, out, err = self._run("hawk")
+        self.assertEqual(code, 0, err)
+        [start] = [p for m, p in self.calls if m == START]
+        self.assertEqual(start["packageDir"], str(self.root / "hawk"))
+        self.assertIs(start["dryRun"], True)
+        self.assertIn("10 credits an hour (240 a day). Nothing has started.", out)
+        self.assertIn("deploy.py create hawk --simulation --user-said-yes", err)
 
     def test_budget_choices_each_carry_their_quoted_cost(self):
         code, out, err = self._catalog("--budget-choices", "100,500,1000")
@@ -351,7 +381,7 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old) if old is not None
                         else os.environ.pop("SENPI_STRATEGIES_DIR", None))
         self.pkg_dir = _write_pkg(self.root)
-        self.started = []
+        self.started, self.quoted = [], []
         self.instances = ["main"]
         names = ("run_deploy", "ensure_pkg", "_fork_for_deploy", "outside_durable_root", "full_validate",
                  "start_request_ids_supported")
@@ -371,8 +401,12 @@ class AStartNeedsItsPlan(unittest.TestCase):
             if method == HEALTH:
                 return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
             if method == START and (params or {}).get("dryRun") is True:
+                self.quoted.append(params.get("packageDir"))
                 return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": 10,
                                       "creditsPerDay": 240, "creditsPerHourAfter": 10})
+            if method == BATCH and (params or {}).get("dryRun") is True:
+                return _answer("refused", None, "[INVALID_REQUEST] a batch takes a strategy with one instance; "
+                                                "dip-gift has 2 (long, short).")
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -443,16 +477,63 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NO_PLAN]", err)
 
-    def test_a_variation_fork_of_a_started_simulation_needs_no_plan_of_its_own(self):
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes",
-                                     "--variant-of", "simulation-11111111-2222-4333-8444-555555555555",
-                                     "--batch", "b-1")
-        self.assertEqual(code, 0, err)
+    VARIATION = ("--variant-of", "simulation-11111111-2222-4333-8444-555555555555", "--batch", "b-1")
 
-    def test_a_package_of_several_wallets_keeps_its_billed_by_the_hour_yes(self):
+    def test_a_variation_fork_starts_only_after_its_own_plan(self):
+        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes", *self.VARIATION)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self.started, [])
+        self._plan()
+        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes", *self.VARIATION)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_package_of_several_wallets_starts_only_after_its_plan(self):
         self.instances = ["long", "short"]
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self.started, [])
+        self._plan()
+        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
         self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_catalog_strategy_of_several_wallets_is_quoted_then_started_by_create(self):
+        self.instances = ["long", "short"]
+        self._plan(ref="dip-gift")
+        self.assertEqual(self.quoted, [str(self.pkg_dir)])
+        code, _out, err = self._main("start-plan", "dip-gift", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("deploy.py create dip-gift --simulation --user-said-yes", err)
+        code, _out, err = self._main("create", "dip-gift", "--simulation", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_catalog_strategy_the_batch_cannot_quote_leaves_nothing_to_start(self):
+        code, _out, _err = self._main("plan", "dip-gift")
+        self.assertNotEqual(code, 0)
+        self._age(deploy.PLAN_MIN_GAP_S + 1)
+        code, _out, err = self._main("create", "dip-gift", "--simulation", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self.started, [])
+
+    def test_a_plan_starts_its_simulation_once(self):
+        self._plan()
+        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_simulation_through_runtime_needs_its_plan_too(self):
+        code, _out, err = self._main("runtime", str(self.pkg_dir), "--simulation", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self.started, [])
 
     def test_a_live_create_is_untouched(self):
         code, _out, err = self._main("create", str(self.pkg_dir), "--budget", "50")
@@ -491,6 +572,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
+        _stub_package(self)
 
     def _main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -501,6 +583,64 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
             except SystemExit as e:
                 code = e.code
         return code, out.getvalue(), err.getvalue()
+
+    def test_a_plan_whose_quote_failed_starts_nothing_later(self):
+        orig = _cli.gateway_call
+        _cli.gateway_call = lambda method, params=None, **kw: (
+            _answer("error", None, "simulation-service is temporarily unavailable") if method == BATCH
+            else orig(method, params, **kw))
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", "lev3|leverage=3|less", "--variant", "lev2|leverage=2|less still")
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertNotIn("billed by the hour", err)
+        _cli.gateway_call = orig
+        self._age_plans()
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self._starts(), [])
+
+    def test_a_plan_starts_its_batch_once(self):
+        self._plan()
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(len(self._starts()), 1)
+
+    def test_a_catalog_start_through_call_spends_its_plan(self):
+        self._plan()
+        code, _out, err = self._call_start()
+        self.assertEqual(code, 0, err)
+        code, _out, err = self._call_start(requestId="r-again")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(len(self._starts()), 1)
+
+    def test_a_variation_dry_run_through_call_starts_its_batch_once(self):
+        self._variation_call(requestId="q-2", dryRun=True)
+        self._age_call_quotes()
+        code, _out, err = self._variation_call()
+        self.assertEqual(code, 0, err)
+        code, _out, err = self._variation_call(requestId="r-again")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(len(self._starts()), 1)
+
+    def test_a_batch_of_any_other_shape_through_call_needs_its_exact_dry_run(self):
+        body = {"requestId": "r-9", "forkOf": "simulation-1", "budgetUsd": 1000, "dryRun": False,
+                "userSaidYes": True, "variants": [{"label": "copy", "settings": {}}]}
+        code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(body))
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self.calls, [])
+
+    def _age_plans(self):
+        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
+            data = json.loads(rec.read_text())
+            data["at"] -= deploy.PLAN_MIN_GAP_S + 1
+            rec.write_text(json.dumps(data))
 
     def _plan(self, *extra, age=None):
         code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t", *extra)
