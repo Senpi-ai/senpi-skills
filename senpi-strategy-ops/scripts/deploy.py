@@ -94,7 +94,6 @@ import shutil
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -1447,8 +1446,6 @@ VALIDATE_TIMEOUT = 180
 # A measuring validate (`--measure`, simulations) also runs the three-tick probe, beside the traced
 # tick or after it depending on the runtime build: up to three more tick budgets.
 VALIDATE_MEASURE_TIMEOUT = 3 * 120 + VALIDATE_TIMEOUT
-# A package's instance dirs validate side by side, at most this many at once.
-VALIDATE_PARALLEL = 4
 
 
 def _refused_steps(snap):
@@ -1528,7 +1525,7 @@ def stale_proof_dirs(snap, pkg):
 
 
 def revalidate(dirs, log, measure=False):
-    """Re-record each directory's proof, all dirs side by side. Returns `(ok, the failing call's own
+    """Re-record each directory's proof, one dir at a time. Returns `(ok, the failing call's own
     words)`. `measure` (a simulation) adds `--measure`, so the proof carries each scanner's size and
     the deploy job does not run the scanner again to size it.
 
@@ -1547,31 +1544,28 @@ def revalidate(dirs, log, measure=False):
     caller to surface unedited.
 
     Returns `(ok, text, cut_short, killed_rc)`. `cut_short`: this command's clock stopped validate;
-    `killed_rc`: a signal did (`rc < -1`). Neither is a verdict on the package. With several
-    failures, a kill is reported first (it is the out-of-memory stop), else the first dir in order."""
+    `killed_rc`: a signal did (`rc < -1`). Neither is a verdict on the package.
+
+    The dirs run one at a time and the first failure stops the rest: each validate is its own node
+    process peaking over 1 GB, and four at once measured about 5.3 GB on a 4 GiB box."""
     flags = ["--stage", "live"] + (["--measure"] if measure else [])
     cap = VALIDATE_MEASURE_TIMEOUT if measure else VALIDATE_TIMEOUT
-    # Clipped to what is left of the command budget (K2), like every gateway call. The dirs start
-    # together, so each gets the same clip.
-    left = _remaining()
-    timeout = cap if left is None else min(cap, left - KILL_RESERVE_S)
-    if timeout < 1:
-        return False, (f"senpi validate {dirs[0]} was not run: this command's budget is "
-                       f"spent {_budget_note()}."), True, None
     for d in dirs:
+        # Clipped to what is left of the command budget (K2), like every gateway call.
+        left = _remaining()
+        timeout = cap if left is None else min(cap, left - KILL_RESERVE_S)
+        if timeout < 1:
+            return False, (f"senpi validate {d} was not run: this command's budget is "
+                           f"spent {_budget_note()}."), True, None
         log(f"  re-proving {d} (senpi validate {' '.join(flags)})…")
-    with ThreadPoolExecutor(max_workers=min(len(dirs), VALIDATE_PARALLEL)) as pool:
-        results = list(pool.map(
-            lambda d: _cli.run_runtime_cli(["validate", str(d), *flags], timeout=timeout), dirs))
-    failed = [(d, rc, out, err) for d, (rc, out, err) in zip(dirs, results) if rc != 0]
-    if not failed:
-        return True, "", False, None
-    d, rc, out, err = next((f for f in failed if f[1] < -1), failed[0])
-    # A timeout under a clipped budget is this command's clock, not a validate verdict.
-    cut_short = timeout < cap and rc == -1 and str(err or "").startswith("timed out after")
-    return False, (_cli.error_tail(err, out, limit=2000)
-                   or f"senpi validate {d} exited {rc} and printed nothing."), \
-        cut_short, (rc if rc < -1 else None)
+        rc, out, err = _cli.run_runtime_cli(["validate", str(d), *flags], timeout=timeout)
+        if rc != 0:
+            # A timeout under a clipped budget is this command's clock, not a validate verdict.
+            cut_short = timeout < cap and rc == -1 and str(err or "").startswith("timed out after")
+            return False, (_cli.error_tail(err, out, limit=2000)
+                           or f"senpi validate {d} exited {rc} and printed nothing."), \
+                cut_short, (rc if rc < -1 else None)
+    return True, "", False, None
 
 
 def _validate_killed(rc, retry, state=""):
