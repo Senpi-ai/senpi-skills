@@ -783,10 +783,13 @@ def cmd_call(a):
                 f"running simulation being the design" if params.get("parentId") else
                 f"{count} simulations in one batch; a batch takes at most {PLAN_MAX_SIMULATIONS} (the design and "
                 f"{PLAN_MAX_VARIATIONS} variations)")
+        nxt = (f"quote each batch of {PLAN_MAX_VARIATIONS} as its own dry run in the same turn, show them together, "
+               f"and start them all after one yes in the user's next message" if params.get("parentId") else
+               f"put every variation in one `deploy.py plan {params.get('strategy') or '<catalog id>'}` (a --variant "
+               f"line each): it quotes them all in batches of {PLAN_MAX_SIMULATIONS}, and on the user's yes "
+               f"`start-plan` starts them all")
         print(f"[E_BATCH_TOO_LARGE] {what}. Nothing was quoted or started.\n"
-              f"  Next: pick up to {PLAN_MAX_VARIATIONS} variations and quote that batch. Offer the rest as a second "
-              f"batch, started only after its own quote and the user's yes to it. Never start it another way.",
-              file=sys.stderr)
+              f"  Next: {nxt}. Never start it another way.", file=sys.stderr)
         return EXIT_CODES["refused"]
     why = _call_start_without_plan(a.method, params)
     if why is not None:
@@ -2778,27 +2781,33 @@ def _plan_quote(ref, variants, budget, local):
         after = payload.get("creditsPerHourAfter")
         after = after - each + each * n if isinstance(after, (int, float)) else None
         return [each] * n, after, [], None
-    params = {"requestId": f"quote-{ref}-{int(time.time())}", "strategy": ref, "budgetUsd": budget, "dryRun": True,
-              "variants": _plan_variants(variants)}
-    r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
-    payload = r["payload"] if isinstance(r["payload"], dict) else {}
-    rows = payload.get("rows") if r["kind"] == "ok" and payload.get("dryRun") is True else None
-    if not isinstance(rows, list) or len(rows) != len(params["variants"]):
-        return None, None, [], r["message"] or f"the quote answered {r['kind']}"
-    refusals = [f"{row.get('label')}: {row.get('detail') or row.get('reason')}"
-                for row in rows if row.get("status") == "would_refuse"]
-    each = [row.get("creditsPerHour") for row in rows]
+    stamp, each, refusals = int(time.time()), [], []
+    for n, batch in enumerate(_plan_batches(variants), start=1):
+        params = {"requestId": f"quote-{ref}-{stamp}-{n}", "strategy": ref, "budgetUsd": budget, "dryRun": True,
+                  "variants": batch}
+        r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
+        payload = r["payload"] if isinstance(r["payload"], dict) else {}
+        rows = payload.get("rows") if r["kind"] == "ok" and payload.get("dryRun") is True else None
+        if not isinstance(rows, list) or len(rows) != len(batch):
+            return None, None, [], r["message"] or f"the quote answered {r['kind']}"
+        refusals += [f"{row.get('label')}: {row.get('detail') or row.get('reason')}"
+                     for row in rows if row.get("status") == "would_refuse"]
+        each += [row.get("creditsPerHour") for row in rows]
+        if n == 1:
+            running_and_first, first_rows = payload.get("creditsPerHourAfter"), len(rows)
     if refusals or not all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in each):
         return None, None, refusals, None if refusals else "the quote named no credits an hour"
-    after = payload.get("creditsPerHourAfter")
-    return each, after if isinstance(after, (int, float)) else None, [], None
+    if not isinstance(running_and_first, (int, float)) or isinstance(running_and_first, bool):
+        return each, None, [], None
+    return each, running_and_first + sum(each[first_rows:]), [], None
 
 
-def _plan_variants(variants):
-    """The batch a plan quotes and starts: the design as it is first, then each variation; a single
-    variation is one simulation with that setting, alone."""
+def _plan_batches(variants):
     rows = [{"label": v["label"], "settings": v["settings"]} for v in variants]
-    return rows if len(rows) == 1 else [{"label": "as-designed", "settings": {}}] + rows
+    one_variation_alone = len(rows) == 1
+    if not one_variation_alone:
+        rows = [{"label": "as-designed", "settings": {}}] + rows
+    return [rows[i:i + PLAN_MAX_SIMULATIONS] for i in range(0, len(rows), PLAN_MAX_SIMULATIONS)]
 
 
 def _plan_credits(each, flat=False):
@@ -2828,6 +2837,9 @@ def render_plan(name, design, trades, variants, quotes):
     dropping a simulation. `quotes` maps each budget to its quote (per_hour_each, after)."""
     budgets = list(quotes)
     one = budgets[0] if len(budgets) == 1 else None
+    batches = len(_plan_batches(variants))
+    together = (f"They start together after one yes, in {batches} batches of up to {PLAN_MAX_SIMULATIONS}."
+                if batches > 1 else None)
 
     def facts(what, pace, i):
         bits = [what] if what else []
@@ -2855,6 +2867,7 @@ def render_plan(name, design, trades, variants, quotes):
         each = quotes[one][0]
         if variants:
             lines.append(f"All {len(each)}: {sum(each):g} credits an hour ({sum(each) * 24:g} a day). Nothing has started.")
+            lines += [together] if together else []
             lines.append(PLAN_QUESTION)
         else:
             lines[0] += ". Nothing has started."
@@ -2862,6 +2875,7 @@ def render_plan(name, design, trades, variants, quotes):
     else:
         choices = " · ".join(f"{_plan_money(b)} ({_plan_credits(quotes[b][0], flat=True)})" for b in budgets)
         lines.append(("Budget each: " if variants else "Budget: ") + choices + ". Nothing starts until you pick one.")
+        lines += [together] if together else []
         lines.append("Which budget? Or take it live as it is now?" if variants else "Which budget?")
     return "\n".join(lines)
 
@@ -2889,7 +2903,7 @@ def cmd_plan(a):
     one message the agent relays as given. Starts nothing."""
     try:
         variants = [parse_plan_variant(t) for t in (a.variant or [])]
-        if len(variants) > PLAN_MAX_VARIATIONS:
+        if len(variants) > PLAN_MAX_VARIATIONS and _plan_is_local(a.package):
             raise PlanInputError("a test plan has two to four variations (--variant), each with every "
                                  "setting it changes; one --variant quotes one simulation with its settings, "
                                  "none the strategy as it is")
@@ -2914,7 +2928,7 @@ def cmd_plan(a):
     except PlanInputError as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    begin_command_budget(START_WALL_S * (len(budgets) + 1))
+    begin_command_budget(START_WALL_S * (len(budgets) * len(_plan_batches(variants)) + 1))
     try:
         return _plan_quote_and_print(a, variants, budgets)
     finally:
@@ -2967,8 +2981,7 @@ def _write_plan_record(ref, budgets, variants):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"at": time.time(), "package": str(ref), "budgets": budgets,
                                     "local": _plan_is_local(ref),
-                                    "variants": [{"label": v["label"], "settings": v["settings"]}
-                                                 for v in variants]}))
+                                    "batches": _plan_batches(variants)}))
     except OSError as e:
         print(f"note: the plan could not be recorded ({e}); a start of this package will ask for plan again.",
               file=sys.stderr)
@@ -3002,8 +3015,12 @@ def _no_plan_exit(ref, budget_flag, why):
     sys.exit(EXIT_CODES["refused"])
 
 
+def _plan_request_id(key, rec, n):
+    return f"plan-{key}-{int(rec['at'])}-{n}"
+
+
 def cmd_start_plan(a):
-    """Starts exactly the catalog batch `plan` quoted, at a budget it quoted, after the user's yes."""
+    """Starts exactly the catalog batches `plan` quoted, at a budget it quoted, after the user's yes."""
     if not a.user_said_yes:
         print(f"[E_NEEDS_USER_YES] Nothing was started. Show the plan from `deploy.py plan {a.package}`, end "
               f"your turn, and re-run this with --user-said-yes after an explicit yes in their next message.",
@@ -3019,24 +3036,48 @@ def cmd_start_plan(a):
         print(f"[INVALID_REQUEST] {a.package} is the user's own package: start it with `deploy.py create "
               f"{a.package} --simulation --user-said-yes`. Nothing was started.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    request_id = f"plan-{_plan_key(a.package)}-{int(time.time())}"
-    params = {"requestId": request_id, "strategy": _plan_key(a.package), "budgetUsd": budget, "dryRun": False,
-              "userSaidYes": True,
-              "variants": _plan_variants(rec.get("variants") or [])}
-    begin_command_budget(START_WALL_S + BATCH_WAIT_BUDGET)
+    batches = rec.get("batches")
+    if not (isinstance(batches, list) and batches and all(isinstance(b, list) and b for b in batches)):
+        _no_plan_exit(a.package, budget_flag, "no plan was shown for it")
+    key, k = _plan_key(a.package), len(batches)
+    begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
     try:
-        r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
-        if r["kind"] == "refused":
-            print(f"{r['message']}\n  Next: run `deploy.py plan {a.package}{budget_flag}` again (with the same "
-                  f"--variant lines), relay it as given, and end your turn; start only on a yes in their next "
-                  f"message. Never start it another way.", file=sys.stderr)
-            return EXIT_CODES["refused"]
-        if r["kind"] != "ok":
-            print(f"The start was not confirmed ({r['message'] or r['kind']}). Read `deploy.py batch-wait "
-                  f"{request_id}` before anything else; never start it again.", file=sys.stderr)
-            return EXIT_INTERNAL
-        print(f"Started the plan as request {request_id}.")
-        return cmd_batch_wait(argparse.Namespace(request_id=request_id, budget=BATCH_WAIT_BUDGET, json=False))
+        sent, refused, unconfirmed = [], [], []
+        for n, batch in enumerate(batches, start=1):
+            rid = _plan_request_id(key, rec, n)
+            what = f"Batch {n} of {k} ({', '.join(str(v.get('label')) for v in batch)})"
+            r = _gw("senpi.simulations.startBatch", {"requestId": rid, "strategy": key, "budgetUsd": budget,
+                                                     "dryRun": False, "userSaidYes": True, "variants": batch},
+                    START_RPC_MS, START_WALL_S)
+            if r["kind"] in ("refused", "budget_spent"):
+                refused.append(f"{what} was not started: {r['message'] or r['kind']}")
+            elif r["kind"] != "ok":
+                unconfirmed.append(f"{what}: the start was not confirmed ({r['message'] or r['kind']}). Read "
+                                   f"`deploy.py batch-wait {rid}` before anything else; never start it again.")
+            else:
+                sent.append((what, rid))
+        codes = [EXIT_INTERNAL] * bool(unconfirmed) + [EXIT_CODES["refused"]] * bool(refused)
+        wait_until = time.monotonic() + BATCH_WAIT_BUDGET
+        for what, rid in sent:
+            print(f"Started the plan as request {rid}." if k == 1 else f"{what}, request {rid}:")
+            left = max(_cli.READ_WALL_S + KILL_RESERVE_S + 2, wait_until - time.monotonic())
+            codes.append(cmd_batch_wait(argparse.Namespace(request_id=rid, budget=left, json=False)))
+            if codes[-1] == _cli.EXIT_OOM:
+                break
+        for line in refused + unconfirmed:
+            print(line, file=sys.stderr)
+        if refused and not sent and not unconfirmed:
+            print(f"  Next: run `deploy.py plan {a.package}{budget_flag}` again (with the same --variant lines), "
+                  f"relay it as given, and end your turn; start only on a yes in their next message. Never start "
+                  f"it another way.", file=sys.stderr)
+        elif refused:
+            print("  Next: tell the user which simulations are running and which did not start, with the reason "
+                  "above. Never run `deploy.py plan` or `start-plan` again for this request: the batches that "
+                  "started are running, and a new plan would start them twice.", file=sys.stderr)
+        for code in (_cli.EXIT_OOM, EXIT_INTERNAL, EXIT_CODES["refused"], BATCH_NOT_STARTED, EXIT_PENDING):
+            if code in codes:
+                return code
+        return 0
     finally:
         end_command_budget()
 
