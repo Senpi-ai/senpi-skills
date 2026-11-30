@@ -1124,14 +1124,14 @@ class DeploySimulation(unittest.TestCase):
     def test_a_lost_simulation_start_adopts_its_own_world_job(self):
         self.assertEqual(self._lost_start_reading({"simulation": True}, simulation=True), "dpl-other")
 
-    def test_the_dry_run_json_refusal_keeps_simulation_in_its_rerun(self):
+    def test_a_simulation_dry_run_is_sent_to_plan_with_its_rerun(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), \
                 self.assertRaises(SystemExit):
             deploy.main(["deploy.py", "create", "omega", "--budget", "30", "--simulation", "--dry-run", "--json"])
         text = err.getvalue()
-        self.assertIn("create omega --simulation", text)
-        self.assertIn("senpi.deploy.startSimulation", text)
+        self.assertIn("deploy.py plan omega --budget 30", text)
+        self.assertIn("create omega --budget 30 --simulation --user-said-yes", text)
         self.assertNotIn("senpi.deploy.start ", text)
 
     def test_the_parser_takes_simulation_on_create_and_runtime(self):
@@ -1156,7 +1156,7 @@ class DeploySimulation(unittest.TestCase):
         rec.write_text(json.dumps({**json.loads(rec.read_text()), "at": time.time() - deploy.PLAN_MIN_GAP_S - 1}))
         try:
             for argv in (["create", "omega", "--budget", "30", "--simulation", "--user-said-yes"],
-                         ["runtime", "omega", "--simulation", "--user-said-yes"],
+                         ["runtime", "omega", "--budget", "30", "--simulation", "--user-said-yes"],
                          ["create", "omega", "--budget", "30"]):
                 with self.assertRaises(SystemExit):
                     deploy.main(["deploy.py", *argv])

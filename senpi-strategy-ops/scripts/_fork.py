@@ -193,7 +193,8 @@ def fork(pkg, root, owner=None, name=None, log=lambda m: None, simulation=False)
     info = dict(id=fid, display=display, forked_from=lineage,
                 runtimes=[f"{fid}-{i.name}" for i in pkg.instances], dir=str(dest), reused=False)
     if dest.exists() and parent_ff is not None:
-        raise ForkError(f"{dest} exists — deploy it by directory if it is this copy, or pass --name <another name>")
+        raise ForkError(f"{dest} exists — if it is this copy, start it by its directory (`deploy.py create {dest} "
+                        f"--simulation ...`, after its plan), never by making it again; else pass --name <another name>")
     if dest.exists():
         try:
             have = _pkg.load(dest)

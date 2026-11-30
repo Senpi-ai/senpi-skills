@@ -223,7 +223,7 @@ class Plan(unittest.TestCase):
                                    "--variant", "baseline|leverage=5|the design as is",
                                    "--variant", "ok|leverage=3|half leverage")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("already simulation 1", err)
+        self.assertIn("is simulation 1: name it 'baseline|-|the strategy as it is'", err)
         self.assertEqual(self.calls, [])
 
     def test_one_simulation_needs_no_design_or_trades(self):
@@ -515,10 +515,14 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NO_PLAN]", err)
 
-    def test_a_variation_fork_of_a_started_simulation_needs_no_plan_of_its_own(self):
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes",
-                                     "--variant-of", "simulation-11111111-2222-4333-8444-555555555555",
-                                     "--batch", "b-1")
+    def test_a_variation_fork_of_a_started_simulation_needs_its_plan_too(self):
+        flags = ("--simulation", "--user-said-yes", "--variant-of",
+                 "simulation-11111111-2222-4333-8444-555555555555", "--batch", "b-1")
+        code, _out, err = self._main("create", str(self.pkg_dir), *flags)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self._plan()
+        code, _out, err = self._main("create", str(self.pkg_dir), *flags)
         self.assertEqual(code, 0, err)
 
     def test_a_package_of_several_wallets_keeps_its_billed_by_the_hour_yes(self):
@@ -684,9 +688,12 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self._starts()), 1)
 
-    def test_a_dry_run_through_call_needs_no_plan(self):
+    def test_a_catalog_dry_run_through_call_is_sent_to_plan(self):
         code, _out, err = self._call_start(dryRun=True)
-        self.assertEqual(code, 0, err)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_QUOTE_WITH_PLAN]", err)
+        self.assertIn("deploy.py plan hawk --budget 1000", err)
+        self.assertEqual(self.calls, [])
 
     def _age_call_quotes(self):
         for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("call-*.json"):
@@ -764,8 +771,8 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertIn("[E_BATCH_TOO_LARGE]", err)
         self.assertEqual(self.calls, [])
 
-    def test_five_simulations_through_call_are_quoted(self):
-        five = [{"label": f"v{i}", "settings": {"leverage": i + 1}} for i in range(5)]
+    def test_five_simulations_at_their_own_budgets_through_call_are_quoted(self):
+        five = [{"label": f"v{i}", "budgetUsd": 50 + i, "settings": {"leverage": i + 1}} for i in range(5)]
         code, _out, err = self._call_start(variants=five, dryRun=True)
         self.assertEqual(code, 0, err)
 
