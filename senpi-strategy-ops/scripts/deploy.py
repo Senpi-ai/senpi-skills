@@ -3497,7 +3497,7 @@ def _start_needs_its_plan(pkg, a):
     rec = {} if why is not None else json.loads(_plan_record_path(a.package).read_text())
     rows = sum(len(b) for b in rec.get("batches") or [])
     source = _record_source(rec, _plan_key(a.package)) if why is None else None
-    if source is not None and (source.get("parentId") or rows > 1):
+    if source is not None and (source.get("parentId") or source.get("packageDir") or rows > 1):
         print(f"[E_NO_PLAN] Nothing was started: its plan quoted {rows} simulations, and the yes starts all of them "
               f"together.\n  Next: `deploy.py start-plan {_plan_key(a.package)}{budget_flag} --user-said-yes`.",
               file=sys.stderr)

@@ -234,6 +234,13 @@ class ALocalPackageIsPlannedAsABatch(Rig):
         self.assertIn("deploy.py start-plan steady-pullback --user-said-yes", err)
         self.assertEqual(self.created, [])
 
+    def test_create_after_a_batch_plan_of_one_variation_starts_nothing_and_names_start_plan(self):
+        self._plan(*VARIANTS[:2])
+        code, _out, err = self._main("create", str(self.pkg), "--simulation", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("deploy.py start-plan steady-pullback --user-said-yes", err)
+        self.assertEqual(self.created, [])
+
     def test_a_settings_fork_is_not_a_row_of_a_batch_plan(self):
         self._plan(*VARIANTS)
         fork = self.root / "steady-pullback-pickier"
