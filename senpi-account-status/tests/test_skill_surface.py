@@ -213,24 +213,49 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
         self.assertIn("what happens when my trial ends?", _flat(_split(SKILL)[0]))  # the router finds it
 
     def test_running_out_of_credits_stops_chat_and_simulations_not_the_agent(self):
-        # at zero credits AI chat stops and simulations pause; the agent and its live strategies keep
-        # running. Only a lapsed plan pauses the agent
+        # at zero credits AI chat stops and simulations pause; on an active plan the agent and its live
+        # strategies keep running
         text = _flat(_split(SKILL)[1]).lower()
         for stale in (
             "also stops the agent",
             "strategies that run on the agent stop",
             "running out of credits stops the strategies",
-            "the agent needs an active plan or credits left",
-            "and no credits are left",
-            "with no credits left",
+            "no stop moves",
+            "running out of credits does not stop a live strategy.",
         ):
             self.assertNotIn(stale, text, stale)
         for needle in (
-            "ai chat stops and every simulation pauses",
-            "the agent and the live strategies it runs keep running",
+            "at 100% ai chat and simulations stop",
+            "on an active plan your agent and strategies keep trading",
+            "top up or upgrade to restart ai chat now, or wait for renewal on <date>",
+            "ratchet stops run on senpi's backend, so they keep trailing even while the agent is paused",
             "paused simulations stay paused until the user resumes them",
-            "running out of credits does not stop a live strategy",
             "when `credits.remaining` is 0",
+        ):
+            self.assertIn(needle, text, needle)
+
+    def test_the_keep_trading_assurance_is_only_for_an_active_plan(self):
+        # an account with no plan that runs out of bought credits lapses: the agent and its strategies
+        # pause. The engine cannot see the plan, so the agent never promises trading from a balance alone
+        text = _flat(_split(SKILL)[1]).lower()
+        for needle in (
+            "what happens to the agent depends on the plan, which you cannot see",
+            "without a plan (pay as you go), running out pauses the agent and its strategies",
+            "never promise that strategies keep trading from the balance alone",
+            "without a plan, your agent and strategies pause until you buy credits or subscribe",
+            "running out of credits does not stop a live strategy on an active plan",
+        ):
+            self.assertIn(needle, text, needle)
+        self.assertNotIn("\"at 100% ai chat and simulations stop. your agent and strategies keep trading", text)
+        self.assertIn("**on an active plan, out of credits stops chat and simulations, not the agent.**", text)
+
+    def test_a_lapse_is_paused_only_once_the_credits_are_gone(self):
+        # a lapsed plan with credits left stays entitled; the pause comes when they run out
+        text = _flat(_split(SKILL)[1]).lower()
+        for needle in (
+            "and no credits are left, senpi pauses the agent",
+            "the agent needs an active plan or credits left",
+            "subscribing, buying credits, a successful renewal or an upgrade brings the agent",
         ):
             self.assertIn(needle, text, needle)
 
