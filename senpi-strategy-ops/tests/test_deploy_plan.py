@@ -445,7 +445,15 @@ class AStartNeedsItsPlan(unittest.TestCase):
         orig_gw = _cli.gateway_call
         self.addCleanup(lambda: [setattr(deploy, n, f) for n, f in orig.items()])
         self.addCleanup(lambda: setattr(_cli, "gateway_call", orig_gw))
-        deploy.run_deploy = lambda p, a, log: self.started.append((a.package, a.budget)) or 0
+        self.sent, self.start_answer, self.dies_before_start = [], _answer("ok", {"deployId": "d-1"}), False
+
+        def _run_deploy(p, a, log):
+            self.started.append((a.package, a.budget))
+            if self.dies_before_start:
+                raise SystemExit(deploy.EXIT_INTERNAL)
+            deploy.start_deploy(p, a, log)
+            return 0
+        deploy.run_deploy = _run_deploy
         deploy.ensure_pkg = lambda *a, **k: types.SimpleNamespace(id="dip-gift", dir=self.pkg_dir,
                                                                     instances=self.instances)
         deploy._fork_for_deploy = lambda p, a, log: p
@@ -461,6 +469,9 @@ class AStartNeedsItsPlan(unittest.TestCase):
                 self.quoted.append(params.get("packageDir"))
                 return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": 10,
                                       "creditsPerDay": 240, "creditsPerHourAfter": 10})
+            if method in (START, "senpi.deploy.start"):
+                self.sent.append(params)
+                return self.start_answer
             if method == BATCH and (params or {}).get("dryRun") is True:
                 return _answer("refused", None, "[INVALID_REQUEST] a batch takes a strategy with one instance; "
                                                 "dip-gift has 2 (long, short).")
@@ -549,6 +560,17 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self.started), 1)
 
+    def test_forks_quoted_together_start_on_one_yes(self):
+        # code-changing variations: every fork is quoted in the list's message, and the one yes starts them
+        forks = [_write_pkg(self.root, "dip-gift-a"), _write_pkg(self.root, "dip-gift-b")]
+        self.chats = [_chat(wrote_s_ago=0)]
+        for fork in forks:
+            self._plan(ref=str(fork), age=30)
+        for fork in forks:
+            code, _out, err = self._main("create", str(fork), "--simulation", "--user-said-yes")
+            self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.sent), 2)
+
     def test_a_subagent_or_background_chat_is_not_the_user(self):
         self.chats = [_chat(wrote_s_ago=30), _chat(wrote_s_ago=0, spawnDepth=1),
                       _chat(wrote_s_ago=0, isBackground=True)]
@@ -624,6 +646,43 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.assertIn("[E_NO_PLAN]", err)
         self.assertEqual(len(self.started), 1)
 
+    def test_a_start_that_dies_before_it_is_sent_keeps_its_quote(self):
+        # the validate is killed and the deploy says "re-run this command": the re-run starts it, once
+        self._plan()
+        self.dies_before_start = True
+        code, _out, err = self._start()
+        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
+        self.assertEqual(self.sent, [])
+        self.dies_before_start = False
+        code, _out, err = self._start()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.sent), 1)
+        code, _out, err = self._start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_start_the_box_cannot_take_keeps_its_quote(self):
+        self._plan()
+        self.start_answer = _answer("unknown_method", None, "unknown method senpi.deploy.startSimulation")
+        code, _out, err = self._start()
+        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
+        self.assertIn("NOTHING WAS DISPATCHED", err)
+        self.start_answer = _answer("ok", {"deployId": "d-1"})
+        code, _out, err = self._start()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_start_the_runtime_answered_spends_its_quote(self):
+        self._plan()
+        self.start_answer = _answer("refused", None, "[E_BUDGET] not enough left")
+        code, _out, err = self._start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        code, _out, err = self._start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(len(self.sent), 1)
+
     def test_a_simulation_through_runtime_needs_its_plan_too(self):
         code, _out, err = self._main("runtime", str(self.pkg_dir), "--simulation", "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
@@ -647,7 +706,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         os.environ["SENPI_STRATEGIES_DIR"] = tmp
         self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old) if old is not None
                         else os.environ.pop("SENPI_STRATEGIES_DIR", None))
-        self.calls = []
+        self.calls, self.batch_answer = [], None
         orig = _cli.gateway_call
         self.addCleanup(lambda: setattr(_cli, "gateway_call", orig))
         orig_sleep = deploy._sleep
@@ -660,6 +719,8 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
             if method == BATCH:
                 if params.get("dryRun"):
                     return _batch_quote(params)
+                if self.batch_answer is not None:
+                    return self.batch_answer
                 return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": [
                     {"label": v["label"], "status": "starting"} for v in params["variants"]]})
             if method == "senpi.simulations.batchStatus":
@@ -707,6 +768,26 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NO_PLAN]", err)
         self.assertEqual(len(self._starts()), 1)
+
+    def test_a_batch_the_box_cannot_take_keeps_its_plan(self):
+        self._plan()
+        self.batch_answer = _answer("unknown_method", None, "unknown method senpi.simulations.startBatch")
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
+        self.batch_answer = None
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._starts()), 2)
+
+    def test_a_call_start_the_box_cannot_take_keeps_its_plan(self):
+        self._plan()
+        self.batch_answer = _answer("unknown_method", None, "unknown method senpi.simulations.startBatch")
+        code, _out, err = self._call_start()
+        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
+        self.assertIn("Nothing was started", err)
+        self.batch_answer = None
+        code, _out, err = self._call_start(requestId="r-again")
+        self.assertEqual(code, 0, err)
 
     def test_a_catalog_start_through_call_spends_its_plan(self):
         self._plan()
