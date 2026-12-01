@@ -290,9 +290,7 @@ Depth: [`references/lifecycle.md`](references/lifecycle.md).
 > [`references/lifecycle.md`](references/lifecycle.md) ·
 > [`references/refusal-playbook.md`](references/refusal-playbook.md).
 
-### Host prerequisites
-`openclaw` + the `@senpi-ai/runtime` plugin running, **new enough to carry the `senpi deploy` verb** — on a skewed box the start fails at exit `1` saying which side is behind, with **nothing dispatched**: no job, no wallet, no funds ([`references/lifecycle.md`](references/lifecycle.md) has both directions and the fix).
-Also `SENPI_AUTH_TOKEN` exported (the same token the MCP session uses); **Python 3 only — no PyYAML/pip needed**. Smoke with `deploy.py validate <id>` first.
+Host prerequisites and install: [`references/lifecycle.md`](references/lifecycle.md#host-prerequisites-and-install).
 
 ### Final step — tell the user HOW each strategy runs (REQUIRED on every deploy)
 
@@ -398,7 +396,3 @@ words first**. Its other refusals name an in-place fix. Everything else: [`refer
 - The wallet-creation MCP call carries attribution **`skillName`/`skillVersion` = the package
   `strategy.yaml` `id`/`version`** (not this skill's); `deploy.py` does it automatically.
 - The runtime package is **`@senpi-ai/runtime`** — never `@senpi/runtime`.
-
-## Install — include the MCP helper
-
-The scripts import a vendored MCP helper, `scripts/mcp_client.py`, at runtime — **install the whole `scripts/` directory** (omitting `mcp_client.py` fails with `No module named 'mcp_client'`). Stdlib only, no other runtime dependencies.
