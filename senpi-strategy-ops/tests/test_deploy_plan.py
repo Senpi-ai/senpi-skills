@@ -28,6 +28,7 @@ BATCH = "senpi.simulations.startBatch"
 START = "senpi.deploy.startSimulation"
 HEALTH = "senpi.getHealthStatus"
 QUESTION = "Simulate these first, or take it live as it is now?"
+CAPABILITIES = {"simulationYesGate": True, "simulationBatchPackageDir": True}
 
 
 def _answer(kind, payload=None, message=None):
@@ -104,7 +105,7 @@ class Plan(unittest.TestCase):
         def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             self.calls.append((method, dict(params or {})))
             if method == HEALTH:
-                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
+                return _answer("ok", {"deploy": {"capabilities": CAPABILITIES}})
             if method == BATCH:
                 return self.batch(params)
             if method == START:
@@ -332,15 +333,17 @@ class Plan(unittest.TestCase):
         self.assertIn("All 3: 30 credits an hour (720 a day).", out)
         self.assertEqual([p["budgetUsd"] for m, p in self.calls if m == BATCH], [250])
 
-    def test_the_users_own_package_is_quoted_through_its_simulation_dry_run(self):
+    def test_the_users_own_package_is_quoted_as_one_batch_of_the_design_and_its_variations(self):
         pkg = self.root / "dip-gift"
         pkg.mkdir()
         code, out, err = self._run(str(pkg), "--design", "buys BTC and ETH dips in an uptrend",
                                    "--trades", "1 to 3 times a week", *self.VARIANTS)
         self.assertEqual(code, 0, err)
-        starts = [p for m, p in self.calls if m == START]
-        self.assertEqual(len(starts), 1)
-        self.assertIs(starts[0]["dryRun"], True)
+        self.assertEqual([m for m, _p in self.calls if m == START], [])
+        [quote] = [p for m, p in self.calls if m == BATCH]
+        self.assertIs(quote["dryRun"], True)
+        self.assertEqual(quote["packageDir"], str(pkg))
+        self.assertEqual([v["label"] for v in quote["variants"]], ["as-designed", "pickier", "wider-stop"])
         self.assertIn("Test plan for dip-gift, on virtual money", out)
         self.assertIn("All 3: 30 credits an hour (720 a day).", out)
         self.assertEqual(out.strip().splitlines()[-1], QUESTION)
@@ -382,15 +385,24 @@ class AStartNeedsItsPlan(unittest.TestCase):
         deploy.start_request_ids_supported = lambda log, as_json=False: True
         self.chats = None
 
+        orig_sleep = deploy._sleep
+        self.addCleanup(lambda: setattr(deploy, "_sleep", orig_sleep))
+        deploy._sleep = lambda s: None
+
         def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             if method == HEALTH:
-                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
-            if method == START and (params or {}).get("dryRun") is True:
+                return _answer("ok", {"deploy": {"capabilities": CAPABILITIES}})
+            if method == BATCH and (params or {}).get("dryRun") is True:
                 self.quotes.append((method, dict(params)))
                 if self.quote_fails:
                     return _answer("error", None, "simulation-service is temporarily unavailable")
-                return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": 10,
-                                      "creditsPerDay": 240, "creditsPerHourAfter": 10})
+                return _batch_quote(params)
+            if method == BATCH:
+                self.started.append((params["packageDir"], params["budgetUsd"]))
+                return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": []})
+            if method == "senpi.simulations.batchStatus":
+                return _answer("ok", {"requestId": params["requestId"], "rows": [
+                    {"label": "as-designed", "status": "started", "phase": "live"}]})
             if method == "sessions.list":
                 return _chats_answer(self.chats)
             raise AssertionError(f"unexpected gateway call {method} {params}")
@@ -498,12 +510,6 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NO_PLAN]", err)
 
-    def test_a_variation_fork_of_a_started_simulation_needs_no_plan_of_its_own(self):
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes",
-                                     "--variant-of", "simulation-11111111-2222-4333-8444-555555555555",
-                                     "--batch", "b-1")
-        self.assertEqual(code, 0, err)
-
     def _write_books(self, name="two-books"):
         pkg = self.root / name
         pkg.mkdir()
@@ -591,9 +597,9 @@ scanners:
 
 
 class AStartRunsWhatWasQuoted(unittest.TestCase):
-    """`create spider --simulation` of a catalog template reuses the user's existing fork of it untouched. On
-    dev the user's fork had a third book: `plan spider` quoted the two-book template at 20 credits an hour,
-    and the yes started the fork's three simulations at 30."""
+    """`plan spider` of a catalog template of several wallets quotes the user's fork of it, edits and all,
+    and the yes starts that fork. On dev the user's fork had a third book: `plan spider` quoted the two-book
+    template at 20 credits an hour, and the yes started the fork's three simulations at 30."""
 
     OWNER = "TopCharcoalVest"
     FORK = "topcharcoalvest-spider"
@@ -621,24 +627,31 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
         orig_gw = _cli.gateway_call
         self.addCleanup(lambda: [setattr(deploy, n, f) for n, f in orig.items()])
         self.addCleanup(lambda: setattr(_cli, "gateway_call", orig_gw))
-        deploy.run_deploy = lambda p, a, log: self.started.append(
-            (Path(p.dir).name, [i.name for i in p.instances])) or 0
+        deploy.run_deploy = lambda p, a, log: self.fail("a simulation start never runs the deploy verb")
         deploy.ensure_pkg = lambda arg, ref, log: deploy._pkg.load(arg)
         deploy.full_validate = lambda p: []
         deploy.start_request_ids_supported = lambda log, as_json=False: True
         deploy.revalidate = lambda dirs, log, measure=False: (True, "", False, None)
         deploy._username = lambda: self.OWNER
+        orig_sleep = deploy._sleep
+        self.addCleanup(lambda: setattr(deploy, "_sleep", orig_sleep))
+        deploy._sleep = lambda s: None
 
         def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             if method == HEALTH:
-                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
-            if method == START and (params or {}).get("dryRun") is True:
+                return _answer("ok", {"deploy": {"capabilities": CAPABILITIES}})
+            if method == BATCH and (params or {}).get("dryRun") is True:
                 self.quotes.append(Path(params["packageDir"]).name)
                 if self.quote_fails:
                     return _answer("error", None, "simulation-service is temporarily unavailable")
-                per_hour = 10 * len(deploy._pkg.load(params["packageDir"]).instances)
-                return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": per_hour,
-                                      "creditsPerDay": per_hour * 24, "creditsPerHourAfter": per_hour})
+                return _batch_quote(params, per_hour=10 * len(deploy._pkg.load(params["packageDir"]).instances))
+            if method == BATCH:
+                pkg = deploy._pkg.load(params["packageDir"])
+                self.started.append((Path(params["packageDir"]).name, [i.name for i in pkg.instances]))
+                return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": []})
+            if method == "senpi.simulations.batchStatus":
+                return _answer("ok", {"requestId": params["requestId"], "rows": [
+                    {"label": "as-designed", "status": "started", "phase": "live"}]})
             if method == "sessions.list":
                 return _chats_answer(None)
             raise AssertionError(f"unexpected gateway call {method} {params}")
@@ -706,15 +719,6 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
         self.assertIn("deploy.py plan spider --budget 1000", err)
         self.assertEqual(self.started, [])
 
-    def test_a_copy_made_after_the_template_was_quoted_starts_nothing(self):
-        code, _out, err = self._plan()
-        self.assertEqual(code, 0, err)
-        self._add_book(self._fork())
-        code, _out, err = self._start()
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertEqual(self.started, [])
-
     def test_an_edit_whose_new_quote_failed_starts_nothing(self):
         fork = self._fork()
         code, _out, err = self._plan()
@@ -729,10 +733,11 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
         self.assertIn("[E_NO_PLAN]", err)
         self.assertEqual(self.started, [])
 
-    def test_with_no_copy_yet_the_template_is_quoted_and_the_yes_forks_it(self):
+    def test_with_no_copy_yet_the_plan_makes_it_and_the_yes_starts_it(self):
         code, out, err = self._plan()
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.quotes, ["spider"])
+        self.assertEqual(self.quotes, [self.FORK])
+        self.assertIn(f"{self.FORK}, made from spider just now", out)
         self.assertIn("20 credits an hour", out)
         code, _out, err = self._start()
         self.assertEqual(code, 0, err)
