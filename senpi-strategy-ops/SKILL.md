@@ -40,7 +40,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.19"
+  version: "3.43.20"
   platform: senpi
   exchange: hyperliquid
   requires:
