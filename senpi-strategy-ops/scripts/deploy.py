@@ -18,6 +18,7 @@ see `stale_proof_dirs`, which keys on the gate's structured evidence, never on i
   python3 deploy.py validate <id>                                  # preflight (no money, nothing installed; DOES fetch a bare id)
   python3 deploy.py create   <id> --budget <usd> [--max-wait S]    # run the deploy (create+fund+install+tick)
   python3 deploy.py runtime  <id> [--decision-model M]             # resume/complete the same deploy
+  python3 deploy.py runtime  <id|dir> --simulation [--request-id R] # restart a started batch's interrupted rows
   python3 deploy.py plan     <id|dir> [--variant ...]              # quote the design and its variations as one batch
   python3 deploy.py start-plan <id|dir> --user-said-yes            # on the yes: start exactly that batch
                                                                    #   (`create <id> --simulation --user-said-yes` too)
@@ -3050,6 +3051,49 @@ def cmd_start_plan(a):
         end_command_budget()
 
 
+def cmd_resume_batch(a):
+    """`runtime <package> --simulation`: sends the start of the batch that started it again, so the
+    runtime restarts that batch's interrupted rows under the user's yes to it. No new yes is asked:
+    the runtime re-spends that same yes for the batch's own requestId, and a new batch is not
+    reachable from here."""
+    request_id = a.batch_request_id or (_plan_record(a.package) or {}).get("startedAs")
+    if not isinstance(request_id, str) or not request_id:
+        print(f"[E_NO_BATCH] Nothing was started: no batch started from {a.package} is recorded on this box. An "
+              f"interrupted simulation restarts only through the batch that started it: re-run this with "
+              f"--request-id <its requestId> (the one `deploy.py batch-wait` and the runtime's refusal name). "
+              f"A simulation that never started is a new batch: `deploy.py plan {a.package}`, relayed, end your "
+              f"turn, and `deploy.py start-plan {a.package} --user-said-yes` after their yes.", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    params = {"requestId": request_id, "userSaidYes": True}
+    if a.dry_run:
+        print("planned: " + shlex.join(_cli.gateway_argv("senpi.simulations.startBatch", params, START_RPC_MS)))
+        return 0
+    begin_command_budget(START_WALL_S + BATCH_WAIT_BUDGET)
+    try:
+        _kind, caps = _deploy_capabilities()
+        if caps is not None and caps.get("simulationBatchResume") is not True:
+            print(f"Nothing was started: this box's runtime cannot restart a batch's rows yet. Read the batch with "
+                  f"`deploy.py batch-wait {request_id}`; to restart its interrupted rows, update the runtime plugin "
+                  f"(openclaw plugins install @senpi-ai/runtime, or wait for its own update) and re-run this "
+                  f"command. Never start them another way.", file=sys.stderr)
+            return EXIT_INTERNAL
+        r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
+        if r["kind"] == "refused":
+            print(f"{r['message']}\n  Nothing was restarted. Do what it says; never start it another way, and "
+                  f"never ask the user again for this batch.", file=sys.stderr)
+            return EXIT_CODES["refused"]
+        if r["kind"] != "ok":
+            print(f"The restart was not confirmed ({r['message'] or r['kind']}). Read `deploy.py batch-wait "
+                  f"{request_id}` before anything else.", file=sys.stderr)
+            return EXIT_INTERNAL
+        restarted = (r["payload"] or {}).get("restarted") if isinstance(r["payload"], dict) else None
+        print(f"Restarted: {', '.join(restarted)}." if restarted else
+              f"Nothing in batch {request_id} needed a restart.")
+        return cmd_batch_wait(argparse.Namespace(request_id=request_id, budget=BATCH_WAIT_BUDGET, json=False))
+    finally:
+        end_command_budget()
+
+
 def _design_value(ref, key):
     """The value the design's runtime.yaml already has for a variation key, or _MISSING when the package
     is not on disk or does not name it. `strategy.<k>`, `scanner.inputs.<name>` (or a bare input name),
@@ -3099,7 +3143,8 @@ def _simulation_flag(p):
     p.add_argument("--simulation", action="store_true",
                    help="Run the package as a simulation: simulated money, no real funds move. With create, "
                         "it starts the batch `deploy.py plan` quoted, as start-plan does; with runtime, it "
-                        "resumes an interrupted start.")
+                        "restarts the interrupted rows of the batch that started it, under the user's yes to "
+                        "that batch (no new yes).")
     p.add_argument("--user-said-yes", dest="user_said_yes", action="store_true",
                    help="With --simulation: the user saw the cost in this chat and said yes. Without it, "
                         "--simulation starts nothing.")
@@ -3158,6 +3203,9 @@ def _main(argv):
                     help="Seconds the job waits to observe one verified scanner tick (0 skips).")
     pr.add_argument("--dry-run", action="store_true")
     _simulation_flag(pr)
+    pr.add_argument("--request-id", dest="batch_request_id", default=None,
+                    help="With --simulation: the requestId of the batch to restart. Default: the one "
+                         "start-plan recorded for this package.")
     _ownership_flags(pr)
 
     # `fork` makes the user's copy of a template and stops there — no money, nothing installed. It is
@@ -3265,7 +3313,9 @@ def _main(argv):
         if problem:
             print(f"[INVALID_REQUEST] --from-simulation: {problem}. Nothing was started.", file=sys.stderr)
             sys.exit(EXIT_CODES["refused"])
-    if a.cmd in ("create", "runtime"):
+    if a.cmd == "runtime" and a.simulation:
+        sys.exit(cmd_resume_batch(a))
+    if a.cmd == "create":
         _simulation_waits_for_the_yes(a)
     if a.cmd == "create" and a.simulation and not a.dry_run:
         sys.exit(cmd_start_plan(a))

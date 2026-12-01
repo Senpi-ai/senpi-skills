@@ -1134,7 +1134,7 @@ class DeploySimulation(unittest.TestCase):
         self.assertIn("senpi.deploy.startSimulation", text)
         self.assertNotIn("senpi.deploy.start ", text)
 
-    def test_the_parser_takes_simulation_on_runtime_and_a_live_create_stays(self):
+    def test_a_live_runtime_and_a_live_create_stay_on_the_deploy_verb(self):
         seen = []
         orig = deploy.run_deploy, deploy.ensure_pkg, deploy._fork_for_deploy, deploy.outside_durable_root, \
             deploy.full_validate, deploy.start_request_ids_supported
@@ -1146,14 +1146,14 @@ class DeploySimulation(unittest.TestCase):
         deploy.full_validate = lambda p: []
         deploy.start_request_ids_supported = lambda log, as_json=False: True
         try:
-            for argv in (["runtime", "omega", "--budget", "30", "--simulation", "--user-said-yes"],
+            for argv in (["runtime", "omega", "--budget", "30"],
                          ["create", "omega", "--budget", "30"]):
                 with self.assertRaises(SystemExit):
                     deploy.main(["deploy.py", *argv])
         finally:
             (deploy.run_deploy, deploy.ensure_pkg, deploy._fork_for_deploy, deploy.outside_durable_root,
              deploy.full_validate, deploy.start_request_ids_supported) = orig
-        self.assertEqual(seen, [("runtime", True), ("create", False)])
+        self.assertEqual(seen, [("runtime", False), ("create", False)])
 
 
 class VerifySeesSimulations(unittest.TestCase):

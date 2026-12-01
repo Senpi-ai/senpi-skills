@@ -15,7 +15,6 @@ import re
 import shutil
 import sys
 import tempfile
-import types
 import unittest
 from pathlib import Path
 
@@ -224,22 +223,6 @@ class TheRuntimeHoldsTheYes(unittest.TestCase):
         self.assertIn("[E_QUOTE_NOT_ANSWERED]", err)
         self.assertIn("send the same call again unchanged", err)
         self.assertNotIn('"dryRun": true', err)
-
-    def test_a_resume_of_an_interrupted_simulation_is_the_runtimes_to_check(self):
-        resumed = []
-        names = ("run_deploy", "ensure_pkg", "_fork_for_deploy", "outside_durable_root", "full_validate",
-                 "start_request_ids_supported")
-        orig = {n: getattr(deploy, n) for n in names}
-        self.addCleanup(lambda: [setattr(deploy, n, f) for n, f in orig.items()])
-        deploy.run_deploy = lambda p, a, log: resumed.append((a.cmd, a.simulation)) or 0
-        deploy.ensure_pkg = lambda arg, *a, **k: types.SimpleNamespace(id="my-moose", dir=self.pkg, instances=["main"])
-        deploy._fork_for_deploy = lambda p, a, log: p
-        deploy.outside_durable_root = lambda p, cmd, simulation=False, **k: None
-        deploy.full_validate = lambda p: []
-        deploy.start_request_ids_supported = lambda log, as_json=False: True
-        code, _out, err = self._main("runtime", str(self.pkg), "--simulation", "--user-said-yes")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(resumed, [("runtime", True)])
 
 
 class NoBoxSideReplyGate(unittest.TestCase):
