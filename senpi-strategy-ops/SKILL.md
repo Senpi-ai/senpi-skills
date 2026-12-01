@@ -59,14 +59,14 @@ and you poll until it is terminal.
 
 ```
 openclaw senpi validate <recipe-dir>                                    # 0a. does it RUN? records the proof create needs
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py validate <id>              # 0b. preflight — structurally deploy-ready? (no money, nothing installed; a bare id is fetched to disk)
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py fork <id>                  # 0c. their copy on disk — only when levers move before funding
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py validate <id>  # 0b. preflight — structurally deploy-ready? (no money, nothing installed; a bare id is fetched to disk)
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py fork <id>  # 0c. their copy on disk — only when levers move before funding
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py create <id> --budget <usd> # 1. THE FUNDED PATH: forks it under their username, proves it, starts the deploy
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status                    # 2. read the job until terminal; the verified report (read-only)
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py                            # what am I running? (+ health)
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all                # teardown one strategy | EVERY open strategy and simulation
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status  # 2. read the job until terminal; the verified report (read-only)
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py   # what am I running? (+ health)
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all  # teardown one strategy | EVERY open strategy and simulation
 ```
-**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
+**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
 **"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package,
 run the structural preflight, then start the runtime's `senpi deploy` job, poll it, and relay its
 report **verbatim**; the live-universe gate is the verb's own, **pre-money**. Both call `openclaw gateway call senpi.*` (~1 s; the verbs take 30-160 s on 10.x): read the job with **`deploy.py status`**.
@@ -82,7 +82,7 @@ selective" ([`references/liveness-verification.md`](references/liveness-verifica
 the wallet it adopts, `create --budget` funds a NEW one (say the amount). PAUSED has no resume: tell the user,
 run nothing. **What is being closed decides the verb.** Trades ("close my trades", "the shorts", "flatten") → **flatten, keep it running** ([steps](references/lifecycle.md#flatten--close-the-trades-keep-the-strategy)): `strategy_close_positions` naming only the coins they asked for — never `coins: []`, never omit `coins` (that offboards the wallet). Close only on the *strategy* ("close / tear down <strategy>", "withdraw", "return funds") → `close.py`, or a yes to "the strategy shuts down, every position closes at market, funds return to main". Unsure → ask.
 A bare "stop" / "pause" / "stop trading" is ambiguous: ask once, "turn on watch-only (no new entries; open positions keep their DSL stops) or close everything at market?" Watch-only is `decision_mode: none` (below). Never call the MCP `strategy_pause` on a runtime strategy: it is for mirror strategies and has no resume.
-"Hard stop?" Yes: `max_loss_pct`, an exchange stop from entry. `phase1.enabled: false` only ends trailing; never "fix" it.
+"Hard stop?" Yes: `max_loss_pct`, exchange stop from entry (1x LONG at 100: none). `enabled: false` ends trailing only; never "fix" it.
 Pass the **strategy `id`** for a CATALOG strategy (what `senpi-strategy-discover` hands over, e.g.
 `spider`), fetched from the remote if not on disk; for a **locally-authored package, pass its DIRECTORY
 path**. Either way the package belongs in the **durable strategies root** (`SENPI_STRATEGIES_DIR` if
@@ -154,7 +154,7 @@ it**. Two tiers, and only the first
 stops anything: below the $10/wallet floor the deploy **refuses**; a wallet left with less than **its
 own** sizing needs still **deploys**, with a `[W_BUDGET_BELOW_STRATEGY_MIN]` warn to relay.
 ```
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py create spider --budget 300   # username PurpleFrog → purplefrog-spider, "PurpleFrog's Spider"
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py create spider --budget 300  # username PurpleFrog → purplefrog-spider, "PurpleFrog's Spider"
 ```
 It validates locally, starts the job — which itself refuses pre-money on a dead universe — then polls
 the job's record (`senpi.deploy.status`, the same read `deploy.py status` does) and prints its report verbatim. Flags: `--decision-model <model>` (only for a
@@ -290,9 +290,7 @@ Depth: [`references/lifecycle.md`](references/lifecycle.md).
 > [`references/lifecycle.md`](references/lifecycle.md) ·
 > [`references/refusal-playbook.md`](references/refusal-playbook.md).
 
-### Host prerequisites
-`openclaw` + the `@senpi-ai/runtime` plugin running, **new enough to carry the `senpi deploy` verb** — on a skewed box the start fails at exit `1` saying which side is behind, with **nothing dispatched**: no job, no wallet, no funds ([`references/lifecycle.md`](references/lifecycle.md) has both directions and the fix).
-Also `SENPI_AUTH_TOKEN` exported (the same token the MCP session uses); **Python 3 only — no PyYAML/pip needed**. Smoke with `deploy.py validate <id>` first.
+Host prerequisites and install: [`references/lifecycle.md`](references/lifecycle.md#host-prerequisites-and-install).
 
 ### Final step — tell the user HOW each strategy runs (REQUIRED on every deploy)
 
@@ -355,9 +353,9 @@ above) and nothing here is it:
 ## Close — stop → trigger → (agent polls)
 
 ```
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py spider      # stop runtime(s) + trigger strategy_close; re-run to poll
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --all       # close EVERY open strategy and simulation (all packages) + delete runtimes
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --strategy-id <id> | --address <wallet>   # a wallet with NO package at all
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py spider  # stop runtime(s) + trigger strategy_close; re-run to poll
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --all  # close EVERY open strategy and simulation (all packages) + delete runtimes
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --strategy-id <id> | --address <wallet>  # a wallet with NO package at all
 ```
 Per strategy: **stop the runtime** (if live) → **trigger `strategy_close`** (flattens **all** positions
 + closes the strategy, funds returned). `strategy_close` is **async**, so the script **does not wait** —
@@ -398,7 +396,3 @@ words first**. Its other refusals name an in-place fix. Everything else: [`refer
 - The wallet-creation MCP call carries attribution **`skillName`/`skillVersion` = the package
   `strategy.yaml` `id`/`version`** (not this skill's); `deploy.py` does it automatically.
 - The runtime package is **`@senpi-ai/runtime`** — never `@senpi/runtime`.
-
-## Install — include the MCP helper
-
-The scripts import a vendored MCP helper, `scripts/mcp_client.py`, at runtime — **install the whole `scripts/` directory** (omitting `mcp_client.py` fails with `No module named 'mcp_client'`). Stdlib only, no other runtime dependencies.

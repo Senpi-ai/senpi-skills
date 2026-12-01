@@ -742,6 +742,22 @@ def _call_quote_on_record(params):
     return None
 
 
+def _call_start_budget(params):
+    """The one budget every simulation of a catalog batch start starts at (a variant's own `budgetUsd`, else
+    the batch's), or None when `plan` cannot quote it: a variation of a running simulation (`parentId`),
+    no catalog strategy, or budgets that differ."""
+    if params.get("parentId") or not isinstance(params.get("strategy"), str) or not params["strategy"]:
+        return None
+    batch = params.get("budgetUsd", PLAN_BUDGET_USD)
+    budgets = {v.get("budgetUsd", batch) if isinstance(v, dict) else batch for v in params.get("variants") or [{}]}
+    if len(budgets) != 1:
+        return None
+    budget = budgets.pop()
+    if not isinstance(budget, (int, float)) or isinstance(budget, bool):
+        return None
+    return float(budget)
+
+
 def _call_start_without_plan(method, params):
     """Why a real batch start sent through `call` has no quote behind it, or None. A catalog batch `plan`
     can quote needs that plan; what `plan` cannot quote (variations of a running simulation, budgets that
@@ -753,13 +769,13 @@ def _call_start_without_plan(method, params):
     strategy = params.get("strategy")
     if not isinstance(strategy, str) or not strategy:
         return None
-    budget = params.get("budgetUsd", PLAN_BUDGET_USD)
-    if not isinstance(budget, (int, float)) or isinstance(budget, bool):
+    batch = params.get("budgetUsd", PLAN_BUDGET_USD)
+    if not isinstance(batch, (int, float)) or isinstance(batch, bool):
         return None
-    own = {v.get("budgetUsd") for v in params.get("variants") or [] if isinstance(v, dict)} - {None}
-    if own - {budget}:
+    budget = _call_start_budget(params)
+    if budget is None:
         return _call_quote_on_record(params)
-    return _plan_on_record(strategy, float(budget))
+    return _plan_on_record(strategy, budget)
 
 
 def cmd_call(a):
@@ -796,8 +812,10 @@ def cmd_call(a):
                    "the credits, end your turn; on their yes in the next message, send it again unchanged with "
                    "\"dryRun\": false")
         else:
-            nxt = (f"`deploy.py plan {strategy}` (with the --variant lines), relay it as given, end your turn; "
-                   f"on their yes, `deploy.py start-plan {strategy} --user-said-yes`")
+            budget = _call_start_budget(params)
+            flag = "" if budget == PLAN_BUDGET_USD else f" --budget {budget:g}"
+            nxt = (f"`deploy.py plan {strategy}{flag}` (with the --variant lines), relay it as given, end your "
+                   f"turn; on their yes, `deploy.py start-plan {strategy}{flag} --user-said-yes`")
         print(f"[E_NO_PLAN] Nothing was started: {why}. A batch starts only as the user saw it quoted, after "
               f"their yes in a later message.\n  Next: {nxt}.", file=sys.stderr)
         return EXIT_CODES["refused"]
@@ -2940,14 +2958,16 @@ def _plan_quote_and_print(a, variants, budgets):
         quotes[b] = (each, after)
     print(render_plan(name, a.design, a.trades, variants, quotes))
     print("\n" + _plan_after_yes(a.package, variants, local), file=sys.stderr)
-    _write_plan_record(a.package, list(quotes), variants)
+    _write_plan_record(a.package, list(quotes), variants, quotes)
     return 0
 
 
 PLAN_RECORD_DIR = ".simulation-plans"
 PLAN_RECORD_TTL_S = 6 * 3600
-# A start this soon after its plan came in the same turn: the user has not seen the plan yet.
+# Only when the gateway cannot say whether the user wrote since the plan: a start this soon after it
+# is taken to be the same turn.
 PLAN_MIN_GAP_S = 15
+SESSIONS_READ_LIMIT = 50
 _MISSING = object()
 
 
@@ -2959,23 +2979,51 @@ def _plan_record_path(ref):
     return _pkg.strategies_root() / PLAN_RECORD_DIR / f"{_plan_key(ref)}.json"
 
 
-def _write_plan_record(ref, budgets, variants):
+def _write_plan_record(ref, budgets, variants, quotes=None):
     """What `plan` quoted, so `create --simulation --user-said-yes` can tell a start the user saw quoted
-    from one the agent made up. Best-effort: a record that cannot be written makes the start refuse."""
+    from one the agent made up. Best-effort: a record that cannot be written makes the start refuse.
+    The same quote again keeps the time it was first printed: the user said yes to that one, and a
+    re-quote in the turn of their yes must not make it look unseen."""
     path = _plan_record_path(ref)
+    quote = {"package": str(ref), "budgets": budgets, "local": _plan_is_local(ref),
+             "variants": [{"label": v["label"], "settings": v["settings"]} for v in variants],
+             "costs": [[b, *quotes[b]] for b in budgets] if quotes else None}
+    at = time.time()
+    try:
+        prior = json.loads(path.read_text())
+        if (isinstance(prior, dict) and isinstance(prior.get("at"), (int, float))
+                and at - prior["at"] <= PLAN_RECORD_TTL_S
+                and {k: v for k, v in prior.items() if k != "at"} == json.loads(json.dumps(quote))):
+            at = prior["at"]
+    except (OSError, ValueError):
+        pass
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"at": time.time(), "package": str(ref), "budgets": budgets,
-                                    "local": _plan_is_local(ref),
-                                    "variants": [{"label": v["label"], "settings": v["settings"]}
-                                                 for v in variants]}))
+        path.write_text(json.dumps({"at": at, **quote}))
     except OSError as e:
         print(f"note: the plan could not be recorded ({e}); a start of this package will ask for plan again.",
               file=sys.stderr)
 
 
+def _user_wrote_since(at):
+    """True when a person sent a message to this agent after `at` (epoch seconds), False when none did,
+    None when the gateway cannot say. Reads each chat's `lastInteractionAt`, which OpenClaw moves on the
+    user's own messages and not on system events; subagent and background chats are not the user."""
+    r = _gw("sessions.list", {"limit": SESSIONS_READ_LIMIT}, 8000, 15)
+    sessions = r["payload"].get("sessions") if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
+    if not isinstance(sessions, list):
+        return None
+    seen = [s.get("lastInteractionAt") for s in sessions
+            if isinstance(s, dict) and not s.get("spawnDepth") and not s.get("isBackground")]
+    seen = [t for t in seen if isinstance(t, (int, float)) and not isinstance(t, bool)]
+    if not seen:
+        return None
+    return max(seen) > at * 1000
+
+
 def _plan_on_record(ref, budget):
-    """None when `plan` quoted `ref` at `budget` within PLAN_RECORD_TTL_S, else why not."""
+    """None when `plan` quoted `ref` at `budget` within PLAN_RECORD_TTL_S and the user has written since,
+    else why not."""
     try:
         rec = json.loads(_plan_record_path(ref).read_text())
     except (OSError, ValueError):
@@ -2985,11 +3033,12 @@ def _plan_on_record(ref, budget):
     age = time.time() - rec["at"]
     if age > PLAN_RECORD_TTL_S:
         return "its plan is more than 6 hours old"
-    if age < PLAN_MIN_GAP_S:
-        return ("its plan was printed in this same turn, so the user has not seen it: show it, end your turn, "
-                "and start only on the yes in their next message")
     if not any(isinstance(q, (int, float)) and abs(q - budget) < 0.005 for q in rec.get("budgets") or []):
         return f"its plan did not quote {_plan_money(budget)}"
+    wrote = _user_wrote_since(rec["at"])
+    if wrote is False or (wrote is None and age < PLAN_MIN_GAP_S):
+        return ("the user has sent no message since its plan was printed, so this is still the turn that "
+                "quoted it: show it, end your turn, and start only on the yes in their next message")
     return None
 
 

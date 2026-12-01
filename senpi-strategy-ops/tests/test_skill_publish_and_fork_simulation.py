@@ -51,6 +51,10 @@ class Fork(unittest.TestCase):
         self.assertIn("`senpi deploy --fork-of <id> --dry-run`", RULE)
         self.assertIn("show the quote, end the turn: the request is never the yes.", RULE)
 
+    def test_a_refused_fork_stops_and_never_takes_another_route(self):
+        self.assertIn("the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a "
+                      "fresh deploy.", RULE)
+
     def test_only_the_yes_starts_it_and_its_status_is_followed(self):
         self.assertIn("After their yes, the same with `--user-said-yes` for `--dry-run`, then "
                       "`senpi deploy fork-status <requestId>`.", RULE)
