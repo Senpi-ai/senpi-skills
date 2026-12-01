@@ -1152,8 +1152,8 @@ class DeploySimulation(unittest.TestCase):
         self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old_root) if old_root is not None
                         else os.environ.pop("SENPI_STRATEGIES_DIR", None))
         def _quoted():
-            deploy._write_plan_record("omega", [30.0], [], by_package=False)  # the user saw omega quoted at $30
-            rec = deploy._plan_record_path("omega")                           # by `plan`, in an earlier turn
+            deploy._write_plan_record("omega", [30.0], [], None)  # the user saw omega quoted at $30 by `plan`,
+            rec = deploy._plan_record_path("omega")            # in a turn before this one
             rec.write_text(json.dumps({**json.loads(rec.read_text()), "at": time.time() - deploy.PLAN_MIN_GAP_S - 1}))
         try:
             for argv in (["create", "omega", "--budget", "30", "--simulation", "--user-said-yes"],

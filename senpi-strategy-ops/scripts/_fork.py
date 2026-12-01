@@ -163,10 +163,10 @@ def _same_lineage(dest, template_id):
     return ((have.manifest or {}).get("forked_from") or {}).get("id") == template_id
 
 
-def fork(pkg, root, owner=None, name=None, log=lambda m: None, simulation=False):
-    """Make (or reuse) the user's fork of `pkg` under `root`. Returns `(dir, info)`.
+def resolve(pkg, root, owner=None, name=None, simulation=False):
+    """`(dest, reused)`: the directory `fork` makes or reuses for `pkg` under `root`, reading only.
 
-    Reuse is by lineage: an existing directory is returned untouched when it is a fork of this same
+    Reuse is by lineage: an existing directory is reused untouched when it is a fork of this same
     template (a live fork keeps its deploy state; a fork is a copy, so a newer template is not grafted
     onto it). Any other occupant of the name is refused rather than overwritten.
 
@@ -181,31 +181,42 @@ def fork(pkg, root, owner=None, name=None, log=lambda m: None, simulation=False)
         ff = parent_ff or {}
         raise ForkError(f"{pkg.id} is already a fork (of {ff.get('id')} {ff.get('version')}) — deploy it by "
                         f"directory, or copy it with its edits under --name <their words>")
-    fid, display = names_for(pkg, owner, name)
+    fid, _display = names_for(pkg, owner, name)
     root = Path(root)
     old = legacy_id(pkg, owner, name)
     if (parent_ff is None and not simulation and old != fid and not (root / fid).exists()
             and (root / old).is_dir() and _same_lineage(root / old, pkg.id)):
         fid = old
     dest = root / fid
+    if not dest.exists():
+        return dest, False
+    if parent_ff is not None:
+        raise ForkError(f"{dest} exists — deploy it by directory if it is this copy, or pass --name <another name>")
+    try:
+        have = _pkg.load(dest)
+    except _pkg.BadPackage as e:
+        raise ForkError(f"{dest} exists but is not a package ({e}) — move it aside or pass --name <another name>")
+    if ((have.manifest or {}).get("forked_from") or {}).get("id") != pkg.id:
+        raise ForkError(f"{dest} exists and is not a fork of {pkg.id} — pass --name <another name>")
+    return dest, True
+
+
+def fork(pkg, root, owner=None, name=None, log=lambda m: None, simulation=False):
+    """Make (or reuse, per `resolve`) the user's fork of `pkg` under `root`. Returns `(dir, info)`."""
+    dest, reused = resolve(pkg, root, owner, name, simulation)
+    parent_ff = (pkg.manifest or {}).get("forked_from")
+    fid, display = dest.name, names_for(pkg, owner, name)[1]
     lineage = dict(id=str(parent_ff.get("id")), version=str(parent_ff.get("version"))) if parent_ff else \
         dict(id=pkg.id, version=str(pkg.version))
     info = dict(id=fid, display=display, forked_from=lineage,
-                runtimes=[f"{fid}-{i.name}" for i in pkg.instances], dir=str(dest), reused=False)
-    if dest.exists() and parent_ff is not None:
-        raise ForkError(f"{dest} exists — deploy it by directory if it is this copy, or pass --name <another name>")
-    if dest.exists():
-        try:
-            have = _pkg.load(dest)
-        except _pkg.BadPackage as e:
-            raise ForkError(f"{dest} exists but is not a package ({e}) — move it aside or pass --name <another name>")
+                runtimes=[f"{fid}-{i.name}" for i in pkg.instances], dir=str(dest), reused=reused)
+    if reused:
+        have = _pkg.load(dest)
         ff = (have.manifest or {}).get("forked_from") or {}
-        if ff.get("id") != pkg.id:
-            raise ForkError(f"{dest} exists and is not a fork of {pkg.id} — pass --name <another name>")
-        info["reused"] = True
         info["display"] = (have.catalog or {}).get("name") or display
         log(f"  fork {fid} already exists ({info['display']}, from {ff.get('id')} {ff.get('version')}) — using it")
         return dest, info
+    root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     shutil.copytree(pkg.dir, dest, ignore=_ignore)
     try:

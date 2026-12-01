@@ -438,6 +438,8 @@ class AStartNeedsItsPlan(unittest.TestCase):
                         else os.environ.pop("SENPI_STRATEGIES_DIR", None))
         self.pkg_dir = _write_pkg(self.root)
         self.started, self.quoted = [], []
+        self.quotes = []
+        self.quote_fails = False
         self.instances = ["main"]
         names = ("run_deploy", "ensure_pkg", "_fork_for_deploy", "outside_durable_root", "full_validate",
                  "start_request_ids_supported")
@@ -454,8 +456,8 @@ class AStartNeedsItsPlan(unittest.TestCase):
             deploy.start_deploy(p, a, log)
             return 0
         deploy.run_deploy = _run_deploy
-        deploy.ensure_pkg = lambda *a, **k: types.SimpleNamespace(id="dip-gift", dir=self.pkg_dir,
-                                                                    instances=self.instances)
+        deploy.ensure_pkg = lambda arg, *a, **k: types.SimpleNamespace(
+            id=Path(arg).name, dir=deploy._pkg.resolve_pkg_dir(arg), instances=self.instances)
         deploy._fork_for_deploy = lambda p, a, log: p
         deploy.outside_durable_root = lambda p, cmd, simulation=False, **k: None
         deploy.full_validate = lambda p: []
@@ -467,6 +469,9 @@ class AStartNeedsItsPlan(unittest.TestCase):
                 return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
             if method == START and (params or {}).get("dryRun") is True:
                 self.quoted.append(params.get("packageDir"))
+                self.quotes.append((method, dict(params)))
+                if self.quote_fails:
+                    return _answer("error", None, "simulation-service is temporarily unavailable")
                 return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": 10,
                                       "creditsPerDay": 240, "creditsPerHourAfter": 10})
             if method in (START, "senpi.deploy.start"):
@@ -637,6 +642,45 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.assertIn("[E_NO_PLAN]", err)
         self.assertEqual(self.started, [])
 
+    def _write_books(self, name="two-books"):
+        pkg = self.root / name
+        pkg.mkdir()
+        (pkg / "strategy.yaml").write_text(
+            f"id: {name}\ninstances:\n  - name: long\n    runtime: long/runtime.yaml\n"
+            f"  - name: short\n    runtime: short/runtime.yaml\n")
+        for book in ("long", "short"):
+            (pkg / book).mkdir()
+            (pkg / book / "runtime.yaml").write_text(RUNTIME_YAML)
+        self.instances = ["long", "short"]
+        return pkg
+
+    def test_a_package_of_several_wallets_starts_nothing_without_its_plan(self):
+        self._write_books()
+        code, _out, err = self._main("create", "two-books", "--simulation", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self.started, [])
+
+    def test_a_package_of_several_wallets_is_quoted_by_its_id_and_starts_on_the_yes(self):
+        self._write_books()
+        self._plan(ref="two-books")
+        self.assertEqual([p.get("dryRun") for m, p in self.quotes], [True])
+        code, _out, err = self._main("create", "two-books", "--simulation", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_failed_quote_lets_nothing_start(self):
+        self.quote_fails = True
+        code, out, err = self._main("plan", str(self.pkg_dir))
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(out, "")
+        self.assertIn("could not be quoted", err)
+        self._age(deploy.PLAN_MIN_GAP_S + 1)
+        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self.started, [])
+
     def test_a_plan_starts_its_simulation_once(self):
         self._plan()
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
@@ -683,7 +727,7 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.assertIn("[E_NO_PLAN]", err)
         self.assertEqual(len(self.sent), 1)
 
-    def test_a_simulation_through_runtime_needs_its_plan_too(self):
+    def test_runtime_is_the_same_start_and_needs_the_plan_too(self):
         code, _out, err = self._main("runtime", str(self.pkg_dir), "--simulation", "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NO_PLAN]", err)
@@ -692,6 +736,192 @@ class AStartNeedsItsPlan(unittest.TestCase):
     def test_a_live_create_is_untouched(self):
         code, _out, err = self._main("create", str(self.pkg_dir), "--budget", "50")
         self.assertNotIn("E_NO_PLAN", err)
+
+
+SPIDER = """id: spider
+version: "1.0.0"
+catalog:
+  name: "Spider — Two Books"
+  tier: core
+instances:
+{books}"""
+
+BOOK = """  - name: {book}
+    runtime: {book}/runtime.yaml
+    wallet_env: SPIDER_{upper}_WALLET
+    funding_share: {share}
+"""
+
+BOOK_RUNTIME = """name: spider-{book}
+group: spider
+description: >
+  Spider, the {book} book.
+strategy:
+  wallet: "${{SPIDER_{upper}_WALLET}}"
+  default_leverage: 3
+exit:
+  dsl_preset: let_winners_run
+scanners:
+  - type: external_scanner
+    path: ./scanners
+    entrypoint: scan.py
+    interval_seconds: 300
+    inputs:
+      minScore: 5
+    signal_data_schema:
+      score:
+        type: float
+"""
+
+
+class AStartRunsWhatWasQuoted(unittest.TestCase):
+    """`create spider --simulation` of a catalog template reuses the user's existing fork of it untouched. On
+    dev the user's fork had a third book: `plan spider` quoted the two-book template at 20 credits an hour,
+    and the yes started the fork's three simulations at 30."""
+
+    OWNER = "TopCharcoalVest"
+    FORK = "topcharcoalvest-spider"
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.root = Path(tmp)
+        old = os.environ.get("SENPI_STRATEGIES_DIR")
+        os.environ["SENPI_STRATEGIES_DIR"] = tmp
+        self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old) if old is not None
+                        else os.environ.pop("SENPI_STRATEGIES_DIR", None))
+        self.template = self.root / "spider"
+        self.template.mkdir()
+        books = "".join(BOOK.format(book=b, upper=b.upper(), share=0.5) for b in ("long", "short"))
+        (self.template / "strategy.yaml").write_text(SPIDER.format(books=books))
+        for b in ("long", "short"):
+            self._write_book(self.template, b)
+        self.started = []
+        self.quotes = []
+        self.quote_fails = False
+        names = ("run_deploy", "ensure_pkg", "full_validate", "start_request_ids_supported", "revalidate",
+                 "_username")
+        orig = {n: getattr(deploy, n) for n in names}
+        orig_gw = _cli.gateway_call
+        self.addCleanup(lambda: [setattr(deploy, n, f) for n, f in orig.items()])
+        self.addCleanup(lambda: setattr(_cli, "gateway_call", orig_gw))
+        deploy.run_deploy = lambda p, a, log: self.started.append(
+            (Path(p.dir).name, [i.name for i in p.instances])) or 0
+        deploy.ensure_pkg = lambda arg, ref, log: deploy._pkg.load(arg)
+        deploy.full_validate = lambda p: []
+        deploy.start_request_ids_supported = lambda log, as_json=False: True
+        deploy.revalidate = lambda dirs, log, measure=False: (True, "", False, None)
+        deploy._username = lambda: self.OWNER
+
+        def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            if method == HEALTH:
+                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
+            if method == START and (params or {}).get("dryRun") is True:
+                self.quotes.append(Path(params["packageDir"]).name)
+                if self.quote_fails:
+                    return _answer("error", None, "simulation-service is temporarily unavailable")
+                per_hour = 10 * len(deploy._pkg.load(params["packageDir"]).instances)
+                return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": per_hour,
+                                      "creditsPerDay": per_hour * 24, "creditsPerHourAfter": per_hour})
+            if method == "sessions.list":
+                return _chats_answer(None)
+            raise AssertionError(f"unexpected gateway call {method} {params}")
+        _cli.gateway_call = _gateway
+        _use_mcp(self)
+
+    @staticmethod
+    def _write_book(pkg_dir, book):
+        (pkg_dir / book / "scanners").mkdir(parents=True)
+        (pkg_dir / book / "runtime.yaml").write_text(BOOK_RUNTIME.format(book=book, upper=book.upper()))
+        (pkg_dir / book / "scanners" / "scan.py").write_text("def scan(inputs, ctx):\n    return []\n")
+
+    def _fork(self):
+        dest, _info = deploy._fork.fork(deploy._pkg.load(self.template), self.root, owner=self.OWNER,
+                                        simulation=True)
+        return dest
+
+    def _add_book(self, pkg_dir, book="swing"):
+        self._write_book(pkg_dir, book)
+        man = pkg_dir / "strategy.yaml"
+        man.write_text(man.read_text() + BOOK.format(book=book, upper=book.upper(), share=0.34))
+
+    def _main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                deploy._main(["deploy.py", *argv])
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def _plan(self):
+        code, out, err = self._main("plan", "spider", "--budget", "1000")
+        self._age(deploy.PLAN_MIN_GAP_S + 1)
+        return code, out, err
+
+    def _age(self, seconds):
+        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
+            data = json.loads(rec.read_text())
+            data["at"] -= seconds
+            rec.write_text(json.dumps(data))
+
+    def _start(self):
+        return self._main("create", "spider", "--simulation", "--user-said-yes", "--budget", "1000")
+
+    def test_the_plan_quotes_the_users_edited_copy_and_the_yes_starts_that_copy(self):
+        self._add_book(self._fork())
+        code, out, err = self._plan()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.quotes, [self.FORK])
+        self.assertIn(self.FORK, out)
+        self.assertIn("30 credits an hour", out)
+        code, _out, err = self._start()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.started, [(self.FORK, ["long", "short", "swing"])])
+
+    def test_a_copy_edited_after_its_quote_starts_nothing(self):
+        fork = self._fork()
+        code, _out, err = self._plan()
+        self.assertEqual(code, 0, err)
+        self._add_book(fork)
+        code, _out, err = self._start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertIn("deploy.py plan spider --budget 1000", err)
+        self.assertEqual(self.started, [])
+
+    def test_a_copy_made_after_the_template_was_quoted_starts_nothing(self):
+        code, _out, err = self._plan()
+        self.assertEqual(code, 0, err)
+        self._add_book(self._fork())
+        code, _out, err = self._start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self.started, [])
+
+    def test_an_edit_whose_new_quote_failed_starts_nothing(self):
+        fork = self._fork()
+        code, _out, err = self._plan()
+        self.assertEqual(code, 0, err)
+        self._add_book(fork)
+        self.quote_fails = True
+        code, out, _err = self._plan()
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(out, "")
+        code, _out, err = self._start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        self.assertEqual(self.started, [])
+
+    def test_with_no_copy_yet_the_template_is_quoted_and_the_yes_forks_it(self):
+        code, out, err = self._plan()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.quotes, ["spider"])
+        self.assertIn("20 credits an hour", out)
+        code, _out, err = self._start()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.started, [(self.FORK, ["long", "short"])])
 
 
 class ACatalogPlanStartsFromItsRecord(unittest.TestCase):

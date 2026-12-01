@@ -93,13 +93,19 @@ class NoBudgetNamedStartsAt1000(unittest.TestCase):
         self.assertIn("No budget named: $1,000 for a new simulation.", STEP_075)
         self.assertNotIn("No budget named: ask for it", SKILL)
 
-    def test_no_simulation_is_offered_without_its_quote(self):
+    def test_a_quote_that_fails_starts_nothing(self):
         self.assertNotIn("billed by the hour", SKILL)
+        self.assertIn("A quote that fails starts nothing: say its cost could not be read and nothing was "
+                      "started.", STEP_075)
         self.assertNotIn("A refused dry run gets the same.", SKILL)
-        self.assertIn("No quote, no start.", STEP_075)
 
-    def test_a_package_of_several_wallets_is_quoted_like_any_other(self):
-        self.assertIn("A package of several wallets is quoted the same", STEP_075)
+    def test_a_package_of_several_wallets_is_quoted_and_waits_for_the_yes(self):
+        rule = STEP_075[STEP_075.find("A package of several wallets"):STEP_075.find("**A local package**")]
+        self.assertIn("`wallet_count` above 1", rule)
+        self.assertIn("`deploy.py validate <id>`", rule)
+        self.assertIn("`plan <id>`, relayed, end the turn; on the yes, `create <id> --simulation --user-said-yes`",
+                      rule)
+        self.assertNotIn("with no number", rule)
         self.assertNotIn("takes no dry run", STEP_075)
 
 
