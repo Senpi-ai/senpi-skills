@@ -310,5 +310,21 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+class SkillTextSaysOnePlanOneYesOneStart(unittest.TestCase):
+    SKILL = " ".join((Path(__file__).resolve().parents[1] / "SKILL.md").read_text().split())
+
+    def test_a_local_plan_starts_once_on_the_yes(self):
+        self.assertIn("one plan, one yes, one `start-plan`", self.SKILL)
+        self.assertIn("`deploy.py start-plan <dir> --user-said-yes`", self.SKILL)
+
+    def test_no_start_per_variation_is_left(self):
+        self.assertNotIn("--variant-of", self.SKILL)
+        self.assertNotIn("--batch <id>", self.SKILL)
+
+    def test_a_package_of_several_wallets_starts_with_start_plan_and_may_be_refused(self):
+        self.assertIn("on the yes, `start-plan <id> --user-said-yes`", self.SKILL)
+        self.assertIn("cannot be simulated on their agent yet", self.SKILL)
+
+
 if __name__ == "__main__":
     unittest.main()
