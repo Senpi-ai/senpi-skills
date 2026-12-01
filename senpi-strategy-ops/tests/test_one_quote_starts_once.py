@@ -51,65 +51,6 @@ class Base(Rig):
         return err
 
 
-class ACreateStartsItsQuoteOnce(Base):
-    def test_a_second_create_on_one_quote_starts_nothing(self):
-        pkg = _write_pkg(self.root, "churn")
-        self._plan(str(pkg), "--budget", "500")
-        code, _out, err = self._create(pkg, "--budget", "500")
-        self.assertEqual(code, 0, err)
-        err = self._refused(self._create(pkg, "--budget", "500"))
-        self.assertIn("already started", err)
-        self.assertEqual(self.started, [(str(pkg), 500.0)])
-
-    def test_a_start_that_dies_before_it_is_sent_keeps_its_quote(self):
-        # the validate is killed and the deploy says "re-run this command": the re-run starts it, once
-        pkg = _write_pkg(self.root, "churn")
-        self._plan(str(pkg))
-        self.dies_before_start = True
-        self.assertEqual(self._create(pkg)[0], deploy.EXIT_INTERNAL)
-        self.dies_before_start = False
-        code, _out, err = self._create(pkg)
-        self.assertEqual(code, 0, err)
-        self._refused(self._create(pkg))
-        self.assertEqual(len([c for c in self.calls if c[0] in (deploy._start_method(_Sim), "senpi.deploy.start")
-                              and not c[1].get("dryRun")]), 1)
-
-    def test_a_start_the_box_cannot_take_keeps_its_quote(self):
-        pkg = _write_pkg(self.root, "churn")
-        self._plan(str(pkg))
-        self.start_answer = _answer("unknown_method", None, "unknown method")
-        code, _out, err = self._create(pkg)
-        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
-        self.assertIn("NOTHING WAS DISPATCHED", err)
-        self.start_answer = _answer("ok", {"deployId": "d-1"})
-        code, _out, err = self._create(pkg)
-        self.assertEqual(code, 0, err)
-
-    def test_runtime_after_create_on_one_quote_starts_nothing(self):
-        pkg = _write_pkg(self.root, "churn")
-        self._plan(str(pkg))
-        self.assertEqual(self._create(pkg)[0], 0)
-        self._refused(self._create(pkg, cmd="runtime"))
-        self.assertEqual(len(self.started), 1)
-
-    def test_a_new_plan_the_user_saw_starts_it_again(self):
-        pkg = _write_pkg(self.root, "churn")
-        self._plan(str(pkg))
-        self.assertEqual(self._create(pkg)[0], 0)
-        self._plan(str(pkg))
-        code, _out, err = self._create(pkg)
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self.started), 2)
-
-    def test_a_variation_fork_starts_once_on_its_own_plan(self):
-        fork = _write_pkg(self.root, "aggressive-5x", leverage=5)
-        self._plan(str(fork))
-        extra = ("--variant-of", PARENT, "--batch", "b-1")
-        self.assertEqual(self._create(fork, *extra)[0], 0)
-        self._refused(self._create(fork, *extra))
-        self.assertEqual(len(self.started), 1)
-
-
 class ATestPlansRowsStartOnceEach(Base):
     def _local_plan(self):
         parent = _write_pkg(self.root, "churn", leverage=10)
@@ -125,27 +66,6 @@ class ATestPlansRowsStartOnceEach(Base):
         (fork / "runtime.yaml").write_text(rt.replace("default_leverage: 10", f"default_leverage: {leverage}"))
         (fork / "strategy.yaml").write_text(f"id: {name}\nname: {name}\nforked_from:\n  id: churn\n")
         return fork
-
-    def test_the_design_and_each_row_start_once(self):
-        parent = self._local_plan()
-        extra = ("--variant-of", PARENT, "--batch", "b-1")
-        self.assertEqual(self._create(parent)[0], 0)
-        lev5, lev20 = self._fork(parent, "lev5", 5), self._fork(parent, "lev20", 20)
-        code, _out, err = self._create(lev5, *extra)
-        self.assertEqual(code, 0, err)
-        self._refused(self._create(lev5, *extra))
-        code, _out, err = self._create(lev20, *extra)
-        self.assertEqual(code, 0, err)
-        self._refused(self._create(parent))
-        self.assertEqual([p for p, _b in self.started], [str(parent), str(lev5), str(lev20)])
-
-    def test_a_second_copy_of_a_started_row_starts_nothing(self):
-        parent = self._local_plan()
-        extra = ("--variant-of", PARENT, "--batch", "b-1")
-        self.assertEqual(self._create(self._fork(parent, "lev5", 5), *extra)[0], 0)
-        self._refused(self._create(self._fork(parent, "lev5-again", 5), *extra))
-        self.assertEqual(len(self.started), 1)
-
 
 class StartPlanSpendsItsPlan(Base):
     def setUp(self):
@@ -165,19 +85,6 @@ class StartPlanSpendsItsPlan(Base):
         self.assertEqual(self._main("start-plan", "hawk", "--budget", "500", "--user-said-yes")[0], 0)
         self._refused(self._main("start-plan", "hawk", "--budget", "100", "--user-said-yes"))
         self.assertEqual(len(self._starts()), 1)
-
-    def test_create_after_start_plan_starts_nothing(self):
-        self._plan("hawk")
-        self.assertEqual(self._main("start-plan", "hawk", "--user-said-yes")[0], 0)
-        self._refused(self._create("hawk"))
-        self.assertEqual(self.started, [])
-
-    def test_start_plan_after_create_starts_nothing(self):
-        self._plan("hawk")
-        self.assertEqual(self._create("hawk")[0], 0)
-        self._refused(self._main("start-plan", "hawk", "--user-said-yes"))
-        self.assertEqual(self._starts(), [])
-
 
 class ACallStartSpendsItsQuote(Base):
     def setUp(self):

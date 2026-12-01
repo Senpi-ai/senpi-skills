@@ -227,7 +227,7 @@ class ALocalPackageReplacement(Rig):
         deploy.outside_durable_root = lambda p, cmd, simulation=False, **k: None
         deploy.full_validate = lambda p: []
         deploy.start_request_ids_supported = lambda log, as_json=False: True
-        deploy._deploy_capabilities = lambda as_json=False: ("ok", {"simulationYesGate": True})
+        deploy._deploy_capabilities = lambda as_json=False: ("ok", {"simulationYesGate": True, "simulationBatchPackageDir": True})
         orig_gw = _cli.gateway_call
         _cli.gateway_call = lambda method, params=None, **kw: (
             _answer("ok", {"dryRun": True, "budgetUsd": 500, "creditsPerHour": 20, "creditsPerHourAfter": 80})
@@ -243,25 +243,6 @@ class ALocalPackageReplacement(Rig):
 
     def _create(self):
         return self._main("create", str(self.pkg), "--simulation", "--user-said-yes", "--budget", "500")
-
-    def test_its_create_stops_the_old_one_after_the_new_one_is_live(self):
-        code, out, err = self._local_plan()
-        self.assertEqual(code, 0, err)
-        self.assertIn(REPLACE_LINE, out)
-        code, out, err = self._create()
-        self.assertEqual(code, 0, err)
-        names = self._names()
-        self.assertLess(names.index("run_deploy"), names.index("strategy_close"))
-        self.assertEqual(self._closes(), [OLD])
-
-    def test_a_create_that_is_not_live_stops_nothing(self):
-        self._local_plan()
-        self.deploy_code = deploy.EXIT_PENDING
-        code, out, err = self._create()
-        self.assertEqual(code, deploy.EXIT_PENDING)
-        self.assertEqual(self._closes(), [])
-        self.assertIn("Nothing was stopped: barracuda (Aggressive-10x) is still running", out + err)
-        self.assertNotIn("close.py", out + err)
 
     def test_a_resumed_start_stops_the_old_one_once_live(self):
         self._local_plan()

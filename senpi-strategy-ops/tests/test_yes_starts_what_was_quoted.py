@@ -97,7 +97,7 @@ class Rig(unittest.TestCase):
             params = dict(params or {})
             self.calls.append((method, params))
             if method == HEALTH:
-                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
+                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True, "simulationBatchPackageDir": True}}})
             if method == START and params.get("dryRun") is True:
                 return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": 20,
                                       "creditsPerDay": 480, "creditsPerHourAfter": 20})
@@ -145,49 +145,6 @@ class Rig(unittest.TestCase):
 
 
 class AVariationStartNeedsItsPlan(Rig):
-    def test_a_variation_with_no_plan_starts_nothing_and_names_plan(self):
-        fork = _write_pkg(self.root, "aggressive-5x", leverage=5)
-        code, _out, err = self._variation_start(fork)
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertIn(f"deploy.py plan {fork}", err)
-        self.assertEqual(self.started, [])
-
-    def test_its_own_plan_in_an_earlier_turn_starts_it(self):
-        fork = _write_pkg(self.root, "aggressive-5x", leverage=5)
-        self._plan(str(fork), "--budget", "500")
-        code, _out, err = self._variation_start(fork, "--budget", "500")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.started, [(str(fork), 500.0)])
-
-    def test_a_package_edited_after_its_plan_starts_nothing(self):
-        fork = _write_pkg(self.root, "aggressive", leverage=10)
-        self._plan(str(fork), "--budget", "500")
-        (fork / "runtime.yaml").write_text(RUNTIME_YAML.format(name="aggressive", leverage=5))
-        for start in (lambda: self._variation_start(fork, "--budget", "500"),
-                      lambda: self._main("create", str(fork), "--simulation", "--user-said-yes", "--budget", "500")):
-            code, _out, err = start()
-            self.assertEqual(code, deploy.EXIT_CODES["refused"])
-            self.assertIn("[E_NO_PLAN]", err)
-            self.assertIn("is not the package its plan quoted", err)
-        self.assertEqual(self.started, [])
-
-    def test_a_variation_started_in_the_turn_that_planned_it_starts_nothing(self):
-        fork = _write_pkg(self.root, "aggressive-5x", leverage=5)
-        self.chats = [_chat(wrote_s_ago=60)]
-        self._plan(str(fork), "--budget", "500")
-        code, _out, err = self._variation_start(fork, "--budget", "500")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("still the turn that quoted it", err)
-        self.assertEqual(self.started, [])
-
-    def test_a_proof_written_after_the_plan_is_not_a_change(self):
-        fork = _write_pkg(self.root, "aggressive-5x", leverage=5)
-        self._plan(str(fork), "--budget", "500")
-        (fork / ".senpi-proof.json").write_text("{}")
-        code, _out, err = self._variation_start(fork, "--budget", "500")
-        self.assertEqual(code, 0, err)
-
     def _local_plan(self):
         parent = _write_pkg(self.root, "churn", leverage=10)
         (parent / "scanners").mkdir()
@@ -206,26 +163,6 @@ class AVariationStartNeedsItsPlan(Rig):
         (fork / "runtime.yaml").write_text(rt)
         (fork / "strategy.yaml").write_text(f"id: {name}\nname: {name}\nforked_from:\n  id: churn\n")
         return fork
-
-    def test_a_fork_of_the_planned_parent_with_a_rows_settings_starts(self):
-        parent = self._local_plan()
-        fork = self._fork_of(parent, "lev5", default_leverage__10="default_leverage: 5")
-        code, _out, err = self._variation_start(fork)
-        self.assertEqual(code, 0, err)
-
-    def test_a_row_fork_under_a_name_cut_to_fit_still_starts(self):
-        parent = self._local_plan()
-        fork = self._fork_of(parent, "aggressive-10x-ti-859f8c", default_leverage__10="default_leverage: 20")
-        code, _out, err = self._variation_start(fork)
-        self.assertEqual(code, 0, err)
-
-    def test_a_fork_whose_setting_moved_from_its_row_starts_nothing(self):
-        parent = self._local_plan()
-        fork = self._fork_of(parent, "lev5", default_leverage__10="default_leverage: 7")
-        code, _out, err = self._variation_start(fork)
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertEqual(self.started, [])
 
     def test_a_row_fork_with_another_change_starts_nothing(self):
         parent = self._local_plan()
@@ -261,14 +198,6 @@ class AVariationStartNeedsItsPlan(Rig):
         self.assertIn("[E_NO_PLAN]", err)
         self.assertEqual(self.started, [])
 
-    def test_a_package_planned_by_its_id_then_edited_starts_nothing(self):
-        pkg = _write_pkg(self.root, "aggressive", leverage=3)
-        self._plan("aggressive", "--budget", "500")
-        (pkg / "runtime.yaml").write_text(RUNTIME_YAML.format(name="aggressive", leverage=25))
-        code, _out, err = self._main("create", "aggressive", "--simulation", "--user-said-yes", "--budget", "500")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("is not the package its plan quoted", err)
-
     def test_a_catalog_plan_does_not_start_another_package_of_that_name(self):
         _write_pkg(self.root, "barracuda", leverage=5)
         self._plan("barracuda", "--budget", "500")
@@ -276,15 +205,6 @@ class AVariationStartNeedsItsPlan(Rig):
         code, _out, err = self._main("create", str(self.root / "barracuda"), "--simulation", "--user-said-yes",
                                      "--budget", "500")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual(self.started, [])
-
-    def test_one_create_after_a_plan_of_several_is_sent_to_start_plan(self):
-        self._plan("barracuda", "--budget", "500", "--design", "d", "--trades", "t",
-                   "--variant", "lev3|strategy.default_leverage=2|less",
-                   "--variant", "lev10|strategy.default_leverage=10|more")
-        code, _out, err = self._main("create", "barracuda", "--simulation", "--user-said-yes", "--budget", "500")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("deploy.py start-plan barracuda --budget 500 --user-said-yes", err)
         self.assertEqual(self.started, [])
 
     def test_a_catalog_plans_labels_never_start_a_fork(self):
@@ -298,19 +218,6 @@ class AVariationStartNeedsItsPlan(Rig):
 
 
 class TheQuoteIsThePlan(Rig):
-    def test_a_simulation_dry_run_through_create_is_sent_to_plan(self):
-        pkg = _write_pkg(self.root, "churn")
-        for verb in ("create", "runtime"):
-            code, _out, err = self._main(verb, str(pkg), "--simulation", "--dry-run", "--budget", "1000")
-            self.assertEqual(code, deploy.EXIT_CODES["refused"], verb)
-            self.assertIn(f"deploy.py plan {pkg} --budget 1000", err)
-            self.assertIn("Nothing was quoted or started", err)
-        code, _out, err = self._main("create", str(pkg), "--simulation", "--dry-run", "--variant-of", PARENT,
-                                     "--batch", "b-1")
-        self.assertIn(f"deploy.py plan {pkg}", err)
-        self.assertIn(f"--variant-of {PARENT} --batch b-1", err)
-        self.assertEqual(self.calls, [])
-
     def test_a_live_dry_run_is_untouched(self):
         pkg = _write_pkg(self.root, "churn")
         _code, _out, err = self._main("create", str(pkg), "--dry-run", "--budget", "50")

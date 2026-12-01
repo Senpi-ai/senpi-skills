@@ -29,6 +29,7 @@ BATCH = "senpi.simulations.startBatch"
 START = "senpi.deploy.startSimulation"
 HEALTH = "senpi.getHealthStatus"
 QUESTION = "Simulate these first, or take it live as it is now?"
+CAPABILITIES = {"simulationYesGate": True, "simulationBatchPackageDir": True}
 
 
 def _answer(kind, payload=None, message=None):
@@ -126,7 +127,7 @@ class Plan(unittest.TestCase):
         def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             self.calls.append((method, dict(params or {})))
             if method == HEALTH:
-                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
+                return _answer("ok", {"deploy": {"capabilities": CAPABILITIES}})
             if method == BATCH:
                 return self.batch(params)
             if method == START:
@@ -464,33 +465,20 @@ class Plan(unittest.TestCase):
         self.assertIn("All 3: 30 credits an hour (720 a day).", out)
         self.assertEqual([p["budgetUsd"] for m, p in self.calls if m == BATCH], [250])
 
-    def test_the_users_own_package_is_quoted_through_its_simulation_dry_run(self):
+    def test_the_users_own_package_is_quoted_as_one_batch_of_the_design_and_its_variations(self):
         pkg = self.root / "dip-gift"
         pkg.mkdir()
         code, out, err = self._run(str(pkg), "--design", "buys BTC and ETH dips in an uptrend",
                                    "--trades", "1 to 3 times a week", *self.VARIANTS)
         self.assertEqual(code, 0, err)
-        starts = [p for m, p in self.calls if m == START]
-        self.assertEqual(len(starts), 1)
-        self.assertIs(starts[0]["dryRun"], True)
+        self.assertEqual([m for m, _p in self.calls if m == START], [])
+        [quote] = [p for m, p in self.calls if m == BATCH]
+        self.assertIs(quote["dryRun"], True)
+        self.assertEqual(quote["packageDir"], str(pkg))
+        self.assertEqual([v["label"] for v in quote["variants"]], ["as-designed", "pickier", "wider-stop"])
         self.assertIn("Test plan for dip-gift, on virtual money", out)
         self.assertIn("All 3: 30 credits an hour (720 a day).", out)
         self.assertEqual(out.strip().splitlines()[-1], QUESTION)
-
-    def test_a_package_of_two_books_counts_each_book_as_a_simulation(self):
-        pkg = self.root / "duo"
-        pkg.mkdir()
-        self.start = _answer("ok", {"dryRun": True, "budgetUsd": 1000, "creditsPerHour": 20, "creditsPerDay": 480,
-                                    "creditsPerHourAfter": 20,
-                                    "instances": [{"name": "duo-long", "creditsPerHour": 10},
-                                                  {"name": "duo-short", "creditsPerHour": 10}]})
-        code, out, err = self._run(str(pkg), "--design", "fades BTC and ETH moves", "--trades", "a few times a week",
-                                   *self.VARIANTS)
-        self.assertEqual(code, 0, err)
-        self.assertIn("It has 2 books (duo-long, duo-short), so each line below starts 2 simulations.", out)
-        self.assertIn("All 3, 6 simulations: 60 credits an hour (1440 a day).", out)
-        self.assertEqual(out.strip().splitlines()[-1], QUESTION)
-        self.assertIn('count simulations, not variations: "3 variations, 2 books each: 6 simulations"', err)
 
     def _two_book_quote(self):
         self.start = _answer("ok", {"dryRun": True, "budgetUsd": 1000, "creditsPerHour": 20, "creditsPerDay": 480,
@@ -510,21 +498,6 @@ class Plan(unittest.TestCase):
         deploy._open_simulations = lambda: rows
         self.addCleanup(lambda: setattr(deploy, "_open_simulations", orig))
 
-    def test_variations_of_a_running_design_quote_only_the_variations(self):
-        pkg = self._package("duo", ["long", "short"])
-        self._two_book_quote()
-        self._open([{"strategyName": "duo-long", "strategyId": "simulation-L", "status": "ACTIVE"},
-                    {"strategyName": "duo-short", "strategyId": "simulation-S", "status": "ACTIVE"}])
-        code, out, err = self._run(str(pkg), "--design", "fades BTC and ETH moves", "--trades", "a few times a week",
-                                   *self.VARIANTS)
-        self.assertEqual(code, 0, err)
-        self.assertNotIn("As designed", out)
-        self.assertIn("2 variations of your running duo simulation, which keeps running as it is", out)
-        self.assertIn("1. pickier:", out)
-        self.assertIn("All 2, 4 simulations: 40 credits an hour (960 a day).", out)
-        self.assertIn("--variant-of simulation-L", err)
-        self.assertNotIn("start the design", err)
-
     def test_a_running_design_is_matched_by_its_wallet_names_not_its_book_names(self):
         pkg = self._package("duo", ["long", "short"])
         self._two_book_quote()
@@ -535,27 +508,6 @@ class Plan(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("1. As designed:", out)
 
-    def test_variations_of_a_running_one_book_design_quote_only_the_variations(self):
-        pkg = self._package("solo", ["main"])
-        self.start = _answer("ok", {"dryRun": True, "budgetUsd": 1000, "creditsPerHour": 10, "creditsPerDay": 240,
-                                    "creditsPerHourAfter": 30, "instances": [{"name": "main"}]})
-        self._open([{"strategyName": "solo", "strategyId": "simulation-S", "status": "ACTIVE"}])
-        code, out, err = self._run(str(pkg), "--design", "buys BTC dips", "--trades", "a few times a week",
-                                   *self.VARIANTS)
-        self.assertEqual(code, 0, err)
-        self.assertNotIn("As designed", out)
-        self.assertIn("All 2: 20 credits an hour", out)
-        self.assertIn("--variant-of simulation-S", err)
-
-    def test_a_design_not_running_on_every_book_is_planned_as_before(self):
-        pkg = self._package("duo", ["long", "short"])
-        self._two_book_quote()
-        self._open([{"strategyName": "duo-long", "strategyId": "simulation-L", "status": "ACTIVE"}])
-        code, out, err = self._run(str(pkg), "--design", "fades BTC and ETH moves", "--trades", "a few times a week",
-                                   *self.VARIANTS)
-        self.assertIn("1. As designed:", out)
-        self.assertIn("All 3, 6 simulations: 60 credits an hour", out)
-
     def test_an_unreadable_list_of_simulations_plans_as_before(self):
         pkg = self._package("duo", ["long", "short"])
         self._two_book_quote()
@@ -563,15 +515,6 @@ class Plan(unittest.TestCase):
         code, out, err = self._run(str(pkg), "--design", "fades BTC and ETH moves", "--trades", "a few times a week",
                                    *self.VARIANTS)
         self.assertIn("1. As designed:", out)
-
-    def test_one_simulation_of_two_books_says_it_starts_two(self):
-        pkg = self.root / "duo"
-        pkg.mkdir()
-        self.start = _answer("ok", {"dryRun": True, "budgetUsd": 1000, "creditsPerHour": 20, "creditsPerDay": 480,
-                                    "instances": [{"name": "duo-long"}, {"name": "duo-short"}]})
-        code, out, err = self._run(str(pkg))
-        self.assertEqual(code, 0, err)
-        self.assertIn("It has 2 books (duo-long, duo-short), so it starts 2 simulations.", out)
 
     def test_a_hand_off_plan_quotes_its_batch_forked_from_the_source(self):
         code, _out, err = self._catalog("--forked-from", " 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99 ")
@@ -591,53 +534,6 @@ class Plan(unittest.TestCase):
         self.assertIn("--forked-from needs the id of the strategy", err)
         self.assertEqual(out, "")
         self.assertEqual(self.calls, [])
-
-    def test_a_local_plan_forked_from_the_source_tells_each_variation_fork_to_carry_it(self):
-        pkg = self.root / "dip-gift"
-        pkg.mkdir()
-        code, _out, err = self._run(str(pkg), "--design", "d", "--trades", "t", *self.VARIANTS,
-                                    "--forked-from", "simulation-1")
-        self.assertEqual(code, 0, err)
-        self.assertIn("`deploy.py fork <dir> --name <label> --fork-of simulation-1`", err)
-        self.assertTrue(all("forkedFrom" not in p for _m, p in self.calls))
-        code, _out, err = self._run(str(pkg), "--design", "d", "--trades", "t", *self.VARIANTS)
-        self.assertIn("`deploy.py fork <dir> --name <label>`", err)
-
-    def test_variations_of_a_running_design_forked_from_the_source_carry_it_on_each_fork(self):
-        pkg = self._package("solo", ["main"])
-        self.start = _answer("ok", {"dryRun": True, "budgetUsd": 1000, "creditsPerHour": 10, "creditsPerDay": 240,
-                                    "creditsPerHourAfter": 30, "instances": [{"name": "main"}]})
-        self._open([{"strategyName": "solo", "strategyId": "simulation-S", "status": "ACTIVE"}])
-        code, _out, err = self._run(str(pkg), "--design", "d", "--trades", "t", *self.VARIANTS,
-                                    "--forked-from", "simulation-1")
-        self.assertEqual(code, 0, err)
-        self.assertIn("`deploy.py fork <dir> --name <label> --fork-of simulation-1`", err)
-        self.assertIn("--variant-of simulation-S", err)
-
-    def test_a_local_plan_forked_from_the_source_starts_its_design_as_a_named_copy_of_it(self):
-        pkg = self.root / "dip-gift"
-        pkg.mkdir()
-        code, _out, err = self._run(str(pkg), "--design", "d", "--trades", "t", *self.VARIANTS,
-                                    "--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        self.assertEqual(code, 0, err)
-        self.assertIn(f"`deploy.py create {pkg} --simulation --user-said-yes --budget <their budget> "
-                      "--fork-of 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99 --name \"<their words>\"`", err)
-        self.assertIn("`deploy.py fork <dir> --name <label> --fork-of 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99`", err)
-        self.assertIn("never run them without --fork-of", err)
-        self.assertIn("`create <fork dir> --simulation --user-said-yes --budget <its budget> --variant-of", err)
-        code, _out, err = self._run(str(pkg), "--design", "d", "--trades", "t", *self.VARIANTS)
-        self.assertIn(f"`deploy.py create {pkg} --simulation --user-said-yes --budget <their budget>`", err)
-        self.assertNotIn("--fork-of", err)
-        self.assertNotIn("--name \"<their words>\"", err)
-
-    def test_one_local_simulation_forked_from_the_source_starts_as_a_named_copy_of_it(self):
-        pkg = self.root / "dip-gift"
-        pkg.mkdir()
-        code, _out, err = self._run(str(pkg), "--budget", "20", "--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        self.assertEqual(code, 0, err)
-        self.assertIn(f"`deploy.py create {pkg} --simulation --user-said-yes --budget <their budget> "
-                      "--fork-of 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99 --name \"<their words>\"`", err)
-        self.assertIn("--fork-of needs --name: when they named none, ask what to call it", err)
 
     def test_an_unclear_reply_is_not_a_yes(self):
         _, _, err = self._catalog()
@@ -677,15 +573,24 @@ class AStartNeedsItsPlan(unittest.TestCase):
         deploy.start_request_ids_supported = lambda log, as_json=False: True
         self.chats = None
 
+        orig_sleep = deploy._sleep
+        self.addCleanup(lambda: setattr(deploy, "_sleep", orig_sleep))
+        deploy._sleep = lambda s: None
+
         def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             if method == HEALTH:
-                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
-            if method == START and (params or {}).get("dryRun") is True:
+                return _answer("ok", {"deploy": {"capabilities": CAPABILITIES}})
+            if method == BATCH and (params or {}).get("dryRun") is True:
                 self.quotes.append((method, dict(params)))
                 if self.quote_fails:
                     return _answer("error", None, "simulation-service is temporarily unavailable")
-                return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": 10,
-                                      "creditsPerDay": 240, "creditsPerHourAfter": 10})
+                return _batch_quote(params)
+            if method == BATCH:
+                self.started.append((params["packageDir"], params["budgetUsd"]))
+                return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": []})
+            if method == "senpi.simulations.batchStatus":
+                return _answer("ok", {"requestId": params["requestId"], "rows": [
+                    {"label": "as-designed", "status": "started", "phase": "live"}]})
             if method == "sessions.list":
                 return _chats_answer(self.chats)
             if method == BATCH and (params or {}).get("dryRun") is True:
@@ -740,42 +645,6 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.assertIn("--budget 500", err)
         self.assertEqual(self.started, [])
 
-    def test_a_catalog_create_must_carry_the_fork_of_its_plan_was_quoted_with(self):
-        self._plan("--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99", ref="hawk")
-        code, _out, err = self._main("create", "hawk", "--simulation", "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("so its start needs --fork-of 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99", err)
-        code, _out, err = self._main("create", "hawk", "--simulation", "--user-said-yes", "--name", "Mine",
-                                     "--fork-of", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self.started), 1)
-
-    def test_a_catalog_create_cannot_add_a_fork_of_its_plan_was_quoted_without(self):
-        self._plan(ref="hawk")
-        code, _out, err = self._main("create", "hawk", "--simulation", "--user-said-yes", "--name", "Mine",
-                                     "--fork-of", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("quoted without --forked-from, so its start takes no --fork-of", err)
-        self.assertIn("deploy.py plan hawk --forked-from 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99", err)
-        self.assertEqual(self.started, [])
-
-    def test_a_local_plan_forked_from_the_source_starts_nothing_without_its_fork_of(self):
-        self._plan("--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertIn("so its start needs --fork-of 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99", err)
-        self.assertIn('re-run this command with --fork-of 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99 --name "<their words>"', err)
-        self.assertNotIn("Next: run `deploy.py plan", err)
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes",
-                                     "--name", "Mine", "--fork-of", "simulation-9")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual(self.started, [])
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes",
-                                     "--name", "Mine", "--fork-of", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self.started), 1)
-
     def test_a_local_plan_without_forked_from_starts_by_directory_or_as_a_named_copy(self):
         self._plan()
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
@@ -785,45 +654,6 @@ class AStartNeedsItsPlan(unittest.TestCase):
                                      "--name", "Mine", "--fork-of", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self.started), 2)
-
-    def test_a_catalog_create_missing_its_plans_fork_of_is_told_to_add_it(self):
-        self._plan("--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99", ref="hawk")
-        code, _out, err = self._main("create", "hawk", "--simulation", "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn('re-run this command with --fork-of 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99 --name "<their words>"', err)
-
-    def test_start_plan_on_a_local_package_prints_the_create_its_check_accepts(self):
-        self._plan("--budget", "20", "--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        code, _out, err = self._main("start-plan", str(self.pkg_dir), "--user-said-yes", "--budget", "20")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        cmd = (f"deploy.py create {self.pkg_dir} --simulation --user-said-yes --budget 20 "
-               f'--fork-of 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99 --name "<their words>"')
-        self.assertIn(f"`{cmd}`", err)
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes", "--budget", "20",
-                                     "--fork-of", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99", "--name", "Mine")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.started, [(str(self.pkg_dir), 20.0)])
-
-    def test_start_plan_on_a_local_package_without_forked_from_prints_its_budget(self):
-        self._plan()
-        code, _out, err = self._main("start-plan", str(self.pkg_dir), "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn(f"`deploy.py create {self.pkg_dir} --simulation --user-said-yes --budget 1000`", err)
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes", "--budget", "1000")
-        self.assertEqual(code, 0, err)
-
-    def test_a_package_of_several_wallets_planned_from_a_source_needs_its_fork_of(self):
-        self.instances = ["long", "short"]
-        self._plan("--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn('re-run this command with --fork-of 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99 --name "<their words>"', err)
-        self.assertEqual(self.started, [])
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes",
-                                     "--name", "Mine", "--fork-of", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self.started), 1)
-
 
     def test_a_budget_choice_the_plan_quoted_starts(self):
         self._plan("--budget-choices", "100,500")
@@ -879,16 +709,6 @@ class AStartNeedsItsPlan(unittest.TestCase):
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NO_PLAN]", err)
-
-    def test_a_variation_fork_of_a_started_simulation_needs_its_plan_too(self):
-        flags = ("--simulation", "--user-said-yes", "--variant-of",
-                 "simulation-11111111-2222-4333-8444-555555555555", "--batch", "b-1")
-        code, _out, err = self._main("create", str(self.pkg_dir), *flags)
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self._plan()
-        code, _out, err = self._main("create", str(self.pkg_dir), *flags)
-        self.assertEqual(code, 0, err)
 
     def _write_books(self, name="two-books"):
         pkg = self.root / name
@@ -1035,9 +855,9 @@ scanners:
 
 
 class AStartRunsWhatWasQuoted(unittest.TestCase):
-    """`create spider --simulation` of a catalog template reuses the user's existing fork of it untouched. On
-    dev the user's fork had a third book: `plan spider` quoted the two-book template at 20 credits an hour,
-    and the yes started the fork's three simulations at 30."""
+    """`plan spider` of a catalog template of several wallets quotes the user's fork of it, edits and all,
+    and the yes starts that fork. On dev the user's fork had a third book: `plan spider` quoted the two-book
+    template at 20 credits an hour, and the yes started the fork's three simulations at 30."""
 
     OWNER = "TopCharcoalVest"
     FORK = "topcharcoalvest-spider"
@@ -1065,24 +885,31 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
         orig_gw = _cli.gateway_call
         self.addCleanup(lambda: [setattr(deploy, n, f) for n, f in orig.items()])
         self.addCleanup(lambda: setattr(_cli, "gateway_call", orig_gw))
-        deploy.run_deploy = lambda p, a, log: self.started.append(
-            (Path(p.dir).name, [i.name for i in p.instances])) or 0
+        deploy.run_deploy = lambda p, a, log: self.fail("a simulation start never runs the deploy verb")
         deploy.ensure_pkg = lambda arg, ref, log: deploy._pkg.load(arg)
         deploy.full_validate = lambda p: []
         deploy.start_request_ids_supported = lambda log, as_json=False: True
         deploy.revalidate = lambda dirs, log, measure=False: (True, "", False, None)
         deploy._username = lambda: self.OWNER
+        orig_sleep = deploy._sleep
+        self.addCleanup(lambda: setattr(deploy, "_sleep", orig_sleep))
+        deploy._sleep = lambda s: None
 
         def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             if method == HEALTH:
-                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True}}})
-            if method == START and (params or {}).get("dryRun") is True:
+                return _answer("ok", {"deploy": {"capabilities": CAPABILITIES}})
+            if method == BATCH and (params or {}).get("dryRun") is True:
                 self.quotes.append(Path(params["packageDir"]).name)
                 if self.quote_fails:
                     return _answer("error", None, "simulation-service is temporarily unavailable")
-                per_hour = 10 * len(deploy._pkg.load(params["packageDir"]).instances)
-                return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": per_hour,
-                                      "creditsPerDay": per_hour * 24, "creditsPerHourAfter": per_hour})
+                return _batch_quote(params, per_hour=10 * len(deploy._pkg.load(params["packageDir"]).instances))
+            if method == BATCH:
+                pkg = deploy._pkg.load(params["packageDir"])
+                self.started.append((Path(params["packageDir"]).name, [i.name for i in pkg.instances]))
+                return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": []})
+            if method == "senpi.simulations.batchStatus":
+                return _answer("ok", {"requestId": params["requestId"], "rows": [
+                    {"label": "as-designed", "status": "started", "phase": "live"}]})
             if method == "sessions.list":
                 return _chats_answer(None)
             raise AssertionError(f"unexpected gateway call {method} {params}")
@@ -1150,33 +977,11 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
         self.assertIn("deploy.py plan spider --budget 1000", err)
         self.assertEqual(self.started, [])
 
-    def test_a_copy_made_after_the_template_was_quoted_starts_nothing(self):
-        code, _out, err = self._plan()
-        self.assertEqual(code, 0, err)
-        self._add_book(self._fork())
-        code, _out, err = self._start()
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertEqual(self.started, [])
-
-    def test_an_edit_whose_new_quote_failed_starts_nothing(self):
-        fork = self._fork()
-        code, _out, err = self._plan()
-        self.assertEqual(code, 0, err)
-        self._add_book(fork)
-        self.quote_fails = True
-        code, out, _err = self._plan()
-        self.assertEqual(code, deploy.EXIT_INTERNAL)
-        self.assertEqual(out, "")
-        code, _out, err = self._start()
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertEqual(self.started, [])
-
-    def test_with_no_copy_yet_the_template_is_quoted_and_the_yes_forks_it(self):
+    def test_with_no_copy_yet_the_plan_makes_it_and_the_yes_starts_it(self):
         code, out, err = self._plan()
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.quotes, ["spider"])
+        self.assertEqual(self.quotes, [self.FORK])
+        self.assertIn(f"{self.FORK}, made from spider just now", out)
         self.assertIn("20 credits an hour", out)
         code, _out, err = self._start()
         self.assertEqual(code, 0, err)

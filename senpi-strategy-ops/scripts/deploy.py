@@ -19,10 +19,9 @@ see `stale_proof_dirs`, which keys on the gate's structured evidence, never on i
   python3 deploy.py validate <id>                                  # preflight (no money, nothing installed; DOES fetch a bare id)
   python3 deploy.py create   <id> --budget <usd> [--max-wait S]    # run the deploy (create+fund+install+tick)
   python3 deploy.py runtime  <id> [--decision-model M]             # resume/complete the same deploy
-  python3 deploy.py create   <id> --budget <usd> --simulation      # the same deploy as a simulation
-                                                                   #   (`senpi.deploy.startSimulation`)
-  python3 deploy.py create   <id> --budget <usd> --simulation --variant-of simulation-<id> --batch <id>
-                                                                   # a variation: joins that simulation's group
+  python3 deploy.py plan     <id|dir> [--variant ...]              # quote the design and its variations as one batch
+  python3 deploy.py start-plan <id|dir> --user-said-yes            # on the yes: start exactly that batch
+                                                                   #   (`create <id> --simulation --user-said-yes` too)
   python3 deploy.py create   <id> --budget <usd> --from-simulation simulation-<id>
                                                                    # live deploy that keeps that simulation's identity
   python3 deploy.py verify   <id>                                  # READ-ONLY: is it live? (deploys/fetches nothing)
@@ -494,10 +493,6 @@ def _start_params(pkg, a):
         params["budget"] = round(b, 2)
     if getattr(a, "from_simulation", None):
         params["fromSimulationId"] = a.from_simulation
-    if getattr(a, "variant_of", None):
-        params["parentId"] = a.variant_of
-    if getattr(a, "batch", None):
-        params["batchId"] = a.batch
     if getattr(a, "decision_model", None):
         params["decisionModel"] = a.decision_model
     if getattr(a, "tick_wait", None) is not None:
@@ -849,7 +844,11 @@ def cmd_call(a):
     spend, why = _call_start_quote(a.method, params)
     if why is not None:
         strategy = params.get("strategy")
-        if _call_needs_its_dry_run(params):
+        if params.get("packageDir"):
+            pkg_dir = shlex.quote(str(params["packageDir"]))
+            nxt = (f"`deploy.py plan {pkg_dir}` (with the --variant lines), relay it as given, end your turn; on "
+                   f"their yes, `deploy.py start-plan {pkg_dir} --user-said-yes`")
+        elif _call_needs_its_dry_run(params):
             nxt = ("send this exact batch with \"dryRun\": true, show the user every variation, its budget and "
                    "the credits, end your turn; on their yes in the next message, send it again unchanged with "
                    "\"dryRun\": false")
@@ -912,7 +911,7 @@ _SIMULATION_ID_SHAPE = re.compile(r"^simulation-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]
 def _params_key(params):
     """What a reused id must agree on: the package dir and the budget the first START asked for."""
     return {"packageDir": params.get("packageDir"), "budget": params.get("budget"),
-            **{k: params[k] for k in ("fromSimulationId", "parentId", "batchId") if params.get(k)}}
+            **({"fromSimulationId": params["fromSimulationId"]} if params.get("fromSimulationId") else {})}
 
 
 def _open_entry(pkg, simulation=False):
@@ -1240,8 +1239,6 @@ def start_deploy(pkg, a, log):
         if not reused:
             _journal_resolve(pkg, rid, "refused", simulation)
         print(r["message"], file=sys.stderr)
-        if r.get("code") == "E_BATCH_TOO_LARGE":
-            print(BATCH_FULL_STOP, file=sys.stderr)
         raise SystemExit(EXIT_CODES["refused"])
     if kind in ("unknown_method", "cli_parse", "spawn_failed"):
         if not reused:
@@ -1628,14 +1625,11 @@ def _simulation_sfx(a):
 
 def _rerun_sfx(a):
     yes = " --user-said-yes" if getattr(a, "simulation", False) and getattr(a, "user_said_yes", False) else ""
-    return _simulation_sfx(a) + yes + _lineage_flags(getattr(a, "from_simulation", None),
-                                               getattr(a, "variant_of", None), getattr(a, "batch", None))
+    return _simulation_sfx(a) + yes + _lineage_flags(getattr(a, "from_simulation", None))
 
 
-def _lineage_flags(from_simulation=None, variant_of=None, batch=None):
-    return ((f" --from-simulation {from_simulation}" if from_simulation else "")
-            + (f" --variant-of {variant_of}" if variant_of else "")
-            + (f" --batch {batch}" if batch else ""))
+def _lineage_flags(from_simulation=None):
+    return f" --from-simulation {from_simulation}" if from_simulation else ""
 
 
 def run_deploy(pkg, a, log):
@@ -2583,7 +2577,7 @@ def _username():
     return str(_cli.dig(user, "userName") or "").strip() or None
 
 
-def outside_durable_root(pkg, cmd, simulation=False, from_simulation=None, variant_of=None, batch=None):
+def outside_durable_root(pkg, cmd, simulation=False, from_simulation=None):
     """The refusal for a package that lives outside the durable strategies root, or None.
 
     A runtime keeps reading its scanners from the directory it was installed (or updated) from, and
@@ -2603,7 +2597,7 @@ def outside_durable_root(pkg, cmd, simulation=False, from_simulation=None, varia
             f"every scanner. Copy the package in and use the copy:\n"
             f"    cp -r {here} {dest}\n"
             f"    python3 {Path(__file__).name} {cmd} {dest}{' --simulation' if simulation else ''}"
-            f"{_lineage_flags(from_simulation, variant_of, batch)} ...\n"
+            f"{_lineage_flags(from_simulation)} ...\n"
             f"  (A catalog strategy can also go by its bare id, which fetches into {root}.) "
             f"Nothing was created, funded, installed or changed.")
 
@@ -2851,58 +2845,77 @@ def _plan_money(v):
 
 
 def _plan_source(ref):
-    """`(dir, copy)`: the package directory `plan` quotes through `senpi.deploy.startSimulation`, or None
-    for a catalog batch; `copy` names the user's fork when `dir` is it. A path quotes as itself, and so does
-    a package of several wallets on this box, which a batch refuses. Such a package starts by
-    `create <template>`, which runs the user's existing fork of it untouched, edits and all, so that fork is
-    what the quote prices."""
+    """`(dir, copy)`: the package directory `plan` quotes and starts as one `packageDir` batch, or None for
+    a catalog batch; `copy` names the user's fork when `dir` is it. A path or a package of the user's own
+    quotes as itself. A catalog template of several wallets, which a catalog batch refuses, quotes the
+    user's fork of it, edits and all, made now when there is none: the start runs exactly the directory
+    the quote names."""
     if "/" in ref or Path(ref).is_dir():
         return _pkg.resolve_pkg_dir(ref), None
     try:
         pkg = _pkg.load(ref)
     except Exception:  # noqa: BLE001 — not on this box: the catalog batch quotes it
         return None, None
+    if not _forks_as_template(pkg, ref):
+        return Path(pkg.dir), None
     if len(pkg.instances) <= 1:
         return None, None
-    owner = _username() if _forks_as_template(pkg, ref) else None
-    if owner:
-        try:
-            dest, reused = _fork.resolve(pkg, _pkg.strategies_root(), owner=owner, simulation=True)
-        except _fork.ForkError:
-            reused = False
-        if reused:
-            return dest, dest.name
-    return Path(pkg.dir), None
+    owner = _username()
+    if not owner:
+        raise PlanInputError(f"{ref} has several wallets and simulates as the user's own copy, and their Senpi "
+                             f"username could not be read to name it. Ask what to call it, run `deploy.py fork "
+                             f"{ref} --name \"<their words>\"`, then plan the directory it prints")
+    try:
+        dest, info = _fork.fork(pkg, _pkg.strategies_root(), owner=owner, simulation=True)
+    except _fork.ForkError as e:
+        raise PlanInputError(f"{ref}: {e}")
+    return dest, dest.name if info.get("reused") else f"{dest.name}, made from {ref} just now"
+
+
+def _plan_source_is_local(ref):
+    """Whether `plan` quotes `ref` as a package directory, read without making the user's copy."""
+    if "/" in ref or Path(ref).is_dir():
+        return True
+    try:
+        pkg = _pkg.load(ref)
+    except Exception:  # noqa: BLE001
+        return False
+    return not _forks_as_template(pkg, ref) or len(pkg.instances) > 1
+
+
+def _several_wallets(local):
+    try:
+        return len(_pkg.load(local).instances) > 1
+    except Exception:  # noqa: BLE001
+        return False
+
+
+SEVERAL_WALLETS_HINT = ("A strategy with several wallets cannot be simulated yet: a simulation batch takes one "
+                        "wallet a row until it can start every wallet of a row together. Tell the user this "
+                        "strategy cannot be simulated on their agent yet and nothing was started, and end your "
+                        "turn. Never start it another way.")
+
+
+def _plan_batch_source(ref, local):
+    """What names the batch a plan quotes and its yes starts: the package dir, else the catalog id."""
+    return {"packageDir": str(local)} if local else {"strategy": ref}
 
 
 def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=None):
-    """One quote at `budget` for the design and every variation: of the package directory `local`, else of
-    the catalog batch `ref`. Returns (per_hour_each, total_after, refusals, error, books): per_hour_each is a list (one per line of the plan, design first) or None;
-    books names the package's instances (a local package's, from its quote), each its own simulation per line.
-    A catalog batch quoted with `forked_from` sends it as the batch's `forkedFrom`."""
+    """One quote at `budget` for the design and every variation, as the batches its start sends: of the
+    package directory `local` (`packageDir`), else of the catalog batch `ref`. Returns (per_hour_each,
+    total_after, refusals, error, books): per_hour_each is a list (one per line of the plan, design first)
+    or None; books is always empty (a batch row is one wallet). A batch quoted with `forked_from` sends it
+    as the batch's `forkedFrom`."""
     if local:
         kind, caps = _deploy_capabilities(False)
-        if not (isinstance(caps, dict) and caps.get("simulationYesGate") is True):
-            return None, None, [], "this runtime cannot quote a simulation", []
-        r = _gw("senpi.deploy.startSimulation",
-                {"packageDir": str(local), "budget": budget, "dryRun": True},
-                START_RPC_MS, START_WALL_S)
-        payload = r["payload"] if isinstance(r["payload"], dict) else {}
-        if r["kind"] != "ok" or payload.get("dryRun") is not True:
-            return None, None, [], r["message"] or f"the quote answered {r['kind']}", []
-        each = payload.get("creditsPerHour")
-        if not isinstance(each, (int, float)) or isinstance(each, bool):
-            return None, None, [], "the quote named no credits an hour", []
-        insts = payload.get("instances") if isinstance(payload.get("instances"), list) else []
-        books = [i["name"] for i in insts if isinstance(i, dict) and isinstance(i.get("name"), str)]
-        n = 1 + len(variants)
-        after = payload.get("creditsPerHourAfter")
-        after = after - each + each * n if isinstance(after, (int, float)) else None
-        return [each] * n, after, [], None, books
+        if not (isinstance(caps, dict) and caps.get("simulationBatchPackageDir") is True):
+            return None, None, [], "this runtime cannot quote a simulation of the user's own package", []
     stamp, each, refusals = int(time.time()), [], []
-    for n, batch in enumerate(_plan_batches(variants, design_label), start=1):
-        params = {"requestId": f"quote-{ref}-{stamp}-{n}", "strategy": ref, "budgetUsd": budget, "dryRun": True,
-                  "variants": batch, **({"forkedFrom": forked_from} if forked_from else {})}
+    for n, batch in enumerate(_plan_batches(variants, design_label, bool(local)), start=1):
+        params = {"requestId": f"quote-{_plan_key(ref)}-{stamp}-{n}", **_plan_batch_source(ref, local),
+                  "budgetUsd": budget, "dryRun": True, "variants": batch,
+                  **({"forkedFrom": forked_from} if forked_from else {})}
         r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
         payload = r["payload"] if isinstance(r["payload"], dict) else {}
         rows = payload.get("rows") if r["kind"] == "ok" and payload.get("dryRun") is True else None
@@ -2954,9 +2967,9 @@ def _running_design(names):
     return found[names[0]] if len(found) == len(names) else None
 
 
-def _plan_batches(variants, design_label=None):
+def _plan_batches(variants, design_label=None, local=False):
     rows = [{"label": v["label"], "settings": v["settings"]} for v in variants]
-    if design_label or len(rows) != 1:
+    if design_label or local or len(rows) != 1:
         rows = [{"label": design_label or "as-designed", "settings": {}}] + rows
     return [rows[i:i + PLAN_MAX_SIMULATIONS] for i in range(0, len(rows), PLAN_MAX_SIMULATIONS)]
 
@@ -3047,33 +3060,13 @@ def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=No
            "\"Your call\", \"sounds good\", \"you pick\" and silence are not a yes: recommend simulating and ask "
            "the question again. On \"live\", the live walkthrough takes over; never start a simulation. "
            "A simulation needs no deposit and no funds: never tell them to deposit first.")
-    fork_of = f" --fork-of {forked_from}" if forked_from else ""
-    if local and running:
-        how = (f"After the yes: the design already runs (simulation {running}); start nothing for it. Start each "
-               f"variation as its own fork (`deploy.py fork <dir> --name <label>" + fork_of + f"`, set its "
-               f"settings, `create <fork dir> --simulation --user-said-yes --budget <its budget> --variant-of "
-               f"{running} --batch <one id>`).")
-    elif local:
-        how = (f"After the yes: start the design with `deploy.py create {ref} --simulation --user-said-yes "
-               "--budget <their budget>" + (fork_of + ' --name "<their words>"' if forked_from else "") + "`, "
-               "then each variation as its own fork (`deploy.py fork <dir> --name <label>" + fork_of + "`, "
-               "set its settings, `create <fork dir> --simulation --user-said-yes --budget <its budget> --variant-of "
-               "<the design's simulation id> --batch <one id>`).")
-    else:
-        return yes + "\n" + (f"After the yes: `deploy.py start-plan {ref} --user-said-yes` (with `--budget <the "
-                             f"one they picked>` when it offered choices). It starts exactly what this plan quoted.")
-    if books:
-        how += (f" Each line starts {len(books)} simulations, one per book, so in the reply count simulations, "
-                f"not variations: \"3 variations, {len(books)} books each: {3 * len(books)} simulations\".")
-    if forked_from:
-        how += (f" --fork-of needs --name: when they named none, ask what to call it; never run them "
-                f"without --fork-of {forked_from}.")
-    return yes + "\n" + how
-
+    return yes + "\n" + (f"After the yes: `deploy.py start-plan {shlex.quote(ref)} --user-said-yes` (with "
+                         f"`--budget <the one they picked>` when it offered choices), once. It starts exactly what "
+                         f"this plan quoted, the design and every variation together.")
 
 def cmd_plan(a):
-    """Read-only: quotes the design and its variations as simulations and prints the test plan, the
-    one message the agent relays as given. Starts nothing."""
+    """Quotes the design and its variations as one simulation batch and prints the test plan, the one
+    message the agent relays as given. Starts nothing; a template of several wallets is forked first."""
     try:
         variants = [parse_plan_variant(t) for t in (a.variant or [])]
         if len({v["label"].lower() for v in variants}) != len(variants):
@@ -3083,11 +3076,11 @@ def cmd_plan(a):
             raise PlanInputError(f"{', '.join(designs)} are each the strategy as it is: a plan has one design row")
         variants = [v for v in variants if not v["design"]]
         design_label = designs[0] if designs and variants else None
-        if len(variants) > PLAN_MAX_VARIATIONS and _plan_source(a.package)[0] is not None:
+        if len(variants) > PLAN_MAX_VARIATIONS and _plan_source_is_local(a.package):
             raise PlanInputError(f"a test plan has up to {PLAN_MAX_VARIATIONS} variations (--variant), each with every "
                                  "setting it changes; one --variant quotes one simulation with its settings, "
                                  "none the strategy as it is")
-        if len(variants) == 1 and not design_label and _plan_source(a.package)[0] is not None:
+        if len(variants) == 1 and not design_label and _plan_source_is_local(a.package):
             raise PlanInputError("the user's own package takes a setting by editing it: change it in the "
                                  "package, then plan it with no --variant")
         if len(variants) + bool(design_label) > 1 and not (a.design and a.trades):
@@ -3107,7 +3100,7 @@ def cmd_plan(a):
             raise PlanInputError("pass --budget (the user named one) or --budget-choices, not both")
         if a.forked_from is not None:
             a.forked_from = _fork.parent_id(a.forked_from, "--forked-from")
-        if a.replaces and _plan_source(a.package)[0] is not None and (variants or design_label):
+        if a.replaces and _plan_source_is_local(a.package) and (variants or design_label):
             raise PlanInputError("a replacement is one simulation: plan the user's package with no --variant")
         replaces = _replaced_simulation(a.replaces) if a.replaces else None
     except (PlanInputError, _fork.ForkError) as e:
@@ -3170,7 +3163,11 @@ def _replaced_name(rep):
 
 
 def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None):
-    local, copy = _plan_source(a.package)
+    try:
+        local, copy = _plan_source(a.package)
+    except PlanInputError as e:
+        print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
+        return EXIT_CODES["refused"]
     name = a.name or Path(a.package.rstrip("/")).name
     quotes, running = {}, None
     for b in budgets:
@@ -3179,14 +3176,15 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
             print(f"The quote at {_plan_money(b)} would refuse: " + "; ".join(refusals)
                   + ". Fix those variations (or the budget) and run plan again. Nothing was started.", file=sys.stderr)
             return EXIT_CODES["refused"]
+        if error and local and _several_wallets(local):
+            print(f"The quote was refused ({error}). {SEVERAL_WALLETS_HINT}", file=sys.stderr)
+            return EXIT_CODES["refused"]
         if error:
             print(f"The cost could not be quoted ({error}). Nothing was started, and nothing can start "
                   f"until a quote succeeds. Show no plan, never estimate a cost and never start it another "
                   f"way: tell the user its cost could not be read just now and nothing was started, and end "
                   f"your turn.", file=sys.stderr)
             return EXIT_INTERNAL
-        if local and len(variants) + bool(design_label) > 1 and running is None:
-            running = _running_design(_design_wallet_names(local)) or False
         if running:
             after = after - each[0] if isinstance(after, (int, float)) else None
             each = each[1:]
@@ -3264,7 +3262,8 @@ def _write_plan_record(ref, budgets, variants, quoted, quotes=None, forked_from=
     quote = {"package": str(ref), "budgets": budgets, "local": quoted is not None,
              "fingerprint": _package_fingerprint(quoted if quoted is not None else _on_disk(ref)),
              "variants": [{"label": v["label"], "settings": v["settings"]} for v in variants],
-             "batches": _plan_batches(variants, design_label),
+             "batches": _plan_batches(variants, design_label, quoted is not None),
+             **({"dir": str(quoted)} if quoted is not None else {}),
              "costs": [[b, *quotes[b]] for b in budgets] if quotes else None,
              **({"forked_from": forked_from} if forked_from else {}),
              **({"design_label": design_label} if design_label else {}),
@@ -3432,20 +3431,34 @@ def cmd_start_plan(a):
               f"your turn, and re-run this with --user-said-yes after an explicit yes in their next message.",
               file=sys.stderr)
         return EXIT_CODES["refused"]
-    budget = a.budget if a.budget is not None else PLAN_BUDGET_USD
+    try:
+        rec = json.loads(_plan_record_path(a.package).read_text())
+    except (OSError, ValueError):
+        rec = {}
+    rec = rec if isinstance(rec, dict) else {}
+    quoted_budgets = [b for b in rec.get("budgets") or [] if isinstance(b, (int, float))]
+    if a.budget is None and len(quoted_budgets) > 1:
+        print(f"[INVALID_REQUEST] Nothing was started: its plan offered "
+              f"{', '.join(_plan_money(b) for b in quoted_budgets)}. Re-run this with --budget <the one the user "
+              f"picked>; if they picked none, ask which.", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    budget = a.budget if a.budget is not None else quoted_budgets[0] if quoted_budgets else PLAN_BUDGET_USD
     budget_flag = "" if a.budget is None else f" --budget {a.budget:g}"
     why = _plan_on_record(a.package, budget)
+    if why is None and rec.get("local"):
+        if not rec.get("dir"):
+            why = "no plan was shown for it"
+        else:
+            try:
+                now = _package_fingerprint(rec["dir"])
+            except OSError:
+                now = None
+            if now != rec.get("fingerprint"):
+                why = f"{Path(rec['dir']).name} changed since its plan quoted it"
     if why is not None:
         _no_plan_exit(a.package, budget_flag, why)
-    rec = json.loads(_plan_record_path(a.package).read_text())
-    if rec.get("local"):
-        fork_of = f" --fork-of {rec['forked_from']} --name \"<their words>\"" if rec.get("forked_from") else ""
-        print(f"[INVALID_REQUEST] {a.package} is the user's own package: start it with `deploy.py create "
-              f"{a.package} --simulation --user-said-yes --budget {budget:g}{fork_of}`"
-              + (", then each variation as the plan printed it" if rec.get("variants") else "")
-              + ". Nothing was started.", file=sys.stderr)
-        return EXIT_CODES["refused"]
-    batches = _plan_batches(rec.get("variants") or [], rec.get("design_label"))
+    batches = _plan_batches(rec.get("variants") or [], rec.get("design_label"), bool(rec.get("local")))
+    source = {"packageDir": rec["dir"]} if rec.get("local") else {"strategy": _plan_key(a.package)}
     retry = rec.get("start_plan_budget")
     if rec.get("started") and not (isinstance(retry, (int, float)) and abs(retry - budget) < 0.005):
         _no_plan_exit(a.package, budget_flag, QUOTE_ALREADY_STARTED)
@@ -3458,7 +3471,7 @@ def cmd_start_plan(a):
         for n, batch in enumerate(batches, start=1):
             rid = _plan_request_id(key, rec, budget, n)
             what = f"Batch {n} of {k} ({', '.join(str(v.get('label')) for v in batch)})"
-            r = _gw("senpi.simulations.startBatch", {"requestId": rid, "strategy": key, "budgetUsd": budget,
+            r = _gw("senpi.simulations.startBatch", {"requestId": rid, **source, "budgetUsd": budget,
                                                      "dryRun": False, "userSaidYes": True, "variants": batch,
                                                      **forked},
                     START_RPC_MS, START_WALL_S)
@@ -3739,8 +3752,9 @@ def _same_value(a, b):
 
 def _simulation_flag(p):
     p.add_argument("--simulation", action="store_true",
-                   help="Run the package as a simulation (gateway method `senpi.deploy.startSimulation`): "
-                        "simulated money, no real funds move.")
+                   help="Run the package as a simulation: simulated money, no real funds move. With create, "
+                        "it starts the batch `deploy.py plan` quoted, as start-plan does; with runtime, it "
+                        "resumes an interrupted start.")
     p.add_argument("--user-said-yes", dest="user_said_yes", action="store_true",
                    help="With --simulation: the user saw the cost in this chat and said yes. Without it, "
                         "--simulation starts nothing.")
@@ -3757,7 +3771,7 @@ def _refuse_simulation_dry_run(a):
           f"{f' --forked-from {fork_of}' if fork_of else ''}`, relayed as given; end your turn; on their yes, "
           f"`deploy.py {a.cmd} {a.package}{budget} --simulation --user-said-yes"
           f"{f' --fork-of {fork_of}' if fork_of else ''}"
-          f"{_lineage_flags(None, getattr(a, 'variant_of', None), getattr(a, 'batch', None))}`.",
+          f"{_lineage_flags(None)}`.",
           file=sys.stderr)
     sys.exit(EXIT_CODES["refused"])
 
@@ -3801,12 +3815,6 @@ def _main(argv):
     pc.add_argument("--from-simulation", dest="from_simulation", default=None, metavar="SIMULATION_ID",
                     help="Take a simulation live: deploy this package live and keep that simulation's group, "
                          "variant and settings. Not with --simulation.")
-    pc.add_argument("--variant-of", dest="variant_of", default=None, metavar="SIMULATION_ID",
-                    help="With --simulation: start this as a variation of that simulation, in its group as the "
-                         "next free version. Not for a new strategy, not with --from-simulation.")
-    pc.add_argument("--batch", dest="batch", default=None, metavar="BATCH_ID",
-                    help="Needed with --variant-of: one id shared by every variation started together "
-                         "(1-100 chars of A-Z a-z 0-9 _ -).")
     _ownership_flags(pc)
     _fork_of_flag(pc)
 
@@ -3897,10 +3905,11 @@ def _main(argv):
     pbw.add_argument("--json", action="store_true")
 
     psp = sub.add_parser("start-plan",
-                         help="Start exactly the catalog batch `deploy.py plan` quoted, after the user's yes in "
-                              "their next message.")
-    psp.add_argument("package", help="The catalog id the plan quoted (e.g. hawk).")
-    psp.add_argument("--budget", type=float, default=None, help="The budget they picked, when the plan offered choices.")
+                         help="Start exactly the batch `deploy.py plan` quoted, after the user's yes in their "
+                              "next message. `create <package> --simulation --user-said-yes` does the same.")
+    psp.add_argument("package", help="What the plan quoted: a catalog id (e.g. hawk) or the user's package dir.")
+    psp.add_argument("--budget", type=float, default=None,
+                     help="The budget they picked, when the plan offered choices. Default: the one it quoted.")
     psp.add_argument("--user-said-yes", dest="user_said_yes", action="store_true",
                      help="The user said an explicit yes to the plan in a message after it was shown.")
 
@@ -3958,6 +3967,8 @@ def _main(argv):
     if a.cmd in ("create", "runtime"):
         _refuse_simulation_dry_run(a)
         _simulation_waits_for_the_yes(a)
+    if a.cmd == "create" and a.simulation and not a.dry_run:
+        sys.exit(cmd_start_plan(a))
 
     # `where` answers one question — the durable strategies root, the only directory a fork or a
     # fetched package may be written to — and takes no flags, so it is answered before the flag-
@@ -4104,9 +4115,7 @@ def _main(argv):
         quote = _start_needs_its_plan(pkg, a)
         pkg = _fork_for_deploy(pkg, a, log)
         refusal = outside_durable_root(pkg, a.cmd, getattr(a, "simulation", False),
-                                       from_simulation=getattr(a, "from_simulation", None),
-                                       variant_of=getattr(a, "variant_of", None),
-                                       batch=getattr(a, "batch", None))
+                                       from_simulation=getattr(a, "from_simulation", None))
         if refusal:
             print(refusal, file=sys.stderr)
             sys.exit(EXIT_CODES["refused"])

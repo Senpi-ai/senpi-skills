@@ -1134,7 +1134,7 @@ class DeploySimulation(unittest.TestCase):
         self.assertIn("create omega --budget 30 --simulation --user-said-yes", text)
         self.assertNotIn("senpi.deploy.start ", text)
 
-    def test_the_parser_takes_simulation_on_create_and_runtime(self):
+    def test_the_parser_takes_simulation_on_runtime_and_a_live_create_stays(self):
         seen = []
         orig = deploy.run_deploy, deploy.ensure_pkg, deploy._fork_for_deploy, deploy.outside_durable_root, \
             deploy.full_validate, deploy.start_request_ids_supported
@@ -1156,8 +1156,7 @@ class DeploySimulation(unittest.TestCase):
             rec = deploy._plan_record_path("omega")            # in a turn before this one
             rec.write_text(json.dumps({**json.loads(rec.read_text()), "at": time.time() - deploy.PLAN_MIN_GAP_S - 1}))
         try:
-            for argv in (["create", "omega", "--budget", "30", "--simulation", "--user-said-yes"],
-                         ["runtime", "omega", "--budget", "30", "--simulation", "--user-said-yes"],
+            for argv in (["runtime", "omega", "--budget", "30", "--simulation", "--user-said-yes"],
                          ["create", "omega", "--budget", "30"]):
                 _quoted()
                 with self.assertRaises(SystemExit):
@@ -1165,7 +1164,7 @@ class DeploySimulation(unittest.TestCase):
         finally:
             (deploy.run_deploy, deploy.ensure_pkg, deploy._fork_for_deploy, deploy.outside_durable_root,
              deploy.full_validate, deploy.start_request_ids_supported) = orig
-        self.assertEqual(seen, [("create", True), ("runtime", True), ("create", False)])
+        self.assertEqual(seen, [("runtime", True), ("create", False)])
 
 
 class VerifySeesSimulations(unittest.TestCase):
