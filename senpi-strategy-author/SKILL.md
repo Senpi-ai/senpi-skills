@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.23.1"
+  version: "3.23.2"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -414,7 +414,7 @@ loop every time:
 > like `order_type` DO reach open ones); and a changed `strategy.wallet`, a renamed or moved external
 > scanner or a changed `action_type` still forces close-and-redeploy — a market exit. Below: the not-yet-live path.
 
-**Simulations come first unless they chose live** (Start here). On a yes to the test plan, ops runs it: the package's first simulation from its directory (`deploy.py create <dir> --simulation`), the variations as a batch from that simulation (ops **Running variations**). The live steps below follow when they pick a winner (`--from-simulation`) or choose live.
+**Simulations come first unless they chose live** (Start here). The test plan is ops' one batch: the design and its variations quoted by `deploy.py plan <dir>` (each variation a `--variant` line) and shown; on a yes, `deploy.py start-plan <dir> --user-said-yes` starts them all (ops **Running variations**). The live steps below follow when they pick a winner (`--from-simulation`) or choose live.
 
 1. **Confirm with the user** — budget + "ready to deploy?" Funding a wallet is real money and one-way, so
    this is an explicit yes, not an assumption. This is the first and only time the budget is asked.
