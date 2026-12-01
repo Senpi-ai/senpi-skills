@@ -717,3 +717,10 @@ NEW wallet with empty scanner state.
    shows the runtime ticking (it reconciles the gone positions on its own). Say what closed, at what PnL,
    what is still open, and whether the gate is shut. "Open the gate again" = revert `decision_mode` with
    `update --apply`; nothing new is deployed.
+
+## Host prerequisites and install
+
+`openclaw` + the `@senpi-ai/runtime` plugin running, **new enough to carry the `senpi deploy` verb** — on a skewed box the start fails at exit `1` saying which side is behind, with **nothing dispatched**: no job, no wallet, no funds (both directions and the fix: "Plugin skew" in the funded-path section above).
+Also `SENPI_AUTH_TOKEN` exported (the same token the MCP session uses); **Python 3 only — no PyYAML/pip needed**. Smoke with `deploy.py validate <id>` first.
+
+The scripts import a vendored MCP helper, `scripts/mcp_client.py`, at runtime — **install the whole `scripts/` directory** (omitting `mcp_client.py` fails with `No module named 'mcp_client'`). Stdlib only, no other runtime dependencies.
