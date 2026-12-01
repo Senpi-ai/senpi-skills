@@ -264,6 +264,41 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertIn("[E_NO_PLAN]", err)
         self.assertEqual(self._starts(), [])
 
+    def test_a_yes_sooner_than_the_quotes_minimum_age_starts_it_without_asking_again(self):
+        """On dev a "yes" 16 s after the quote was refused E_QUOTE_TOO_FRESH and the agent asked for a
+        second yes. The user did reply after the plan, so start-plan waits out the rest of the minimum
+        age and sends the same start once more."""
+        pkg = _write_package(self.root, "my-moose")
+        self.assertEqual(self._plan(str(pkg))[0], 0)
+        self.user_wrote_at = time.time()
+        slept, answers = [], [{"kind": "refused", "code": "E_QUOTE_TOO_FRESH", "message":
+                               "[E_QUOTE_TOO_FRESH] Nothing was started: this exact batch was quoted 16 seconds ago. "
+                               "Show the user the quote, ask whether to start it, and end your turn."}]
+        deploy._sleep = slept.append
+        gateway = _cli.gateway_call
+
+        def _fresh_once(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            if method == BATCH and not (params or {}).get("dryRun") and answers:
+                self.calls.append((method, json.loads(json.dumps(params))))
+                return {**_answer("refused"), **answers.pop()}
+            return gateway(method, params, rpc_timeout_ms, timeout_s)
+        _cli.gateway_call = _fresh_once
+        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        starts = self._starts()
+        self.assertEqual(len(starts), 2)
+        self.assertEqual(starts[0], starts[1])
+        self.assertEqual(slept, [15])
+        self.assertNotIn("end your turn", err)
+
+    def test_a_quote_too_fresh_with_no_reply_since_the_plan_is_still_refused(self):
+        pkg = _write_package(self.root, "my-moose")
+        self.assertEqual(self._plan(str(pkg))[0], 0)
+        self.user_wrote_at = time.time() - 3600
+        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(self._starts(), [])
+
     def test_one_yes_starts_the_plan_once(self):
         pkg = _write_package(self.root, "my-moose")
         code, _out, err = self._plan(str(pkg))

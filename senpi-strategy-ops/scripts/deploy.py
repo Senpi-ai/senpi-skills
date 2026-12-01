@@ -3137,6 +3137,22 @@ def _spend_plan_record(ref):
         print(f"note: the plan record could not be removed ({e}).", file=sys.stderr)
 
 
+BOX_QUOTE_MIN_AGE_S = 30   # the runtime's QUOTE_MIN_AGE_MS
+_QUOTED_AGO = re.compile(r"quoted (\d+) seconds ago")
+
+
+def _start_after_the_yes(params):
+    """Sends the start `start-plan` checked the user's reply for. A yes sooner than the box quote's minimum
+    age is refused E_QUOTE_TOO_FRESH: the reply is already on record, so wait out the rest of that age and
+    send the same start once more instead of asking the user again."""
+    r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
+    m = _QUOTED_AGO.search(r.get("message") or "") if r.get("code") == "E_QUOTE_TOO_FRESH" else None
+    if r["kind"] != "refused" or m is None:
+        return r
+    _sleep(max(1, BOX_QUOTE_MIN_AGE_S - int(m.group(1)) + 1))
+    return _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
+
+
 def cmd_start_plan(a):
     """Starts exactly the batch `plan` quoted, at a budget it quoted, after the user's yes. `create
     --simulation --user-said-yes` comes here too."""
@@ -3169,9 +3185,9 @@ def cmd_start_plan(a):
         _no_plan_exit(a.package, budget_flag, why)
     request_id = f"plan-{_plan_key(a.package)}-{int(time.time())}"
     params = {"requestId": request_id, **batch, "dryRun": False, "userSaidYes": True}
-    begin_command_budget(START_WALL_S + BATCH_WAIT_BUDGET)
+    begin_command_budget(2 * START_WALL_S + BOX_QUOTE_MIN_AGE_S + BATCH_WAIT_BUDGET)
     try:
-        r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
+        r = _start_after_the_yes(params)
         if r["kind"] == "refused":
             print(f"{r['message']}\n  Next: run `deploy.py plan {a.package}{budget_flag}` again (with the same "
                   f"--variant lines), relay it as given, and end your turn; start only on a yes in their next "
