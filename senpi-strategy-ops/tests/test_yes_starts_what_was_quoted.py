@@ -75,7 +75,15 @@ class Rig(unittest.TestCase):
         orig_gw = _cli.gateway_call
         self.addCleanup(lambda: [setattr(deploy, n, f) for n, f in orig.items()])
         self.addCleanup(lambda: setattr(_cli, "gateway_call", orig_gw))
-        deploy.run_deploy = lambda p, a, log: self.started.append((a.package, a.budget)) or 0
+        self.dies_before_start, self.start_answer = False, _answer("ok", {"deployId": "d-1"})
+
+        def _run_deploy(p, a, log):
+            self.started.append((a.package, a.budget))
+            if self.dies_before_start:
+                raise SystemExit(deploy.EXIT_INTERNAL)
+            deploy.start_deploy(p, a, log)
+            return 0
+        deploy.run_deploy = _run_deploy
         deploy.ensure_pkg = lambda ref, *a, **k: types.SimpleNamespace(
             id=Path(ref).name, dir=str(self.root / Path(ref).name), instances=["main"])
         deploy._fork_for_deploy = lambda p, a, log: p
@@ -93,6 +101,8 @@ class Rig(unittest.TestCase):
             if method == START and params.get("dryRun") is True:
                 return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": 20,
                                       "creditsPerDay": 480, "creditsPerHourAfter": 20})
+            if method in (START, "senpi.deploy.start"):
+                return self.start_answer
             if method == BATCH and params.get("dryRun"):
                 return _answer("ok", {"requestId": params["requestId"], "dryRun": True, "rows": [
                     {"label": v["label"], "status": "would_start", "creditsPerHour": 20}
