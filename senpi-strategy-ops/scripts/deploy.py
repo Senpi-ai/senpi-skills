@@ -3424,6 +3424,22 @@ def _plan_request_id(key, rec, budget, n):
     return f"plan-{key}-{int(rec['at'])}-{money}-{n}"
 
 
+BOX_QUOTE_MIN_AGE_S = 30   # the runtime's QUOTE_MIN_AGE_MS
+_QUOTED_AGO = re.compile(r"quoted (\d+) seconds ago")
+
+
+def _start_after_the_yes(params):
+    """Sends the start `start-plan` checked the user's reply for. A yes sooner than the box quote's minimum
+    age is refused E_QUOTE_TOO_FRESH: the reply is already on record, so wait out the rest of that age and
+    send the same start once more instead of asking the user again."""
+    r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
+    m = _QUOTED_AGO.search(r.get("message") or "") if r.get("code") == "E_QUOTE_TOO_FRESH" else None
+    if r["kind"] != "refused" or m is None:
+        return r
+    _sleep(max(1, BOX_QUOTE_MIN_AGE_S - int(m.group(1)) + 1))
+    return _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
+
+
 def cmd_start_plan(a):
     """Starts exactly the catalog batches `plan` quoted, at a budget it quoted, after the user's yes."""
     if not a.user_said_yes:
@@ -3465,16 +3481,14 @@ def cmd_start_plan(a):
     _spend_quote(_plan_record_path(a.package), _quote_rows(rec), budget)
     key, k = _plan_key(a.package), len(batches)
     forked = {"forkedFrom": rec["forked_from"]} if rec.get("forked_from") else {}
-    begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
+    begin_command_budget(2 * START_WALL_S * k + BOX_QUOTE_MIN_AGE_S + BATCH_WAIT_BUDGET)
     try:
         sent, refused, unconfirmed = [], [], []
         for n, batch in enumerate(batches, start=1):
             rid = _plan_request_id(key, rec, budget, n)
             what = f"Batch {n} of {k} ({', '.join(str(v.get('label')) for v in batch)})"
-            r = _gw("senpi.simulations.startBatch", {"requestId": rid, **source, "budgetUsd": budget,
-                                                     "dryRun": False, "userSaidYes": True, "variants": batch,
-                                                     **forked},
-                    START_RPC_MS, START_WALL_S)
+            r = _start_after_the_yes({"requestId": rid, **source, "budgetUsd": budget, "dryRun": False,
+                                      "userSaidYes": True, "variants": batch, **forked})
             if _cli.is_sigkill(r["rc"]):
                 return _cli.emit_oom("  " + _cli.oom_stop(
                     f"Whether batch {n} of {k} started is not known, and no batch after it was sent.",
