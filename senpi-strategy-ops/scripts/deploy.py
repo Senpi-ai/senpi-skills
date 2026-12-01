@@ -3153,6 +3153,20 @@ def _start_after_the_yes(params):
     return _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
 
 
+def _quoted_after(at):
+    """Whether `call` recorded a dry run after `at` (epoch seconds) that is still fresh: a later quote the
+    user was shown, which a start of an earlier plan would not be."""
+    now = time.time()
+    for path in (_pkg.strategies_root() / PLAN_RECORD_DIR).glob("call-*.json"):
+        try:
+            t = json.loads(path.read_text()).get("at")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(t, (int, float)) and t > at and now - t <= PLAN_RECORD_TTL_S:
+            return True
+    return False
+
+
 def cmd_start_plan(a):
     """Starts exactly the batch `plan` quoted, at a budget it quoted, after the user's yes. `create
     --simulation --user-said-yes` comes here too."""
@@ -3183,6 +3197,13 @@ def cmd_start_plan(a):
             why = f"{Path(batch['packageDir']).name} changed since its plan quoted it"
     if why is not None:
         _no_plan_exit(a.package, budget_flag, why)
+    if _quoted_after(rec["at"]):
+        print("[E_NO_PLAN] Nothing was started: a later quote (a `deploy.py call senpi.simulations.startBatch` "
+              "dry run) was shown after this plan, so the user's yes answers that one, not this plan.\n"
+              "  Next: start what that dry run quoted: send its params again unchanged through `deploy.py call "
+              "senpi.simulations.startBatch` with \"dryRun\": false, \"userSaidYes\": true and a new requestId. "
+              "Never start this plan for it.", file=sys.stderr)
+        return EXIT_CODES["refused"]
     request_id = f"plan-{_plan_key(a.package)}-{int(time.time())}"
     params = {"requestId": request_id, **batch, "dryRun": False, "userSaidYes": True}
     begin_command_budget(2 * START_WALL_S + BOX_QUOTE_MIN_AGE_S + BATCH_WAIT_BUDGET)
