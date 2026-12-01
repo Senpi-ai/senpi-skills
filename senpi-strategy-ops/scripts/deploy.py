@@ -2805,7 +2805,7 @@ def _plan_params(ref, variants, budget, local):
 def _several_wallets(local):
     try:
         return len(_pkg.load(local).instances) > 1
-    except Exception:  # noqa: BLE001 — an unreadable package is the runtime's to refuse
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -2962,7 +2962,7 @@ def _plan_source_is_local(ref):
         return True
     try:
         pkg = _pkg.load(ref)
-    except Exception:  # noqa: BLE001 — not on this box: the catalog batch quotes it
+    except Exception:  # noqa: BLE001
         return False
     return not _forks_as_template(pkg, ref) or len(pkg.instances) > 1
 
@@ -3126,6 +3126,17 @@ def _quoted_batch(rec, budget):
     return None
 
 
+def _spend_plan_record(ref):
+    """One yes starts its plan once: a start the runtime did not refuse uses the record up, so starting it
+    again needs a new plan and a new yes."""
+    try:
+        _plan_record_path(ref).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print(f"note: the plan record could not be removed ({e}).", file=sys.stderr)
+
+
 def cmd_start_plan(a):
     """Starts exactly the batch `plan` quoted, at a budget it quoted, after the user's yes. `create
     --simulation --user-said-yes` comes here too."""
@@ -3166,6 +3177,7 @@ def cmd_start_plan(a):
                   f"--variant lines), relay it as given, and end your turn; start only on a yes in their next "
                   f"message. Never start it another way.", file=sys.stderr)
             return EXIT_CODES["refused"]
+        _spend_plan_record(a.package)
         if r["kind"] != "ok":
             print(f"The start was not confirmed ({r['message'] or r['kind']}). Read `deploy.py batch-wait "
                   f"{request_id}` before anything else; never start it again.", file=sys.stderr)

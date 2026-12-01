@@ -101,6 +101,7 @@ class APlanStartsAsOneBatch(unittest.TestCase):
                         else os.environ.pop("SENPI_STRATEGIES_DIR", None))
         self.calls = []
         self.one_instance_only = True
+        self.user_wrote_at = None
         self.caps = {"simulationYesGate": True, "simulationBatchPackageDir": True}
         orig = {n: getattr(deploy, n) for n in ("_username", "_sleep")}
         orig_gw = _cli.gateway_call
@@ -129,7 +130,8 @@ class APlanStartsAsOneBatch(unittest.TestCase):
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
             if method == "sessions.list":
-                return _answer("ok", {"sessions": [{"key": "agent:main:x", "lastInteractionAt": time.time() * 1000}]})
+                wrote = self.user_wrote_at if self.user_wrote_at is not None else time.time()
+                return _answer("ok", {"sessions": [{"key": "agent:main:x", "lastInteractionAt": wrote * 1000}]})
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -261,6 +263,23 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NO_PLAN]", err)
         self.assertEqual(self._starts(), [])
+
+    def test_one_yes_starts_the_plan_once(self):
+        pkg = _write_package(self.root, "my-moose")
+        code, _out, err = self._plan(str(pkg))
+        self.assertEqual(code, 0, err)
+        self.user_wrote_at = time.time()
+        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_NO_PLAN]", err)
+        code, _out, err = self._main("plan", str(pkg))
+        self.assertEqual(code, 0, err)
+        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("end your turn", err)
+        self.assertEqual(len(self._starts()), 1)
 
     def test_a_plan_of_budget_choices_needs_the_one_they_picked(self):
         pkg = _write_package(self.root, "my-moose")
