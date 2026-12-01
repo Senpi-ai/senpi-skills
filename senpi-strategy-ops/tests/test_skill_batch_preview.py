@@ -72,7 +72,8 @@ class BatchIsShownWithItsCostBeforeAnyCreate(unittest.TestCase):
 
     def test_a_variation_that_changes_code_is_quoted_with_plan(self):
         fork = VARIATIONS[VARIATIONS.find("takes the fork path"):VARIATIONS.find("**The count is the count:**")]
-        self.assertIn("quote it with `deploy.py plan <dir>`", fork)
+        self.assertIn("quote every fork with `deploy.py plan <dir>` in the message that shows the list, then end "
+                      "your turn; on the one yes in their next message, `create <dir>` each fork", fork)
 
     def test_the_description_holds_the_rule_for_a_refused_dry_run(self):
         description = " ".join(SKILL[SKILL.find("description:"):SKILL.find("license:")].split())

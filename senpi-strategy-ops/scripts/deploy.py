@@ -796,10 +796,9 @@ def cmd_call(a):
         print(f"[E_NO_PLAN] Nothing was started: {why}. A batch starts only as the user saw it quoted, after "
               f"their yes in a later message.\n  Next: {nxt}.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    if record is not None:
-        _spend_quote(record)
     r = _gw(a.method, params, START_RPC_MS if starts else _cli.READ_RPC_MS,
             START_WALL_S if starts else _cli.READ_WALL_S)
+    _spend_quote(record, r)
     if _cli.is_sigkill(r["rc"]):
         return _cli.emit_oom("  " + _cli.oom_stop(
             "Whether it ran is not known." if starts else "Nothing was changed by this read.",
@@ -1110,6 +1109,7 @@ def start_deploy(pkg, a, log):
     t0 = time.time()
     r = _gw(method, params, START_RPC_MS, START_WALL_S, min_wall_s=START_MIN_WALL_S)
     log(f"  ({method}: {r['kind']} in {r['elapsed']}s)")
+    _spend_quote(getattr(a, "plan_record", None), r)
     kind = r["kind"]
     if kind == "ok":
         payload = r["payload"] if isinstance(r["payload"], dict) else {}
@@ -3056,8 +3056,16 @@ def _plan_on_record(ref, budget):
     return None
 
 
-def _spend_quote(path):
-    """A start spends the quote it stands on: the next start needs the user to see a quote again."""
+NOT_DISPATCHED = ("budget_spent", "unknown_method", "cli_parse", "spawn_failed")
+
+
+def _spend_quote(path, r):
+    """A start that went out spends the quote it stands on: the next start needs the user to see a
+    quote again. One that was never sent (`r` is a NOT_DISPATCHED answer) keeps it, so the command
+    that says "re-run this" can be re-run. A start sent but never answered spends it too: the
+    open-request journal and batch-wait already stop a second start of it."""
+    if path is None or r["kind"] in NOT_DISPATCHED:
+        return
     try:
         path.unlink(missing_ok=True)
     except OSError as e:
@@ -3090,7 +3098,6 @@ def cmd_start_plan(a):
         print(f"[INVALID_REQUEST] {a.package} was quoted from its package: start it with `deploy.py create "
               f"{a.package} --simulation --user-said-yes{budget_flag}`. Nothing was started.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    _spend_quote(_plan_record_path(a.package))
     request_id = f"plan-{_plan_key(a.package)}-{int(time.time())}"
     params = {"requestId": request_id, "strategy": _plan_key(a.package), "budgetUsd": budget, "dryRun": False,
               "userSaidYes": True,
@@ -3098,6 +3105,11 @@ def cmd_start_plan(a):
     begin_command_budget(START_WALL_S + BATCH_WAIT_BUDGET)
     try:
         r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
+        _spend_quote(_plan_record_path(a.package), r)
+        if r["kind"] in NOT_DISPATCHED:
+            print(f"{r['message'] or r['kind']}\n  Nothing was started: this box could not send the start. "
+                  f"The quote still stands, so re-run this command once the box can take it.", file=sys.stderr)
+            return EXIT_INTERNAL
         if r["kind"] == "refused":
             print(f"{r['message']}\n  Next: run `deploy.py plan {a.package}{budget_flag}` again (with the same "
                   f"--variant lines), relay it as given, and end your turn; start only on a yes in their next "
@@ -3581,8 +3593,7 @@ def _main(argv):
     # K2: send a request id on START only when this runtime says it honours one.
     a.request_ids = (not getattr(a, "dry_run", False)) and start_request_ids_supported(log, a.json)
 
-    if a.cmd in ("create", "runtime") and plan_record is not None:
-        _spend_quote(plan_record)
+    a.plan_record = plan_record if a.cmd in ("create", "runtime") else None
     sys.exit(run_deploy(pkg, a, log))
 
 
