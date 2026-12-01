@@ -741,20 +741,33 @@ def _call_quote_on_record(params):
     return None
 
 
+def _call_start_budget(params):
+    """The one budget every simulation of a catalog batch start starts at (a variant's own `budgetUsd`, else
+    the batch's), or None when `plan` cannot quote it: a variation of a running simulation (`parentId`),
+    no catalog strategy, or budgets that differ."""
+    if params.get("parentId") or not isinstance(params.get("strategy"), str) or not params["strategy"]:
+        return None
+    batch = params.get("budgetUsd", PLAN_BUDGET_USD)
+    budgets = {v.get("budgetUsd", batch) if isinstance(v, dict) else batch for v in params.get("variants") or [{}]}
+    if len(budgets) != 1:
+        return None
+    budget = budgets.pop()
+    if not isinstance(budget, (int, float)) or isinstance(budget, bool):
+        return None
+    return float(budget)
+
+
 def _call_start_quote(method, params):
     """`(record, why)` for a real batch start sent through `call`: the quote record it stands on, which the
-    start spends, or why it has none. A catalog batch `plan` can quote needs that plan; every other batch
-    (variations of a running simulation, budgets that differ, any other shape) needs a dry run of this
-    exact batch through `call`, shown in an earlier turn. Not a start: `(None, None)`."""
+    start spends once it goes out, or why it has none. A catalog batch `plan` can quote needs that plan; every
+    other batch (variations of a running simulation, budgets that differ, any other shape) needs a dry run of
+    this exact batch through `call`, shown in an earlier turn. Not a start: `(None, None)`."""
     if method != "senpi.simulations.startBatch" or params.get("dryRun") is True:
         return None, None
-    strategy = params.get("strategy")
-    budget = params.get("budgetUsd", PLAN_BUDGET_USD)
-    own = {v.get("budgetUsd") for v in params.get("variants") or [] if isinstance(v, dict)} - {None}
-    if (not params.get("parentId") and isinstance(strategy, str) and strategy
-            and isinstance(budget, (int, float)) and not isinstance(budget, bool) and not own - {budget}):
-        return _plan_record_path(strategy), _plan_on_record(strategy, float(budget))
-    return _call_quote_path(params), _call_quote_on_record(params)
+    budget = _call_start_budget(params)
+    if budget is None:
+        return _call_quote_path(params), _call_quote_on_record(params)
+    return _plan_record_path(params["strategy"]), _plan_on_record(params["strategy"], budget)
 
 
 def cmd_call(a):
@@ -791,8 +804,10 @@ def cmd_call(a):
                    "the credits, end your turn; on their yes in the next message, send it again unchanged with "
                    "\"dryRun\": false")
         else:
-            nxt = (f"`deploy.py plan {strategy}` (with the --variant lines), relay it as given, end your turn; "
-                   f"on their yes, `deploy.py start-plan {strategy} --user-said-yes`")
+            budget = _call_start_budget(params)
+            flag = "" if budget == PLAN_BUDGET_USD else f" --budget {budget:g}"
+            nxt = (f"`deploy.py plan {strategy}{flag}` (with the --variant lines), relay it as given, end your "
+                   f"turn; on their yes, `deploy.py start-plan {strategy}{flag} --user-said-yes`")
         print(f"[E_NO_PLAN] Nothing was started: {why}. A batch starts only as the user saw it quoted, after "
               f"their yes in a later message.\n  Next: {nxt}.", file=sys.stderr)
         return EXIT_CODES["refused"]

@@ -82,7 +82,7 @@ selective" ([`references/liveness-verification.md`](references/liveness-verifica
 the wallet it adopts, `create --budget` funds a NEW one (say the amount). PAUSED has no resume: tell the user,
 run nothing. **What is being closed decides the verb.** Trades ("close my trades", "the shorts", "flatten") → **flatten, keep it running** ([steps](references/lifecycle.md#flatten--close-the-trades-keep-the-strategy)): `strategy_close_positions` naming only the coins they asked for — never `coins: []`, never omit `coins` (that offboards the wallet). Close only on the *strategy* ("close / tear down <strategy>", "withdraw", "return funds") → `close.py`, or a yes to "the strategy shuts down, every position closes at market, funds return to main". Unsure → ask.
 A bare "stop" / "pause" / "stop trading" is ambiguous: ask once, "turn on watch-only (no new entries; open positions keep their DSL stops) or close everything at market?" Watch-only is `decision_mode: none` (below). Never call the MCP `strategy_pause` on a runtime strategy: it is for mirror strategies and has no resume.
-"Hard stop?" Yes: `max_loss_pct`, an exchange stop from entry. `phase1.enabled: false` only ends trailing; never "fix" it.
+"Hard stop?" Yes: `max_loss_pct`, exchange stop from entry (1x LONG at 100: none). `enabled: false` ends trailing only; never "fix" it.
 Pass the **strategy `id`** for a CATALOG strategy (what `senpi-strategy-discover` hands over, e.g.
 `spider`), fetched from the remote if not on disk; for a **locally-authored package, pass its DIRECTORY
 path**. Either way the package belongs in the **durable strategies root** (`SENPI_STRATEGIES_DIR` if
@@ -290,9 +290,7 @@ Depth: [`references/lifecycle.md`](references/lifecycle.md).
 > [`references/lifecycle.md`](references/lifecycle.md) ·
 > [`references/refusal-playbook.md`](references/refusal-playbook.md).
 
-### Host prerequisites
-`openclaw` + the `@senpi-ai/runtime` plugin running, **new enough to carry the `senpi deploy` verb** — on a skewed box the start fails at exit `1` saying which side is behind, with **nothing dispatched**: no job, no wallet, no funds ([`references/lifecycle.md`](references/lifecycle.md) has both directions and the fix).
-Also `SENPI_AUTH_TOKEN` exported (the same token the MCP session uses); **Python 3 only — no PyYAML/pip needed**. Smoke with `deploy.py validate <id>` first.
+Host prerequisites and install: [`references/lifecycle.md`](references/lifecycle.md#host-prerequisites-and-install).
 
 ### Final step — tell the user HOW each strategy runs (REQUIRED on every deploy)
 
@@ -398,7 +396,3 @@ words first**. Its other refusals name an in-place fix. Everything else: [`refer
 - The wallet-creation MCP call carries attribution **`skillName`/`skillVersion` = the package
   `strategy.yaml` `id`/`version`** (not this skill's); `deploy.py` does it automatically.
 - The runtime package is **`@senpi-ai/runtime`** — never `@senpi/runtime`.
-
-## Install — include the MCP helper
-
-The scripts import a vendored MCP helper, `scripts/mcp_client.py`, at runtime — **install the whole `scripts/` directory** (omitting `mcp_client.py` fails with `No module named 'mcp_client'`). Stdlib only, no other runtime dependencies.
