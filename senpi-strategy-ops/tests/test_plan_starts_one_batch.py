@@ -265,21 +265,22 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(self._starts(), [])
 
     def test_one_yes_starts_the_plan_once(self):
+        """A second start-plan on one yes resends the same request, which the runtime answers as the batch
+        already started; a re-plan in the same turn starts nothing."""
         pkg = _write_package(self.root, "my-moose")
         code, _out, err = self._plan(str(pkg))
         self.assertEqual(code, 0, err)
         self.user_wrote_at = time.time()
         code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
         self.assertEqual(code, 0, err)
-        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
+        self._main("start-plan", str(pkg), "--user-said-yes")
+        self.assertEqual(len({p["requestId"] for p in self._starts()}), 1)
         code, _out, err = self._main("plan", str(pkg))
         self.assertEqual(code, 0, err)
         code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("end your turn", err)
-        self.assertEqual(len(self._starts()), 1)
+        self.assertEqual(len({p["requestId"] for p in self._starts()}), 1)
 
     def test_a_plan_of_budget_choices_needs_the_one_they_picked(self):
         pkg = _write_package(self.root, "my-moose")
