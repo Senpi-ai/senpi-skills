@@ -210,11 +210,14 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
             "the agent needs an active plan or credits left",
             "and no credits are left",
             "with no credits left",
+            "no stop moves",
         ):
             self.assertNotIn(stale, text, stale)
         for needle in (
-            "ai chat stops and every simulation pauses",
-            "the agent and the live strategies it runs keep running",
+            "at 100% ai chat and simulations stop",
+            "your agent and strategies keep trading",
+            "top up or upgrade to restart ai chat now, or wait for renewal on <date>",
+            "ratchet stops run on senpi's backend, so they keep trailing even while the agent is paused",
             "paused simulations stay paused until the user resumes them",
             "running out of credits does not stop a live strategy",
             "when `credits.remaining` is 0",

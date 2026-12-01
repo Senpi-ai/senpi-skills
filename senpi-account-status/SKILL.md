@@ -84,10 +84,10 @@ reads it.
 - **How many credits do I have.** Run the engine. When `credits.available` is true, answer with
   `credits.remaining` as a number of credits, and the time left when `hours_left` is present. Never
   convert it to dollars, never say a dollar amount of credit, and never round it into a "roughly".
-- **When `credits.remaining` is 0**, the user is out of credits: AI chat stops and every simulation
-  pauses. The agent and the live strategies it runs keep running, and copy trading is unaffected.
-  Buying credits, upgrading or the renewal brings AI chat back right away; paused simulations stay
-  paused until the user resumes them.
+- **When `credits.remaining` is 0**, the user is out of credits: AI chat is paused and every
+  simulation pauses. The agent and its strategies keep trading, and copy trading is unaffected. A
+  top-up or an upgrade restarts AI chat now; otherwise it comes back at the renewal (`credits.cycle_end`).
+  Paused simulations stay paused until the user resumes them.
 - **When `credits.available` is false**, you cannot read the balance: point at the meter in the app
   header or the subscription page (senpi.ai/settings/subscription) for the exact figure, and never
   invent a number, a percentage or a "roughly". The in-app indicator surfaces only when credits run
@@ -118,7 +118,7 @@ reads it.
 | "Credits aren't money: they can't be traded, withdrawn or put into a strategy — your funding wallet and strategy budgets are separate." | "credits" as a tradable or withdrawable balance |
 | "The meter going down is usage — it moves with messages and tool turns, not with your trades." | Blaming a shrinking meter on trading losses |
 | "Your strategy runs on its own without the AI, so running it doesn't use credits. Chat does, and so does any scheduled check-in I run for you." | "running the strategy costs nothing" while the agent runs a check-in cron on it; a wallet or strategy balance offered as proof about credits |
-| "If the credits run out, AI chat stops and your simulations pause. Your agent and its live strategies keep running. A top-up brings chat back right away; paused simulations stay paused until you resume them." | "your live strategies stop when the credits run out" / "your agent pauses when the credits run out" |
+| "At 100% AI chat and simulations stop. Your agent and strategies keep trading. Top up or upgrade to restart AI chat now, or wait for renewal on <date>." (the date is `credits.cycle_end`; leave the clause out when it is null) Paused simulations stay paused until you resume them. | "your live strategies stop when the credits run out" / "your agent pauses when the credits run out" |
 | "Your strategy doesn't use credits, but it runs on your agent, and the agent needs an active plan. If the trial ends, a renewal fails or the plan is cancelled and ends, the agent and your strategies pause until you subscribe." | "no subscription is needed" / "your strategy keeps running without a plan" |
 
 **Routing.** "What is the bubble / meter in the header?", "why are my credits going down?", "how much
@@ -172,14 +172,15 @@ it and can upgrade, but cannot return to it after leaving.
   their subscription page is the only source of truth. When it expires, the agent
   stops until they subscribe: active strategies pause, **open positions are NOT auto-closed**, funds
   untouched.
-- **Out of credits stops chat and simulations, not the agent.** Running out of credits stops AI chat and
-  pauses every simulation. The agent and its live strategies keep running, and copy trading is
-  unaffected. A top-up or the renewal brings chat back right away; paused simulations stay paused
-  until the user resumes them.
+- **Out of credits stops chat and simulations, not the agent.** At 100% AI chat and simulations stop.
+  The agent and its strategies keep trading, and copy trading is unaffected. A top-up or an upgrade
+  restarts AI chat now, or it comes back at the renewal; paused simulations stay paused until the
+  user resumes them.
 - **A lapsed plan pauses everything, not just chat.** Strategies run on the agent. When a trial or
   plan expires, a renewal payment fails and the plan ends, or the plan is cancelled and ends, Senpi pauses the agent and
-  every strategy on it stops with it: no scans, no new entries, no stop moves. Open positions stay
-  open, and a stop-loss already resting on the exchange still triggers. Funds stay in their wallets,
+  every strategy on it stops with it: no scans, no new entries. Open positions stay open, a stop-loss
+  already resting on the exchange still triggers, and Ratchet Stops run on Senpi's backend, so they
+  keep trailing even while the agent is paused. Funds stay in their wallets,
   withdrawable in the app. Subscribing, a successful renewal or an upgrade brings the agent and its
   strategies back. You cannot see the user's plan, trial or renewal dates: point at
   senpi.ai/settings/subscription, and never tell them a subscription is not needed.
