@@ -2825,37 +2825,43 @@ def _plan_quote(ref, variants, budget, local):
 
 
 def _open_simulations():
-    """The user's open simulations from `strategy_list`, or None when it could not be read."""
+    """The user's running (ACTIVE) simulations from `strategy_list`, or None when it could not be read.
+    A paused, starting or closing one is not a running design: the plan quotes the design for it."""
     try:
-        return _cli.list_strategies_or_none(MCPClient(), timeout=STATUS_TIMEOUT, statuses=_cli.LIVE_STATUSES,
+        return _cli.list_strategies_or_none(MCPClient(), timeout=STATUS_TIMEOUT, statuses=["ACTIVE"],
                                             simulation=True)
     except Exception:  # noqa: BLE001 — an unreadable list plans as if nothing ran
         return None
 
 
 def _design_wallet_names(ref):
-    """The strategy names the deploy verb gives this local package's books (`<id>-<book>`, or the bare
-    `<id>` for one book), or [] when the package cannot be read."""
+    """This local package's id and the strategy names the deploy verb gives its books (`<id>-<book>`,
+    or the bare `<id>` for one book), or (None, []) when the package cannot be read."""
     try:
         pkg = _pkg.load(ref)
     except (_pkg.BadPackage, OSError):
-        return []
-    return [_wallet_name(pkg, inst) for inst in pkg.instances]
+        return None, []
+    return pkg.id, [_wallet_name(pkg, inst) for inst in pkg.instances]
 
 
-def _running_design(names):
-    """The simulation id of the design when every one of its books already runs as a simulation under
-    its wallet name (`_design_wallet_names`), else None. `create <dir> --simulation` adopts those
-    instead of starting new ones."""
+def _running_design(pkg_id, names):
+    """The simulation id of the design when every one of its books already runs as exactly one of this
+    package's simulations under its wallet name (`_design_wallet_names`), else None. `create <dir>
+    --simulation` adopts those instead of starting new ones."""
     rows = _open_simulations() if names else None
     if not rows:
         return None
     found = {}
     for row in rows:
+        sid = _cli.strategy_id_of(row)
+        if not sid or _cli.strategy_skill_declared(row) not in (None, pkg_id):
+            continue  # another package's simulation; an unattributed one can still be ours
         for n in names:
-            if _cli.strategy_name_match(_cli.strategy_name(row), n) and _cli.strategy_id_of(row):
-                found.setdefault(n, _cli.strategy_id_of(row))
-    return found[names[0]] if len(found) == len(names) else None
+            if _cli.strategy_name_match(_cli.strategy_name(row), n):
+                found.setdefault(n, set()).add(sid)
+    if len(found) != len(names) or any(len(ids) != 1 for ids in found.values()):
+        return None
+    return next(iter(found[names[0]]))
 
 
 def _plan_variants(variants):
@@ -3020,7 +3026,7 @@ def _plan_quote_and_print(a, variants, budgets):
             _write_plan_record(a.package, budgets, variants)
             return EXIT_INTERNAL
         if local and len(variants) > 1 and running is None:
-            running = _running_design(_design_wallet_names(a.package)) or False
+            running = _running_design(*_design_wallet_names(a.package)) or False
         if running:
             after = after - each[0] if isinstance(after, (int, float)) else None
             each = each[1:]

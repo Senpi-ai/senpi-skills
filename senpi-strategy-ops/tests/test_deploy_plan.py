@@ -111,7 +111,7 @@ class Plan(unittest.TestCase):
                 return self.start
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
-        orig_open = getattr(deploy, "_open_simulations", None)
+        orig_open = self._real_open_simulations = getattr(deploy, "_open_simulations", None)
         deploy._open_simulations = lambda: []
         self.addCleanup(lambda: setattr(deploy, "_open_simulations", orig_open))
 
@@ -434,6 +434,42 @@ class Plan(unittest.TestCase):
         code, out, err = self._run(str(pkg), "--design", "fades BTC and ETH moves", "--trades", "a few times a week",
                                    *self.VARIANTS)
         self.assertIn("1. As designed:", out)
+
+    def test_another_packages_simulation_with_the_same_name_is_not_the_running_design(self):
+        pkg = self._package("alpha-one", ["main"])
+        self.start = _answer("ok", {"dryRun": True, "budgetUsd": 1000, "creditsPerHour": 10, "creditsPerDay": 240,
+                                    "creditsPerHourAfter": 30, "instances": [{"name": "main"}]})
+        self._open([{"strategyName": "alpha-one", "strategyId": "simulation-A", "status": "ACTIVE",
+                     "strategyMetadata": {"skillName": "alpha"}}])
+        code, out, err = self._run(str(pkg), "--design", "buys BTC dips", "--trades", "a few times a week",
+                                   *self.VARIANTS)
+        self.assertEqual(code, 0, err)
+        self.assertIn("1. As designed:", out)
+        self.assertIn("start the design", err)
+        self.assertNotIn("simulation-A", err)
+
+    def test_two_simulations_matching_one_book_are_not_a_running_design(self):
+        pkg = self._package("solo", ["main"])
+        self.start = _answer("ok", {"dryRun": True, "budgetUsd": 1000, "creditsPerHour": 10, "creditsPerDay": 240,
+                                    "creditsPerHourAfter": 30, "instances": [{"name": "main"}]})
+        self._open([{"strategyName": "solo", "strategyId": "simulation-1", "status": "ACTIVE"},
+                    {"strategyName": "solo", "strategyId": "simulation-2", "status": "ACTIVE",
+                     "strategyMetadata": {"skillName": "solo"}}])
+        code, out, err = self._run(str(pkg), "--design", "buys BTC dips", "--trades", "a few times a week",
+                                   *self.VARIANTS)
+        self.assertEqual(code, 0, err)
+        self.assertIn("1. As designed:", out)
+        self.assertIn("start the design", err)
+        self.assertNotIn("simulation-1", err)
+        self.assertNotIn("simulation-2", err)
+
+    def test_only_active_simulations_count_as_a_running_design(self):
+        asked = {}
+        orig = _cli.list_strategies_or_none
+        _cli.list_strategies_or_none = lambda *a, **k: asked.update(k) or []
+        self.addCleanup(lambda: setattr(_cli, "list_strategies_or_none", orig))
+        self._real_open_simulations()
+        self.assertEqual(asked.get("statuses"), ["ACTIVE"])
 
     def test_one_simulation_of_two_books_says_it_starts_two(self):
         pkg = self.root / "duo"
