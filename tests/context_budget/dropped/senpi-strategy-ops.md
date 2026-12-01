@@ -25,3 +25,25 @@ Why: Cost stays a true fact, said when asked, never a reason to pick a template.
 
 Why: The walkthrough question now leads with the change ("What do you want to make yours …"); "go" still runs it unchanged under their name.
 
+
+# senpi-strategy-ops — host prerequisites and install move to references/lifecycle.md
+
+SKILL.md sat at the 56,000-char ceiling. The host prerequisites and the install note are setup facts for
+whoever installs the skill, not rules for a chat turn, so they moved verbatim to
+`references/lifecycle.md` § Host prerequisites and install. SKILL.md keeps a one-line pointer there.
+
+> `openclaw` + the `@senpi-ai/runtime` plugin running, **new enough to carry the `senpi deploy` verb** — on a skewed box the start fails at exit `1` saying which side is behind, with **nothing dispatched**: no job, no wallet, no funds ([`references/lifecycle.md`](references/lifecycle.md) has both directions and the fix).
+
+Why: Moved; the link to its own file became a pointer to the "Plugin skew" paragraph in the same file.
+
+> ## Install — include the MCP helper
+
+Why: The heading merged into the reference's "Host prerequisites and install" heading.
+
+## Imperatives that left core
+
+> Also `SENPI_AUTH_TOKEN` exported (the same token the MCP session uses); **Python 3 only — no PyYAML/pip needed**.
+
+> Stdlib only, no other runtime dependencies.
+
+Both state what the box needs installed; no chat turn acts on them.
