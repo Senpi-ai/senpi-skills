@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -239,6 +240,17 @@ class TheRuntimeHoldsTheYes(unittest.TestCase):
         code, _out, err = self._main("runtime", str(self.pkg), "--simulation", "--user-said-yes")
         self.assertEqual(code, 0, err)
         self.assertEqual(resumed, [("runtime", True)])
+
+
+class NoBoxSideReplyGate(unittest.TestCase):
+    SKILL = " ".join((Path(__file__).resolve().parents[1] / "SKILL.md").read_text().split())
+
+    def test_the_skill_names_the_refused_start_next_step(self):
+        self.assertIn("a refused start prints its `Next:`: do exactly that", self.SKILL)
+
+    def test_the_skill_version_is_above_the_previous_one(self):
+        version = re.search(r'version: "(\d+)\.(\d+)\.(\d+)"', self.SKILL).groups()
+        self.assertGreater(tuple(int(p) for p in version), (3, 41, 7))
 
 
 if __name__ == "__main__":
