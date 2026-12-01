@@ -864,10 +864,10 @@ def cmd_call(a):
         print(f"[E_NO_PLAN] Nothing was started: {why}. A batch starts only as the user saw it quoted, after "
               f"their yes in a later message.\n  Next: {nxt}.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    if spend is not None:
-        _spend_quote(*spend)
     r = _gw(a.method, params, START_RPC_MS if starts else _cli.READ_RPC_MS,
             START_WALL_S if starts else _cli.READ_WALL_S)
+    if spend is not None and r["kind"] not in NOT_DISPATCHED:
+        _spend_quote(*spend)
     if _cli.is_sigkill(r["rc"]):
         return _cli.emit_oom("  " + _cli.oom_stop(
             "Whether it ran is not known." if starts else "Nothing was changed by this read.",
@@ -1182,6 +1182,8 @@ def start_deploy(pkg, a, log):
     t0 = time.time()
     r = _gw(method, params, START_RPC_MS, START_WALL_S, min_wall_s=START_MIN_WALL_S)
     log(f"  ({method}: {r['kind']} in {r['elapsed']}s)")
+    if getattr(a, "plan_quote", None) is not None and r["kind"] not in NOT_DISPATCHED:
+        _spend_quote(*a.plan_quote)
     kind = r["kind"]
     if kind == "ok":
         payload = r["payload"] if isinstance(r["payload"], dict) else {}
@@ -3317,6 +3319,9 @@ def _quote_rows(rec):
     return [r.get("label") for b in rec.get("batches") or [] for r in b if isinstance(r, dict)]
 
 
+NOT_DISPATCHED = ("budget_spent", "unknown_method", "cli_parse", "spawn_failed")
+
+
 def _spend_quote(path, rows=None, start_plan_budget=None):
     """A start spends the quote it stands on, so the next start needs the user to see a quote again. A
     `call` dry run's record goes; a plan keeps the rows it started (`start-plan` its budget too, the one
@@ -4173,8 +4178,7 @@ def _main(argv):
     a.request_ids = (not getattr(a, "dry_run", False)) and start_request_ids_supported(log, a.json)
 
     rep = _replacement_of(a)
-    if quote is not None:
-        _spend_quote(*quote)
+    a.plan_quote = quote
     code = run_deploy(pkg, a, log)
     sys.exit(_stop_replaced_once_running(rep, code, "Once `deploy.py status` reads the new one running, tell the "
                                                     "user both run and ask before stopping it", quiet=a.json))

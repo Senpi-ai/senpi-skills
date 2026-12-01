@@ -26,6 +26,7 @@ import deploy    # noqa: E402
 from test_yes_starts_what_was_quoted import BATCH, PARENT, Rig, _answer, _write_pkg  # noqa: E402
 
 REFUSED = deploy.EXIT_CODES["refused"]
+_Sim = type("_Sim", (), {"simulation": True})
 
 
 class Base(Rig):
@@ -59,6 +60,30 @@ class ACreateStartsItsQuoteOnce(Base):
         err = self._refused(self._create(pkg, "--budget", "500"))
         self.assertIn("already started", err)
         self.assertEqual(self.started, [(str(pkg), 500.0)])
+
+    def test_a_start_that_dies_before_it_is_sent_keeps_its_quote(self):
+        # the validate is killed and the deploy says "re-run this command": the re-run starts it, once
+        pkg = _write_pkg(self.root, "churn")
+        self._plan(str(pkg))
+        self.dies_before_start = True
+        self.assertEqual(self._create(pkg)[0], deploy.EXIT_INTERNAL)
+        self.dies_before_start = False
+        code, _out, err = self._create(pkg)
+        self.assertEqual(code, 0, err)
+        self._refused(self._create(pkg))
+        self.assertEqual(len([c for c in self.calls if c[0] in (deploy._start_method(_Sim), "senpi.deploy.start")
+                              and not c[1].get("dryRun")]), 1)
+
+    def test_a_start_the_box_cannot_take_keeps_its_quote(self):
+        pkg = _write_pkg(self.root, "churn")
+        self._plan(str(pkg))
+        self.start_answer = _answer("unknown_method", None, "unknown method")
+        code, _out, err = self._create(pkg)
+        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
+        self.assertIn("NOTHING WAS DISPATCHED", err)
+        self.start_answer = _answer("ok", {"deployId": "d-1"})
+        code, _out, err = self._create(pkg)
+        self.assertEqual(code, 0, err)
 
     def test_runtime_after_create_on_one_quote_starts_nothing(self):
         pkg = _write_pkg(self.root, "churn")
