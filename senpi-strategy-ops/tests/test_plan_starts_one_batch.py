@@ -127,6 +127,9 @@ class APlanStartsAsOneBatch(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -240,7 +243,8 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("several wallets", err)
         self.assertIn("$200 · 20 credits an hour", out)
-        self.assertIn("All 3: 60 credits an hour", out)
+        self.assertIn("It has 2 books (long, short), so each version below starts 2 simulations.", out)
+        self.assertIn("All 3 versions × 2 books = 6 simulations: 60 credits an hour", out)
         self._assert_the_start_is_the_quote(("start-plan", str(pkg), "--user-said-yes"))
 
     def test_a_row_with_a_leg_the_quote_would_refuse_is_named_and_nothing_starts(self):

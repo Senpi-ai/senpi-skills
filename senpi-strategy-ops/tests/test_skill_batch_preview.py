@@ -122,9 +122,9 @@ class LargeBatchesAreQuotedAndReportedShort(unittest.TestCase):
     QUOTE = VARIATIONS[VARIATIONS.find("**Show the batch"):VARIATIONS.find("Then ask; create nothing")]
 
     def test_over_five_the_quote_is_one_line_per_group_as_plan_prints_it(self):
-        self.assertIn("over 5 versions, design counted: a line per group, as `plan` prints", self.QUOTE)
-        self.assertIn("a range only if evenly stepped, else every value; several settings as tuples; "
-                      "budgets if they differ", self.QUOTE)
+        # How a group line is written (ranges, tuples, budgets) is `plan`'s to print, pinned in
+        # test_deploy_plan.py; SKILL.md only says to relay it.
+        self.assertIn("(over 5: a line per group, as `plan` prints)", self.QUOTE)
 
     def test_the_short_quote_still_carries_what_the_yes_needs(self):
         self.assertIn("every variation of the count, each with its name, what it changes", self.QUOTE)
@@ -132,7 +132,7 @@ class LargeBatchesAreQuotedAndReportedShort(unittest.TestCase):
         self.assertIn("the total budget", self.QUOTE)
         self.assertIn("each runs on virtual money (never call a simulation real)", self.QUOTE)
         self.assertIn("the cost, from `deploy.py plan`", self.QUOTE)
-        self.assertIn("`creditsPerHourAfter` (credits an hour for all they run once these start; ×24 a day)", VARIATIONS)
+        self.assertIn("`creditsPerHourAfter` (credits an hour for all they run after these start; ×24 a day)", VARIATIONS)
         self.assertIn("create nothing until the user says yes", VARIATIONS)
 
     def test_the_report_is_counts_plus_every_row_not_running(self):

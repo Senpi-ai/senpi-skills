@@ -92,9 +92,16 @@ def _write_pkg(root, name="dip-gift"):
 
 TWENTY = [x for i in range(1, 21) for x in ("--variant", f"v{i}|leverage={i + 10}|leverage {i + 10}")]
 
-# The splitting into batches still runs past the per-batch limit (100); these tests pin the limit
+# The splitting into batches still runs past the per-batch limit (20); these tests pin the limit
 # at the old 5 so they keep covering it with a small plan.
 SMALL_BATCHES = mock.patch.multiple(deploy, PLAN_MAX_SIMULATIONS=5, PLAN_MAX_VARIATIONS=4)
+
+
+# The row a user asks for when the strategy as it is should run beside its variations.
+DESIGN_ROW = ("--variant", "as-designed|-|the strategy as it is")
+
+# A catalog id with no package anywhere on disk (not even the repo's strategies/), so plan has only the settings list.
+LISTED_ONLY = "zz-listed-only"
 
 
 class Plan(unittest.TestCase):
@@ -120,7 +127,11 @@ class Plan(unittest.TestCase):
                 return self.batch(params)
             if method == START:
                 return self.start
+            if method == deploy.SETTINGS_METHOD:
+                return self.settings
             raise AssertionError(f"unexpected gateway call {method}")
+        # A runtime without the settings list, unless a test lists the design's values.
+        self.settings = _answer("unknown_method", None, "unknown method")
         _cli.gateway_call = _gateway
         orig_open = getattr(deploy, "_open_simulations", None)
         deploy._open_simulations = lambda: []
@@ -150,25 +161,24 @@ class Plan(unittest.TestCase):
         code, out, err = self._catalog()
         self.assertEqual(code, 0, err)
         lines = out.strip().splitlines()
-        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): 3 versions: the 2 you asked for plus the strategy as it is (1.).")
-        self.assertEqual(lines[1], "1. As designed: buys breakouts with a 6% stop · trades a few times a week · "
-                                   "$1,000 · 10 credits an hour")
-        self.assertEqual(lines[2], "2. pickier: pickier entries: score 7 instead of 5 (scanner.inputs.minScore = 7) · "
+        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): the 2 versions you "
+                                   "asked for; the strategy as it is is not one of them (ask to add it).")
+        self.assertEqual(lines[1], "1. pickier: pickier entries: score 7 instead of 5 (scanner.inputs.minScore = 7) · "
                                    "trades a few times a week · $1,000 · 10 credits an hour")
-        self.assertTrue(lines[3].startswith("3. wider-stop: a looser stop"))
-        self.assertTrue(lines[3].endswith(" · trades a few times a week · $1,000 · 10 credits an hour"))
-        self.assertEqual(lines[4], "All 3: 30 credits an hour (720 a day). Nothing has started.")
-        self.assertEqual(lines[5], QUESTION)
-        self.assertEqual(len(lines), 6)
+        self.assertTrue(lines[2].startswith("2. wider-stop: a looser stop"))
+        self.assertTrue(lines[2].endswith(" · trades a few times a week · $1,000 · 10 credits an hour"))
+        self.assertEqual(lines[3], "All 2: 20 credits an hour (480 a day). Nothing has started.")
+        self.assertEqual(lines[4], QUESTION)
+        self.assertEqual(len(lines), 5)
 
     def test_a_variation_can_name_how_often_it_trades(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "a few times a week",
                                    "--variant", "pickier|scanner.inputs.minScore=7|pickier entries|about once a week",
                                    "--variant", "ok|leverage=3|half leverage")
         self.assertEqual(code, 0, err)
-        self.assertIn("2. pickier: pickier entries (scanner.inputs.minScore = 7) · trades about once a week · "
+        self.assertIn("1. pickier: pickier entries (scanner.inputs.minScore = 7) · trades about once a week · "
                       "$1,000 · 10 credits an hour", out)
-        self.assertIn("3. ok: half leverage (leverage = 3) · trades a few times a week ·", out)
+        self.assertIn("2. ok: half leverage (scanner.inputs.leverage = 3) · trades a few times a week ·", out)
 
     def test_the_plan_starts_nothing(self):
         self._catalog()
@@ -179,7 +189,7 @@ class Plan(unittest.TestCase):
                 self.assertIs(params.get("dryRun"), True)
 
     def test_one_quote_carries_the_design_and_every_variation(self):
-        self._catalog()
+        self._catalog(*DESIGN_ROW)
         batch = [p for m, p in self.calls if m == BATCH]
         self.assertEqual(len(batch), 1)
         self.assertEqual([v["settings"] for v in batch[0]["variants"]],
@@ -191,17 +201,17 @@ class Plan(unittest.TestCase):
                                    "--variant", "lev2-low|maxLeverage=2;minScore=3|leverage 2, lower score",
                                    "--variant", "lev3-low|maxLeverage=3; minScore=3|leverage 3, lower score")
         self.assertEqual(code, 0, err)
-        self.assertIn("2. lev2-low: leverage 2, lower score (maxLeverage = 2, minScore = 3) · trades t ·", out)
-        self.assertIn("3. lev3-low: leverage 3, lower score (maxLeverage = 3, minScore = 3) · trades t ·", out)
+        self.assertIn("1. lev2-low: leverage 2, lower score (maxLeverage = 2, scanner.inputs.minScore = 3) · trades t ·", out)
+        self.assertIn("2. lev3-low: leverage 3, lower score (maxLeverage = 3, scanner.inputs.minScore = 3) · trades t ·", out)
         [quote] = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([v["settings"] for v in quote["variants"]],
-                         [{}, {"maxLeverage": 2, "minScore": 3}, {"maxLeverage": 3, "minScore": 3}])
+                         [{"maxLeverage": 2, "scanner.inputs.minScore": 3}, {"maxLeverage": 3, "scanner.inputs.minScore": 3}])
 
     def test_one_simulation_with_two_settings_shows_both(self):
         code, out, err = self._run("hawk", "--variant", "lev2-low|maxLeverage=2;minScore=3|a calmer entry")
         self.assertEqual(code, 0, err)
         self.assertTrue(out.startswith("Simulation of hawk, on virtual money (nothing real moves): lev2-low: a calmer "
-                                       "entry (maxLeverage = 2, minScore = 3) · $1,000"), out)
+                                       "entry (maxLeverage = 2, scanner.inputs.minScore = 3) · $1,000"), out)
 
     def test_a_value_with_a_comma_stays_one_setting(self):
         code, out, err = self._run("hawk", "--variant", "majors|scanner.inputs.coins=BTC,ETH;maxLeverage=2|majors only")
@@ -289,6 +299,77 @@ class Plan(unittest.TestCase):
             self.assertIn("is already the design's own value", err)
             self.assertEqual(self.calls, [], settings)
 
+    def _listed(self, *instances):
+        self.settings = _answer("ok", {"source": "catalog hawk", "instances": [
+            {"name": name, "settings": [{"key": k, "value": v, "label": k, "changesScanner": k.startswith("scanner.")}
+                                        for k, v in values.items()]} for name, values in instances]})
+
+    def test_the_one_list_answer_and_a_key_it_lists_under_also_sets_are_read_too(self):
+        self.settings = _answer("ok", {"source": "catalog hawk", "legs": ["main"], "settings": [
+            {"key": "strategy.default_leverage", "value": 5, "label": "leverage", "changesScanner": True,
+             "alsoSets": ["scanner.inputs.leverage"]}]})
+        for setting in ("strategy.default_leverage=5", "scanner.inputs.leverage=5", "leverage=5"):
+            self.calls.clear()
+            code, out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
+                                       "--variant", f"same|{setting}|nothing changes",
+                                       "--variant", "ok|strategy.default_leverage=3|lower leverage")
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], setting)
+            self.assertIn("is already the design's own value", err)
+
+    def test_a_variation_at_the_listed_design_value_is_refused_when_the_files_are_not_on_the_box(self):
+        self._listed(("main", {"exit.dsl_preset.phase1.max_loss_pct": 5, "scanner.inputs.minScore": 5}))
+        for setting in ("exit.dsl_preset.phase1.max_loss_pct=5", "exit.dsl_preset.phase1.max_loss_pct=5.0",
+                        "scanner.inputs.minScore=5", "minScore=5"):
+            self.calls.clear()
+            code, out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
+                                       "--variant", f"same|{setting}|nothing changes",
+                                       "--variant", "ok|exit.dsl_preset.phase1.max_loss_pct=7|a wider stop")
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], setting)
+            self.assertIn("is already the design's own value", err)
+            self.assertEqual([m for m, _p in self.calls if m != deploy.SETTINGS_METHOD], [], setting)
+
+    def test_the_settings_list_is_read_once_per_plan(self):
+        self._listed(("main", {"exit.dsl_preset.phase1.max_loss_pct": 5}))
+        code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
+                                    *[a for n in (4, 6, 7, 8) for a in
+                                      ("--variant", f"stop-{n}|exit.dsl_preset.phase1.max_loss_pct={n}|stop {n}")])
+        self.assertEqual(code, 0, err)
+        self.assertEqual([m for m, _p in self.calls].count(deploy.SETTINGS_METHOD), 1)
+
+    def test_a_listed_value_that_differs_is_quoted(self):
+        self._listed(("main", {"exit.dsl_preset.phase1.max_loss_pct": 5}))
+        code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
+                                    "--variant", "stop-4|exit.dsl_preset.phase1.max_loss_pct=4|tighter",
+                                    "--variant", "stop-6|exit.dsl_preset.phase1.max_loss_pct=6|wider")
+        self.assertEqual(code, 0, err)
+
+    def test_books_with_one_design_value_refuse_it_and_books_that_differ_do_not(self):
+        self._listed(("core", {"risk.maxLeverage": 3}), ("dip", {"risk.maxLeverage": 3}))
+        code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
+                                    "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("is already the design's own value", err)
+        self._listed(("core", {"risk.maxLeverage": 3}), ("dip", {"risk.maxLeverage": 2}))
+        code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
+                                    "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
+        self.assertEqual(code, 0, err)
+
+    def test_an_unreadable_settings_list_does_not_block_the_plan(self):
+        for answer in (_answer("unknown_method", None, "unknown method"), _answer("transport", None, "down"),
+                       _answer("ok", {"ok": False, "error": {"message": "nope"}}), _answer("ok", {"weird": 1})):
+            self.settings = answer
+            code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
+                                        "--variant", "stop-5|exit.dsl_preset.phase1.max_loss_pct=5|maybe the design",
+                                        "--variant", "stop-6|exit.dsl_preset.phase1.max_loss_pct=6|wider")
+            self.assertEqual(code, 0, (answer, err))
+
+    def test_files_on_the_box_are_compared_without_reading_the_settings_list(self):
+        pkg = _write_pkg(self.root)
+        self._run(str(pkg), "--design", "d", "--trades", "t",
+                  "--variant", "tighter-floor|pullbackThreshold=3|a shallower dip",
+                  "--variant", "ok|minScore=7|pickier entries")
+        self.assertNotIn(deploy.SETTINGS_METHOD, [m for m, _p in self.calls])
+
     def test_a_real_change_from_the_designs_value_is_quoted(self):
         pkg = _write_pkg(self.root)
         code, out, err = self._run(str(pkg), "--design", "d", "--trades", "t",
@@ -307,18 +388,45 @@ class Plan(unittest.TestCase):
         [quote] = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([v["settings"] for v in quote["variants"]], [{"exit.dsl_preset.phase1.max_loss_pct": 4}])
 
-    def test_twenty_variations_are_one_plan_quoted_in_one_batch(self):
+    def test_nineteen_variations_and_the_design_are_one_plan_quoted_in_one_batch(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY[:38], *DESIGN_ROW)
+        self.assertEqual(code, 0, err)
+        quotes = [p for m, p in self.calls if m == BATCH]
+        self.assertEqual([len(q["variants"]) for q in quotes], [20])
+        self.assertTrue(quotes[0]["dryRun"] is True)
+        self.assertEqual([v["label"] for v in quotes[0]["variants"]], ["as-designed"] + [f"v{i}" for i in range(1, 20)])
+        self.assertNotIn("batches of up to", out)
+
+    def test_twenty_variations_and_the_design_are_quoted_in_two_batches_of_up_to_twenty(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY, *DESIGN_ROW)
+        self.assertEqual(code, 0, err)
+        quotes = [p for m, p in self.calls if m == BATCH]
+        self.assertEqual([len(q["variants"]) for q in quotes], [20, 1])
+        self.assertIn("in 2 batches of up to 20", out)
+
+    @SMALL_BATCHES
+    def test_twenty_variations_are_one_plan_quoted_in_four_batches(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY)
         self.assertEqual(code, 0, err)
         quotes = [p for m, p in self.calls if m == BATCH]
-        self.assertEqual([len(q["variants"]) for q in quotes], [21])
-        self.assertTrue(quotes[0]["dryRun"] is True)
-        self.assertEqual([v["label"] for v in quotes[0]["variants"]], ["as-designed"] + [f"v{i}" for i in range(1, 21)])
-        self.assertNotIn("batches of up to", out)
+        self.assertEqual([len(q["variants"]) for q in quotes], [5, 5, 5, 5])
+        self.assertTrue(all(q["dryRun"] is True for q in quotes))
+        labels = [v["label"] for q in quotes for v in q["variants"]]
+        self.assertEqual(labels, [f"v{i}" for i in range(1, 21)])
+        self.assertEqual(len({q["requestId"] for q in quotes}), 4)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): the 20 versions you "
+                                   "asked for; the strategy as it is is not one of them (ask to add it).")
+        self.assertEqual(lines[1], "- scanner.inputs.leverage 11–30 in steps of 1 · 20 versions · trades t · $1,000 each · "
+                                   "10 credits an hour each")
+        self.assertEqual(lines[2], "All 20: 200 credits an hour (4800 a day). Nothing has started.")
+        self.assertEqual(lines[3], "They start together after one yes, in 4 batches of up to 5.")
+        self.assertEqual(lines[4], QUESTION)
+        self.assertEqual(len(lines), 5)
 
     @SMALL_BATCHES
-    def test_twenty_variations_are_one_plan_quoted_in_five_batches(self):
-        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY)
+    def test_twenty_variations_and_the_design_are_one_plan_quoted_in_five_batches(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY, *DESIGN_ROW)
         self.assertEqual(code, 0, err)
         quotes = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([len(q["variants"]) for q in quotes], [5, 5, 5, 5, 1])
@@ -327,9 +435,10 @@ class Plan(unittest.TestCase):
         self.assertEqual(labels, ["as-designed"] + [f"v{i}" for i in range(1, 21)])
         self.assertEqual(len({q["requestId"] for q in quotes}), 5)
         lines = out.strip().splitlines()
-        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): 21 versions: the 20 you asked for plus the strategy as it is (1.).")
-        self.assertEqual(lines[1], "1. As designed: d · trades t · $1,000 · 10 credits an hour")
-        self.assertEqual(lines[2], "- leverage 11–30 in steps of 1 · 20 versions · trades t · $1,000 each · "
+        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): 21 versions: 20 "
+                                   "variations plus as-designed, the strategy as it is.")
+        self.assertEqual(lines[1], "1. as-designed (as designed): d · trades t · $1,000 · 10 credits an hour")
+        self.assertEqual(lines[2], "- scanner.inputs.leverage 11–30 in steps of 1 · 20 versions · trades t · $1,000 each · "
                                    "10 credits an hour each")
         self.assertEqual(lines[3], "All 21: 210 credits an hour (5040 a day). Nothing has started.")
         self.assertEqual(lines[4], "They start together after one yes, in 5 batches of up to 5.")
@@ -340,18 +449,22 @@ class Plan(unittest.TestCase):
         return [x for i in range(n) for x in ("--variant", f"v{i + 1}|{key}={start + i}|stop {start + i}")]
 
     def test_up_to_five_rows_keep_one_line_per_simulation(self):
-        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(4))
-        self.assertEqual(code, 0, err)
-        lines = out.strip().splitlines()
-        self.assertEqual(len(lines), 8)     # head + 5 rows + total + question
-        self.assertEqual(lines[5], "5. v4: stop 7 (exit.stop = 7) · trades t · $1,000 · 10 credits an hour")
-        self.assertFalse(any(ln.startswith("- ") for ln in lines))
-
-    def test_six_rows_are_summarised_by_setting_group_not_listed(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(5))
         self.assertEqual(code, 0, err)
         lines = out.strip().splitlines()
-        self.assertEqual(lines[1], "1. As designed: d · trades t · $1,000 · 10 credits an hour")
+        self.assertEqual(len(lines), 8)     # head + 5 rows + total + question
+        self.assertEqual(lines[5], "5. v5: stop 8 (exit.stop = 8) · trades t · $1,000 · 10 credits an hour")
+        self.assertFalse(any(ln.startswith("- ") for ln in lines))
+
+    def test_six_rows_are_summarised_by_setting_group_not_listed(self):
+        # The design row counts as a row only when it is there: here the user asked for it.
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(5),
+                                   "--variant", "standard|-|the strategy as it is")
+        self.assertEqual(code, 0, err)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): 6 versions: 5 "
+                                   "variations plus standard, the strategy as it is.")
+        self.assertEqual(lines[1], "1. standard (as designed): d · trades t · $1,000 · 10 credits an hour")
         self.assertEqual(lines[2], "- exit.stop 4–8 in steps of 1 · 5 versions · trades t · $1,000 each · "
                                    "10 credits an hour each")
         self.assertEqual(lines[3], "All 6: 60 credits an hour (1440 a day). Nothing has started.")
@@ -369,10 +482,12 @@ class Plan(unittest.TestCase):
             "- risk.lev 2, 5 · 2 versions · trades t · $1,000 each · 10 credits an hour each",
             "- exit.stop/risk.lev: 3/9 · 1 version · trades t · $1,000 each · "
             "10 credits an hour each"])
-        self.assertIn("All 7: 70 credits an hour (1680 a day)", out)
+        self.assertIn("All 6: 60 credits an hour (1440 a day)", out)
 
     def _plan6(self, *variants, extra=()):
-        return self._run("hawk", "--design", "d", "--trades", "t", *extra, *variants)
+        """A plan of the variations plus the design row the user asked for, so five variations are six rows
+        and print one line per group."""
+        return self._run("hawk", "--design", "d", "--trades", "t", *extra, *variants, *DESIGN_ROW)
 
     @staticmethod
     def _v(label, settings, pace=None):
@@ -422,9 +537,9 @@ class Plan(unittest.TestCase):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(5))
         self.assertEqual(code, 0, err)
         out2 = deploy.render_plan("hawk", "d", "t", [deploy.parse_plan_variant(f"v{i}|a={i}|x") for i in range(5)],
-                                  {1000.0: ([10.0] * 6, 60)}, books=["fast", "slow"])
+                                  {1000.0: ([10.0] * 5, 50)}, books=["fast", "slow"])
         self.assertIn("so each version below starts 2 simulations.", out2)
-        self.assertIn("All 6, 12 simulations: 60 credits an hour (1440 a day).", out2)
+        self.assertIn("All 5 versions × 2 books = 10 simulations: 50 credits an hour (1200 a day).", out2)
 
     def test_different_paces_are_not_merged(self):
         vs = [*self._v("a", "x=1", "daily"), *self._v("b", "x=2", "daily"), *self._v("c", "x=3", "daily"),
@@ -441,16 +556,16 @@ class Plan(unittest.TestCase):
             "rows": [{"label": v["label"], "status": "would_start", "budgetUsd": params["budgetUsd"],
                       "creditsPerHour": 10 + n, "detail": "ok"} for n, v in enumerate(params["variants"])],
             "creditsPerHourAfter": 0, "box": {}})
-        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(5))
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(6))
         self.assertEqual(code, 0, err)
-        self.assertIn("5 versions · trades t · $1,000 each · 11–15 credits an hour each", out)
+        self.assertIn("6 versions · trades t · $1,000 each · 10–15 credits an hour each", out)
         self.assertIn("All 6: 75 credits an hour (1800 a day).", out)
 
     def test_budget_choices_summary_carries_no_per_row_budget_and_still_asks(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t", "--budget-choices", "500,1000",
-                                   *self._variants(5))
+                                   *self._variants(6))
         self.assertEqual(code, 0, err)
-        self.assertIn("- exit.stop 4–8 in steps of 1 · 5 versions · trades t", out)
+        self.assertIn("- exit.stop 4–9 in steps of 1 · 6 versions · trades t", out)
         self.assertNotIn("$500 each", out)
         self.assertIn("Budget each: $500", out)
         self.assertIn("Which budget?", out)
@@ -458,7 +573,7 @@ class Plan(unittest.TestCase):
     @SMALL_BATCHES
     def test_five_variations_fill_two_batches_and_the_design_is_only_in_the_first(self):
         five = [x for i in range(1, 6) for x in ("--variant", f"v{i}|leverage={i + 10}|lev")]
-        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *five)
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *five, *DESIGN_ROW)
         self.assertEqual(code, 0, err)
         quotes = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([[v["label"] for v in q["variants"]] for q in quotes],
@@ -490,6 +605,31 @@ class Plan(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertEqual(list((self.root / deploy.PLAN_RECORD_DIR).glob("*.json")), [])
 
+    def test_a_label_with_percent_or_spaces_is_converted_and_the_quote_and_record_use_it(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                   "--variant", "stop-4%|leverage=4|stop at 4%",
+                                   "--variant", "stop 5 %|leverage=6|stop at 5%")
+        self.assertEqual(code, 0, err)
+        [quote] = [p for m, p in self.calls if m == BATCH]
+        self.assertEqual([v["label"] for v in quote["variants"]], ["stop-4pct", "stop-5-pct"])
+        self.assertIn("stop-4pct", out)
+        [rec] = [json.loads(f.read_text()) for f in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json")]
+        self.assertEqual([v["label"] for v in rec["variants"]], ["stop-4pct", "stop-5-pct"])
+
+    def test_labels_that_convert_to_the_same_label_are_refused_naming_it(self):
+        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                    "--variant", "stop-4%|leverage=4|a", "--variant", "stop-4pct|leverage=6|b")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("stop-4pct is used twice", err)
+        self.assertEqual(self.calls, [])
+
+    def test_plan_label_conversions(self):
+        for raw, want in [("stop-4%", "stop-4pct"), ("lev 3x", "lev-3x"), ("+2 lev", "plus2-lev"),
+                          ("tp/sl 2:1", "tp-sl-2-1"), ("v1", "v1"), ("a.b_c", "a.b_c"), ("%", "pct"), ("!!", "")]:
+            self.assertEqual(deploy.plan_label(raw), want, raw)
+        with self.assertRaises(deploy.PlanInputError):
+            deploy.parse_plan_variant("!!|leverage=2|x")
+
     def test_labels_that_differ_only_in_case_are_refused_before_any_quote(self):
         code, _out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY[:8],
                                     "--variant", "V1|leverage=99|again")
@@ -501,9 +641,9 @@ class Plan(unittest.TestCase):
     def test_every_budget_choice_quotes_every_batch(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY, "--budget-choices", "100,500")
         self.assertEqual(code, 0, err)
-        self.assertEqual(sorted(p["budgetUsd"] for m, p in self.calls if m == BATCH), [100] * 5 + [500] * 5)
-        self.assertIn("$100 (10 credits an hour each, 210 an hour for all 21, 5040 a day)", out)
-        self.assertIn("They start together after one yes, in 5 batches of up to 5.", out)
+        self.assertEqual(sorted(p["budgetUsd"] for m, p in self.calls if m == BATCH), [100] * 4 + [500] * 4)
+        self.assertIn("$100 (10 credits an hour each, 200 an hour for all 20, 4800 a day)", out)
+        self.assertIn("They start together after one yes, in 4 batches of up to 5.", out)
 
     @SMALL_BATCHES
     def test_the_users_own_package_still_takes_at_most_four_variations(self):
@@ -556,9 +696,9 @@ class Plan(unittest.TestCase):
     def test_budget_choices_each_carry_their_quoted_cost(self):
         code, out, err = self._catalog("--budget-choices", "100,500,1000")
         self.assertEqual(code, 0, err)
-        self.assertIn("2. pickier: pickier entries: score 7 instead of 5 (scanner.inputs.minScore = 7) · trades a "
+        self.assertIn("1. pickier: pickier entries: score 7 instead of 5 (scanner.inputs.minScore = 7) · trades a "
                       "few times a week\n", out)
-        self.assertIn("Budget each: $100 (10 credits an hour each, 30 an hour for all 3, 720 a day) · $500 (10 "
+        self.assertIn("Budget each: $100 (10 credits an hour each, 20 an hour for all 2, 480 a day) · $500 (10 "
                       "credits an hour each", out)
         self.assertIn("· $1,000 (10 credits an hour each", out)
         self.assertIn("Nothing starts until you pick one.", out)
@@ -569,7 +709,7 @@ class Plan(unittest.TestCase):
         code, out, err = self._catalog("--budget", "250")
         self.assertEqual(code, 0, err)
         self.assertIn("· $250 · 10 credits an hour", out)
-        self.assertIn("All 3: 30 credits an hour (720 a day).", out)
+        self.assertIn("All 2: 20 credits an hour (480 a day).", out)
         self.assertEqual([p["budgetUsd"] for m, p in self.calls if m == BATCH], [250])
 
     def test_the_users_own_package_is_quoted_as_one_batch_of_the_design_and_its_variations(self):
@@ -696,6 +836,9 @@ class AStartNeedsItsPlan(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live"}]})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -949,6 +1092,9 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live"}]})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -1036,6 +1182,9 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
 
@@ -1065,8 +1214,8 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(start["strategy"], "hawk")
         self.assertEqual(start["budgetUsd"], 1000)
         self.assertEqual([v["settings"] for v in start["variants"]],
-                         [{}, {"scanner.inputs.minScore": 7}, {"leverage": 3}])
-        self.assertIn("as-designed: live (simulation-1)", out)
+                         [{"scanner.inputs.minScore": 7}, {"scanner.inputs.leverage": 3}])
+        self.assertIn("as-designed: live (simulation-1)", out)   # the batch read's own row, relayed
 
     def test_the_same_quote_again_in_the_yes_turn_still_starts_it(self):
         self._plan()
@@ -1105,20 +1254,19 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self._plan("--variant", "lev2-low|maxLeverage=2;minScore=3|leverage 2, lower score",
                    "--variant", "lev4-low|maxLeverage=4;minScore=3|leverage 4, lower score")
         rec = json.loads(next((self.root / deploy.PLAN_RECORD_DIR).glob("*.json")).read_text())
-        self.assertEqual(rec["batches"], [[{"label": "as-designed", "settings": {}},
-                                           {"label": "lev2-low", "settings": {"maxLeverage": 2, "minScore": 3}},
-                                           {"label": "lev4-low", "settings": {"maxLeverage": 4, "minScore": 3}}]])
+        self.assertEqual(rec["batches"], [[{"label": "lev2-low", "settings": {"maxLeverage": 2, "scanner.inputs.minScore": 3}},
+                                           {"label": "lev4-low", "settings": {"maxLeverage": 4, "scanner.inputs.minScore": 3}}]])
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
         self.assertEqual([v["settings"] for v in self._starts()[0]["variants"]],
-                         [{}, {"maxLeverage": 2, "minScore": 3}, {"maxLeverage": 4, "minScore": 3}])
+                         [{"maxLeverage": 2, "scanner.inputs.minScore": 3}, {"maxLeverage": 4, "scanner.inputs.minScore": 3}])
 
     def test_one_named_setting_starts_alone(self):
         code, _out, err = self._main("plan", "hawk", "--variant", "lev3|leverage=3|half the leverage")
         self.assertEqual(code, 0, err)
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
-        self.assertEqual([v["settings"] for v in self._starts()[0]["variants"]], [{"leverage": 3}])
+        self.assertEqual([v["settings"] for v in self._starts()[0]["variants"]], [{"scanner.inputs.leverage": 3}])
 
     def test_a_start_the_runtime_refuses_says_so_and_sends_the_agent_back_to_plan(self):
         self._plan()
@@ -1222,8 +1370,8 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(self._starts(), [])
 
-    def _plan_twenty(self):
-        self._plan(*TWENTY)
+    def _plan_twenty(self, *extra):
+        self._plan(*TWENTY, *extra)
         rec = json.loads((self.root / deploy.PLAN_RECORD_DIR / "hawk.json").read_text())
         quoted = [p["variants"] for m, p in self.calls if m == BATCH and p.get("dryRun")]
         self.calls.clear()
@@ -1238,41 +1386,40 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(len(ids), 1)
         self.assertRegex(ids[0], r"^plan-hawk-[0-9]+-1000000-1$")
 
-    def test_twenty_variations_start_as_one_batch_on_one_yes(self):
-        rec, quoted = self._plan_twenty()
-        self.assertEqual([len(b) for b in rec["batches"]], [21])
+    def test_twenty_variations_and_the_design_start_as_two_batches_on_one_yes(self):
+        rec, quoted = self._plan_twenty(*DESIGN_ROW)
+        self.assertEqual([len(b) for b in rec["batches"]], [20, 1])
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
         starts = self._starts()
-        self.assertEqual(len(starts), 1)
-        self.assertEqual(starts[0]["variants"], quoted[0])
+        self.assertEqual([s["variants"] for s in starts], quoted)
 
-    def test_more_than_a_hundred_simulations_through_call_are_refused(self):
-        many = [{"label": f"v{i}", "settings": {"leverage": 2}} for i in range(101)]
+    def test_more_than_twenty_simulations_through_call_are_refused(self):
+        many = [{"label": f"v{i}", "settings": {"leverage": 2}} for i in range(21)]
         code, _out, err = self._call_start(variants=many)
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_BATCH_TOO_LARGE]", err)
-        self.assertIn("at most 100", err)
+        self.assertIn("at most 20", err)
         self.assertEqual(self.calls, [])
 
     @SMALL_BATCHES
     def test_twenty_variations_start_in_every_quoted_batch_on_one_yes(self):
         rec, quoted = self._plan_twenty()
         self.assertEqual(rec["batches"], quoted)
-        self.assertEqual([len(b) for b in rec["batches"]], [5, 5, 5, 5, 1])
+        self.assertEqual([len(b) for b in rec["batches"]], [5, 5, 5, 5])
         code, out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
         starts = self._starts()
         self.assertEqual([s["variants"] for s in starts], quoted)
         at = int(rec["at"])
-        self.assertEqual([s["requestId"] for s in starts], [f"plan-hawk-{at}-1000-{n}" for n in range(1, 6)])
+        self.assertEqual([s["requestId"] for s in starts], [f"plan-hawk-{at}-1000-{n}" for n in range(1, 5)])
         self.assertTrue(all(s["userSaidYes"] is True and s["budgetUsd"] == 1000 for s in starts))
         methods = [m for m, _p in self.calls]
         self.assertLess(max(i for i, m in enumerate(methods) if m == BATCH),
                         min(i for i, m in enumerate(methods) if m == "senpi.simulations.batchStatus"))
         self.assertEqual([p["requestId"] for m, p in self.calls if m == "senpi.simulations.batchStatus"],
-                         [f"plan-hawk-{at}-1000-{n}" for n in range(1, 6)])
-        self.assertEqual(out.count("as-designed: live (simulation-1)"), 5)
+                         [f"plan-hawk-{at}-1000-{n}" for n in range(1, 5)])
+        self.assertEqual(out.count("as-designed: live (simulation-1)"), 4)
 
     def test_the_same_plan_started_twice_sends_the_same_requests(self):
         self._plan_twenty()
@@ -1293,13 +1440,13 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
             else orig(method, params, **kw))
         code, out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual([s["requestId"][-1] for s in self._starts()], ["1", "2", "4", "5"])
+        self.assertEqual([s["requestId"][-1] for s in self._starts()], ["1", "2", "4"])
         waited = [p["requestId"] for m, p in self.calls if m == "senpi.simulations.batchStatus"]
-        self.assertEqual([w[-1] for w in waited], ["1", "2", "4", "5"])
-        self.assertIn("Batch 3 of 5 (v10, v11, v12, v13, v14) was not started: [E_NO_QUOTE]", err)
+        self.assertEqual([w[-1] for w in waited], ["1", "2", "4"])
+        self.assertIn("Batch 3 of 4 (v11, v12, v13, v14, v15) was not started: [E_NO_QUOTE]", err)
         self.assertIn("re-run this same `deploy.py start-plan hawk --user-said-yes` once", err)
         self.assertIn("Never run `deploy.py plan` again for this request", err)
-        self.assertEqual(out.count("as-designed: live (simulation-1)"), 4)
+        self.assertEqual(out.count("as-designed: live (simulation-1)"), 3)
 
     @SMALL_BATCHES
     def test_a_send_killed_for_memory_stops_there_with_the_out_of_memory_stop(self):
@@ -1340,10 +1487,10 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         _cli.gateway_call = _gateway
         code, out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_PENDING)
-        self.assertLessEqual(clock[0] - 1000.0, deploy.START_WALL_S * 5 + deploy.BATCH_WAIT_BUDGET)
-        self.assertEqual(len(self._starts()), 5)
+        self.assertLessEqual(clock[0] - 1000.0, deploy.START_WALL_S * 4 + deploy.BATCH_WAIT_BUDGET)
+        self.assertEqual(len(self._starts()), 4)
         at = int(json.loads((self.root / deploy.PLAN_RECORD_DIR / "hawk.json").read_text())["at"])
-        self.assertIn(f"deploy.py batch-wait plan-hawk-{at}-1000-5", out + err)
+        self.assertIn(f"deploy.py batch-wait plan-hawk-{at}-1000-4", out + err)
 
     def test_a_plan_recorded_before_batches_starts_what_it_quoted(self):
         rec = {"at": time.time() - 1, "package": "hawk", "budgets": [1000.0],
@@ -1359,6 +1506,314 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         _code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t")
         self.assertIn("deploy.py start-plan hawk --user-said-yes", err)
         self.assertNotIn("senpi.simulations.startBatch", err)
+
+
+
+class ACatalogPlanStartsOnlyWhatWasAsked(unittest.TestCase):
+    """Variations of a catalog strategy are quoted and started as asked, with no row for the strategy as it
+    is unless the user asked for it: 5 variations were quoted and started as 6 simulations, the sixth a
+    row the agent's own summary left out. The user's own package keeps its design row."""
+
+    HEAD = "Test plan for hawk, on virtual money (nothing real moves): "
+    NOT_IN_PLAN = "The strategy as it is is not in this plan"
+    SIX = [x for i in range(1, 7) for x in ("--variant", f"v{i}|exit.stop={i + 3}|stop {i + 3}")]
+    TWO = ("--variant", "pickier|scanner.inputs.minScore=7|pickier entries",
+           "--variant", "wider-stop|exit.dsl_preset.phase1.max_loss_pct=9|a looser stop")
+
+    def setUp(self):
+        ACatalogPlanStartsFromItsRecord.setUp(self)
+        catalog = _cli.gateway_call
+
+        def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            if method == HEALTH:    # read only by a plan of the user's own package
+                return _answer("ok", {"deploy": {"capabilities": CAPABILITIES}})
+            return catalog(method, params, rpc_timeout_ms=rpc_timeout_ms, timeout_s=timeout_s)
+        _cli.gateway_call = _gateway
+
+    _main = ACatalogPlanStartsFromItsRecord._main
+    _starts = ACatalogPlanStartsFromItsRecord._starts
+
+    def _plan(self, *variants, ref="hawk"):
+        code, out, err = self._main("plan", ref, "--design", "d", "--trades", "t", *variants)
+        self.assertEqual(code, 0, err)
+        return out, err
+
+    def _quotes(self):
+        return [p for m, p in self.calls if m == BATCH and p.get("dryRun")]
+
+    def _record(self):
+        return self.root / deploy.PLAN_RECORD_DIR / "hawk.json"
+
+    def test_six_variations_are_quoted_as_six_with_no_design_row(self):
+        out, err = self._plan(*self.SIX)
+        [quote] = self._quotes()
+        self.assertEqual([v["label"] for v in quote["variants"]], [f"v{i}" for i in range(1, 7)])
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], self.HEAD + "the 6 versions you asked for; the strategy as it is is not one of "
+                                               "them (ask to add it).")
+        self.assertEqual(lines[1], "- exit.stop 4–9 in steps of 1 · 6 versions · trades t · $1,000 each · "
+                                   "10 credits an hour each")
+        self.assertEqual(lines[2], "All 6: 60 credits an hour (1440 a day). Nothing has started.")
+        self.assertEqual(lines[3], QUESTION)
+        self.assertEqual(len(lines), 4)
+        self.assertIn(self.NOT_IN_PLAN, err)
+
+    def test_a_design_row_the_user_asked_for_is_quoted_first(self):
+        out, err = self._plan(*self.TWO, "--variant", "standard|-|the strategy as it is")
+        [quote] = self._quotes()
+        self.assertEqual([v["label"] for v in quote["variants"]], ["standard", "pickier", "wider-stop"])
+        self.assertEqual([v["settings"] for v in quote["variants"]],
+                         [{}, {"scanner.inputs.minScore": 7}, {"exit.dsl_preset.phase1.max_loss_pct": 9}])
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], self.HEAD + "3 versions: 2 variations plus standard, the strategy as it is.")
+        self.assertEqual(lines[1], "1. standard (as designed): d · trades t · $1,000 · 10 credits an hour")
+        self.assertEqual(lines[4], "All 3: 30 credits an hour (720 a day). Nothing has started.")
+        self.assertNotIn("is not in this plan", err)
+        rec = json.loads(self._record().read_text())
+        self.assertIs(rec["baseline"], True)
+        self.assertEqual(rec["design_label"], "standard")
+
+    def test_the_users_own_package_still_quotes_its_design_row_first(self):
+        pkg = self.root / "dip-gift"
+        pkg.mkdir()
+        out, err = self._plan(*self.TWO, ref=str(pkg))
+        [quote] = self._quotes()
+        self.assertEqual(quote["packageDir"], str(pkg))
+        self.assertEqual([v["label"] for v in quote["variants"]], ["as-designed", "pickier", "wider-stop"])
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "Test plan for dip-gift, on virtual money (nothing real moves): 3 versions: the 2 "
+                                   "you asked for plus the strategy as it is (1.).")
+        self.assertEqual(lines[1], "1. As designed: d · trades t · $1,000 · 10 credits an hour")
+        self.assertEqual(lines[4], "All 3: 30 credits an hour (720 a day). Nothing has started.")
+        self.assertNotIn("is not in this plan", err)
+        rec = json.loads((self.root / deploy.PLAN_RECORD_DIR / "dip-gift.json").read_text())
+        self.assertIs(rec["baseline"], True)
+        variants = [{"label": "a", "settings": {"x": 1}}, {"label": "b", "settings": {"x": 2}}]
+        self.assertEqual(deploy._plan_batches(variants, None, True),
+                         [[{"label": "as-designed", "settings": {}}, *variants]])
+        self.assertEqual(deploy._plan_batches(variants, None, False), [variants])
+
+    def test_the_yes_starts_exactly_the_six_quoted(self):
+        self._plan(*self.SIX)
+        rec = json.loads(self._record().read_text())
+        self.assertIs(rec["baseline"], False)
+        self.assertEqual([[v["label"] for v in b] for b in rec["batches"]], [[f"v{i}" for i in range(1, 7)]])
+        [quote] = self._quotes()
+        self.calls.clear()
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        [start] = self._starts()
+        self.assertIs(start["dryRun"], False)
+        self.assertIs(start["userSaidYes"], True)
+        self.assertEqual([v["label"] for v in start["variants"]], [f"v{i}" for i in range(1, 7)])
+        self.assertEqual(start["variants"], quote["variants"])
+
+    def test_a_plan_on_record_from_before_baseline_was_recorded_starts_with_the_design_row_it_was_quoted_with(self):
+        self._plan(*self.TWO)
+        rec = json.loads(self._record().read_text())
+        self.assertIs(rec.pop("baseline"), False)
+        self.assertNotIn("design_label", rec)
+        self.assertIs(rec["local"], False)
+        self._record().write_text(json.dumps(rec))
+        self.calls.clear()
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        [start] = self._starts()
+        self.assertIs(start["dryRun"], False)
+        self.assertEqual(start["variants"], [{"label": "as-designed", "settings": {}},
+                                             {"label": "pickier", "settings": {"scanner.inputs.minScore": 7}},
+                                             {"label": "wider-stop",
+                                              "settings": {"exit.dsl_preset.phase1.max_loss_pct": 9}}])
+
+    def test_which_plans_have_a_design_row(self):
+        one = [{"label": "a", "settings": {"x": 1}}]
+        two = one + [{"label": "b", "settings": {"x": 2}}]
+        for variants, design_label, local, want in (([], None, False, True), (one, None, False, False),
+                                                    (two, None, False, False), (two, "standard", False, True),
+                                                    (two, None, True, True)):
+            self.assertIs(deploy._plan_has_design(variants, design_label, local), want,
+                          (variants, design_label, local))
+
+
+
+def _leg_quote(params, legs, cap=20):
+    """A runtime quote of a catalog strategy with these books: one row a book for each variant, and its
+    per-batch limit counted in simulations (books × rows), as senpi-trading-runtime counts it."""
+    n = len(params["variants"]) * len(legs)
+    if n > cap:
+        return _answer("refused", None, f"[E_BATCH_TOO_LARGE] {n} simulations in one batch; that is over the "
+                                        f"per-batch limit of {cap}. Nothing was quoted or started.")
+    rows = [{"label": v["label"], "row": v["label"], "leg": leg, "status": "would_start",
+             "budgetUsd": params["budgetUsd"], "creditsPerHour": 10, "detail": "ok"}
+            for v in params["variants"] for leg in legs]
+    return _answer("ok", {"requestId": params["requestId"], "dryRun": True, "budgetUsd": params["budgetUsd"],
+                          "rows": rows, "creditsPerHourAfter": 10 * len(rows), "box": {}})
+
+
+class APlanOfSeveralBooksCountsSimulations(unittest.TestCase):
+    """A strategy of two books starts two simulations a row, and the runtime's batch limit counts them: on a
+    test box 5 versions of a two-book strategy quoted "6 versions, 120 credits an hour" and the agent told the
+    user "5 simulations", and 12 versions (24 simulations) were refused as one batch."""
+
+    LEGS = ["swing", "scalp"]
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.root = Path(tmp)
+        old = os.environ.get("SENPI_STRATEGIES_DIR")
+        os.environ["SENPI_STRATEGIES_DIR"] = tmp
+        self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old) if old is not None
+                        else os.environ.pop("SENPI_STRATEGIES_DIR", None))
+        self.calls, self.cap = [], 20
+        orig = _cli.gateway_call
+        self.addCleanup(lambda: setattr(_cli, "gateway_call", orig))
+        orig_sleep = deploy._sleep
+        self.addCleanup(lambda: setattr(deploy, "_sleep", orig_sleep))
+        deploy._sleep = lambda s: None
+
+        def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            params = dict(params or {})
+            self.calls.append((method, params))
+            if method == BATCH and params.get("dryRun"):
+                return _leg_quote(params, self.LEGS, self.cap)
+            if method == BATCH:
+                if len(params["variants"]) * len(self.LEGS) > 20:
+                    return _answer("refused", None, "[E_BATCH_TOO_LARGE] too many")
+                return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": [
+                    {"label": v["label"], "status": "starting"} for v in params["variants"]]})
+            if method == "senpi.simulations.batchStatus":
+                return _answer("ok", {"requestId": params["requestId"], "rows": [
+                    {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
+            if method == "senpi.strategies.settings":  # not on disk here: an unreadable list skips the check
+                return _answer("refused", None, "[E_UNKNOWN_METHOD] no such method")
+            raise AssertionError(f"unexpected gateway call {method}")
+        _cli.gateway_call = _gateway
+
+    def _main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                deploy._main(["deploy.py", *argv])
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def _plan(self, n, *extra):
+        variants = [x for i in range(1, n + 1) for x in ("--variant", f"v{i}|strategy.margin_pct={i}|margin {i}")]
+        return self._main("plan", "twobook", "--design", "d", "--trades", "t", *variants, *extra)
+
+    def _quotes(self, legs=None):
+        return [p for m, p in self.calls if m == BATCH and p.get("dryRun")]
+
+    def test_five_versions_say_versions_times_books_equals_simulations(self):
+        code, out, err = self._plan(5)
+        self.assertEqual(code, 0, err)
+        self.assertEqual([len(q["variants"]) for q in self._quotes()], [5])
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "Test plan for twobook, on virtual money (nothing real moves): the 5 versions you "
+                                   "asked for; the strategy as it is is not one of them (ask to add it). It has 2 "
+                                   "books (swing, scalp), so each version below starts 2 simulations.")
+        self.assertEqual(lines[1], "1. v1: margin 1 (strategy.margin_pct = 1) · trades t · $1,000 · 20 credits an hour")
+        self.assertIn("All 5 versions × 2 books = 10 simulations: 100 credits an hour (2400 a day). "
+                      "Nothing has started.", lines)
+        self.assertNotIn("batches of up to", out)
+
+    def test_versions_past_ten_are_split_so_no_batch_holds_more_than_twenty_simulations(self):
+        code, out, err = self._plan(15)
+        self.assertEqual(code, 0, err)
+        quotes = self._quotes()
+        # The first quote, split for one book, is refused as 30 simulations; the plan is quoted again in tens.
+        self.assertEqual([len(q["variants"]) for q in quotes], [15, 10, 5])
+        self.assertEqual(len({q["requestId"] for q in quotes}), 3)
+        labels = [v["label"] for q in quotes[1:] for v in q["variants"]]
+        self.assertEqual(labels, [f"v{i}" for i in range(1, 16)])
+        self.assertIn("All 15 versions × 2 books = 30 simulations: 300 credits an hour (7200 a day). "
+                      "Nothing has started.", out)
+        self.assertIn("They start together after one yes, in 2 batches of up to 20.", out)
+        rec = json.loads(next((self.root / deploy.PLAN_RECORD_DIR).glob("*.json")).read_text())
+        self.assertEqual(rec["legs"], 2)
+        self.assertEqual([len(b) for b in rec["batches"]], [10, 5])
+        code, _out, err = self._main("start-plan", "twobook", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        starts = [p for m, p in self.calls if m == BATCH and not p.get("dryRun")]
+        self.assertEqual([len(s["variants"]) for s in starts], [10, 5])
+
+    def test_a_runtime_that_takes_more_still_gets_batches_of_twenty_simulations(self):
+        self.cap = 100   # a runtime from before the limit of 20: it quotes the 30 in one batch
+        code, out, err = self._plan(15)
+        self.assertEqual(code, 0, err)
+        self.assertEqual([len(q["variants"]) for q in self._quotes()], [15, 10, 5])
+        self.assertIn("in 2 batches of up to 20.", out)
+
+    def test_each_budget_choice_is_quoted_split_for_the_books_the_first_named(self):
+        code, out, err = self._plan(15, "--budget-choices", "100,1000")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([len(q["variants"]) for q in self._quotes()], [15, 10, 5, 10, 5])
+        self.assertIn("All 15 versions × 2 books = 30 simulations.", out)
+
+    def test_a_plan_on_record_from_before_books_were_recorded_starts_as_it_was_quoted(self):
+        code, _out, err = self._plan(3)
+        self.assertEqual(code, 0, err)
+        path = next((self.root / deploy.PLAN_RECORD_DIR).glob("*.json"))
+        rec = json.loads(path.read_text())
+        rec.pop("legs")
+        path.write_text(json.dumps(rec))
+        code, _out, err = self._main("start-plan", "twobook", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        starts = [p for m, p in self.calls if m == BATCH and not p.get("dryRun")]
+        self.assertEqual([len(s["variants"]) for s in starts], [3])
+
+
+class ABareSettingNameIsWrittenAsItsFullKey(unittest.TestCase):
+    """The runtime takes a setting only by its full path: on a test box `minScore=3` was refused as "not a
+    setting of this strategy" and the agent spent turns finding `scanner.inputs.minScore`."""
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.root = Path(tmp)
+
+    def _pkg(self, extra_strategy=""):
+        pkg = self.root / "dip"
+        pkg.mkdir()
+        (pkg / "runtime.yaml").write_text(RUNTIME_YAML.replace("  default_leverage: 3\n",
+                                                               "  default_leverage: 3\n" + extra_strategy))
+        return pkg
+
+    def test_a_name_in_one_place_becomes_that_key(self):
+        pkg = self._pkg()
+        v = {"label": "a", "settings": {"minScore": 7, "default_leverage": 2, "exit.dsl_preset.phase1.max_loss_pct": 4}}
+        self.assertEqual(deploy._full_setting_keys(str(pkg), v),
+                         {"scanner.inputs.minScore": 7, "strategy.default_leverage": 2,
+                          "exit.dsl_preset.phase1.max_loss_pct": 4})
+
+    def test_a_name_in_two_places_is_refused_naming_both(self):
+        pkg = self._pkg("  minScore: 4\n")
+        with self.assertRaises(deploy.PlanInputError) as e:
+            deploy._full_setting_keys(str(pkg), {"label": "a", "settings": {"minScore": 7}})
+        self.assertIn("scanner.inputs.minScore, strategy.minScore", str(e.exception))
+
+    def test_a_name_and_its_full_key_together_are_one_setting_set_twice(self):
+        pkg = self._pkg()
+        with self.assertRaises(deploy.PlanInputError) as e:
+            deploy._full_setting_keys(str(pkg), {"label": "a", "settings": {"minScore": 7,
+                                                                              "scanner.inputs.minScore": 6}})
+        self.assertIn("set twice", str(e.exception))
+
+    def test_a_name_in_no_place_or_off_disk_is_sent_as_given(self):
+        pkg = self._pkg()
+        self.assertEqual(deploy._full_setting_keys(str(pkg), {"label": "a", "settings": {"nope": 1}}), {"nope": 1})
+        self.assertEqual(deploy._full_setting_keys("no-such-strategy-here", {"label": "a", "settings": {"minScore": 1}}),
+                         {"minScore": 1})
+
+    def test_a_refused_bare_name_names_its_full_form(self):
+        hint = deploy._bare_key_hint([{"label": "a", "settings": {"minScore": 3}}],
+                                     ["a: minScore: is not a setting of this strategy"])
+        self.assertIn("scanner.inputs.minScore", hint)
+        self.assertEqual(deploy._bare_key_hint([{"label": "a", "settings": {"scanner.inputs.x": 3}}],
+                                               ["a: scanner.inputs.x: is not a setting"]), "")
 
 
 if __name__ == "__main__":
