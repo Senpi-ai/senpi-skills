@@ -120,7 +120,7 @@ class Rig(unittest.TestCase):
         if code == 0:
             for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
                 data = json.loads(rec.read_text())
-                data["at"] -= deploy.PLAN_MIN_GAP_S + 1
+                data["at"] -= 16
                 rec.write_text(json.dumps(data))
         return code, out, err
 
@@ -237,26 +237,12 @@ class ALocalPackageReplacement(Rig):
         code, out, err = self._main("plan", str(self.pkg), "--budget", "500", "--replaces", OLD, *extra)
         for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
             data = json.loads(rec.read_text())
-            data["at"] -= deploy.PLAN_MIN_GAP_S + 1
+            data["at"] -= 16
             rec.write_text(json.dumps(data))
         return code, out, err
 
     def _create(self):
         return self._main("create", str(self.pkg), "--simulation", "--user-said-yes", "--budget", "500")
-
-    def test_a_resumed_start_stops_the_old_one_once_live(self):
-        self._local_plan()
-        code, _out, err = self._main("runtime", str(self.pkg), "--simulation", "--user-said-yes", "--budget", "500")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self._closes(), [OLD])
-
-    def test_a_package_changed_since_its_plan_stops_nothing_even_past_the_plan_gate(self):
-        self._local_plan()
-        deploy.ensure_pkg = lambda ref, *a, **k: types.SimpleNamespace(id=Path(ref).name, dir=str(ref),
-                                                                       instances=["a", "b"])
-        (self.pkg / "runtime.yaml").write_text("name: my-barracuda-main\nstrategy:\n  default_leverage: 7\n")
-        self._create()
-        self.assertEqual(self._closes(), [])
 
     def test_a_local_test_plan_cannot_replace(self):
         code, _out, err = self._local_plan("--design", "d", "--trades", "t", "--variant", "a|x=1|a",

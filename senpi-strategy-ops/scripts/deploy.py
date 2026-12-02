@@ -19,6 +19,7 @@ see `stale_proof_dirs`, which keys on the gate's structured evidence, never on i
   python3 deploy.py validate <id>                                  # preflight (no money, nothing installed; DOES fetch a bare id)
   python3 deploy.py create   <id> --budget <usd> [--max-wait S]    # run the deploy (create+fund+install+tick)
   python3 deploy.py runtime  <id> [--decision-model M]             # resume/complete the same deploy
+  python3 deploy.py runtime  <id|dir> --simulation [--request-id R] # restart a started batch's interrupted rows
   python3 deploy.py plan     <id|dir> [--variant ...]              # quote the design and its variations as one batch
   python3 deploy.py start-plan <id|dir> --user-said-yes            # on the yes: start exactly that batch
                                                                    #   (`create <id> --simulation --user-said-yes` too)
@@ -711,6 +712,33 @@ def _call_batch_too_large(method, params):
     return None
 
 
+def _after_a_refused_start(message, again, requote, started=None):
+    """The next step after the runtime refused a simulation start, by its code: `again` re-sends the same
+    start unchanged, `requote` quotes the batch again, `started` reads the batch an earlier start of it started. Only
+    a batch the trader has not seen as it would run is quoted and asked again."""
+    m = re.match(r"\s*\[(E_[A-Z_]+)\]", message or "")
+    code = m.group(1) if m else None
+    if code == "E_QUOTE_NOT_ANSWERED":
+        return (f"Do not quote it again: the plan already shown is the one to answer. End your turn; on the "
+                f"user's yes in their next message, {again}. Never start it another way.")
+    if code == "E_QUOTE_SPENT":
+        read = (f"read what it started with {started}" if started
+                else "read what it started with `strategy_list {simulation: true}`")
+        return (f"Their yes already started this batch: {read} and report it; never ask the user again for "
+                f"this batch. Only if they ask for another copy: {requote}, relay it, and start on their yes to it.")
+    if code == "E_YES_CHECK_UNAVAILABLE":
+        return (f"Do not quote it again or ask the user again: tell them their reply could not be confirmed "
+                f"just now, and in a minute {again}.")
+    if code == "E_QUOTE_SOURCE_CHANGED":
+        return (f"{requote[0].upper()}{requote[1:]}, relay it as given and say what changed since the quote, and "
+                f"end your turn; start only on their yes to the new quote. Never start it another way.")
+    return (f"{requote[0].upper()}{requote[1:]}, relay it as given, and end your turn; start only on a yes in "
+            f"their next message. Never start it another way.")
+
+
+CALL_QUOTE_TTL_S = 6 * 3600  # the runtime keeps a quote this long
+
+
 def _call_quote_path(params):
     """Where `call` records a dry run of this exact batch: its params without requestId, dryRun and userSaidYes."""
     batch = {k: v for k, v in params.items() if k not in ("requestId", "dryRun", "userSaidYes")}
@@ -719,52 +747,13 @@ def _call_quote_path(params):
 
 
 def _write_call_quote(params):
-    """The same dry run again keeps the time it was first shown, as `_write_plan_record` does."""
+    """Records when `call` showed a dry run of this exact batch, so start-plan can tell a plan it replaced."""
     path = _call_quote_path(params)
     try:
-        try:
-            fresh = time.time() - json.loads(path.read_text())["at"] <= PLAN_RECORD_TTL_S
-        except (OSError, ValueError, KeyError, TypeError):
-            fresh = False
-        if not fresh:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"at": time.time()}))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"at": time.time()}))
     except OSError as e:
-        print(f"note: the quote could not be recorded ({e}); its start will ask for the quote again.", file=sys.stderr)
-
-
-def _call_quoted_at(params):
-    """When the quote a `call` batch start stands on was shown: its `call` dry run, else its catalog plan."""
-    paths = [_call_quote_path(params)]
-    if isinstance(params.get("strategy"), str) and params["strategy"]:
-        paths.append(_plan_record_path(params["strategy"]))
-    for path in paths:
-        try:
-            at = json.loads(path.read_text()).get("at")
-        except (OSError, ValueError, AttributeError):
-            continue
-        if isinstance(at, (int, float)) and not isinstance(at, bool):
-            return at
-    return None
-
-
-def _call_quote_on_record(params):
-    """None when `call` quoted this exact batch with a dry run within PLAN_RECORD_TTL_S and the user has
-    written since, else why not."""
-    try:
-        at = json.loads(_call_quote_path(params).read_text()).get("at")
-    except (OSError, ValueError, AttributeError):
-        at = None
-    if not isinstance(at, (int, float)) or isinstance(at, bool):
-        return "no dry run of this exact batch was shown (same variants, settings and budgets)"
-    age = time.time() - at
-    if age > PLAN_RECORD_TTL_S:
-        return "its dry run is more than 6 hours old"
-    wrote = _user_wrote_since(at)
-    if wrote is False or (wrote is None and age < PLAN_MIN_GAP_S):
-        return ("the user has sent no message since its dry run was shown, so this is still the turn that "
-                "quoted it: show it, end your turn, and start only on the yes in their next message")
-    return None
+        print(f"note: the dry run could not be recorded ({e}).", file=sys.stderr)
 
 
 def _call_start_budget(params):
@@ -781,38 +770,6 @@ def _call_start_budget(params):
     if not isinstance(budget, (int, float)) or isinstance(budget, bool):
         return None
     return float(budget)
-
-
-def _call_needs_its_dry_run(params):
-    """A batch `plan` cannot quote: a start by package or fork, a variation of a running simulation, or any
-    batch that is not one catalog strategy at one budget."""
-    return any(params.get(k) for k in ("packageId", "forkOf", "packageDir")) or _call_start_budget(params) is None
-
-
-def _call_start_quote(method, params):
-    """`(spend, why)` for a real batch start sent through `call`: the quote it stands on, as `_spend_quote`
-    takes it, or why it has none. A catalog batch `plan` can quote needs that plan, its rows not started yet;
-    every other batch needs a dry run of this exact batch through `call`, shown before the user's last
-    message. A start whose `forkedFrom` is not the one its plan was quoted with has no plan behind it
-    either. Not a start: `(None, None)`."""
-    if method != "senpi.simulations.startBatch" or params.get("dryRun") is True:
-        return None, None
-    if _call_needs_its_dry_run(params):
-        return (_call_quote_path(params), None), _call_quote_on_record(params)
-    budget = _call_start_budget(params)
-    why = _plan_on_record(params["strategy"], budget) or _forked_from_mismatch(
-        params["strategy"], params.get("forkedFrom"), "forkedFrom")
-    if why is not None:
-        return None, why
-    sent = [{"label": v.get("label"), "settings": v.get("settings") or {}}
-            for v in params.get("variants") or [] if isinstance(v, dict)]
-    rec = json.loads(_plan_record_path(params["strategy"]).read_text())
-    if sent not in (rec.get("batches") or []):
-        return None, "this batch is not one its plan quoted (the same labels and settings)"
-    labels = [v["label"] for v in sent]
-    if set(labels) & set(rec.get("started") or []):
-        return None, QUOTE_ALREADY_STARTED
-    return (_plan_record_path(params["strategy"]), labels), None
 
 
 def cmd_call(a):
@@ -856,40 +813,8 @@ def cmd_call(a):
               f"it is: '<their word>|-|the strategy as it is'), relayed as given; end your turn; on their yes, "
               f"`deploy.py start-plan {params['strategy']} --budget {budget:g} --user-said-yes`.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    spend, why = _call_start_quote(a.method, params)
-    if why is not None:
-        strategy = params.get("strategy")
-        if params.get("packageDir"):
-            pkg_dir = shlex.quote(str(params["packageDir"]))
-            nxt = (f"`deploy.py plan {pkg_dir}` (with the --variant lines), relay it as given, end your turn; on "
-                   f"their yes, `deploy.py start-plan {pkg_dir} --user-said-yes`")
-        elif _call_needs_its_dry_run(params):
-            nxt = ("send this exact batch with \"dryRun\": true, show the user every variation, its budget and "
-                   "the credits, end your turn; on their yes in the next message, send it again unchanged with "
-                   "\"dryRun\": false")
-        else:
-            budget = _call_start_budget(params)
-            flag = "" if budget == PLAN_BUDGET_USD else f" --budget {budget:g}"
-            sent = params.get("forkedFrom")
-            sent = sent.strip() if isinstance(sent, str) and sent.strip() else _quoted_forked_from(strategy, budget)
-            forked = f" --forked-from {sent}" if sent else ""
-            nxt = (f"`deploy.py plan {strategy}{flag}{forked}` (with the --variant lines), relay it as given, end "
-                   f"your turn; on their yes, `deploy.py start-plan {strategy}{flag} --user-said-yes`")
-        print(f"[E_NO_PLAN] Nothing was started: {why}. A batch starts only as the user saw it quoted, after "
-              f"their yes in a later message.\n  Next: {nxt}.", file=sys.stderr)
-        return EXIT_CODES["refused"]
-    quoted_at = _call_quoted_at(params) if a.method == "senpi.simulations.startBatch" and starts else None
-    if quoted_at is not None and params.get("dryRun") is not True:
-        begin_command_budget(2 * START_WALL_S + BOX_QUOTE_MIN_AGE_S)
-        try:
-            r = _start_after_the_yes(params, quoted_at)
-        finally:
-            end_command_budget()
-    else:
-        r = _gw(a.method, params, START_RPC_MS if starts else _cli.READ_RPC_MS,
-                START_WALL_S if starts else _cli.READ_WALL_S)
-    if spend is not None and r["kind"] not in NOT_DISPATCHED:
-        _spend_quote(*spend)
+    r = _gw(a.method, params, START_RPC_MS if starts else _cli.READ_RPC_MS,
+            START_WALL_S if starts else _cli.READ_WALL_S)
     if _cli.is_sigkill(r["rc"]):
         return _cli.emit_oom("  " + _cli.oom_stop(
             "Whether it ran is not known." if starts else "Nothing was changed by this read.",
@@ -904,7 +829,12 @@ def cmd_call(a):
         print(json.dumps(r["payload"], indent=2))
         return 0
     print(r["message"] or f"{a.method}: {r['kind']}", file=sys.stderr)
-    if r["kind"] == "unknown_method":
+    if starts and r["kind"] == "refused" and params.get("dryRun") is not True:
+        print("  Next: " + _after_a_refused_start(
+            r["message"], "send the same call again unchanged",
+            "send this exact batch with \"dryRun\": true and a new requestId, show the user every row and its "
+            "credits"), file=sys.stderr)
+    elif r["kind"] == "unknown_method":
         print(f"  This box's runtime does not have {a.method} yet. Nothing was started.", file=sys.stderr)
     elif starts and r["kind"] in ("transport", "timeout"):
         print(f"  No answer came back: the batch MAY have started. Read it with `deploy.py batch-wait "
@@ -1204,8 +1134,6 @@ def start_deploy(pkg, a, log):
     t0 = time.time()
     r = _gw(method, params, START_RPC_MS, START_WALL_S, min_wall_s=START_MIN_WALL_S)
     log(f"  ({method}: {r['kind']} in {r['elapsed']}s)")
-    if getattr(a, "plan_quote", None) is not None and r["kind"] not in NOT_DISPATCHED:
-        _spend_quote(*a.plan_quote)
     kind = r["kind"]
     if kind == "ok":
         payload = r["payload"] if isinstance(r["payload"], dict) else {}
@@ -3199,6 +3127,11 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
             print(f"The quote at {_plan_money(b)} would refuse: " + "; ".join(refusals)
                   + ". Fix those variations (or the budget) and run plan again. Nothing was started.", file=sys.stderr)
             return EXIT_CODES["refused"]
+        if (error or "").startswith("[E_YES_CHECK_UNAVAILABLE]"):
+            print(f"{error}\n  Next: show no plan and never estimate a cost; in a minute run `deploy.py plan "
+                  f"{a.package}` again with the same flags. If it fails again, tell the user their simulation "
+                  f"could not be quoted just now and nothing was started, and end your turn.", file=sys.stderr)
+            return EXIT_INTERNAL
         if error and local and _several_wallets(local):
             print(f"The quote was refused ({error}). {SEVERAL_WALLETS_HINT}", file=sys.stderr)
             return EXIT_CODES["refused"]
@@ -3231,11 +3164,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
 
 PLAN_RECORD_DIR = ".simulation-plans"
 CALL_QUOTE_PREFIX = "call-"
-PLAN_RECORD_TTL_S = 6 * 3600
-# Only when the gateway cannot say whether the user wrote since the plan: a start this soon after it
-# is taken to be the same turn.
-PLAN_MIN_GAP_S = 15
-SESSIONS_READ_LIMIT = 50
+PLAN_RECORD_TTL_S = 6 * 3600   # how long a plan's --forked-from binds a copy of one of its variations
 _MISSING = object()
 
 
@@ -3247,133 +3176,46 @@ def _plan_record_path(ref):
     return _pkg.strategies_root() / PLAN_RECORD_DIR / f"{_plan_key(ref)}.json"
 
 
-def _package_fingerprint(pkg_dir):
-    """sha256 over every file a simulation of `pkg_dir` runs (relative path and bytes), leaving out the
-    proof, fetch, backup and cache files that validate and fetch write, so proving a package keeps it."""
-    if pkg_dir is None:
-        return None
-    root, h = Path(pkg_dir), hashlib.sha256()
-    for p in sorted(root.rglob("*")):
-        rel = p.relative_to(root)
-        if not p.is_file() or any(s.startswith(".") or s == "__pycache__" or ".bak-" in s for s in rel.parts):
-            continue
-        data = p.read_bytes()
-        h.update(f"{rel.as_posix()}\0{len(data)}\0".encode())
-        h.update(data)
-    return h.hexdigest()
-
-
-def _on_disk(ref):
-    """The package directory `ref` names on this box, or None: a catalog plan of a package on disk records
-    its fingerprint too, so a start after an edit asks for a new plan."""
-    try:
-        pkg_dir = Path(_pkg.resolve_pkg_dir(ref))
-    except Exception:  # noqa: BLE001 — not on this box
-        return None
-    return pkg_dir if (pkg_dir / "strategy.yaml").is_file() else None
-
-
 def _write_plan_record(ref, budgets, variants, quoted, quotes=None, forked_from=None, design_label=None,
                        replaces=None):
-    """What `plan` quoted, so `create --simulation --user-said-yes` can tell a start the user saw quoted
-    from one the agent made up, and `start-plan` starts that batch with the `forkedFrom` it was quoted
-    with: `quoted` is the package directory it priced, or None for a catalog batch. Best-effort: a record
-    that cannot be written makes the start refuse.
-    The same quote again keeps the time it was first printed: the user said yes to that one, and a
-    re-quote in the turn of their yes must not make it look unseen. An edited package is a new quote."""
+    """What `plan` quoted, so `start-plan` sends exactly that, with the `forkedFrom` it was quoted with:
+    `quoted` is the package directory it priced, or None for a catalog batch. Best-effort: with no record
+    `start-plan` has nothing to send and names `plan`."""
     path = _plan_record_path(ref)
     quote = {"package": str(ref), "budgets": budgets, "local": quoted is not None,
-             "fingerprint": _package_fingerprint(quoted if quoted is not None else _on_disk(ref)),
              "variants": [{"label": v["label"], "settings": v["settings"]} for v in variants],
              "batches": _plan_batches(variants, design_label, quoted is not None),
              **({"dir": str(quoted)} if quoted is not None else {}),
              "costs": [[b, *quotes[b]] for b in budgets] if quotes else None,
              **({"forked_from": forked_from} if forked_from else {}),
              **({"design_label": design_label} if design_label else {}),
-             **({"replaces": replaces} if replaces else {})}
-    at = time.time()
-    try:
-        prior = json.loads(path.read_text())
-        if (isinstance(prior, dict) and isinstance(prior.get("at"), (int, float))
-                and at - prior["at"] <= PLAN_RECORD_TTL_S
-                and {k: v for k, v in prior.items() if k != "at"} == json.loads(json.dumps(quote))):
-            at = prior["at"]
-    except (OSError, ValueError):
-        pass
+             **({"replaces": replaces} if replaces else {}),
+             "at": time.time()}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"at": at, **quote}))
+        path.write_text(json.dumps(quote))
     except OSError as e:
         print(f"note: the plan could not be recorded ({e}); a start of this package will ask for plan again.",
               file=sys.stderr)
 
 
-def _user_wrote_since(at):
-    """True when a person sent a message to this agent after `at` (epoch seconds), False when none did,
-    None when the gateway cannot say. Reads each chat's `lastInteractionAt`, which OpenClaw moves on the
-    user's own messages and not on system events; subagent and background chats are not the user."""
-    r = _gw("sessions.list", {"limit": SESSIONS_READ_LIMIT}, 8000, 15)
-    sessions = r["payload"].get("sessions") if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
-    if not isinstance(sessions, list):
-        return None
-    seen = [s.get("lastInteractionAt") for s in sessions
-            if isinstance(s, dict) and not s.get("spawnDepth") and not s.get("isBackground")]
-    seen = [t for t in seen if isinstance(t, (int, float)) and not isinstance(t, bool)]
-    if not seen:
-        return None
-    return max(seen) > at * 1000
-
-
-def _plan_on_record(ref, budget):
-    """None when `plan` quoted `ref` at `budget` within PLAN_RECORD_TTL_S and the user has written since,
-    else why not."""
+def _plan_record(ref):
+    """The plan on record for `ref`, or None."""
     try:
         rec = json.loads(_plan_record_path(ref).read_text())
     except (OSError, ValueError):
-        return "no plan was shown for it"
-    return _why_record_unfit(rec, budget)
+        return None
+    return rec if isinstance(rec, dict) else None
 
 
-QUOTE_ALREADY_STARTED = "its quote already started it, and a new start needs a new quote the user saw"
-
-
-def _quote_rows(rec):
-    return [r.get("label") for b in rec.get("batches") or [] for r in b if isinstance(r, dict)]
-
-
-NOT_DISPATCHED = ("budget_spent", "unknown_method", "cli_parse", "spawn_failed")
-
-
-def _spend_quote(path, rows=None, start_plan_budget=None):
-    """A start spends the quote it stands on, so the next start needs the user to see a quote again. A
-    `call` dry run's record goes; a plan keeps the rows it started (`start-plan` its budget too, the one
-    its retry may send again), so its rows not started yet still start on it."""
+def _note_started(ref, rec, request_ids):
+    """Keeps the request ids a start of this plan was sent as, so a later start the runtime refuses as
+    spent names the batches the yes already started, and `runtime --simulation` restarts them."""
     try:
-        if rows is None:
-            path.unlink(missing_ok=True)
-            return
-        rec = json.loads(path.read_text())
-        rec["started"] = sorted(set(rec.get("started") or []) | set(rows))
-        if start_plan_budget is not None:
-            rec["start_plan_budget"] = start_plan_budget
-        path.write_text(json.dumps(rec))
-    except (OSError, ValueError) as e:
-        print(f"note: the quote record {path} could not be marked as started ({e}).", file=sys.stderr)
-
-
-def _why_record_unfit(rec, budget):
-    if not isinstance(rec, dict) or not isinstance(rec.get("at"), (int, float)):
-        return "no plan was shown for it"
-    age = time.time() - rec["at"]
-    if age > PLAN_RECORD_TTL_S:
-        return "its plan is more than 6 hours old"
-    if not any(isinstance(q, (int, float)) and abs(q - budget) < 0.005 for q in rec.get("budgets") or []):
-        return f"its plan did not quote {_plan_money(budget)}"
-    wrote = _user_wrote_since(rec["at"])
-    if wrote is False or (wrote is None and age < PLAN_MIN_GAP_S):
-        return ("the user has sent no message since its plan was printed, so this is still the turn that "
-                "quoted it: show it, end your turn, and start only on the yes in their next message")
-    return None
+        _plan_record_path(ref).write_text(json.dumps({**rec, "startedAs": request_ids[0],
+                                                      "startedBatches": request_ids}))
+    except OSError:
+        pass
 
 
 def _fresh_plan(ref):
@@ -3412,25 +3254,6 @@ def _copy_needs_its_plans_fork_of(a):
                       f"with --forked-from {quoted}, so its copy needs --fork-of {quoted}", quoted)
 
 
-def _quoted_forked_from(ref, budget):
-    """The --forked-from of the plan on record for `ref` at `budget`, or None when there is no such plan or
-    it was quoted without one."""
-    if _plan_on_record(ref, budget) is not None:
-        return None
-    return json.loads(_plan_record_path(ref).read_text()).get("forked_from")
-
-
-def _forked_from_mismatch(ref, sent, flag):
-    """None when a start that sends `sent` as `flag` carries the --forked-from its plan on record was quoted
-    with (both absent counts), else why not."""
-    quoted = json.loads(_plan_record_path(ref).read_text()).get("forked_from")
-    sent = sent.strip() if isinstance(sent, str) else sent
-    if (sent or None) == quoted:
-        return None
-    return (f"its plan was quoted with --forked-from {quoted}, so its start needs {flag} {quoted}" if quoted else
-            f"its plan was quoted without --forked-from, so its start takes no {flag}")
-
-
 def _no_plan_exit(ref, budget_flag, why):
     print(f"[E_NO_PLAN] Nothing was started: {why}. A simulation starts only after the user saw it quoted "
           f"by plan and said yes.\n"
@@ -3447,25 +3270,6 @@ def _plan_request_id(key, rec, budget, n):
     return f"plan-{key}-{int(rec['at'])}-{money}-{n}"
 
 
-BOX_QUOTE_MIN_AGE_S = 30   # the runtime's QUOTE_MIN_AGE_MS
-_QUOTED_AGO = re.compile(r"quoted (\d+) seconds ago")
-
-
-def _start_after_the_yes(params, quoted_at=None):
-    """Sends a batch start after the user's yes. A yes sooner than the box quote's minimum age is refused
-    E_QUOTE_TOO_FRESH: when the user wrote after the quote (`start-plan`'s gate checked it; for a `call`
-    start, `quoted_at` is its dry run's time and is checked here), wait out the rest of that age and send
-    the same start once more instead of asking the user again."""
-    r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
-    m = _QUOTED_AGO.search(r.get("message") or "") if r.get("code") == "E_QUOTE_TOO_FRESH" else None
-    if r["kind"] != "refused" or m is None:
-        return r
-    if quoted_at is not None and _user_wrote_since(quoted_at) is not True:
-        return r
-    _sleep(max(1, BOX_QUOTE_MIN_AGE_S - int(m.group(1)) + 1))
-    return _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
-
-
 def _quoted_after(at):
     """Whether `call` recorded a dry run after `at` (epoch seconds) that is still fresh: a later quote the
     user was shown, which a start of an earlier plan would not be."""
@@ -3475,24 +3279,22 @@ def _quoted_after(at):
             t = json.loads(path.read_text()).get("at")
         except (OSError, ValueError, AttributeError):
             continue
-        if isinstance(t, (int, float)) and t > at and now - t <= PLAN_RECORD_TTL_S:
+        if isinstance(t, (int, float)) and t > at and now - t <= CALL_QUOTE_TTL_S:
             return True
     return False
 
 
 def cmd_start_plan(a):
-    """Starts exactly the catalog batches `plan` quoted, at a budget it quoted, after the user's yes."""
+    """Starts exactly the batches `plan` quoted, at a budget it quoted, after the user's yes. `create
+    --simulation --user-said-yes` comes here too. Whether the user said yes to that quote, and whether it
+    already started, is the runtime's to answer."""
     if not a.user_said_yes:
         print(f"[E_NEEDS_USER_YES] Nothing was started. Show the plan from `deploy.py plan {a.package}`, end "
               f"your turn, and re-run this with --user-said-yes after an explicit yes in their next message.",
               file=sys.stderr)
         return EXIT_CODES["refused"]
-    try:
-        rec = json.loads(_plan_record_path(a.package).read_text())
-    except (OSError, ValueError):
-        rec = {}
-    rec = rec if isinstance(rec, dict) else {}
-    quoted_budgets = [b for b in rec.get("budgets") or [] if isinstance(b, (int, float))]
+    rec = _plan_record(a.package)
+    quoted_budgets = [b for b in (rec or {}).get("budgets") or [] if isinstance(b, (int, float))]
     if a.budget is None and len(quoted_budgets) > 1:
         print(f"[INVALID_REQUEST] Nothing was started: its plan offered "
               f"{', '.join(_plan_money(b) for b in quoted_budgets)}. Re-run this with --budget <the one the user "
@@ -3500,19 +3302,10 @@ def cmd_start_plan(a):
         return EXIT_CODES["refused"]
     budget = a.budget if a.budget is not None else quoted_budgets[0] if quoted_budgets else PLAN_BUDGET_USD
     budget_flag = "" if a.budget is None else f" --budget {a.budget:g}"
-    why = _plan_on_record(a.package, budget)
-    if why is None and rec.get("local"):
-        if not rec.get("dir"):
-            why = "no plan was shown for it"
-        else:
-            try:
-                now = _package_fingerprint(rec["dir"])
-            except OSError:
-                now = None
-            if now != rec.get("fingerprint"):
-                why = f"{Path(rec['dir']).name} changed since its plan quoted it"
-    if why is not None:
-        _no_plan_exit(a.package, budget_flag, why)
+    if rec is None or not isinstance(rec.get("at"), (int, float)) or (rec.get("local") and not rec.get("dir")):
+        _no_plan_exit(a.package, budget_flag, "no plan was shown for it")
+    if not any(abs(b - budget) < 0.005 for b in quoted_budgets):
+        _no_plan_exit(a.package, budget_flag, f"its plan did not quote {_plan_money(budget)}")
     if _quoted_after(rec["at"]):
         print("[E_NO_PLAN] Nothing was started: a later quote (a `deploy.py call senpi.simulations.startBatch` "
               "dry run) was shown after this plan, so the user's yes answers that one, not this plan.\n"
@@ -3522,31 +3315,36 @@ def cmd_start_plan(a):
         return EXIT_CODES["refused"]
     batches = _plan_batches(rec.get("variants") or [], rec.get("design_label"), bool(rec.get("local")))
     source = {"packageDir": rec["dir"]} if rec.get("local") else {"strategy": _plan_key(a.package)}
-    retry = rec.get("start_plan_budget")
-    if rec.get("started") and not (isinstance(retry, (int, float)) and abs(retry - budget) < 0.005):
-        _no_plan_exit(a.package, budget_flag, QUOTE_ALREADY_STARTED)
-    _spend_quote(_plan_record_path(a.package), _quote_rows(rec), budget)
     key, k = _plan_key(a.package), len(batches)
     forked = {"forkedFrom": rec["forked_from"]} if rec.get("forked_from") else {}
-    begin_command_budget(2 * START_WALL_S * k + BOX_QUOTE_MIN_AGE_S + BATCH_WAIT_BUDGET)
+    plan_flag = "" if abs(budget - PLAN_BUDGET_USD) < 0.005 else f" --budget {budget:g}"
+    earlier = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
+    begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
     try:
-        sent, refused, unconfirmed = [], [], []
+        sent, refused, unconfirmed, ids = [], [], [], []
         for n, batch in enumerate(batches, start=1):
             rid = _plan_request_id(key, rec, budget, n)
             what = f"Batch {n} of {k} ({', '.join(str(v.get('label')) for v in batch)})"
-            r = _start_after_the_yes({"requestId": rid, **source, "budgetUsd": budget, "dryRun": False,
-                                      "userSaidYes": True, "variants": batch, **forked})
+            r = _gw("senpi.simulations.startBatch", {"requestId": rid, **source, "budgetUsd": budget,
+                                                     "dryRun": False, "userSaidYes": True, "variants": batch,
+                                                     **forked}, START_RPC_MS, START_WALL_S)
+            if r["kind"] not in NOT_DISPATCHED and r["kind"] != "refused":
+                ids.append(rid)
             if _cli.is_sigkill(r["rc"]):
+                if ids:
+                    _note_started(a.package, rec, ids)
                 return _cli.emit_oom("  " + _cli.oom_stop(
                     f"Whether batch {n} of {k} started is not known, and no batch after it was sent.",
                     "the box is out of memory"))
             if r["kind"] in ("refused", "budget_spent"):
-                refused.append(f"{what} was not started: {r['message'] or r['kind']}")
+                refused.append((what, r["message"] or r["kind"]))
             elif r["kind"] != "ok":
                 unconfirmed.append(f"{what}: the start was not confirmed ({r['message'] or r['kind']}). Read "
                                    f"`deploy.py batch-wait {rid}` before anything else; never start it again.")
             else:
                 sent.append((what, rid))
+        if ids:
+            _note_started(a.package, rec, ids)
         codes = [EXIT_INTERNAL] * bool(unconfirmed) + [EXIT_CODES["refused"]] * bool(refused)
         wait_until = time.monotonic() + BATCH_WAIT_BUDGET
         for what, rid in sent:
@@ -3559,18 +3357,24 @@ def cmd_start_plan(a):
             codes.append(cmd_batch_wait(argparse.Namespace(request_id=rid, budget=left, json=False)))
             if codes[-1] == _cli.EXIT_OOM:
                 break
-        for line in refused + unconfirmed:
-            print(line, file=sys.stderr)
         if refused and not sent and not unconfirmed:
-            print(f"  Next: run `deploy.py plan {a.package}{budget_flag}` again (with the same --variant lines), "
-                  f"relay it as given, and end your turn; start only on a yes in their next message. Never start "
-                  f"it another way.", file=sys.stderr)
-        elif refused:
-            print(f"  Next: tell the user which simulations are running and which did not start, with the reason "
-                  f"above. To retry the ones that did not start, re-run this same `deploy.py start-plan "
-                  f"{a.package}{budget_flag} --user-said-yes` once: the batches that started answer as started. "
-                  f"Never run `deploy.py plan` again for this request: a new plan would start them twice.",
+            messages = list(dict.fromkeys(m for _w, m in refused))
+            print("\n".join(messages if k == 1 else [f"{w} was not started: {m}" for w, m in refused]),
                   file=sys.stderr)
+            started = " and ".join(f"`deploy.py batch-wait {r}`" for r in earlier) or None
+            print("  Next: " + _after_a_refused_start(
+                messages[0], f"re-run `deploy.py start-plan {a.package}{budget_flag} --user-said-yes` unchanged",
+                f"run `deploy.py plan {a.package}{plan_flag}` again (with the same --variant lines)", started),
+                file=sys.stderr)
+        else:
+            for line in [f"{w} was not started: {m}" for w, m in refused] + unconfirmed:
+                print(line, file=sys.stderr)
+            if refused:
+                print(f"  Next: tell the user which simulations are running and which did not start, with the "
+                      f"reason above. To retry the ones that did not start, re-run this same `deploy.py start-plan "
+                      f"{a.package}{budget_flag} --user-said-yes` once: the batches that started answer as started. "
+                      f"Never run `deploy.py plan` again for this request: a new plan would start them twice.",
+                      file=sys.stderr)
         code = next((c for c in (_cli.EXIT_OOM, EXIT_INTERNAL, EXIT_CODES["refused"], BATCH_NOT_STARTED,
                                  EXIT_PENDING) if c in codes), 0)
         return _stop_replaced_once_running(
@@ -3578,6 +3382,9 @@ def cmd_start_plan(a):
                                        f"once: it waits for the started batches and stops it only when they run")
     finally:
         end_command_budget()
+
+
+NOT_DISPATCHED = ("budget_spent", "unknown_method", "cli_parse", "spawn_failed")
 
 
 def _stop_replaced_once_running(rep, code, when_pending, quiet=False):
@@ -3607,163 +3414,57 @@ def _stop_replaced_once_running(rep, code, when_pending, quiet=False):
     return _cli.EXIT_OOM if stopped == _cli.EXIT_OOM else REPLACED_STILL_RUNNING
 
 
-def _replacement_of(a):
-    """The simulation a local package's plan replaces, for its own `create`/`runtime --simulation
-    --user-said-yes`: only a plan the start gate would accept, so a stale or edited plan stops nothing."""
-    if not (a.cmd in ("create", "runtime") and getattr(a, "simulation", False) and getattr(a, "user_said_yes", False)
-            and not getattr(a, "dry_run", False) and not getattr(a, "variant_of", None)):
-        return None
-    if _plan_on_record(a.package, a.budget if a.budget is not None else PLAN_BUDGET_USD) is not None:
-        return None
+def cmd_resume_batch(a):
+    """`runtime <package> --simulation`: sends the start of the batch that started it again, so the
+    runtime restarts that batch's interrupted rows under the user's yes to it. No new yes is asked:
+    the runtime re-spends that same yes for the batch's own requestId, and a new batch is not
+    reachable from here."""
+    rec = _plan_record(a.package) or {}
+    ids = ([a.batch_request_id] if a.batch_request_id else
+           [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r])
+    if not ids:
+        print(f"[E_NO_BATCH] Nothing was started: no batch started from {a.package} is recorded on this box. An "
+              f"interrupted simulation restarts only through the batch that started it: re-run this with "
+              f"--request-id <its requestId> (the one `deploy.py batch-wait` and the runtime's refusal name). "
+              f"A simulation that never started is a new batch: `deploy.py plan {a.package}`, relayed, end your "
+              f"turn, and `deploy.py start-plan {a.package} --user-said-yes` after their yes.", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    if a.dry_run:
+        for request_id in ids:
+            print("planned: " + shlex.join(_cli.gateway_argv("senpi.simulations.startBatch",
+                                                             {"requestId": request_id, "userSaidYes": True},
+                                                             START_RPC_MS)))
+        return 0
+    begin_command_budget(START_WALL_S * len(ids) + BATCH_WAIT_BUDGET)
     try:
-        rec = json.loads(_plan_record_path(a.package).read_text())
-    except (OSError, ValueError):
-        return None
-    return rec.get("replaces") if isinstance(rec, dict) and rec.get("local") else None
-
-
-def _start_needs_its_plan(pkg, a):
-    """A simulation the user says yes to is one `plan` quoted at that budget. On dev an agent skipped the
-    plan and started three charged simulations on "sounds good"; the yes flag alone is the agent's word.
-    Returns the plan row this start spends, as `_spend_quote` takes it, or None when it starts no
-    simulation."""
-    if not (getattr(a, "simulation", False) and getattr(a, "user_said_yes", False)):
-        return None
-    if getattr(a, "dry_run", False):
-        return None
-    fork_of = getattr(a, "fork_of", None)
-    fork_of = fork_of.strip() if isinstance(fork_of, str) and fork_of.strip() else None
-    budget = a.budget if a.budget is not None else PLAN_BUDGET_USD
-    budget_flag = "" if a.budget is None else f" --budget {a.budget:g}"
-    why = _plan_on_record(a.package, budget)
-    rec = {} if why is not None else json.loads(_plan_record_path(a.package).read_text())
-    rows = sum(len(b) for b in rec.get("batches") or [])
-    if why is None and not rec.get("local") and rows > 1:
-        print(f"[E_NO_PLAN] Nothing was started: its plan quoted {rows} simulations, and the yes starts all of them "
-              f"together.\n  Next: `deploy.py start-plan {_plan_key(a.package)}{budget_flag} --user-said-yes`.",
-              file=sys.stderr)
-        sys.exit(EXIT_CODES["refused"])
-    first_row = _quote_rows(rec)[:1]
-    if why is None and set(first_row) & set(rec.get("started") or []):
-        why = QUOTE_ALREADY_STARTED
-    quoted = rec.get("forked_from")
-    # A catalog template is forked here, and the fork's parent is the --fork-of its plan was quoted with. A
-    # local package's design starts from its own directory, whose manifest carries its parent, unless its
-    # plan was quoted with --forked-from: then it starts as a copy made with that --fork-of.
-    if why is None and (quoted or not rec.get("local")):
-        why = _forked_from_mismatch(a.package, fork_of, "--fork-of")
-        if why is not None and quoted:
-            _fork_of_exit("E_NO_PLAN", "started", why, quoted)
-    if why is None:
-        why = _start_differs_from_its_quote(pkg, a)
-    if why is not None and getattr(a, "variant_of", None):
-        spend = _a_plan_row_is_this_fork(pkg, budget)
-        if spend is not None:
-            return spend
-    if why is not None:
-        _no_plan_exit(a.package, budget_flag + (f" --forked-from {fork_of}" if fork_of else ""), why)
-    return _plan_record_path(a.package), first_row
-
-
-def _a_plan_row_is_this_fork(pkg, budget):
-    """A variation of the user's own package is quoted as a row of that package's plan and started as its fork:
-    the fork counts only when it is the parent as planned with exactly that row's settings changed, and that
-    row has not started yet. Returns that row, as `_spend_quote` takes it, or None."""
-    fork = _recipe_docs(Path(pkg.dir))
-    for path in (_pkg.strategies_root() / PLAN_RECORD_DIR).glob("*.json"):
-        try:
-            rec = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if (path.name.startswith(CALL_QUOTE_PREFIX) or not isinstance(rec, dict) or not rec.get("local")
-                or not rec.get("fingerprint") or not isinstance(rec.get("package"), str)):
-            continue
-        parent = _plan_source(rec["package"])[0]
-        if parent is None or Path(parent).resolve() == Path(pkg.dir).resolve():
-            continue
-        if _package_fingerprint(parent) != rec["fingerprint"]:
-            continue
-        base = _recipe_docs(Path(parent))
-        if set(base) != set(fork) or any(base[f] != fork[f] for f in fork if f.endswith(".py")):
-            continue
-        moved = [d for f in fork if not f.endswith(".py") for d in _leaf_diffs(base[f], fork[f])]
-        started = set(rec.get("started") or [])
-        rows = [r for b in rec.get("batches") or [] for r in b if isinstance(r, dict) and r.get("label") not in started]
-        row = next((r for r in rows if (settings := r.get("settings") or {}) and moved
-                    and all(any(_key_names(k, d) for k in settings) for d in moved)
-                    and all(_same_value(_design_value(str(pkg.dir), k), v) for k, v in settings.items())), None)
-        if row is None:
-            continue
-        if _why_record_unfit(rec, budget) is None:
-            return path, [row.get("label")]
-    return None
-
-
-RECIPE_SUFFIXES = (".yaml", ".yml", ".py")
-_FORK_IDENTITY = {"strategy.yaml": ("id", "name", "forked_from"), "runtime.yaml": ("name", "group", "description")}
-
-
-def _recipe_docs(root):
-    """A package's recipe files by path: yaml parsed without the identity a fork rewrites, code as bytes.
-    Validate writes its proof as a hidden file, so hidden paths are never part of it."""
-    docs = {}
-    for f in sorted(root.rglob("*")):
-        rel = f.relative_to(root)
-        if not (f.is_file() and rel.suffix in RECIPE_SUFFIXES
-                and not any(p.startswith(".") or p == "__pycache__" or ".bak-" in p for p in rel.parts)):
-            continue
-        if f.suffix == ".py":
-            docs[rel.as_posix()] = f.read_bytes()
-            continue
-        doc = _pkg.yaml.safe_load(f.read_text())
-        if isinstance(doc, dict):
-            doc = {k: v for k, v in doc.items() if k not in _FORK_IDENTITY.get(rel.name, ())}
-            if isinstance(doc.get("catalog"), dict):
-                doc["catalog"] = {k: v for k, v in doc["catalog"].items() if k != "name"}
-        docs[rel.as_posix()] = doc
-    return docs
-
-
-def _leaf_diffs(a, b, path=()):
-    if isinstance(a, dict) and isinstance(b, dict):
-        for k in sorted(set(a) | set(b), key=str):
-            yield from _leaf_diffs(a.get(k, _MISSING), b.get(k, _MISSING), path + (k,))
-    elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
-        for i, (x, y) in enumerate(zip(a, b)):
-            yield from _leaf_diffs(x, y, path + (i,))
-    elif _MISSING in (a, b) or not _same_value(a, b):
-        yield path
-
-
-def _key_names(key, path):
-    """Whether a variation key (as `_design_value` reads it) names this runtime.yaml leaf."""
-    parts = key.split(".")
-    if len(parts) == 1 or parts[:2] == ["scanner", "inputs"]:
-        return len(path) == 4 and path[0] == "scanners" and path[2] == "inputs" and path[3] == parts[-1]
-    return list(path) == parts
-
-
-def _start_differs_from_its_quote(pkg, a):
-    """Why the package this start runs is not the one its plan quoted, or None. It runs the user's existing
-    fork of `pkg` untouched when there is one, else `pkg` itself or a fresh copy of it."""
-    names = _fork_names(pkg, a)
-    start, reused = Path(pkg.dir), False
-    if names is not None:
-        a.owner = names[0]  # the fork that follows lands where this looked, with no second username read
-        try:
-            dest, reused = _fork.resolve(pkg, _pkg.strategies_root(), *names, fork_of=getattr(a, "fork_of", None),
-                                         simulation=True)
-        except _fork.ForkError:
-            return None  # the fork refuses it on its own, before anything starts
-        if reused:
-            start = dest
-    quoted = json.loads(_plan_record_path(a.package).read_text()).get("fingerprint")
-    if quoted is None:
-        return (f"its plan quoted the catalog strategy, and a start runs the user's own copy {start.name}"
-                if reused else None)
-    if _package_fingerprint(start) != quoted:
-        return f"{start.name} is not the package its plan quoted (it changed, or a different copy would start)"
-    return None
+        _kind, caps = _deploy_capabilities()
+        if caps is not None and caps.get("simulationBatchResume") is not True:
+            reads = " and ".join(f"`deploy.py batch-wait {r}`" for r in ids)
+            print(f"Nothing was started: this box's runtime cannot restart a batch's rows yet. Read the batch with "
+                  f"{reads}; to restart its interrupted rows, update the runtime plugin "
+                  f"(openclaw plugins install @senpi-ai/runtime, or wait for its own update) and re-run this "
+                  f"command. Never start them another way.", file=sys.stderr)
+            return EXIT_INTERNAL
+        code = 0
+        for request_id in ids:
+            r = _gw("senpi.simulations.startBatch", {"requestId": request_id, "userSaidYes": True},
+                    START_RPC_MS, START_WALL_S)
+            if r["kind"] == "refused":
+                print(f"{r['message']}\n  Nothing was restarted. Do what it says; never start it another way, and "
+                      f"never ask the user again for this batch.", file=sys.stderr)
+                return EXIT_CODES["refused"]
+            if r["kind"] != "ok":
+                print(f"The restart was not confirmed ({r['message'] or r['kind']}). Read `deploy.py batch-wait "
+                      f"{request_id}` before anything else.", file=sys.stderr)
+                return EXIT_INTERNAL
+            restarted = (r["payload"] or {}).get("restarted") if isinstance(r["payload"], dict) else None
+            print(f"Restarted: {', '.join(restarted)}." if restarted else
+                  f"Nothing in batch {request_id} needed a restart.")
+            code = code or cmd_batch_wait(argparse.Namespace(request_id=request_id, budget=BATCH_WAIT_BUDGET,
+                                                             json=False))
+        return code
+    finally:
+        end_command_budget()
 
 
 def _design_value(ref, key):
@@ -3815,7 +3516,8 @@ def _simulation_flag(p):
     p.add_argument("--simulation", action="store_true",
                    help="Run the package as a simulation: simulated money, no real funds move. With create, "
                         "it starts the batch `deploy.py plan` quoted, as start-plan does; with runtime, it "
-                        "resumes an interrupted start.")
+                        "restarts the interrupted rows of the batch that started it, under the user's yes to "
+                        "that batch (no new yes).")
     p.add_argument("--user-said-yes", dest="user_said_yes", action="store_true",
                    help="With --simulation: the user saw the cost in this chat and said yes. Without it, "
                         "--simulation starts nothing.")
@@ -3891,6 +3593,9 @@ def _main(argv):
                     help="Seconds the job waits to observe one verified scanner tick (0 skips).")
     pr.add_argument("--dry-run", action="store_true")
     _simulation_flag(pr)
+    pr.add_argument("--request-id", dest="batch_request_id", default=None,
+                    help="With --simulation: the requestId of the batch to restart. Default: the one "
+                         "start-plan recorded for this package.")
     _ownership_flags(pr)
 
     # `fork` makes the user's copy of a template and stops there — no money, nothing installed. It is
@@ -4025,7 +3730,9 @@ def _main(argv):
         if problem:
             print(f"[INVALID_REQUEST] --from-simulation: {problem}. Nothing was started.", file=sys.stderr)
             sys.exit(EXIT_CODES["refused"])
-    if a.cmd in ("create", "runtime"):
+    if a.cmd == "runtime" and a.simulation:
+        sys.exit(cmd_resume_batch(a))
+    if a.cmd == "create":
         _refuse_simulation_dry_run(a)
         _simulation_waits_for_the_yes(a)
     if a.cmd == "create" and a.simulation and not a.dry_run:
@@ -4171,9 +3878,7 @@ def _main(argv):
     if a.cmd == "fork":
         _copy_needs_its_plans_fork_of(a)
         sys.exit(cmd_fork(pkg, a, log))
-    quote = None
     if a.cmd in ("create", "runtime"):
-        quote = _start_needs_its_plan(pkg, a)
         pkg = _fork_for_deploy(pkg, a, log)
         refusal = outside_durable_root(pkg, a.cmd, getattr(a, "simulation", False),
                                        from_simulation=getattr(a, "from_simulation", None))
@@ -4247,11 +3952,7 @@ def _main(argv):
     # K2: send a request id on START only when this runtime says it honours one.
     a.request_ids = (not getattr(a, "dry_run", False)) and start_request_ids_supported(log, a.json)
 
-    rep = _replacement_of(a)
-    a.plan_quote = quote
-    code = run_deploy(pkg, a, log)
-    sys.exit(_stop_replaced_once_running(rep, code, "Once `deploy.py status` reads the new one running, tell the "
-                                                    "user both run and ask before stopping it", quiet=a.json))
+    sys.exit(run_deploy(pkg, a, log))
 
 
 def main(argv):

@@ -14,7 +14,6 @@ import os
 import shutil
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -101,7 +100,6 @@ class APlanStartsAsOneBatch(unittest.TestCase):
                         else os.environ.pop("SENPI_STRATEGIES_DIR", None))
         self.calls = []
         self.one_instance_only = True
-        self.user_wrote_at = None
         self.caps = {"simulationYesGate": True, "simulationBatchPackageDir": True}
         orig = {n: getattr(deploy, n) for n in ("_username", "_sleep")}
         orig_gw = _cli.gateway_call
@@ -129,9 +127,6 @@ class APlanStartsAsOneBatch(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
-            if method == "sessions.list":
-                wrote = self.user_wrote_at if self.user_wrote_at is not None else time.time()
-                return _answer("ok", {"sessions": [{"key": "agent:main:x", "lastInteractionAt": wrote * 1000}]})
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -146,12 +141,7 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def _plan(self, ref, *extra):
-        code, out, err = self._main("plan", ref, *extra)
-        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
-            data = json.loads(rec.read_text())
-            data["at"] -= deploy.PLAN_MIN_GAP_S + 1
-            rec.write_text(json.dumps(data))
-        return code, out, err
+        return self._main("plan", ref, *extra)
 
     def _quotes(self):
         return [p for m, p in self.calls if m == BATCH and p.get("dryRun")]
@@ -253,95 +243,6 @@ class APlanStartsAsOneBatch(unittest.TestCase):
                                                      "--budget", "1000"))
         self.assertEqual(quote["strategy"], "hawk")
 
-    def test_a_package_changed_after_its_quote_starts_nothing(self):
-        pkg = _write_package(self.root, "my-moose")
-        code, _out, err = self._plan(str(pkg))
-        self.assertEqual(code, 0, err)
-        (pkg / "main" / "runtime.yaml").write_text(RUNTIME.format(name="my-moose-main", env="W_MAIN")
-                                                   .replace("default_leverage: 3", "default_leverage: 40"))
-        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertEqual(self._starts(), [])
-
-    def test_a_yes_sooner_than_the_quotes_minimum_age_starts_it_without_asking_again(self):
-        """On dev a "yes" 16 s after the quote was refused E_QUOTE_TOO_FRESH and the agent asked for a
-        second yes. The user did reply after the plan, so start-plan waits out the rest of the minimum
-        age and sends the same start once more."""
-        pkg = _write_package(self.root, "my-moose")
-        self.assertEqual(self._plan(str(pkg))[0], 0)
-        self.user_wrote_at = time.time()
-        slept, answers = [], [{"kind": "refused", "code": "E_QUOTE_TOO_FRESH", "message":
-                               "[E_QUOTE_TOO_FRESH] Nothing was started: this exact batch was quoted 16 seconds ago. "
-                               "Show the user the quote, ask whether to start it, and end your turn."}]
-        deploy._sleep = slept.append
-        gateway = _cli.gateway_call
-
-        def _fresh_once(method, params=None, rpc_timeout_ms=None, timeout_s=None):
-            if method == BATCH and not (params or {}).get("dryRun") and answers:
-                self.calls.append((method, json.loads(json.dumps(params))))
-                return {**_answer("refused"), **answers.pop()}
-            return gateway(method, params, rpc_timeout_ms, timeout_s)
-        _cli.gateway_call = _fresh_once
-        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
-        self.assertEqual(code, 0, err)
-        starts = self._starts()
-        self.assertEqual(len(starts), 2)
-        self.assertEqual(starts[0], starts[1])
-        self.assertEqual(slept, [15])
-        self.assertNotIn("end your turn", err)
-
-    def _fresh_once(self):
-        slept, answers = [], [{"kind": "refused", "code": "E_QUOTE_TOO_FRESH", "message":
-                               "[E_QUOTE_TOO_FRESH] Nothing was started: this exact batch was quoted 16 seconds ago. "
-                               "Show the user the quote, ask whether to start it, and end your turn."}]
-        deploy._sleep = slept.append
-        gateway = _cli.gateway_call
-
-        def _gw(method, params=None, rpc_timeout_ms=None, timeout_s=None):
-            if method == BATCH and not (params or {}).get("dryRun") and answers:
-                self.calls.append((method, json.loads(json.dumps(params))))
-                return {**_answer("refused"), **answers.pop()}
-            return gateway(method, params, rpc_timeout_ms, timeout_s)
-        _cli.gateway_call = _gw
-        return slept
-
-    def _call_dry_run_shown(self):
-        batch = {"parentId": "simulation-11111111-2222-4333-8444-555555555555", "budgetUsd": 100,
-                 "variants": [{"label": "a", "settings": {"strategy.default_leverage": 6}}]}
-        code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params",
-                                     json.dumps({"requestId": "quote-v-2", "dryRun": True, **batch}))
-        self.assertEqual(code, 0, err)
-        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("call-*.json"):
-            rec.write_text(json.dumps({"at": json.loads(rec.read_text())["at"] - deploy.PLAN_MIN_GAP_S - 1}))
-        return {"requestId": "start-v-2", "dryRun": False, "userSaidYes": True, **batch}
-
-    def test_a_quick_yes_to_a_call_dry_run_starts_it_without_asking_again(self):
-        start = self._call_dry_run_shown()
-        self.user_wrote_at = time.time()
-        slept = self._fresh_once()
-        code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(start))
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self._starts()), 2)
-        self.assertEqual(slept, [15])
-
-    def test_a_too_fresh_call_start_with_no_reply_since_its_dry_run_waits_for_nothing(self):
-        start = self._call_dry_run_shown()
-        self.user_wrote_at = time.time() - 3600
-        slept = self._fresh_once()
-        code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(start))
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual(slept, [])
-        self.assertLessEqual(len(self._starts()), 1)
-
-    def test_a_quote_too_fresh_with_no_reply_since_the_plan_is_still_refused(self):
-        pkg = _write_package(self.root, "my-moose")
-        self.assertEqual(self._plan(str(pkg))[0], 0)
-        self.user_wrote_at = time.time() - 3600
-        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual(self._starts(), [])
-
     def test_a_plan_a_later_dry_run_replaced_starts_nothing(self):
         """On dev the agent ran `plan condor` with 2 variations, then showed the user a `call` dry run of the
         same 2 variations of their running simulation; on the yes, start-plan started the plan: an
@@ -355,30 +256,11 @@ class APlanStartsAsOneBatch(unittest.TestCase):
                               {"label": "b", "settings": {"strategy.default_leverage": 8}}]}
         code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(later))
         self.assertEqual(code, 0, err)
-        self.user_wrote_at = time.time()
         code, _out, err = self._main("start-plan", "condor", "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("a later quote", err)
         self.assertIn("deploy.py call senpi.simulations.startBatch", err)
         self.assertEqual(self._starts(), [])
-
-    def test_one_yes_starts_the_plan_once(self):
-        """A second start-plan on one yes resends the same request, which the runtime answers as the batch
-        already started; a re-plan in the same turn starts nothing."""
-        pkg = _write_package(self.root, "my-moose")
-        code, _out, err = self._plan(str(pkg))
-        self.assertEqual(code, 0, err)
-        self.user_wrote_at = time.time()
-        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
-        self.assertEqual(code, 0, err)
-        self._main("start-plan", str(pkg), "--user-said-yes")
-        self.assertEqual(len({p["requestId"] for p in self._starts()}), 1)
-        code, _out, err = self._main("plan", str(pkg))
-        self.assertEqual(code, 0, err)
-        code, _out, err = self._main("start-plan", str(pkg), "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("end your turn", err)
-        self.assertEqual(len({p["requestId"] for p in self._starts()}), 1)
 
     def test_a_plan_of_budget_choices_needs_the_one_they_picked(self):
         pkg = _write_package(self.root, "my-moose")
@@ -407,16 +289,6 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_INTERNAL)
         self.assertEqual(out, "")
         self.assertEqual(self._quotes(), [])
-
-    def test_a_package_batch_through_call_needs_its_quote(self):
-        pkg = _write_package(self.root, "my-moose")
-        body = {"requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000, "userSaidYes": True,
-                "variants": [{"label": "as-designed", "settings": {}}]}
-        code, _out, err = self._main("call", BATCH, "--params", json.dumps(body))
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertIn(f"deploy.py plan {pkg}", err)
-        self.assertEqual(self.calls, [])
 
     def test_the_fork_per_variation_flags_are_gone(self):
         pkg = _write_package(self.root, "my-moose")

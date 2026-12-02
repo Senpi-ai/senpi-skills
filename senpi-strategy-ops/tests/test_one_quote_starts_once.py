@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
-"""One quote the user saw starts what it quoted once, on every start path.
+"""A start sends what its quote showed; whether that quote was answered or already spent is the runtime's.
 
-- `create`/`runtime --simulation --user-said-yes` spends the row of its plan it starts: the design, or a
-  variation's fork. The rows not started yet still start on that plan.
-- `start-plan` spends the whole plan at the budget it starts. Re-running it at that budget is its retry
-  (the same request ids answer the batches that started); any other start of that plan needs a new one.
-- A batch through `call` spends the plan row(s) or the dry run it stands on. A batch of any shape `plan`
-  cannot quote needs a dry run of that exact batch, and a dry run answered without a quote records none.
+- `start-plan` re-run at its budget is its retry: the same request ids answer the batches that started.
+- A dry run through `call` answered without a quote records none, so no later plan reads it as shown.
 
     python3 -m pytest senpi-strategy-ops/tests/test_one_quote_starts_once.py -q
 """
 import json
 import shutil
 import sys
-import time
 import unittest
 from pathlib import Path
 
@@ -23,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import _cli      # noqa: E402
 import deploy    # noqa: E402
-from test_yes_starts_what_was_quoted import BATCH, PARENT, Rig, _answer, _write_pkg  # noqa: E402
+from test_yes_starts_what_was_quoted import BATCH, Rig, _answer, _write_pkg  # noqa: E402
 
 REFUSED = deploy.EXIT_CODES["refused"]
 _Sim = type("_Sim", (), {"simulation": True})
@@ -37,18 +32,6 @@ class Base(Rig):
         body = {"requestId": "r-1", "strategy": "hawk", "budgetUsd": 1000, "dryRun": False, "userSaidYes": True,
                 "variants": [{"label": "as-designed", "settings": {}}], **params}
         return self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(body))
-
-    def _age_records(self):
-        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
-            data = json.loads(rec.read_text())
-            data["at"] -= deploy.PLAN_MIN_GAP_S + 1
-            rec.write_text(json.dumps(data))
-
-    def _refused(self, result):
-        code, _out, err = result
-        self.assertEqual(code, REFUSED, err)
-        self.assertIn("[E_NO_PLAN]", err)
-        return err
 
 
 class ATestPlansRowsStartOnceEach(Base):
@@ -80,35 +63,11 @@ class StartPlanSpendsItsPlan(Base):
         first, again = self._starts()
         self.assertEqual(first["requestId"], again["requestId"])
 
-    def test_another_budget_of_its_quote_starts_nothing(self):
-        self._plan("hawk", "--budget-choices", "100,500")
-        self.assertEqual(self._main("start-plan", "hawk", "--budget", "500", "--user-said-yes")[0], 0)
-        self._refused(self._main("start-plan", "hawk", "--budget", "100", "--user-said-yes"))
-        self.assertEqual(len(self._starts()), 1)
 
 class ACallStartSpendsItsQuote(Base):
     def setUp(self):
         super().setUp()
         _write_pkg(self.root, "hawk")
-
-    def test_a_catalog_batch_through_call_starts_once(self):
-        self._plan("hawk")
-        self.assertEqual(self._call()[0], 0)
-        self._refused(self._call(requestId="r-2"))
-        self._refused(self._main("start-plan", "hawk", "--user-said-yes"))
-        self.assertEqual(len(self._starts()), 1)
-
-    def test_a_dry_run_through_call_starts_its_batch_once(self):
-        variation = {"parentId": "simulation-1", "variants": [{"label": "lev3", "settings": {"leverage": 3}}]}
-        self.assertEqual(self._call(requestId="q-1", dryRun=True, **variation)[0], 0)
-        self._age_records()
-        self.assertEqual(self._call(**variation)[0], 0)
-        self._refused(self._call(requestId="r-2", **variation))
-        self.assertEqual(len(self._starts()), 1)
-
-    def test_a_batch_of_any_other_shape_needs_its_exact_dry_run(self):
-        self._refused(self._call(strategy=None, packageName="hawk"))
-        self.assertEqual(self._starts(), [])
 
     def test_a_dry_run_answered_without_a_quote_records_none(self):
         variation = {"parentId": "simulation-1", "variants": [{"label": "lev3", "settings": {"leverage": 3}}]}
@@ -118,9 +77,7 @@ class ACallStartSpendsItsQuote(Base):
             else orig(method, params, **kw))
         self._call(requestId="q-1", dryRun=True, **variation)
         _cli.gateway_call = orig
-        self._age_records()
-        self._refused(self._call(**variation))
-        self.assertEqual(self._starts(), [])
+        self.assertEqual(list((self.root / deploy.PLAN_RECORD_DIR).glob("call-*.json")), [])
 
 
 if __name__ == "__main__":

@@ -37,18 +37,6 @@ def _answer(kind, payload=None, message=None):
             "argv": [], "elapsed": 0.1, "transport": None}
 
 
-def _chat(wrote_s_ago, **fields):
-    """One chat as `sessions.list` lists it, the user's last message `wrote_s_ago` seconds ago."""
-    return {"key": "agent:main:dashboard:x", "lastInteractionAt": (time.time() - wrote_s_ago) * 1000, **fields}
-
-
-def _chats_answer(chats):
-    """`sessions.list`. None: the user has just written (a later message than any plan in a test)."""
-    if chats == "unreadable":
-        return _answer("error", message="gateway closed")
-    return _answer("ok", {"sessions": [_chat(0)] if chats is None else chats})
-
-
 def _batch_quote(params, per_hour=10, refuse=None):
     rows = []
     for v in params["variants"]:
@@ -571,8 +559,6 @@ class AStartNeedsItsPlan(unittest.TestCase):
         deploy.outside_durable_root = lambda p, cmd, simulation=False, **k: None
         deploy.full_validate = lambda p: []
         deploy.start_request_ids_supported = lambda log, as_json=False: True
-        self.chats = None
-
         orig_sleep = deploy._sleep
         self.addCleanup(lambda: setattr(deploy, "_sleep", orig_sleep))
         deploy._sleep = lambda s: None
@@ -591,10 +577,6 @@ class AStartNeedsItsPlan(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live"}]})
-            if method == "sessions.list":
-                return _chats_answer(self.chats)
-            if method == BATCH and (params or {}).get("dryRun") is True:
-                return _batch_quote(params)
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -608,16 +590,9 @@ class AStartNeedsItsPlan(unittest.TestCase):
                 code = e.code
         return code, out.getvalue(), err.getvalue()
 
-    def _plan(self, *extra, age=None, ref=None):
+    def _plan(self, *extra, ref=None):
         code, _out, err = self._main("plan", ref or str(self.pkg_dir), *extra)
         self.assertEqual(code, 0, err)
-        self._age(deploy.PLAN_MIN_GAP_S + 1 if age is None else age)
-
-    def _age(self, seconds):
-        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
-            data = json.loads(rec.read_text())
-            data["at"] -= seconds
-            rec.write_text(json.dumps(data))
 
     def test_a_yes_start_with_no_plan_starts_nothing_and_names_plan(self):
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
@@ -661,55 +636,6 @@ class AStartNeedsItsPlan(unittest.TestCase):
                                      "--budget", "500")
         self.assertEqual(code, 0, err)
 
-    def _start(self):
-        return self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
-
-    def _refused_as_same_turn(self, code, err):
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertIn("end your turn", err)
-        self.assertEqual(self.started, [])
-
-    def test_a_start_in_the_same_turn_as_its_plan_starts_nothing(self):
-        self.chats = [_chat(wrote_s_ago=30)]
-        self._plan(age=0)
-        self._refused_as_same_turn(*self._start()[::2])
-
-    def test_waiting_inside_the_turn_that_quoted_it_still_starts_nothing(self):
-        self.chats = [_chat(wrote_s_ago=120)]
-        self._plan(age=60)
-        self._refused_as_same_turn(*self._start()[::2])
-
-    def test_a_yes_seconds_after_the_quote_starts_it(self):
-        self.chats = [_chat(wrote_s_ago=0)]
-        self._plan(age=3)
-        code, _out, err = self._start()
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self.started), 1)
-
-    def test_a_subagent_or_background_chat_is_not_the_user(self):
-        self.chats = [_chat(wrote_s_ago=30), _chat(wrote_s_ago=0, spawnDepth=1),
-                      _chat(wrote_s_ago=0, isBackground=True)]
-        self._plan(age=5)
-        self._refused_as_same_turn(*self._start()[::2])
-
-    def test_when_the_chats_cannot_be_read_a_start_this_soon_is_the_same_turn(self):
-        self.chats = "unreadable"
-        self._plan(age=3)
-        self._refused_as_same_turn(*self._start()[::2])
-
-    def test_when_the_chats_cannot_be_read_a_later_start_goes_ahead(self):
-        self.chats = "unreadable"
-        self._plan(age=deploy.PLAN_MIN_GAP_S + 1)
-        code, _out, err = self._start()
-        self.assertEqual(code, 0, err)
-
-    def test_a_stale_plan_does_not_count(self):
-        self._plan(age=deploy.PLAN_RECORD_TTL_S + 1)
-        code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-
     def _write_books(self, name="two-books"):
         pkg = self.root / name
         pkg.mkdir()
@@ -743,14 +669,7 @@ class AStartNeedsItsPlan(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_INTERNAL)
         self.assertEqual(out, "")
         self.assertIn("could not be quoted", err)
-        self._age(deploy.PLAN_MIN_GAP_S + 1)
         code, _out, err = self._main("create", str(self.pkg_dir), "--simulation", "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertEqual(self.started, [])
-
-    def test_runtime_is_the_same_start_and_needs_the_plan_too(self):
-        code, _out, err = self._main("runtime", str(self.pkg_dir), "--simulation", "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NO_PLAN]", err)
         self.assertEqual(self.started, [])
@@ -773,7 +692,6 @@ class ACopyKeepsItsPlansSource(unittest.TestCase):
 
     _main = AStartNeedsItsPlan._main
     _plan = AStartNeedsItsPlan._plan
-    _age = AStartNeedsItsPlan._age
 
     VARIANTS = ("--design", "d", "--trades", "t",
                 "--variant", "pickier|scanner.inputs.minScore=7|pickier entries: score 7 instead of 5",
@@ -813,7 +731,9 @@ class ACopyKeepsItsPlansSource(unittest.TestCase):
         self.assertEqual(len(self.forked), 2)
 
     def test_a_stale_plan_does_not_bind_a_copy(self):
-        self._plan(*self.VARIANTS, "--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99", age=deploy.PLAN_RECORD_TTL_S + 1)
+        self._plan(*self.VARIANTS, "--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
+        rec = deploy._plan_record_path(str(self.pkg_dir))
+        rec.write_text(json.dumps({**json.loads(rec.read_text()), "at": time.time() - deploy.PLAN_RECORD_TTL_S - 1}))
         code, _out, err = self._main("fork", str(self.pkg_dir), "--name", "pickier")
         self.assertEqual(code, 0, err)
 
@@ -910,8 +830,6 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live"}]})
-            if method == "sessions.list":
-                return _chats_answer(None)
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -942,15 +860,7 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def _plan(self):
-        code, out, err = self._main("plan", "spider", "--budget", "1000")
-        self._age(deploy.PLAN_MIN_GAP_S + 1)
-        return code, out, err
-
-    def _age(self, seconds):
-        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
-            data = json.loads(rec.read_text())
-            data["at"] -= seconds
-            rec.write_text(json.dumps(data))
+        return self._main("plan", "spider", "--budget", "1000")
 
     def _start(self):
         return self._main("create", "spider", "--simulation", "--user-said-yes", "--budget", "1000")
@@ -965,17 +875,6 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
         code, _out, err = self._start()
         self.assertEqual(code, 0, err)
         self.assertEqual(self.started, [(self.FORK, ["long", "short", "swing"])])
-
-    def test_a_copy_edited_after_its_quote_starts_nothing(self):
-        fork = self._fork()
-        code, _out, err = self._plan()
-        self.assertEqual(code, 0, err)
-        self._add_book(fork)
-        code, _out, err = self._start()
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertIn("deploy.py plan spider --budget 1000", err)
-        self.assertEqual(self.started, [])
 
     def test_with_no_copy_yet_the_plan_makes_it_and_the_yes_starts_it(self):
         code, out, err = self._plan()
@@ -1018,11 +917,8 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
-            if method == "sessions.list":
-                return _chats_answer(self.chats)
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
-        self.chats = None
 
     def _main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -1034,13 +930,9 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
                 code = e.code
         return code, out.getvalue(), err.getvalue()
 
-    def _plan(self, *extra, age=None):
+    def _plan(self, *extra):
         code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t", *extra)
         self.assertEqual(code, 0, err)
-        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
-            data = json.loads(rec.read_text())
-            data["at"] -= deploy.PLAN_MIN_GAP_S + 1 if age is None else age
-            rec.write_text(json.dumps(data))
 
     def _starts(self):
         return [p for m, p in self.calls if m == BATCH and not p.get("dryRun")]
@@ -1057,35 +949,9 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
                          [{}, {"scanner.inputs.minScore": 7}, {"leverage": 3}])
         self.assertIn("as-designed: live (simulation-1)", out)
 
-    def test_the_opening_request_is_not_the_yes(self):
-        self.chats = [_chat(wrote_s_ago=40)]
-        self._plan(age=30)
-        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertIn("end your turn", err)
-        self.assertEqual(self._starts(), [])
-
     def test_the_same_quote_again_in_the_yes_turn_still_starts_it(self):
-        self.chats = [_chat(wrote_s_ago=5)]
-        self._plan(age=30)
-        self._plan(age=0)
-        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self._starts()), 1)
-
-    def test_a_different_quote_in_the_yes_turn_is_unseen(self):
-        self.chats = [_chat(wrote_s_ago=5)]
-        self._plan(age=30)
-        self._plan("--variant", "lev3|leverage=3|less", age=0)
-        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("end your turn", err)
-        self.assertEqual(self._starts(), [])
-
-    def test_a_yes_sent_right_after_the_quote_starts_it(self):
-        self.chats = [_chat(wrote_s_ago=0)]
-        self._plan(age=4)
+        self._plan()
+        self._plan()
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self._starts()), 1)
@@ -1131,8 +997,6 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
     def test_one_named_setting_starts_alone(self):
         code, _out, err = self._main("plan", "hawk", "--variant", "lev3|leverage=3|half the leverage")
         self.assertEqual(code, 0, err)
-        rec = next((self.root / deploy.PLAN_RECORD_DIR).glob("*.json"))
-        rec.write_text(json.dumps({**json.loads(rec.read_text()), "at": time.time() - deploy.PLAN_MIN_GAP_S - 1}))
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
         self.assertEqual([v["settings"] for v in self._starts()[0]["variants"]], [{"leverage": 3}])
@@ -1156,26 +1020,11 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
                 "variants": [{"label": "as-designed", "settings": {}}], **params}
         return self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(body))
 
-    def test_a_catalog_start_through_call_needs_its_plan_too(self):
-        code, _out, err = self._call_start()
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertIn("deploy.py start-plan hawk --user-said-yes", err)
-        self.assertEqual(self.calls, [])
-
     def test_a_catalog_start_through_call_after_its_plan_is_sent(self):
         self._plan()
         code, _out, err = self._call_start()
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self._starts()), 1)
-
-    def test_one_variant_with_its_own_budget_needs_its_plan(self):
-        code, _out, err = self._call_start(variants=[{"label": "own-budget", "budgetUsd": 999}])
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertIn("`deploy.py plan hawk --budget 999`", err)
-        self.assertIn("`deploy.py start-plan hawk --budget 999 --user-said-yes`", err)
-        self.assertEqual(self.calls, [])
 
     def test_one_variant_with_its_own_budget_starts_after_a_plan_at_that_budget(self):
         self._plan("--budget", "999")
@@ -1189,52 +1038,6 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertIn("[E_QUOTE_WITH_PLAN]", err)
         self.assertIn("deploy.py plan hawk --budget 1000", err)
         self.assertEqual(self.calls, [])
-
-    def _age_call_quotes(self):
-        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("call-*.json"):
-            rec.write_text(json.dumps({"at": time.time() - deploy.PLAN_MIN_GAP_S - 1}))
-
-    def _variation_call(self, **params):
-        body = {"requestId": "r-2", "parentId": "simulation-1", "budgetUsd": 1000, "dryRun": False,
-                "userSaidYes": True, "variants": [{"label": "lev3", "settings": {"leverage": 3}}], **params}
-        return self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(body))
-
-    def test_a_variation_of_a_running_simulation_starts_after_its_dry_run_in_an_earlier_turn(self):
-        self.chats = [_chat(wrote_s_ago=40)]
-        code, _out, err = self._variation_call(requestId="q-2", dryRun=True)
-        self.assertEqual(code, 0, err)
-        code, _out, err = self._variation_call()
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("end your turn", err)
-        self.assertEqual(self._starts(), [])
-        self.chats = None
-        code, _out, err = self._variation_call()
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self._starts()), 1)
-
-    def test_a_variation_of_a_running_simulation_without_its_dry_run_starts_nothing(self):
-        code, _out, err = self._variation_call()
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertIn('"dryRun": true', err)
-        self.assertEqual(self._starts(), [])
-
-    def test_budgets_that_differ_start_only_as_their_dry_run_quoted_them(self):
-        self._plan()
-        quoted = [{"label": "a", "budgetUsd": 60, "settings": {}}, {"label": "b", "budgetUsd": 80, "settings": {"leverage": 3}}]
-        code, _out, err = self._call_start(variants=quoted)
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("no dry run of this exact batch", err)
-        code, _out, err = self._call_start(variants=quoted, requestId="q-1", dryRun=True)
-        self.assertEqual(code, 0, err)
-        self._age_call_quotes()
-        changed = [quoted[0], {**quoted[1], "budgetUsd": 1001}]
-        code, _out, err = self._call_start(variants=changed)
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual(self._starts(), [])
-        code, _out, err = self._call_start(variants=quoted)
-        self.assertEqual(code, 0, err)
-        self.assertEqual([v["budgetUsd"] for v in self._starts()[0]["variants"]], [60, 80])
 
     @SMALL_BATCHES
     def test_more_than_five_simulations_through_call_are_refused_quote_or_start(self):
@@ -1300,53 +1103,12 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(self._starts(), [])
 
-    def test_a_start_through_call_must_carry_the_forked_from_its_plan_was_quoted_with(self):
-        self._plan("--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        code, _out, err = self._call_start()
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("quoted with --forked-from 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99", err)
-        code, _out, err = self._call_start(forkedFrom="simulation-9")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual(self._starts(), [])
-        code, _out, err = self._call_start(forkedFrom="6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self._starts()), 1)
-
-    def test_a_refused_call_with_forked_from_names_it_on_the_plan_it_asks_for(self):
-        code, _out, err = self._call_start(forkedFrom="6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("Next: `deploy.py plan hawk --forked-from 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99`", err)
-        code, _out, err = self._call_start()
-        self.assertIn("Next: `deploy.py plan hawk` (with", err)
-
-    def test_a_call_missing_its_plans_forked_from_names_it_on_the_plan_it_asks_for(self):
-        self._plan("--forked-from", "6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        code, _out, err = self._call_start()
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("Next: `deploy.py plan hawk --forked-from 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99`", err)
-
-    def test_a_start_through_call_cannot_add_forked_from_its_plan_was_quoted_without(self):
-        self._plan()
-        code, _out, err = self._call_start(forkedFrom="6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("quoted without --forked-from", err)
-        self.assertEqual(self._starts(), [])
-
     def _plan_twenty(self):
         self._plan(*TWENTY)
         rec = json.loads((self.root / deploy.PLAN_RECORD_DIR / "hawk.json").read_text())
         quoted = [p["variants"] for m, p in self.calls if m == BATCH and p.get("dryRun")]
         self.calls.clear()
         return rec, quoted
-
-    def test_a_start_through_call_by_package_or_fork_needs_a_dry_run_shown_first(self):
-        for source in ({"packageId": "pkg-55bf95e118dfc9cd"}, {"forkOf": "simulation-1"}):
-            body = {"requestId": "r-9", "budgetUsd": 1000, "dryRun": False, "userSaidYes": True,
-                    "variants": [{"label": "as-designed", "settings": {}}], **source}
-            code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(body))
-            self.assertEqual(code, deploy.EXIT_CODES["refused"], (source, err))
-            self.assertIn("no dry run of this exact batch was shown", err)
-        self.assertEqual(self._starts(), [])
 
     def test_a_plan_at_a_million_starts_with_request_ids_the_runtime_takes(self):
         self._plan("--budget", "1000000", *TWENTY[:4])
@@ -1465,7 +1227,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertIn(f"deploy.py batch-wait plan-hawk-{at}-1000-5", out + err)
 
     def test_a_plan_recorded_before_batches_starts_what_it_quoted(self):
-        rec = {"at": time.time() - deploy.PLAN_MIN_GAP_S - 1, "package": "hawk", "budgets": [1000.0],
+        rec = {"at": time.time() - 1, "package": "hawk", "budgets": [1000.0],
                "local": False, "variants": [{"label": "lev3", "settings": {"leverage": 3}},
                                             {"label": "lev4", "settings": {"leverage": 4}}]}
         (self.root / deploy.PLAN_RECORD_DIR).mkdir(parents=True)
@@ -1473,15 +1235,6 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
         self.assertEqual([[v["label"] for v in s["variants"]] for s in self._starts()], [["as-designed", "lev3", "lev4"]])
-
-    def test_twenty_variations_started_in_the_same_turn_as_their_plan_start_nothing(self):
-        self._plan(*TWENTY, age=0)
-        self.chats = [_chat(3600)]
-        self.calls.clear()
-        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertEqual(self._starts(), [])
 
     def test_the_plan_tells_the_agent_to_start_with_start_plan(self):
         _code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t")

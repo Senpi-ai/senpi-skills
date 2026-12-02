@@ -132,7 +132,7 @@ class Rig(unittest.TestCase):
         self.assertEqual(code, 0, err)
         for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
             data = json.loads(rec.read_text())
-            data["at"] -= deploy.PLAN_MIN_GAP_S + 1
+            data["at"] -= 16
             rec.write_text(json.dumps(data))
         return out
 
@@ -191,21 +191,12 @@ class AVariationStartNeedsItsPlan(Rig):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertEqual(self.started, [])
 
-    def test_runtime_starts_a_simulation_only_after_its_plan_too(self):
+    def test_runtime_starts_no_new_simulation(self):
         pkg = _write_pkg(self.root, "churn")
         code, _out, err = self._main("runtime", str(pkg), "--simulation", "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        self.assertEqual(self.started, [])
-
-    def test_a_catalog_plan_does_not_start_another_package_of_that_name(self):
-        _write_pkg(self.root, "barracuda", leverage=5)
-        self._plan("barracuda", "--budget", "500")
-        (self.root / "barracuda" / "runtime.yaml").write_text(RUNTIME_YAML.format(name="barracuda", leverage=50))
-        code, _out, err = self._main("create", str(self.root / "barracuda"), "--simulation", "--user-said-yes",
-                                     "--budget", "500")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual(self.started, [])
+        self.assertIn("[E_NO_BATCH]", err)
+        self.assertEqual((self.started, self._starts()), ([], []))
 
     def test_a_catalog_plans_labels_never_start_a_fork(self):
         self._plan("barracuda", "--design", "d", "--trades", "t",
@@ -230,22 +221,6 @@ class TheQuoteIsThePlan(Rig):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("deploy.py plan barracuda --budget 500", err)
         self.assertEqual(self.calls, [])
-
-    def test_a_call_start_after_a_plan_starts_only_a_batch_it_quoted(self):
-        self._plan("barracuda", "--budget", "500", "--design", "d", "--trades", "t",
-                   "--variant", "lev3|strategy.default_leverage=2|less",
-                   "--variant", "lev10|strategy.default_leverage=10|more")
-        body = {"requestId": "r-1", "strategy": "barracuda", "budgetUsd": 500, "dryRun": False, "userSaidYes": True,
-                "variants": [{"label": "yolo", "settings": {"strategy.default_leverage": 40}}]}
-        code, _out, err = self._main("call", BATCH, "--params", json.dumps(body))
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("[E_NO_PLAN]", err)
-        body["variants"] = [{"label": "as-designed", "settings": {}},
-                            {"label": "lev3", "settings": {"strategy.default_leverage": 2}},
-                            {"label": "lev10", "settings": {"strategy.default_leverage": 10}}]
-        code, _out, err = self._main("call", BATCH, "--params", json.dumps(body))
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self._starts()), 1)
 
     def test_one_budget_written_on_every_variant_is_sent_to_plan(self):
         body = {"requestId": "q-1", "strategy": "barracuda", "dryRun": True,
