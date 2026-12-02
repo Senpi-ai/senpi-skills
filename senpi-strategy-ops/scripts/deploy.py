@@ -85,6 +85,7 @@ the verdict, never the invariant.
 import argparse
 import contextlib
 import hashlib
+import decimal
 import json
 import math
 import os
@@ -2863,7 +2864,15 @@ def cmd_batch_wait(a):
     if a.json:
         print(json.dumps({"requestId": a.request_id, "outcome": outcome, "rows": answer["rows"]}, indent=2))
         return code
-    for row in answer["rows"]:
+    rows = answer["rows"]
+    if len(rows) > PLAN_COMPACT_OVER:
+        # The report the agent relays as given: counts, then only the rows that are not running. Each
+        # running row's simulation id is in `--json`.
+        print(f"{states.count('started')} of {len(rows)} running, {states.count('not_started')} did not start, "
+              f"{states.count('starting')} still starting.")
+    for row, state in zip(rows, states):
+        if len(rows) > PLAN_COMPACT_OVER and state == "started":
+            continue
         where = (JOB_RECORD_LOST if row.get("jobRecordLost") else
                  row.get("phase") if row.get("status") == "started" else row.get("status"))
         sim = f" ({row['simulationId']})" if row.get("simulationId") else ""
@@ -3171,12 +3180,22 @@ def _running_design(names):
     return found[names[0]] if len(found) == len(names) else None
 
 
-def _plan_batches(variants, design_label=None, local=False, legs=1):
+def _plan_has_design(variants, design_label=None, local=False):
+    """Whether a plan has a row for the strategy as it is. It has one when the user asked for it (a
+    design row, `design_label`), when the plan is of the user's own package (the design is what they wrote),
+    and when there is no variation at all. Variations of a catalog strategy get none unasked: the user
+    counted the versions they asked for, and a row they did not ask for is a simulation they did not agree
+    to pay for when the agent's own summary leaves it out."""
+    return bool(design_label or local or not variants)
+
+
+def _plan_batches(variants, design_label=None, local=False, legs=1, baseline=None):
     """The rows a plan quotes and its yes starts, split into batches of up to PLAN_MAX_SIMULATIONS
     simulations: a strategy of several books (legs) starts one simulation a book for every row, so a
-    batch of it holds PLAN_MAX_SIMULATIONS // legs rows."""
+    batch of it holds PLAN_MAX_SIMULATIONS // legs rows. `baseline` forces the design row in or out, for a
+    plan on record that says which it was quoted with."""
     rows = [{"label": v["label"], "settings": v["settings"]} for v in variants]
-    if design_label or local or len(rows) != 1:
+    if _plan_has_design(variants, design_label, local) if baseline is None else baseline:
         rows = [{"label": design_label or "as-designed", "settings": {}}] + rows
     size = max(1, PLAN_MAX_SIMULATIONS // max(1, int(legs or 1)))
     return [rows[i:i + size] for i in range(0, len(rows), size)]
@@ -3203,6 +3222,69 @@ def _plan_cost(b, each, n_variants):
     return f"{_plan_money(b)} each, {_plan_credits(each)}"
 
 
+PLAN_COMPACT_OVER = 5   # more simulations than this: one line per group of settings, not one per row
+
+
+def _plan_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _plan_exact(v):
+    """A value printed exactly as the runtime will read it (no rounding)."""
+    return v if isinstance(v, str) else json.dumps(v)
+
+
+def _plan_values_shown(values, distinct=False):
+    """Every value, in order, as written; a range ("4–13 in steps of 1") only when 3+ numbers repeat
+    nothing and each is exactly the start plus k steps. `distinct` first drops repeats (a cross-product)."""
+    vals = list(dict.fromkeys(values)) if distinct else list(values)
+    shown = [_plan_exact(v) for v in vals]
+    if len(vals) >= 3 and all(_plan_num(v) for v in vals) and len(set(shown)) == len(shown) \
+            and not any("e" in t.lower() for t in shown):
+        dec = sorted((decimal.Decimal(t), t) for t in shown)
+        step = dec[1][0] - dec[0][0]
+        if step > 0 and all(dec[i][0] == dec[0][0] + i * step for i in range(len(dec))):
+            return f"{dec[0][1]}–{dec[-1][1]} in steps of {format(step, 'f')}"
+    return ", ".join(shown)
+
+
+def _plan_what(keys, members):
+    """What one group of versions changes: per-key values when its versions are the full cross-product of
+    them (or one key), else each version's values in order as a tuple, so no pairing is lost."""
+    if len(keys) == 1:
+        return f"{keys[0]} {_plan_values_shown([v['settings'][keys[0]] for v, _, _ in members])}"
+    tuples = [tuple(_plan_exact(v["settings"][k]) for k in keys) for v, _, _ in members]
+    per_key = [{t[i] for t in tuples} for i in range(len(keys))]
+    size = 1
+    for d in per_key:
+        size *= len(d)
+    if len(tuples) > 1 and len(set(tuples)) == len(tuples) == size:
+        return "; ".join(f"{k} {_plan_values_shown([v['settings'][k] for v, _, _ in members], distinct=True)}"
+                         for k in keys) + " (every combination)"
+    return "/".join(keys) + ": " + ", ".join("/".join(t) for t in tuples)
+
+
+def _plan_group_lines(rows, money):
+    """One line per group of variations that change the same settings at the same pace. `rows` =
+    [(variant, credits an hour, pace)]; `money` is the budget each starts with, or None when the plan
+    offers choices."""
+    groups = {}
+    for v, credits, pace in rows:
+        groups.setdefault((tuple(sorted(v["settings"])), pace), []).append((v, credits, pace))
+    out = []
+    for (keys, pace), members in groups.items():
+        n = len(members)
+        bits = [_plan_what(keys, members), f"{n} version{'s' * (n != 1)}"]
+        if pace:
+            bits.append(f"trades {pace}")
+        if money:
+            cs = [c for _, c, _ in members]
+            bits += [f"{money} each", f"{min(cs):g} credits an hour each" if min(cs) == max(cs)
+                     else f"{min(cs):g}–{max(cs):g} credits an hour each"]
+        out.append("- " + " · ".join(bits))
+    return out
+
+
 def _plan_count(versions, books):
     """"All 6" or, for a strategy of several books, "All 6 versions × 2 books = 12 simulations": each book
     of each version is its own simulation, so a plan of several books names both counts."""
@@ -3211,13 +3293,17 @@ def _plan_count(versions, books):
     return f"All {versions} versions × {len(books)} books = {versions * len(books)} simulations"
 
 
-def render_plan(name, design, trades, variants, quotes, books=(), running=False, design_label=None):
+def render_plan(name, design, trades, variants, quotes, books=(), running=False, design_label=None,
+                with_design=None):
     """The plan the agent relays as given. Every fact sits on the line of the simulation it belongs to
     (what it is, how often it trades, its budget, its credits an hour), so no line can be dropped without
     dropping a simulation. `quotes` maps each budget to its quote (per_hour_each, after)."""
     budgets = list(quotes)
     one = budgets[0] if len(budgets) == 1 else None
-    batches = len(_plan_batches(variants, design_label, legs=len(books) or 1))
+    if with_design is None:
+        with_design = _plan_has_design(variants, design_label)
+    batches = len(_plan_batches(variants, design_label, legs=len(books) or 1, baseline=with_design))
+    shown = with_design and not running   # the design is row 1 of the list
     together = (f"They start together after one yes, in {batches} batches of up to {PLAN_MAX_SIMULATIONS}."
                 if batches > 1 else None)
 
@@ -3239,15 +3325,32 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
         head = (f"Test plan for {name}, on virtual money (nothing real moves): {len(variants)} variations of your "
                 f"running {name} simulation, which keeps running as it is." if running else
                 f"Test plan for {name}, on virtual money (nothing real moves):")
-        lines = [head + (f" It has {len(books)} books ({', '.join(books)}), so each line below starts "
+        if shown:
+            # The count says the design row is one of them, so a quote relayed without row 1 reads short.
+            asked = (f"{len(variants)} variation{'s' if len(variants) != 1 else ''} plus {design_label}, the "
+                     f"strategy as it is" if design_label else
+                     f"the {len(variants)} you asked for plus the strategy as it is (1.)")
+            head += f" {len(variants) + 1} versions: {asked}."
+        elif not running:
+            head += (f" the {len(variants)} versions you asked for; the strategy as it is is not one of them "
+                     f"(ask to add it).")
+        lines = [head + (f" It has {len(books)} books ({', '.join(books)}), so each version below starts "
                          f"{len(books)} simulations." if books else "")]
-        if not running:
+        if shown:
             lines.append(f"1. {design_label + ' (as designed)' if design_label else 'As designed'}: "
                          f"{facts(design, trades, 0)}")
-        first = 1 if running else 2
-        for i, v in enumerate(variants, start=first):
+        first = 2 if shown else 1
+        off = 1 if shown else 0    # the design's quote row comes first when it has one
+        listed = variants
+        if len(variants) + off > PLAN_COMPACT_OVER:
+            lines += _plan_group_lines(
+                [(v, quotes[one][0][i - first + off] if one is not None else None,
+                  v.get("trades") or trades) for i, v in enumerate(variants, start=first)],
+                _plan_money(one) if one is not None else None)
+            listed = []
+        for i, v in enumerate(listed, start=first):
             what = f"{v['tests']} ({_plan_settings_shown(v['settings'])})"
-            lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + (0 if running else 1))}")
+            lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + off)}")
     else:
         lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(design, trades, 0)}"]
     if one is not None:
@@ -3280,7 +3383,7 @@ def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=No
            "A simulation needs no deposit and no funds: never tell them to deposit first.")
     return yes + "\n" + (f"After the yes: `deploy.py start-plan {shlex.quote(ref)} --user-said-yes` (with "
                          f"`--budget <the one they picked>` when it offered choices), once. It starts exactly what "
-                         f"this plan quoted, the design and every variation together.")
+                         f"this plan quoted, every row together.")
 
 def cmd_plan(a):
     """Quotes the design and its variations as one simulation batch and prints the test plan, the one
@@ -3347,7 +3450,7 @@ def cmd_plan(a):
                   file=sys.stderr)
             return EXIT_CODES["refused"]
     # + 2: the health read, and one more quote when the first names more books than the batches were split for
-    begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label)) + 2))
+    begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label, local)) + 2))
     try:
         return _plan_quote_and_print(a, variants, budgets, design_label, replaces)
     finally:
@@ -3462,13 +3565,18 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     books = names if len(names) > 1 else []
     if copy:
         print(f"This quotes your own copy, {copy}, edits and all, because that copy is what a start runs.")
+    with_design = _plan_has_design(variants, design_label, local)
     lines = render_plan(name, a.design, a.trades, variants, quotes, books, running=bool(running),
-                        design_label=design_label).split("\n")
+                        design_label=design_label, with_design=with_design).split("\n")
     if replaces:
         lines.insert(-1, f"Replaces {_replaced_name(replaces)}: it stops only once this one is running.")
     print("\n".join(lines))
     print("\n" + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from),
           file=sys.stderr)
+    if not with_design:
+        print("The strategy as it is is not in this plan, and it starts only if the user asks for it: then run "
+              "plan again with every --variant above and one more, '<their word>|-|the strategy as it is'. "
+              "Never add it unasked.", file=sys.stderr)
     if replaces:
         print(f"Never close {replaces['id']} yourself, before or after: that start stops it once the new one "
               f"runs.", file=sys.stderr)
@@ -3500,6 +3608,7 @@ def _write_plan_record(ref, budgets, variants, quoted, quotes=None, forked_from=
     quote = {"package": str(ref), "budgets": budgets, "local": quoted is not None,
              "variants": [{"label": v["label"], "settings": v["settings"]} for v in variants],
              "legs": legs,
+             "baseline": _plan_has_design(variants, design_label, quoted is not None),
              "batches": _plan_batches(variants, design_label, quoted is not None, legs),
              **({"dir": str(quoted)} if quoted is not None else {}),
              "costs": [[b, *quotes[b]] for b in budgets] if quotes else None,
@@ -3552,7 +3661,7 @@ def _batch_rows(batches, auto_first=False):
 
 def _auto_baseline(variants, design_label, local):
     """Whether `_plan_batches` adds its own `as-designed` row to this plan."""
-    return not design_label and (bool(local) or len(variants) != 1)
+    return not design_label and _plan_has_design(variants, design_label, local)
 
 
 def _same_number(settings, whole):
@@ -3826,13 +3935,18 @@ def cmd_start_plan(a):
               "Never start this plan for it.", file=sys.stderr)
         return EXIT_CODES["refused"]
     legs = rec.get("legs") if isinstance(rec.get("legs"), int) and not isinstance(rec.get("legs"), bool) else 1
-    batches = _plan_batches(rec.get("variants") or [], rec.get("design_label"), bool(rec.get("local")), legs)
+    planned = rec.get("variants") or []
+    # A plan recorded before `baseline` was quoted with the design row whenever it had no single variation:
+    # it starts as it was quoted.
+    baseline = rec["baseline"] if isinstance(rec.get("baseline"), bool) else bool(
+        rec.get("design_label") or rec.get("local") or len(planned) != 1)
+    batches = _plan_batches(planned, rec.get("design_label"), bool(rec.get("local")), legs, baseline)
     source = {"packageDir": rec["dir"]} if rec.get("local") else {"strategy": _plan_key(a.package)}
     key, k = _plan_key(a.package), len(batches)
     forked = {"forkedFrom": rec["forked_from"]} if rec.get("forked_from") else {}
     plan_flag = "" if abs(budget - PLAN_BUDGET_USD) < 0.005 else f" --budget {budget:g}"
     earlier = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
-    auto = _auto_baseline(rec.get("variants") or [], rec.get("design_label"), rec.get("local"))
+    auto = baseline and not rec.get("design_label")
     begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
     try:
         refusal = _started_batch_guard(key, _batch_rows(batches, auto),

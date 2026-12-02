@@ -243,7 +243,7 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("several wallets", err)
         self.assertIn("$200 · 20 credits an hour", out)
-        self.assertIn("It has 2 books (long, short), so each line below starts 2 simulations.", out)
+        self.assertIn("It has 2 books (long, short), so each version below starts 2 simulations.", out)
         self.assertIn("All 3 versions × 2 books = 6 simulations: 60 credits an hour", out)
         self._assert_the_start_is_the_quote(("start-plan", str(pkg), "--user-said-yes"))
 

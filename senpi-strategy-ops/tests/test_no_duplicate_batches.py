@@ -316,9 +316,11 @@ class StartedBatchGuard(_Box):
         self.assertNotIn("E_BATCH_ALREADY_STARTED", err)
 
     def _seed_plan_batch(self, ids=("plan-first-1",)):
+        """A batch a plan started with the `as-designed` row it added itself (a plan of the user's own package,
+        or one on record from before a catalog plan stopped adding it)."""
         rows = deploy._batch_rows(deploy._plan_batches(
             [{"label": "lev2", "settings": {"maxLeverage": 2}}, {"label": "lev3", "settings": {"maxLeverage": 3}}],
-            None, False), True)
+            None, False, baseline=True), True)
         deploy._note_batch_started("hawk", {ids[0]: rows})
 
     def _plan(self, *extra):
@@ -449,6 +451,9 @@ class AnyRunningVersionIsGuarded(StartedBatchGuard):
 
 
 class TheAutoBaselineRowIsNotAVersion(StartedBatchGuard):
+    """`plan` adds the `as-designed` row itself only to a plan of the user's own package (and `start-plan` to a
+    plan on record from before a catalog plan stopped adding it): that row is never matched by the guard."""
+
     def _baseline_running(self):
         self._seed_plan_batch()
         self.status_answer = _rows(_row("as-designed", simulationId=SIM_B), _row("lev2", simulationId=SIM_A),
@@ -459,7 +464,11 @@ class TheAutoBaselineRowIsNotAVersion(StartedBatchGuard):
         saved = deploy._simulations_off
         deploy._simulations_off = lambda ref: None
         self.addCleanup(lambda: setattr(deploy, "_simulations_off", saved))
-        return self._main("plan", "hawk", "--design", "d", "--trades", "t", "--variant", "lev5|maxLeverage=5|x",
+        pkg = Path(os.environ["SENPI_STRATEGIES_DIR"]) / "hawk"     # the user's own package: its plan
+        pkg.mkdir(exist_ok=True)                                      # carries the design row unasked
+        variants = [{"label": "lev5", "settings": {"maxLeverage": 5}}, {"label": "lev6", "settings": {"maxLeverage": 6}}]
+        self.assertTrue(deploy._auto_baseline(variants, None, deploy._plan_source_is_local(str(pkg))))
+        return self._main("plan", str(pkg), "--design", "d", "--trades", "t", "--variant", "lev5|maxLeverage=5|x",
                           "--variant", "lev6|maxLeverage=6|y", *extra)
 
     def test_a_plan_of_new_variants_is_allowed_while_an_earlier_baseline_runs(self):
@@ -467,13 +476,25 @@ class TheAutoBaselineRowIsNotAVersion(StartedBatchGuard):
         _code, _out, err = self._plan_new()
         self.assertNotIn("E_BATCH_ALREADY_STARTED", err)
 
+    def test_a_catalog_plan_of_variations_has_no_baseline_row_of_its_own(self):
+        variants = [{"label": "lev5", "settings": {"maxLeverage": 5}}, {"label": "lev6", "settings": {"maxLeverage": 6}}]
+        self.assertIs(deploy._auto_baseline(variants, None, False), False)
+        self.assertIs(deploy._auto_baseline(variants, "standard", False), False)
+        self.assertIs(deploy._auto_baseline(variants, None, True), True)
+        self.assertIs(deploy._auto_baseline([], None, False), True)
+
     def test_start_plan_of_new_variants_is_allowed_while_an_earlier_baseline_runs(self):
         self._baseline_running()
         deploy._write_plan_record("hawk", [1000.0], [{"label": "lev5", "settings": {"maxLeverage": 5}},
                                                      {"label": "lev6", "settings": {"maxLeverage": 6}}], None)
+        path = deploy._plan_record_path("hawk")     # a plan on record from before `baseline`: quoted with the row
+        rec = json.loads(path.read_text())
+        rec.pop("baseline")
+        path.write_text(json.dumps(rec))
         _code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertNotIn("E_BATCH_ALREADY_STARTED", err)
-        self.assertTrue(self._starts())
+        self.assertEqual([[v["label"] for v in s["variants"]] for s in self._starts()],
+                         [["as-designed", "lev5", "lev6"]])
 
     def test_a_new_plans_baseline_is_not_refused_by_an_explicit_as_designed_row(self):
         deploy._note_batch_started("hawk", {"call-1": [{"label": "as-designed", "settings": {}}, VARIANTS[0]]})
