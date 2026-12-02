@@ -2972,6 +2972,48 @@ def _plan_cost(b, each, n_variants):
     return f"{_plan_money(b)} each, {_plan_credits(each)}"
 
 
+PLAN_COMPACT_OVER = 5   # more simulations than this: one line per group of settings, not one per row
+
+
+def _plan_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _plan_values_shown(values):
+    """Distinct values in first-seen order as a range ("4–13 in steps of 1") when 3+ numbers are evenly
+    stepped, else the list ("2, 3, 5")."""
+    seen = list(dict.fromkeys(values))
+    shown = [v if isinstance(v, str) else json.dumps(v) for v in seen]
+    if len(seen) >= 3 and all(_plan_num(v) for v in seen):
+        nums = sorted(seen)
+        steps = {round(b - a, 9) for a, b in zip(nums, nums[1:])}
+        if len(steps) == 1:
+            return f"{nums[0]:g}–{nums[-1]:g} in steps of {steps.pop():g}"
+    return ", ".join(shown)
+
+
+def _plan_group_lines(rows, money):
+    """One line per group of variations that change the same settings. `rows` = [(variant, credits an
+    hour, pace)]; `money` is the budget each starts with, or None when the plan offers choices."""
+    groups = {}
+    for v, credits, pace in rows:
+        groups.setdefault(tuple(sorted(v["settings"])), []).append((v, credits, pace))
+    out = []
+    for keys, members in groups.items():
+        what = "; ".join(f"{k} {_plan_values_shown([v['settings'][k] for v, _, _ in members])}" for k in keys)
+        n = len(members)
+        bits = [what + ("" if len(keys) < 2 else " (each version sets all)"), f"{n} version{'s' * (n != 1)}"]
+        paces = {p for _, _, p in members}
+        if len(paces) == 1 and None not in paces:
+            bits.append(f"trades {paces.pop()}")
+        if money:
+            cs = [c for _, c, _ in members]
+            bits += [f"{money} each", f"{min(cs):g} credits an hour each" if min(cs) == max(cs)
+                     else f"{min(cs):g}–{max(cs):g} credits an hour each"]
+        out.append("- " + " · ".join(bits))
+    return out
+
+
 def render_plan(name, design, trades, variants, quotes, books=(), running=False, design_label=None):
     """The plan the agent relays as given. Every fact sits on the line of the simulation it belongs to
     (what it is, how often it trades, its budget, its credits an hour), so no line can be dropped without
@@ -3006,7 +3048,14 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
             lines.append(f"1. {design_label + ' (as designed)' if design_label else 'As designed'}: "
                          f"{facts(design, trades, 0)}")
         first = 1 if running else 2
-        for i, v in enumerate(variants, start=first):
+        listed = variants
+        if len(variants) + (0 if running else 1) > PLAN_COMPACT_OVER:
+            lines += _plan_group_lines(
+                [(v, quotes[one][0][i - first + (0 if running else 1)] if one is not None else None,
+                  v.get("trades") or trades) for i, v in enumerate(variants, start=first)],
+                _plan_money(one) if one is not None else None)
+            listed = []
+        for i, v in enumerate(listed, start=first):
             what = f"{v['tests']} ({_plan_settings_shown(v['settings'])})"
             lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + (0 if running else 1))}")
     else:

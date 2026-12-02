@@ -113,3 +113,26 @@ class SimulationsOffPitchesLive(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LargeBatchesAreQuotedAndReportedShort(unittest.TestCase):
+    """10 or 20 versions made the agent write a row per version twice (about 8 s and 4-6 s). Over 5 the
+    quote is a line per group of settings and the report is counts plus what is not running."""
+
+    QUOTE = VARIATIONS[VARIATIONS.find("**Show the batch"):VARIATIONS.find("Then ask; create nothing")]
+
+    def test_over_five_the_quote_is_one_line_per_group_as_plan_prints_it(self):
+        self.assertIn("over 5 versions: one line per group changing one setting, as `plan` prints", self.QUOTE)
+        self.assertIn("stop-loss 4%–13% in 1% steps, 10 versions, $1,000 each", self.QUOTE)
+
+    def test_the_short_quote_still_carries_what_the_yes_needs(self):
+        self.assertIn("every variation of the count, each with its name, what it changes", self.QUOTE)
+        self.assertIn("its budget", self.QUOTE)
+        self.assertIn("the total budget", self.QUOTE)
+        self.assertIn("each runs on virtual money (never call a simulation real)", self.QUOTE)
+        self.assertIn("the cost, from `deploy.py plan`", self.QUOTE)
+        self.assertIn("`creditsPerHourAfter` (credits an hour for all they run once these start; ×24 a day)", VARIATIONS)
+        self.assertIn("create nothing until the user says yes", VARIATIONS)
+
+    def test_the_report_is_counts_plus_every_row_not_running(self):
+        self.assertIn('report counts ("10 running, 0 failed") plus each non-running row with its detail', VARIATIONS)

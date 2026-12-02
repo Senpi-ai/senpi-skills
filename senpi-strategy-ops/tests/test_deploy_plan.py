@@ -329,12 +329,67 @@ class Plan(unittest.TestCase):
         lines = out.strip().splitlines()
         self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves):")
         self.assertEqual(lines[1], "1. As designed: d · trades t · $1,000 · 10 credits an hour")
-        self.assertEqual(lines[21], "21. v20: leverage 30 (leverage = 30) · trades t · $1,000 · 10 credits an hour")
-        self.assertEqual([ln.split(".")[0] for ln in lines[1:22]], [str(i) for i in range(1, 22)])
-        self.assertEqual(lines[22], "All 21: 210 credits an hour (5040 a day). Nothing has started.")
-        self.assertEqual(lines[23], "They start together after one yes, in 5 batches of up to 5.")
-        self.assertEqual(lines[24], QUESTION)
-        self.assertEqual(len(lines), 25)
+        self.assertEqual(lines[2], "- leverage 11–30 in steps of 1 · 20 versions · trades t · $1,000 each · "
+                                   "10 credits an hour each")
+        self.assertEqual(lines[3], "All 21: 210 credits an hour (5040 a day). Nothing has started.")
+        self.assertEqual(lines[4], "They start together after one yes, in 5 batches of up to 5.")
+        self.assertEqual(lines[5], QUESTION)
+        self.assertEqual(len(lines), 6)
+
+    def _variants(self, n, key="exit.stop", start=4):
+        return [x for i in range(n) for x in ("--variant", f"v{i + 1}|{key}={start + i}|stop {start + i}")]
+
+    def test_up_to_five_rows_keep_one_line_per_simulation(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(4))
+        self.assertEqual(code, 0, err)
+        lines = out.strip().splitlines()
+        self.assertEqual(len(lines), 8)     # head + 5 rows + total + question
+        self.assertEqual(lines[5], "5. v4: stop 7 (exit.stop = 7) · trades t · $1,000 · 10 credits an hour")
+        self.assertFalse(any(ln.startswith("- ") for ln in lines))
+
+    def test_six_rows_are_summarised_by_setting_group_not_listed(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(5))
+        self.assertEqual(code, 0, err)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[1], "1. As designed: d · trades t · $1,000 · 10 credits an hour")
+        self.assertEqual(lines[2], "- exit.stop 4–8 in steps of 1 · 5 versions · trades t · $1,000 each · "
+                                   "10 credits an hour each")
+        self.assertEqual(lines[3], "All 6: 60 credits an hour (1440 a day). Nothing has started.")
+        self.assertEqual(lines[-1], QUESTION)
+        self.assertNotIn("v3", out)
+
+    def test_each_group_of_settings_gets_its_own_line_and_a_list_when_not_a_range(self):
+        args = (*self._variants(3), "--variant", "a|risk.lev=2|l", "--variant", "b|risk.lev=5|l",
+                "--variant", "c|exit.stop=3;risk.lev=9|both")
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *args)
+        self.assertEqual(code, 0, err)
+        groups = [ln for ln in out.splitlines() if ln.startswith("- ")]
+        self.assertEqual(groups, [
+            "- exit.stop 4–6 in steps of 1 · 3 versions · trades t · $1,000 each · 10 credits an hour each",
+            "- risk.lev 2, 5 · 2 versions · trades t · $1,000 each · 10 credits an hour each",
+            "- exit.stop 3; risk.lev 9 (each version sets all) · 1 version · trades t · $1,000 each · "
+            "10 credits an hour each"])
+        self.assertIn("All 7: 70 credits an hour (1680 a day)", out)
+
+    def test_a_summary_with_mixed_costs_shows_the_range_and_the_total_stays_exact(self):
+        self.batch = lambda params: _answer("ok", {
+            "requestId": params["requestId"], "dryRun": True, "budgetUsd": params["budgetUsd"],
+            "rows": [{"label": v["label"], "status": "would_start", "budgetUsd": params["budgetUsd"],
+                      "creditsPerHour": 10 + n, "detail": "ok"} for n, v in enumerate(params["variants"])],
+            "creditsPerHourAfter": 0, "box": {}})
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(5))
+        self.assertEqual(code, 0, err)
+        self.assertIn("5 versions · trades t · $1,000 each · 11–15 credits an hour each", out)
+        self.assertIn("All 6: 75 credits an hour (1800 a day).", out)
+
+    def test_budget_choices_summary_carries_no_per_row_budget_and_still_asks(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", "--budget-choices", "500,1000",
+                                   *self._variants(5))
+        self.assertEqual(code, 0, err)
+        self.assertIn("- exit.stop 4–8 in steps of 1 · 5 versions · trades t", out)
+        self.assertNotIn("$500 each", out)
+        self.assertIn("Budget each: $500", out)
+        self.assertIn("Which budget?", out)
 
     @SMALL_BATCHES
     def test_five_variations_fill_two_batches_and_the_design_is_only_in_the_first(self):
