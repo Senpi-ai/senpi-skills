@@ -329,9 +329,9 @@ preflight (`validate` also makes one read-only `market_list_instruments` call to
 so it needs `SENPI_AUTH_TOKEN` and can take a few seconds — up to ~25s on a slow or token-less host,
 which ends in the loud note, never in a failed validate) — then starts the job, polls
 `senpi.deploy.status`, and relays the report **verbatim**.
-It polls for **~150s** by default and then returns. OpenClaw's exec tool has no ~180s cap: it yields
-after 10s with "Command still running", the agent reads the result with `process poll` (≤30s per
-poll), and the hard kill is 1800s. A short poll keeps that loop short; a killed or abandoned call
+It polls for **~150s** by default and then returns. OpenClaw's exec tool yields after 10s with "Command
+still running", the agent reads the result with `process poll` (≤30s per poll), and SIGTERM comes at
+the exec's own `timeoutSeconds` (agents set 120-180s) or else 1800s. A short poll keeps that loop short; a killed or abandoned call
 loses the report and the exit code while the job runs on. A job still running at the lapse is
 reported as **pending
 (exit 6)** with the snapshot and the `deploy.py status` command to watch it — the honest
