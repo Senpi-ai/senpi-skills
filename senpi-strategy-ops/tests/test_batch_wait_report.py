@@ -16,12 +16,21 @@ def _row(label, phase="live", status="started", detail="", sid=None):
             **({"simulationId": sid} if sid else {})}
 
 
-def _wait(rows):
+def _run(rows, json_out=False):
+    """batch-wait with one read answering `rows`; its command budget is ended after, as the CLI's exit does."""
     answer = {"kind": "ok", "payload": {"rows": rows}, "message": None, "rc": 0}
     out = io.StringIO()
-    with mock.patch.object(deploy, "_gw", return_value=answer), contextlib.redirect_stdout(out):
-        code = deploy.cmd_batch_wait(argparse.Namespace(request_id="rid-1", budget=5, json=False))
-    return code, out.getvalue().splitlines()
+    try:
+        with mock.patch.object(deploy, "_gw", return_value=answer), contextlib.redirect_stdout(out):
+            code = deploy.cmd_batch_wait(argparse.Namespace(request_id="rid-1", budget=5, json=json_out))
+    finally:
+        deploy.end_command_budget()
+    return code, out.getvalue()
+
+
+def _wait(rows):
+    code, out = _run(rows)
+    return code, out.splitlines()
 
 
 class Report(unittest.TestCase):
@@ -46,12 +55,8 @@ class Report(unittest.TestCase):
         self.assertEqual(lines[:5], [f"  stop-{n}: live (simulation-{n})" for n in range(5)])
 
     def test_json_still_carries_every_row(self):
-        answer = {"kind": "ok", "payload": {"rows": [_row(f"s{n}", sid=f"simulation-{n}") for n in range(9)]},
-                  "message": None, "rc": 0}
-        out = io.StringIO()
-        with mock.patch.object(deploy, "_gw", return_value=answer), contextlib.redirect_stdout(out):
-            deploy.cmd_batch_wait(argparse.Namespace(request_id="rid-1", budget=5, json=True))
-        self.assertIn("simulation-8", out.getvalue())
+        _code, out = _run([_row(f"s{n}", sid=f"simulation-{n}") for n in range(9)], json_out=True)
+        self.assertIn("simulation-8", out)
 
 
 class QuoteHead(unittest.TestCase):
