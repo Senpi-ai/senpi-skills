@@ -97,6 +97,10 @@ TWENTY = [x for i in range(1, 21) for x in ("--variant", f"v{i}|leverage={i + 10
 SMALL_BATCHES = mock.patch.multiple(deploy, PLAN_MAX_SIMULATIONS=5, PLAN_MAX_VARIATIONS=4)
 
 
+# A catalog id with no package anywhere on disk (not even the repo's strategies/), so plan has only the settings list.
+LISTED_ONLY = "zz-listed-only"
+
+
 class Plan(unittest.TestCase):
     def setUp(self):
         self._orig = _cli.gateway_call
@@ -303,7 +307,7 @@ class Plan(unittest.TestCase):
         for setting in ("exit.dsl_preset.phase1.max_loss_pct=5", "exit.dsl_preset.phase1.max_loss_pct=5.0",
                         "scanner.inputs.minScore=5", "minScore=5"):
             self.calls.clear()
-            code, out, err = self._run("hawk", "--design", "d", "--trades", "t",
+            code, out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
                                        "--variant", f"same|{setting}|nothing changes",
                                        "--variant", "ok|exit.dsl_preset.phase1.max_loss_pct=7|a wider stop")
             self.assertEqual(code, deploy.EXIT_CODES["refused"], setting)
@@ -312,7 +316,7 @@ class Plan(unittest.TestCase):
 
     def test_the_settings_list_is_read_once_per_plan(self):
         self._listed(("main", {"exit.dsl_preset.phase1.max_loss_pct": 5}))
-        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+        code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
                                     *[a for n in (4, 6, 7, 8) for a in
                                       ("--variant", f"stop-{n}|exit.dsl_preset.phase1.max_loss_pct={n}|stop {n}")])
         self.assertEqual(code, 0, err)
@@ -320,19 +324,19 @@ class Plan(unittest.TestCase):
 
     def test_a_listed_value_that_differs_is_quoted(self):
         self._listed(("main", {"exit.dsl_preset.phase1.max_loss_pct": 5}))
-        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+        code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
                                     "--variant", "stop-4|exit.dsl_preset.phase1.max_loss_pct=4|tighter",
                                     "--variant", "stop-6|exit.dsl_preset.phase1.max_loss_pct=6|wider")
         self.assertEqual(code, 0, err)
 
     def test_books_with_one_design_value_refuse_it_and_books_that_differ_do_not(self):
         self._listed(("core", {"risk.maxLeverage": 3}), ("dip", {"risk.maxLeverage": 3}))
-        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+        code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
                                     "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("is already the design's own value", err)
         self._listed(("core", {"risk.maxLeverage": 3}), ("dip", {"risk.maxLeverage": 2}))
-        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+        code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
                                     "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
         self.assertEqual(code, 0, err)
 
@@ -340,7 +344,7 @@ class Plan(unittest.TestCase):
         for answer in (_answer("unknown_method", None, "unknown method"), _answer("transport", None, "down"),
                        _answer("ok", {"ok": False, "error": {"message": "nope"}}), _answer("ok", {"weird": 1})):
             self.settings = answer
-            code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+            code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
                                         "--variant", "stop-5|exit.dsl_preset.phase1.max_loss_pct=5|maybe the design",
                                         "--variant", "stop-6|exit.dsl_preset.phase1.max_loss_pct=6|wider")
             self.assertEqual(code, 0, (answer, err))
