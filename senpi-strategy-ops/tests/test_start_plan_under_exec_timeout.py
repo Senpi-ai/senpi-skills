@@ -98,7 +98,7 @@ class AStartPlanReturnsInsideTheAgentsExecLimit(unittest.TestCase):
 
 
 CHILD = textwrap.dedent("""
-    import json, os, sys, time
+    import json, os, runpy, sys, time
     sys.path[:0] = [{scripts!r}, {tests!r}]
     import _cli, deploy
     from test_start_plan_under_exec_timeout import _gateway
@@ -113,8 +113,10 @@ CHILD = textwrap.dedent("""
     for rec in (deploy.Path(os.environ["SENPI_STRATEGIES_DIR"]) / deploy.PLAN_RECORD_DIR).glob("*.json"):
         data = json.loads(rec.read_text()); data["at"] -= deploy.PLAN_MIN_GAP_S + 1
         rec.write_text(json.dumps(data))
-    deploy.BATCH_WAIT_EVERY = 0.2
-    deploy.main(["deploy.py", "start-plan", "hawk", "--user-said-yes"])
+    _cli.gateway_call, _sleep = _gateway([]), time.sleep
+    time.sleep = lambda s: _sleep(min(s, 0.2))
+    sys.argv = [deploy.__file__, "start-plan", "hawk", "--user-said-yes"]
+    runpy.run_path(deploy.__file__, run_name="__main__")
 """)
 
 
