@@ -747,15 +747,15 @@ class CloseSimulationWithWritesOff(_CloseHarness):
 
 class StatusOneWorld(unittest.TestCase):
     def setUp(self):
-        self._orig = (_cli.list_runtimes_or_none, status._openclaw_available, _cli.runtime_health_map)
+        self._orig = (_cli.list_runtimes_or_none, status._runtime_cli_available, _cli.runtime_health_map)
         self.runtimes = [{"name": "omega-main", "wallet": LIVE_WALLET, "status": "running"},
                          {"name": "omega-main-simulation", "wallet": SIMULATION_WALLET, "status": "running"}]
         _cli.list_runtimes_or_none = lambda *a, **k: list(self.runtimes)
-        status._openclaw_available = lambda **k: True
+        status._runtime_cli_available = lambda **k: True
         _cli.runtime_health_map = lambda **k: {}
 
     def tearDown(self):
-        _cli.list_runtimes_or_none, status._openclaw_available, _cli.runtime_health_map = self._orig
+        _cli.list_runtimes_or_none, status._runtime_cli_available, _cli.runtime_health_map = self._orig
 
     def _mcp(self, **kw):
         return FakeMCP(live=[_live_row()], simulation=[_simulation_row()], **kw)
@@ -871,7 +871,7 @@ class UpdateFollowsTheDriftCommand(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 deploy.main(cmd)
         self.assertEqual(raised.exception.code, 0)
-        self.assertEqual(self.calls, [["openclaw", "senpi", "update", str(self.tmp / "main"),
+        self.assertEqual(self.calls, [["senpi", "update", str(self.tmp / "main"),
                                        "--id", "omega-main-simulation"]])
 
     SIM_WALLET = "0x0000000000000000" + "1762500000000" + "0a1b2c3d4e5"
@@ -1124,14 +1124,14 @@ class DeploySimulation(unittest.TestCase):
     def test_a_lost_simulation_start_adopts_its_own_world_job(self):
         self.assertEqual(self._lost_start_reading({"simulation": True}, simulation=True), "dpl-other")
 
-    def test_the_dry_run_json_refusal_keeps_simulation_in_its_rerun(self):
+    def test_a_simulation_dry_run_is_sent_to_plan_with_its_rerun(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), \
                 self.assertRaises(SystemExit):
             deploy.main(["deploy.py", "create", "omega", "--budget", "30", "--simulation", "--dry-run", "--json"])
         text = err.getvalue()
-        self.assertIn("create omega --simulation", text)
-        self.assertIn("senpi.deploy.startSimulation", text)
+        self.assertIn("deploy.py plan omega --budget 30", text)
+        self.assertIn("create omega --budget 30 --simulation --user-said-yes", text)
         self.assertNotIn("senpi.deploy.start ", text)
 
     def test_a_live_runtime_and_a_live_create_stay_on_the_deploy_verb(self):
@@ -1145,6 +1145,12 @@ class DeploySimulation(unittest.TestCase):
         deploy.outside_durable_root = lambda p, cmd, simulation=False, **k: None
         deploy.full_validate = lambda p: []
         deploy.start_request_ids_supported = lambda log, as_json=False: True
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old_root = os.environ.get("SENPI_STRATEGIES_DIR")
+        os.environ["SENPI_STRATEGIES_DIR"] = tmp
+        self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old_root) if old_root is not None
+                        else os.environ.pop("SENPI_STRATEGIES_DIR", None))
         try:
             for argv in (["runtime", "omega", "--budget", "30"],
                          ["create", "omega", "--budget", "30"]):
