@@ -120,7 +120,11 @@ class Plan(unittest.TestCase):
                 return self.batch(params)
             if method == START:
                 return self.start
+            if method == deploy.SETTINGS_METHOD:
+                return self.settings
             raise AssertionError(f"unexpected gateway call {method}")
+        # A runtime without the settings list, unless a test lists the design's values.
+        self.settings = _answer("unknown_method", None, "unknown method")
         _cli.gateway_call = _gateway
         orig_open = getattr(deploy, "_open_simulations", None)
         deploy._open_simulations = lambda: []
@@ -288,6 +292,65 @@ class Plan(unittest.TestCase):
             self.assertEqual(code, deploy.EXIT_CODES["refused"], settings)
             self.assertIn("is already the design's own value", err)
             self.assertEqual(self.calls, [], settings)
+
+    def _listed(self, *instances):
+        self.settings = _answer("ok", {"source": "catalog hawk", "instances": [
+            {"name": name, "settings": [{"key": k, "value": v, "label": k, "changesScanner": k.startswith("scanner.")}
+                                        for k, v in values.items()]} for name, values in instances]})
+
+    def test_a_variation_at_the_listed_design_value_is_refused_when_the_files_are_not_on_the_box(self):
+        self._listed(("main", {"exit.dsl_preset.phase1.max_loss_pct": 5, "scanner.inputs.minScore": 5}))
+        for setting in ("exit.dsl_preset.phase1.max_loss_pct=5", "exit.dsl_preset.phase1.max_loss_pct=5.0",
+                        "scanner.inputs.minScore=5", "minScore=5"):
+            self.calls.clear()
+            code, out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                       "--variant", f"same|{setting}|nothing changes",
+                                       "--variant", "ok|exit.dsl_preset.phase1.max_loss_pct=7|a wider stop")
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], setting)
+            self.assertIn("is already the design's own value", err)
+            self.assertEqual([m for m, _p in self.calls if m != deploy.SETTINGS_METHOD], [], setting)
+
+    def test_the_settings_list_is_read_once_per_plan(self):
+        self._listed(("main", {"exit.dsl_preset.phase1.max_loss_pct": 5}))
+        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                    *[a for n in (4, 6, 7, 8) for a in
+                                      ("--variant", f"stop-{n}|exit.dsl_preset.phase1.max_loss_pct={n}|stop {n}")])
+        self.assertEqual(code, 0, err)
+        self.assertEqual([m for m, _p in self.calls].count(deploy.SETTINGS_METHOD), 1)
+
+    def test_a_listed_value_that_differs_is_quoted(self):
+        self._listed(("main", {"exit.dsl_preset.phase1.max_loss_pct": 5}))
+        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                    "--variant", "stop-4|exit.dsl_preset.phase1.max_loss_pct=4|tighter",
+                                    "--variant", "stop-6|exit.dsl_preset.phase1.max_loss_pct=6|wider")
+        self.assertEqual(code, 0, err)
+
+    def test_books_with_one_design_value_refuse_it_and_books_that_differ_do_not(self):
+        self._listed(("core", {"risk.maxLeverage": 3}), ("dip", {"risk.maxLeverage": 3}))
+        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                    "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("is already the design's own value", err)
+        self._listed(("core", {"risk.maxLeverage": 3}), ("dip", {"risk.maxLeverage": 2}))
+        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                    "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
+        self.assertEqual(code, 0, err)
+
+    def test_an_unreadable_settings_list_does_not_block_the_plan(self):
+        for answer in (_answer("unknown_method", None, "unknown method"), _answer("transport", None, "down"),
+                       _answer("ok", {"ok": False, "error": {"message": "nope"}}), _answer("ok", {"weird": 1})):
+            self.settings = answer
+            code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                        "--variant", "stop-5|exit.dsl_preset.phase1.max_loss_pct=5|maybe the design",
+                                        "--variant", "stop-6|exit.dsl_preset.phase1.max_loss_pct=6|wider")
+            self.assertEqual(code, 0, (answer, err))
+
+    def test_files_on_the_box_are_compared_without_reading_the_settings_list(self):
+        pkg = _write_pkg(self.root)
+        self._run(str(pkg), "--design", "d", "--trades", "t",
+                  "--variant", "tighter-floor|pullbackThreshold=3|a shallower dip",
+                  "--variant", "ok|minScore=7|pickier entries")
+        self.assertNotIn(deploy.SETTINGS_METHOD, [m for m, _p in self.calls])
 
     def test_a_real_change_from_the_designs_value_is_quoted(self):
         pkg = _write_pkg(self.root)
@@ -577,6 +640,9 @@ class AStartNeedsItsPlan(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live"}]})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -830,6 +896,9 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live"}]})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -917,6 +986,9 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
 

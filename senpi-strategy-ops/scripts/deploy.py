@@ -3162,15 +3162,14 @@ def cmd_plan(a):
         if len(variants) + bool(design_label) > 1 and not (a.design and a.trades):
             raise PlanInputError("a test plan needs --design (one sentence) and --trades (how often it "
                                  "should trade)")
+        unread = []  # settings whose design value is not on disk: checked against the settings list below
         for v in variants:
             for key, value in v["settings"].items():
                 have = _design_value(a.package, key)
-                if have is not _MISSING and _same_value(have, value):
-                    raise PlanInputError(f"--variant {v['label']}: {key} = {value!r} is already the design's "
-                                         f"own value, so it changes nothing. If the user asked for the strategy "
-                                         f"as it is, that is the design row: '{v['label']}|-|the strategy as it "
-                                         f"is'; else leave that setting out; never change another setting to "
-                                         f"make it differ")
+                if have is _MISSING:
+                    unread.append((v["label"], key, value))
+                elif _same_value(have, value):
+                    raise PlanInputError(_design_value_refusal(v["label"], key, value))
         budgets = [a.budget] if a.budget is not None else parse_budget_choices(a.budget_choices)
         if a.budget is not None and a.budget_choices is not None:
             raise PlanInputError("pass --budget (the user named one) or --budget-choices, not both")
@@ -3186,6 +3185,15 @@ def cmd_plan(a):
     if off is not None:
         print(off[1], file=sys.stderr)
         return off[0]
+    # The design's files are not on the box when the agent took its keys from `deploy.py settings`; the same
+    # list then gives the design's values, read only once everything else about the plan holds.
+    listed = {}
+    for label, key, value in unread:
+        have = _listed_design_value(a.package, key, listed)
+        if have is not _MISSING and _same_value(have, value):
+            print(f"[INVALID_REQUEST] {_design_value_refusal(label, key, value)}. Nothing was quoted or started.",
+                  file=sys.stderr)
+            return EXIT_CODES["refused"]
     begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label)) + 1))
     try:
         return _plan_quote_and_print(a, variants, budgets, design_label, replaces)
@@ -3627,6 +3635,39 @@ def _design_value(ref, key):
         if node is not _MISSING:
             return node
     return _MISSING
+
+
+def _design_value_refusal(label, key, value):
+    return (f"--variant {label}: {key} = {value!r} is already the design's own value, so it changes nothing. If "
+            f"the user asked for the strategy as it is, that is the design row: '{label}|-|the strategy as it "
+            f"is'; else leave that setting out; never change another setting to make it differ")
+
+
+def _listed_design_value(ref, key, cache):
+    """The design's value for a variation key as `senpi.strategies.settings` lists it, for a strategy whose
+    files are not on this box (the agent took its keys from `deploy.py settings` and never fetched them), or
+    _MISSING. One read per plan (`cache`). A key several books list with different values has no single design
+    value, so it is _MISSING; so is any read that fails or a runtime without the method: the check then does
+    not run, as it did not before."""
+    if "answer" not in cache:
+        cache["answer"] = None
+        params, _note, bad = _settings_params(ref)
+        if not bad:
+            r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+            payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
+            if payload is not None and payload.get("ok") is not False:
+                answer = payload.get("answer", payload)
+                if isinstance(answer, dict) and isinstance(answer.get("instances"), list):
+                    cache["answer"] = answer
+    answer = cache["answer"]
+    if answer is None:
+        return _MISSING
+    wanted = {key} if key.startswith("scanner.inputs.") or "." in key else {key, f"scanner.inputs.{key}"}
+    values = [st["value"] for inst in answer["instances"] if isinstance(inst, dict)
+              for st in inst.get("settings") or [] if isinstance(st, dict) and st.get("key") in wanted and "value" in st]
+    if not values or any(not _same_value(values[0], other) for other in values[1:]):
+        return _MISSING
+    return values[0]
 
 
 def _same_value(a, b):
