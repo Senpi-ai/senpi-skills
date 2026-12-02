@@ -22,7 +22,7 @@ class SettingsOnlyVariationsStartAsOneBatch(unittest.TestCase):
         self.assertIn('{"label":"<name>","budgetUsd":<its budget>,"settings":{…}}', VARIATIONS)
 
     def test_progress_is_one_batch_wait(self):
-        self.assertIn("`deploy.py batch-wait <requestId>` once more", VARIATIONS)
+        self.assertIn("`deploy.py batch-wait <requestId>` again until it exits other than 6; never start them again", VARIATIONS)
 
     def test_the_quote_dry_runs_the_same_variants(self):
         self.assertIn("as you will start them", VARIATIONS)
