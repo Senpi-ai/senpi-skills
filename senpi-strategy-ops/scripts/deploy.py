@@ -82,6 +82,7 @@ the verdict, never the invariant.
 """
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -714,6 +715,26 @@ def _after_a_refused_start(message, again, requote, started=None):
             f"their next message. Never start it another way.")
 
 
+CALL_QUOTE_TTL_S = 6 * 3600  # the runtime keeps a quote this long
+
+
+def _call_quote_path(params):
+    """Where `call` records a dry run of this exact batch: its params without requestId, dryRun and userSaidYes."""
+    batch = {k: v for k, v in params.items() if k not in ("requestId", "dryRun", "userSaidYes")}
+    digest = hashlib.sha256(json.dumps(batch, sort_keys=True).encode()).hexdigest()[:24]
+    return _pkg.strategies_root() / PLAN_RECORD_DIR / f"call-{digest}.json"
+
+
+def _write_call_quote(params):
+    """Records when `call` showed a dry run of this exact batch, so start-plan can tell a plan it replaced."""
+    path = _call_quote_path(params)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"at": time.time()}))
+    except OSError as e:
+        print(f"note: the dry run could not be recorded ({e}).", file=sys.stderr)
+
+
 def cmd_call(a):
     """Exit 0 with the answer as JSON · 2 refused (or not callable here; nothing sent) · 1 no answer."""
     if a.method not in CALL_METHODS:
@@ -747,6 +768,8 @@ def cmd_call(a):
             "Whether it ran is not known." if starts else "Nothing was changed by this read.",
             "the box is out of memory"), False, {"method": a.method})
     if r["kind"] == "ok":
+        if a.method == "senpi.simulations.startBatch" and params.get("dryRun") is True:
+            _write_call_quote(params)
         print(json.dumps(r["payload"], indent=2))
         return 0
     print(r["message"] or f"{a.method}: {r['kind']}", file=sys.stderr)
@@ -2961,7 +2984,7 @@ def _write_plan_record(ref, budgets, variants, quoted, quotes=None, batches=None
     quote = {"package": str(ref), "budgets": budgets, "local": quoted is not None,
              "variants": [{"label": v["label"], "settings": v["settings"]} for v in variants],
              "costs": [[b, *quotes[b]] for b in budgets] if quotes else None,
-             "batches": batches or []}
+             "batches": batches or [], "at": time.time()}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(quote))
@@ -3005,6 +3028,20 @@ def _quoted_batch(rec, budget):
     return None
 
 
+def _quoted_after(at):
+    """Whether `call` recorded a dry run after `at` (epoch seconds) that is still fresh: a later quote the
+    user was shown, which a start of an earlier plan would not be."""
+    now = time.time()
+    for path in (_pkg.strategies_root() / PLAN_RECORD_DIR).glob("call-*.json"):
+        try:
+            t = json.loads(path.read_text()).get("at")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(t, (int, float)) and t > at and now - t <= CALL_QUOTE_TTL_S:
+            return True
+    return False
+
+
 def cmd_start_plan(a):
     """Starts exactly the batch `plan` quoted, at a budget it quoted, after the user's yes. `create
     --simulation --user-said-yes` comes here too. Whether the user said yes to that quote, and whether it
@@ -3027,6 +3064,13 @@ def cmd_start_plan(a):
     if batch is None:
         _no_plan_exit(a.package, budget_flag, "no plan was shown for it" if rec is None
                       else f"its plan did not quote {_plan_money(budget)}")
+    if isinstance(rec.get("at"), (int, float)) and _quoted_after(rec["at"]):
+        print("[E_NO_PLAN] Nothing was started: a later quote (a `deploy.py call senpi.simulations.startBatch` "
+              "dry run) was shown after this plan, so the user's yes answers that one, not this plan.\n"
+              "  Next: start what that dry run quoted: send its params again unchanged through `deploy.py call "
+              "senpi.simulations.startBatch` with \"dryRun\": false, \"userSaidYes\": true and a new requestId. "
+              "Never start this plan for it.", file=sys.stderr)
+        return EXIT_CODES["refused"]
     request_id = f"plan-{_plan_key(a.package)}-{int(time.time())}"
     params = {"requestId": request_id, **batch, "dryRun": False, "userSaidYes": True}
     begin_command_budget(START_WALL_S + BATCH_WAIT_BUDGET)
