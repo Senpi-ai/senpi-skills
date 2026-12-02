@@ -114,6 +114,9 @@ class Rig(unittest.TestCase):
                 return _answer("ok", {"requestId": params["requestId"], "rows": []})
             if method == "sessions.list":
                 return _answer("ok", {"sessions": [_chat(0)] if self.chats is None else self.chats})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
