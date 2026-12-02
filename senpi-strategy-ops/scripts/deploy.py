@@ -644,7 +644,7 @@ def _quote_lines(payload, books=()):
 
 
 BATCH_FULL_STOP = ("  Stop: this batch is full. Tell the user which of its simulations started and that a batch "
-                   "holds up to 100 (the design and 99 variations). Start no more now: not under a new batch id, not "
+                   "holds up to 20 (the design and 19 variations). Start no more now: not under a new batch id, not "
                    "without --variant-of, not another way. A second batch needs its own quote and the user's "
                    "yes to it in a later message.")
 
@@ -2724,8 +2724,8 @@ def cmd_batch_wait(a):
 PLAN_QUESTION = "Simulate these first, or take it live as it is now?"
 PLAN_BUDGET_USD = 1000.0
 # Matches the runtime's per-batch limit (senpi-trading-runtime MAX_BATCH_SIMULATIONS): one quote and
-# one yes start up to 100 simulations; the user's credits and the box's room decide how many start.
-PLAN_MAX_SIMULATIONS = 100
+# one yes start up to 20 simulations; the user's credits and the box's room decide how many start.
+PLAN_MAX_SIMULATIONS = 20
 PLAN_MAX_VARIATIONS = PLAN_MAX_SIMULATIONS - 1
 _VARIANT_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}\Z")
 
@@ -3737,7 +3737,7 @@ def _main(argv):
                if variant is not None and not _SIMULATION_ID_SHAPE.match(variant) else
                "--batch needs --variant-of" if variant is None else
                "--variant-of needs --batch <id>, one id shared by every variation started together "
-               "(a batch holds at most 100 simulations)" if batch is None else
+               "(a batch holds at most 20 simulations)" if batch is None else
                f"--batch: {batch!r} is not a batch id (1-100 characters of A-Z a-z 0-9 _ -)"
                if batch is not None and not _BATCH_ID_SHAPE.match(batch) else None)
     if problem:
