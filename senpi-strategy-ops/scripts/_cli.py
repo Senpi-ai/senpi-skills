@@ -388,6 +388,20 @@ def senpi_sent_nothing(rc, out, err, spawn_error=None):
     return bool(_SENPI_SENT_NOTHING.search(err or ""))
 
 
+# The chat the agent's exec runs in, set by the runtime's tool hook. A simulation quote carries it so
+# the user's yes is matched to the chat that showed the quote.
+CHAT_SESSION_ENV = "SENPI_CHAT_SESSION"
+
+
+def with_chat_session(method, params):
+    """`params` of a batch dry run with `chatSession` from the exec's env; anything else unchanged."""
+    session = os.environ.get(CHAT_SESSION_ENV, "").strip()
+    if (method != "senpi.simulations.startBatch" or not isinstance(params, dict)
+            or params.get("dryRun") is not True or not session or "chatSession" in params):
+        return params
+    return {**params, "chatSession": session}
+
+
 def gateway_call(method, params=None, rpc_timeout_ms=READ_RPC_MS, timeout_s=READ_WALL_S):
     """Call one runtime method directly: `senpi call` first (the runtime daemon's CLI, which works
     while OpenClaw sleeps), then `openclaw gateway call` ONLY when `senpi_sent_nothing` says the
@@ -417,6 +431,7 @@ def gateway_call(method, params=None, rpc_timeout_ms=READ_RPC_MS, timeout_s=READ
     r = {"kind": None, "payload": None, "code": None, "message": None, "rc": None, "stderr": "",
          "argv": None, "elapsed": None, "transport": None, "via": None, "sent": None,
          "fallback_from": None}
+    params = with_chat_session(method, params)
     try:
         argv = gateway_argv(method, params, rpc_timeout_ms)
         openclaw_argv = openclaw_gateway_argv(method, params, rpc_timeout_ms)
