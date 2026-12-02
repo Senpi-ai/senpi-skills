@@ -124,7 +124,7 @@ class LargeBatchesAreQuotedAndReportedShort(unittest.TestCase):
     def test_over_five_the_quote_is_one_line_per_group_as_plan_prints_it(self):
         self.assertIn("over 5 versions, design counted: a line per group, as `plan` prints", self.QUOTE)
         self.assertIn("a range only if evenly stepped, else every value; several settings as tuples; "
-                      "budgets when they differ", self.QUOTE)
+                      "budgets if they differ", self.QUOTE)
 
     def test_the_short_quote_still_carries_what_the_yes_needs(self):
         self.assertIn("every variation of the count, each with its name, what it changes", self.QUOTE)
@@ -136,4 +136,4 @@ class LargeBatchesAreQuotedAndReportedShort(unittest.TestCase):
         self.assertIn("create nothing until the user says yes", VARIATIONS)
 
     def test_the_report_is_counts_plus_every_row_not_running(self):
-        self.assertIn('report counts ("10 running, 0 failed") plus each non-running row with its detail', VARIATIONS)
+        self.assertIn('report counts ("10 running, 0 failed") plus each non-running row with detail', VARIATIONS)
