@@ -2888,6 +2888,15 @@ class PlanInputError(ValueError):
     pass
 
 
+def plan_label(raw):
+    """A label as the plan uses it: '%' becomes 'pct', '+' 'plus', and any other run of characters a label
+    can't hold becomes one '-' (`stop 4%` -> `stop-4pct`), so a natural label is used rather than refused.
+    The quote shows the converted label, and the start uses the same one."""
+    s = raw.replace("%", "pct").replace("+", "plus")
+    s = re.sub(r"[^A-Za-z0-9_.-]+", "-", s)
+    return re.sub(r"-{2,}", "-", s).lstrip("-_.").rstrip("-")
+
+
 def _plan_value(raw):
     """A setting's value as the runtime reads it: a JSON number, true/false or null, else the text."""
     try:
@@ -2912,6 +2921,7 @@ def parse_plan_variant(text):
                              f"(and, if it trades at another pace, '|how often it trades')")
     label, setting, tests = parts[:3]
     trades = parts[3] if len(parts) == 4 else None
+    label = plan_label(label)
     if not _VARIANT_LABEL.match(label):
         raise PlanInputError(f"--variant {text!r}: the label is 1-40 letters, digits, '-', '_' or '.'")
     if setting == DESIGN_ROW_SETTING:
@@ -3277,8 +3287,11 @@ def cmd_plan(a):
     message the agent relays as given. Starts nothing; a template of several wallets is forked first."""
     try:
         variants = [parse_plan_variant(t) for t in (a.variant or [])]
-        if len({v["label"].lower() for v in variants}) != len(variants):
-            raise PlanInputError("each variation needs its own label")
+        seen = set()
+        for v in variants:
+            if v["label"].lower() in seen:
+                raise PlanInputError(f"each variation needs its own label: {v['label']} is used twice")
+            seen.add(v["label"].lower())
         designs = [v["label"] for v in variants if v["design"]]
         if len(designs) > 1:
             raise PlanInputError(f"{', '.join(designs)} are each the strategy as it is: a plan has one design row")
