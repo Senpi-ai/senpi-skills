@@ -72,6 +72,10 @@ class Call(unittest.TestCase):
         self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1"}')
         self.assertEqual(self.calls[0][2], deploy.START_RPC_MS)
 
+    def test_a_batch_quote_waits_longer_than_a_start(self):
+        self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1", "dryRun": true}')
+        self.assertGreater(self.calls[0][2], deploy.START_RPC_MS)
+
     def test_a_deploy_start_is_refused_with_nothing_sent(self):
         for method in ("senpi.deploy.start", "senpi.deploy.startSimulation", "senpi.deleteRuntime"):
             code, _, err = self._main("call", method, "--params", "{}")
