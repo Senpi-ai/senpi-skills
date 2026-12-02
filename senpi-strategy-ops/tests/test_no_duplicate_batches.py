@@ -12,6 +12,7 @@
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
 import contextlib
 import io
+import hashlib
 import json
 import os
 import shutil
@@ -213,6 +214,52 @@ class StartedBatchGuard(_Box):
         self.open_rows = _open(SIM_A)
         other = [{"label": "lev2", "settings": {"maxLeverage": 5}}, VARIANTS[1]]
         code, _o, err = self._start("second-1", other)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._starts()), 1)
+
+    def _value_written_another_way(self, first, second):
+        code, _o, err = self._start("first-1", [{"label": "Stop-7pct", "settings": {"maxLoss": first}}])
+        self.assertEqual(code, 0, err)
+        self.calls.clear()
+        self.status_answer = _rows(_row("Stop-7pct", simulationId=SIM_A))
+        self.open_rows = _open(SIM_A)
+        return self._start("second-1", [{"label": "stop-7pct", "settings": {"maxLoss": second}}])
+
+    def test_a_value_written_7_0_then_7_is_the_same_version(self):
+        code, _out, err = self._value_written_another_way(7.0, 7)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_BATCH_ALREADY_STARTED]", err)
+        self.assertEqual(self._starts(), [])
+
+    def test_a_value_written_7_then_7_0_is_the_same_version(self):
+        code, _out, err = self._value_written_another_way(7, 7.0)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(self._starts(), [])
+
+    def test_a_record_written_before_values_were_compared_by_value_still_matches(self):
+        code, _o, err = self._start("first-1", [{"label": "Stop-7pct", "settings": {"maxLoss": 7}}])
+        self.assertEqual(code, 0, err)
+        [path] = list((Path(os.environ["SENPI_STRATEGIES_DIR"]) / deploy.PLAN_RECORD_DIR).glob("started-*.json"))
+        rec = json.loads(path.read_text())
+        old_hash = hashlib.sha256(json.dumps(["stop-7pct", {"maxLoss": 7}], sort_keys=True).encode()).hexdigest()[:16]
+        for rows in rec["batches"].values():
+            for row in rows:
+                row["hash"] = old_hash
+        path.write_text(json.dumps(rec))
+        self.calls.clear()
+        self.status_answer = _rows(_row("Stop-7pct", simulationId=SIM_A))
+        self.open_rows = _open(SIM_A)
+        for value in (7, 7.0):
+            code, _out, err = self._start(f"second-{value}", [{"label": "stop-7pct", "settings": {"maxLoss": value}}])
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], (value, err))
+
+    def test_a_different_number_is_still_a_different_version(self):
+        code, _out, err = self._value_written_another_way(7, 7.5)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._starts()), 1)
+
+    def test_true_and_1_are_not_the_same_value(self):
+        code, _out, err = self._value_written_another_way(1, True)
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self._starts()), 1)
 

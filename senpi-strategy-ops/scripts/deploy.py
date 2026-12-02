@@ -3328,10 +3328,31 @@ def _auto_baseline(variants, design_label, local):
     return not design_label and (bool(local) or len(variants) != 1)
 
 
-def _row_hash(row):
-    """One version: its label and settings."""
-    return hashlib.sha256(json.dumps([str(row.get("label")).strip().lower(), row.get("settings") or {}],
+def _same_number(settings, whole):
+    """`settings` with every number (never a bool) in one form: a float, or with `whole` an integral one as an
+    int. The agent writes one value as `7` in one chat and `7.0` in the next; both are the same version."""
+    def one(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return v
+        if whole:
+            return int(v) if isinstance(v, int) or (math.isfinite(v) and v.is_integer()) else v
+        return float(v)
+    return {k: one(v) for k, v in settings.items()}
+
+
+def _row_hash(row, whole=False):
+    """One version: its label and settings, numbers compared by value (`7` and `7.0` are one version)."""
+    settings = row.get("settings") or {}
+    if isinstance(settings, dict):
+        settings = _same_number(settings, whole)
+    return hashlib.sha256(json.dumps([str(row.get("label")).strip().lower(), settings],
                                      sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _row_hashes(row):
+    """Every hash a recorded row of this version may carry: the one recorded now (numbers as floats), and the
+    whole-number form, which is what a record written before numbers were compared by value holds for `7`."""
+    return {_row_hash(row), _row_hash(row, whole=True)}
 
 
 def _batch_records_dir():
@@ -3449,7 +3470,7 @@ def _started_batch_guard(key, rows, request_ids=(), again=False):
     it, not a second one. An unreadable list of simulations does not block."""
     if again or not key or not rows:
         return None
-    mine = {_row_hash(r) for r in rows if isinstance(r, dict) and not r.get("auto")}
+    mine = {h for r in rows if isinstance(r, dict) and not r.get("auto") for h in _row_hashes(r)}
     if not mine:
         return None
     records = [(p, rec) for p, rec in _fresh_batch_records(key)
