@@ -135,6 +135,23 @@ class Plan(unittest.TestCase):
         self.assertEqual(lines[5], QUESTION)
         self.assertEqual(len(lines), 6)
 
+    def test_a_quote_that_takes_45_seconds_still_shows_the_plan(self):
+        # A plan of several wallets on a busy box took 21-57 s to quote on dev; the gateway gives up at
+        # the timeout this script passes, and the quote it then never shows is still recorded.
+        orig = _cli.gateway_call
+
+        def _slow(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            if method == BATCH and ((rpc_timeout_ms or 0) < 45000 or (timeout_s or 0) < 45):
+                self.calls.append((method, dict(params or {})))
+                return {"kind": "transport", "payload": None, "code": None, "rc": 1, "stderr": "",
+                        "message": f"gateway timeout after {rpc_timeout_ms}ms", "argv": [], "elapsed": 45,
+                        "transport": "timeout"}
+            return orig(method, params, rpc_timeout_ms, timeout_s)
+        _cli.gateway_call = _slow
+        code, out, err = self._catalog()
+        self.assertEqual(code, 0, err)
+        self.assertIn("All 3: 30 credits an hour", out)
+
     def test_a_variation_can_name_how_often_it_trades(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "a few times a week",
                                    "--variant", "pickier|scanner.inputs.minScore=7|pickier entries|about once a week",
