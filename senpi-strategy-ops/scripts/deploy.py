@@ -872,8 +872,31 @@ def _settings_params(arg):
     return {"strategy": arg}, note, None
 
 
+def _settings_readable(answer):
+    """A settings answer this script can read: `{legs, settings}` (one list for every leg, since a batch row
+    writes the same settings to each), or the older `{instances: [{name, settings}]}`."""
+    return isinstance(answer, dict) and (isinstance(answer.get("settings"), list) or isinstance(answer.get("instances"), list))
+
+
 def _settings_lines(answer):
-    """One line per setting, grouped under the instance name when the package has several."""
+    """One line per setting. The older per-instance answer is grouped under each instance's name."""
+    def line(s, indent=""):
+        key = s.get("key")
+        label = s.get("label") or key
+        check = "own check" if s.get("changesScanner") is True else "shares the check"
+        values = s.get("values")
+        shown = (", ".join(f"{leg} {json.dumps(v)}" for leg, v in values.items())
+                 if isinstance(values, dict) and values else json.dumps(s.get("value")))
+        also = s.get("alsoSets")
+        tail = f"; also sets {', '.join(str(k) for k in also)}" if isinstance(also, list) and also else ""
+        return f"{indent}{label}: {key} = {shown}  ({check}{tail})"
+
+    if isinstance(answer.get("settings"), list):
+        rows = [line(s) for s in answer["settings"] if isinstance(s, dict)]
+        legs = [str(leg) for leg in answer.get("legs") or []]
+        if rows and len(legs) > 1:
+            rows.insert(0, f"every leg ({', '.join(legs)}) takes these; a variation sets them on all of them:")
+        return rows
     instances = [i for i in answer.get("instances") or [] if isinstance(i, dict)]
     lines = []
     for inst in instances:
@@ -881,13 +904,7 @@ def _settings_lines(answer):
         if len(instances) > 1:
             lines.append(f"{inst.get('name') or '?'}:")
             indent = "  "
-        for s in inst.get("settings") or []:
-            if not isinstance(s, dict):
-                continue
-            key = s.get("key")
-            label = s.get("label") or key
-            check = "own check" if s.get("changesScanner") is True else "shares the check"
-            lines.append(f"{indent}{label}: {key} = {json.dumps(s.get('value'))}  ({check})")
+        lines += [line(s, indent) for s in inst.get("settings") or [] if isinstance(s, dict)]
     return lines
 
 
@@ -916,7 +933,7 @@ def cmd_settings(a):
         print(msg or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
         return EXIT_CODES["refused"]
     answer = payload.get("answer", payload) if isinstance(payload, dict) else None
-    if not isinstance(answer, dict) or not isinstance(answer.get("instances"), list):
+    if not _settings_readable(answer):
         print(r["message"] or f"{SETTINGS_METHOD}: no readable answer ({r['kind']}). Nothing was changed.",
               file=sys.stderr)
         return EXIT_INTERNAL
@@ -3659,14 +3676,18 @@ def _listed_design_value(ref, key, cache):
             payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
             if payload is not None and payload.get("ok") is not False:
                 answer = payload.get("answer", payload)
-                if isinstance(answer, dict) and isinstance(answer.get("instances"), list):
+                if _settings_readable(answer):
                     cache["answer"] = answer
     answer = cache["answer"]
     if answer is None:
         return _MISSING
     wanted = {key} if key.startswith("scanner.inputs.") or "." in key else {key, f"scanner.inputs.{key}"}
-    values = [st["value"] for inst in answer["instances"] if isinstance(inst, dict)
-              for st in inst.get("settings") or [] if isinstance(st, dict) and st.get("key") in wanted and "value" in st]
+    # A linked key (the scanner's leverage input beside strategy.default_leverage) is listed once, under alsoSets.
+    listed = (answer["settings"] if isinstance(answer.get("settings"), list)
+              else [st for inst in answer.get("instances") or [] if isinstance(inst, dict) for st in inst.get("settings") or []])
+    values = [st["value"] for st in listed
+              if isinstance(st, dict) and "value" in st
+              and (st.get("key") in wanted or wanted & set(st.get("alsoSets") or []))]
     if not values or any(not _same_value(values[0], other) for other in values[1:]):
         return _MISSING
     return values[0]

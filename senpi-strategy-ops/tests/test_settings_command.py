@@ -109,6 +109,30 @@ class Settings(_Base):
             "  window: scanner.inputs.window = 3  (own check)",
         ])
 
+    def test_one_list_for_every_leg_shows_each_legs_value_and_what_a_key_also_sets(self):
+        self.answer = _gw("ok", payload={"source": "catalog duo", "legs": ["swing", "scalp"], "settings": [
+            {**_setting("strategy.default_leverage", 5, "leverage", scanner=True, group="strategy"),
+             "alsoSets": ["scanner.inputs.leverage"]},
+            {**{k: v for k, v in _setting("strategy.margin_pct", 0, "position size", group="strategy").items() if k != "value"},
+             "values": {"swing": 20, "scalp": 10}},
+        ]})
+        code, out, _ = self._main("settings", "duo")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            "every leg (swing, scalp) takes these; a variation sets them on all of them:",
+            "leverage: strategy.default_leverage = 5  (own check; also sets scanner.inputs.leverage)",
+            "position size: strategy.margin_pct = swing 20, scalp 10  (shares the check)",
+        ])
+
+    def test_one_leg_answer_has_no_leg_line(self):
+        self.answer = _gw("ok", payload={"source": "catalog hawk", "legs": ["main"], "settings": HAWK["instances"][0]["settings"]})
+        code, out, _ = self._main("settings", "hawk")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            "stop-loss (max loss, % ROE): exit.dsl_preset.phase1.max_loss_pct = 8  (shares the check)",
+            "minimum score: scanner.inputs.minScore = 6  (own check)",
+        ])
+
     def test_the_argument_maps_to_the_one_param(self):
         sim = "simulation-11111111-2222-4333-8444-555555555555"
         with tempfile.TemporaryDirectory() as d:
@@ -128,6 +152,7 @@ class Settings(_Base):
 
     def test_no_settings_is_one_line_not_a_blank(self):
         for answer in ({"source": "catalog hawk", "instances": []},
+                       {"source": "catalog hawk", "legs": ["main"], "settings": []},
                        {"source": "catalog hawk", "instances": [{"name": "main", "settings": []}]}):
             self.answer = _gw("ok", payload=answer)
             code, out, _ = self._main("settings", "hawk")

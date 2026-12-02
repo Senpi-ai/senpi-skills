@@ -302,6 +302,18 @@ class Plan(unittest.TestCase):
             {"name": name, "settings": [{"key": k, "value": v, "label": k, "changesScanner": k.startswith("scanner.")}
                                         for k, v in values.items()]} for name, values in instances]})
 
+    def test_the_one_list_answer_and_a_key_it_lists_under_also_sets_are_read_too(self):
+        self.settings = _answer("ok", {"source": "catalog hawk", "legs": ["main"], "settings": [
+            {"key": "strategy.default_leverage", "value": 5, "label": "leverage", "changesScanner": True,
+             "alsoSets": ["scanner.inputs.leverage"]}]})
+        for setting in ("strategy.default_leverage=5", "scanner.inputs.leverage=5", "leverage=5"):
+            self.calls.clear()
+            code, out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
+                                       "--variant", f"same|{setting}|nothing changes",
+                                       "--variant", "ok|strategy.default_leverage=3|lower leverage")
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], setting)
+            self.assertIn("is already the design's own value", err)
+
     def test_a_variation_at_the_listed_design_value_is_refused_when_the_files_are_not_on_the_box(self):
         self._listed(("main", {"exit.dsl_preset.phase1.max_loss_pct": 5, "scanner.inputs.minScore": 5}))
         for setting in ("exit.dsl_preset.phase1.max_loss_pct=5", "exit.dsl_preset.phase1.max_loss_pct=5.0",
