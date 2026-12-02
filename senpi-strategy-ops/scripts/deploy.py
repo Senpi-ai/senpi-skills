@@ -2709,7 +2709,15 @@ def cmd_batch_wait(a):
     if a.json:
         print(json.dumps({"requestId": a.request_id, "outcome": outcome, "rows": answer["rows"]}, indent=2))
         return code
-    for row in answer["rows"]:
+    rows = answer["rows"]
+    if len(rows) > PLAN_COMPACT_OVER:
+        # The report the agent relays as given: counts, then only the rows that are not running. Each
+        # running row's simulation id is in `--json`.
+        print(f"{states.count('started')} of {len(rows)} running, {states.count('not_started')} did not start, "
+              f"{states.count('starting')} still starting.")
+    for row, state in zip(rows, states):
+        if len(rows) > PLAN_COMPACT_OVER and state == "started":
+            continue
         where = row.get("phase") if row.get("status") == "started" else row.get("status")
         sim = f" ({row['simulationId']})" if row.get("simulationId") else ""
         print(f"  {row.get('label')}: {where}{sim} — {row.get('detail') or ''}".rstrip(" —"))
@@ -3064,6 +3072,12 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
         head = (f"Test plan for {name}, on virtual money (nothing real moves): {len(variants)} variations of your "
                 f"running {name} simulation, which keeps running as it is." if running else
                 f"Test plan for {name}, on virtual money (nothing real moves):")
+        if not running:
+            # The count says the design row is one of them, so a quote relayed without row 1 reads short.
+            asked = (f"{len(variants)} variation{'s' if len(variants) != 1 else ''} plus {design_label}, the "
+                     f"strategy as it is" if design_label else
+                     f"the {len(variants)} you asked for plus the strategy as it is (1.)")
+            head += f" {len(variants) + 1} versions: {asked}."
         lines = [head + (f" It has {len(books)} books ({', '.join(books)}), so each version below starts "
                          f"{len(books)} simulations." if books else "")]
         if not running:

@@ -136,4 +136,4 @@ class LargeBatchesAreQuotedAndReportedShort(unittest.TestCase):
         self.assertIn("create nothing until the user says yes", VARIATIONS)
 
     def test_the_report_is_counts_plus_every_row_not_running(self):
-        self.assertIn('report counts ("10 running, 0 failed") plus each non-running row with detail', VARIATIONS)
+        self.assertIn("relay its report as given (over 5: a count line plus each non-running row with detail)", VARIATIONS)

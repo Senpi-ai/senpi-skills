@@ -150,7 +150,7 @@ class Plan(unittest.TestCase):
         code, out, err = self._catalog()
         self.assertEqual(code, 0, err)
         lines = out.strip().splitlines()
-        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves):")
+        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): 3 versions: the 2 you asked for plus the strategy as it is (1.).")
         self.assertEqual(lines[1], "1. As designed: buys breakouts with a 6% stop · trades a few times a week · "
                                    "$1,000 · 10 credits an hour")
         self.assertEqual(lines[2], "2. pickier: pickier entries: score 7 instead of 5 (scanner.inputs.minScore = 7) · "
@@ -327,7 +327,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(labels, ["as-designed"] + [f"v{i}" for i in range(1, 21)])
         self.assertEqual(len({q["requestId"] for q in quotes}), 5)
         lines = out.strip().splitlines()
-        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves):")
+        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): 21 versions: the 20 you asked for plus the strategy as it is (1.).")
         self.assertEqual(lines[1], "1. As designed: d · trades t · $1,000 · 10 credits an hour")
         self.assertEqual(lines[2], "- leverage 11–30 in steps of 1 · 20 versions · trades t · $1,000 each · "
                                    "10 credits an hour each")
