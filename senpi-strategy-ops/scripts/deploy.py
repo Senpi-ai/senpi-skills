@@ -2658,7 +2658,9 @@ def cmd_fork(pkg, a, log):
 # `batch-wait`: read a started batch until no row is still starting. Phases are the runtime's
 # (`VariantPhase`, src/deploy/batch/batch.ts); a row whose status is not `started` was refused at
 # admission and has no phase.
-BATCH_WAIT_BUDGET, BATCH_WAIT_EVERY = 240, 3
+# Short enough that START plus this wait ends well inside the exec limit an agent sets (one set 120 s or
+# less); a batch still starting is exit 6, read on with `batch-wait`.
+BATCH_WAIT_BUDGET, BATCH_WAIT_EVERY = 45, 3
 BATCH_STARTING = ("queued", "validating", "deploying")
 BATCH_NOT_STARTED = EXIT_CODES["failed"]
 
@@ -2715,7 +2717,7 @@ def cmd_batch_wait(a):
     print({"started": "Every simulation in the batch is running.",
            "not_started": "At least one did not start: report its detail above.",
            "still_starting": f"Still starting when this command stopped waiting {_budget_note()}: run "
-                             f"it again to keep waiting."}[outcome])
+                             f"`deploy.py batch-wait {a.request_id}` to keep waiting; never start it again."}[outcome])
     return code
 
 
@@ -4002,4 +4004,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # OpenClaw reads exec output through a pipe; flushed lines survive an exec killed at its limit.
+    sys.stdout.reconfigure(line_buffering=True)
     main(sys.argv)
