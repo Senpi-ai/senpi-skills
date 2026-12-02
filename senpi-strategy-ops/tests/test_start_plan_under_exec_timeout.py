@@ -33,7 +33,10 @@ sys.path.insert(0, str(TESTS))
 
 import _cli      # noqa: E402
 import deploy    # noqa: E402
-from test_deploy_plan import BATCH, _answer, _batch_quote, _chats_answer  # noqa: E402
+import mcp_client  # noqa: E402
+from test_deploy_plan import BATCH, _answer, _batch_quote  # noqa: E402
+
+SIMULATIONS_ON = ["strategy_list", "strategy_create_custom_strategy", "strategy_create_simulation_strategy"]
 
 # The shortest exec limit an agent put on start-plan on dev killed it 113 s after it began.
 SHORTEST_AGENT_LIMIT_S = 113
@@ -52,7 +55,7 @@ def _gateway(calls):
             return _answer("ok", {"requestId": params["requestId"], "rows": [
                 {"label": "as-designed", "status": "started", "phase": "validating"}]})
         if method == "sessions.list":
-            return _chats_answer(None)
+            return _answer("ok", {"sessions": [{"key": "agent:main:dashboard:x", "lastInteractionAt": time.time() * 1000}]})
         raise AssertionError(f"unexpected gateway call {method}")
     return call
 
@@ -63,7 +66,9 @@ class AStartPlanReturnsInsideTheAgentsExecLimit(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, True)
         self.root = Path(tmp)
         patches = [mock.patch.dict(os.environ, {"SENPI_STRATEGIES_DIR": tmp}),
-                   mock.patch.object(_cli, "gateway_call", _gateway([]))]
+                   mock.patch.object(_cli, "gateway_call", _gateway([])),
+                   mock.patch.object(mcp_client.MCPClient, "list_tools", lambda self, *a, **k: list(SIMULATIONS_ON),
+                                     create=True)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -84,7 +89,7 @@ class AStartPlanReturnsInsideTheAgentsExecLimit(unittest.TestCase):
         self.assertEqual(code, 0, err)
         for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):
             data = json.loads(rec.read_text())
-            data["at"] -= deploy.PLAN_MIN_GAP_S + 1
+            data["at"] -= getattr(deploy, "PLAN_MIN_GAP_S", 0) + 1
             rec.write_text(json.dumps(data))
 
         clock = [1000.0]
@@ -101,8 +106,10 @@ CHILD = textwrap.dedent("""
     import json, os, runpy, sys, time
     sys.path[:0] = [{scripts!r}, {tests!r}]
     import _cli, deploy
-    from test_start_plan_under_exec_timeout import _gateway
+    import mcp_client
+    from test_start_plan_under_exec_timeout import SIMULATIONS_ON, _gateway
     _cli.gateway_call = _gateway([])
+    mcp_client.MCPClient.list_tools = lambda self, *a, **k: list(SIMULATIONS_ON)
     with open(os.devnull, "w") as quiet:
         out, sys.stdout = sys.stdout, quiet
         try:
@@ -111,7 +118,7 @@ CHILD = textwrap.dedent("""
             pass
         sys.stdout = out
     for rec in (deploy.Path(os.environ["SENPI_STRATEGIES_DIR"]) / deploy.PLAN_RECORD_DIR).glob("*.json"):
-        data = json.loads(rec.read_text()); data["at"] -= deploy.PLAN_MIN_GAP_S + 1
+        data = json.loads(rec.read_text()); data["at"] -= getattr(deploy, "PLAN_MIN_GAP_S", 0) + 1
         rec.write_text(json.dumps(data))
     _cli.gateway_call, _sleep = _gateway([]), time.sleep
     time.sleep = lambda s: _sleep(min(s, 0.2))
