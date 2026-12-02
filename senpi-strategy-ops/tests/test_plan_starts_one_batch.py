@@ -299,6 +299,26 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertEqual(self._starts(), [])
 
+    def test_a_plan_a_later_dry_run_replaced_starts_nothing(self):
+        """On dev the agent ran `plan condor` with 2 variations, then showed the user a `call` dry run of the
+        same 2 variations of their running simulation; on the yes, start-plan started the plan: an
+        as-designed row the user never saw. The quote shown last is the one the yes answers."""
+        self.assertEqual(self._plan("condor", "--design", "d", "--trades", "t",
+                                    "--variant", "a|strategy.default_leverage=6|six",
+                                    "--variant", "b|strategy.default_leverage=8|eight")[0], 0)
+        later = {"requestId": "quote-v-1", "parentId": "simulation-11111111-2222-4333-8444-555555555555",
+                 "budgetUsd": 100, "dryRun": True,
+                 "variants": [{"label": "a", "settings": {"strategy.default_leverage": 6}},
+                              {"label": "b", "settings": {"strategy.default_leverage": 8}}]}
+        code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(later))
+        self.assertEqual(code, 0, err)
+        self.user_wrote_at = time.time()
+        code, _out, err = self._main("start-plan", "condor", "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("a later quote", err)
+        self.assertIn("deploy.py call senpi.simulations.startBatch", err)
+        self.assertEqual(self._starts(), [])
+
     def test_one_yes_starts_the_plan_once(self):
         """A second start-plan on one yes resends the same request, which the runtime answers as the batch
         already started; a re-plan in the same turn starts nothing."""
