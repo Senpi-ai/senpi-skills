@@ -215,6 +215,42 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self._assert_the_start_is_the_quote(("start-plan", str(pkg), "--user-said-yes"))
 
+    def _legs_answer(self, refuse=None):
+        """The runtime's answer for a package of several wallets: one row a leg, `<row>:<leg>`."""
+        self.one_instance_only = False
+        orig = _cli.gateway_call
+
+        def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            if method == BATCH and (params or {}).get("dryRun") and params.get("packageDir"):
+                legs = [i.name for i in deploy._pkg.load(params["packageDir"]).instances]
+                self.calls.append((method, json.loads(json.dumps(params))))
+                rows = [{"label": f"{v['label']}:{leg}", "row": v["label"], "leg": leg,
+                         "status": "would_refuse" if (v["label"], leg) == refuse else "would_start",
+                         "detail": "too small for this leg" if (v["label"], leg) == refuse else None,
+                         "creditsPerHour": 10} for v in params["variants"] for leg in legs]
+                return _answer("ok", {"requestId": params["requestId"], "dryRun": True, "rows": rows,
+                                      "creditsPerHourAfter": 10 * len(rows)})
+            return orig(method, params, rpc_timeout_ms, timeout_s)
+        _cli.gateway_call = _gateway
+
+    def test_a_package_of_several_wallets_quotes_each_row_at_the_credits_of_all_its_legs(self):
+        pkg = _write_package(self.root, "two-books", books=("long", "short"))
+        self._legs_answer()
+        code, out, err = self._plan(str(pkg), "--budget", "200", *self.VARIATIONS)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("several wallets", err)
+        self.assertIn("$200 · 20 credits an hour", out)
+        self.assertIn("All 3: 60 credits an hour", out)
+        self._assert_the_start_is_the_quote(("start-plan", str(pkg), "--user-said-yes"))
+
+    def test_a_row_with_a_leg_the_quote_would_refuse_is_named_and_nothing_starts(self):
+        pkg = _write_package(self.root, "two-books", books=("long", "short"))
+        self._legs_answer(refuse=("6pct-stop", "short"))
+        code, _out, err = self._plan(str(pkg), "--budget", "200", *self.VARIATIONS)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("6pct-stop: short: too small for this leg", err)
+        self.assertEqual(self._starts(), [])
+
     def test_a_template_of_several_wallets_with_a_fork_quotes_and_starts_that_fork(self):
         self.one_instance_only = False
         template = _write_package(self.root, "spider", books=("long", "short"), template=True)

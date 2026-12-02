@@ -2778,7 +2778,7 @@ def _plan_quote(params):
     params = {"requestId": f"quote-{key}-{int(time.time())}", **params, "dryRun": True}
     r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
     payload = r["payload"] if isinstance(r["payload"], dict) else {}
-    rows = payload.get("rows") if r["kind"] == "ok" and payload.get("dryRun") is True else None
+    rows = _rows_by_variant(payload.get("rows"), params["variants"]) if r["kind"] == "ok" and payload.get("dryRun") is True else None
     if not isinstance(rows, list) or len(rows) != len(params["variants"]):
         return None, None, [], r["message"] or f"the quote answered {r['kind']}", r["kind"] == "refused"
     refusals = [f"{row.get('label')}: {row.get('detail') or row.get('reason')}"
@@ -2788,6 +2788,26 @@ def _plan_quote(params):
         return None, None, refusals, None if refusals else "the quote named no credits an hour", False
     after = payload.get("creditsPerHourAfter")
     return each, after if isinstance(after, (int, float)) else None, [], None, False
+
+
+def _rows_by_variant(rows, variants):
+    """The quote's rows, one per variant. A package of several wallets answers one row a leg
+    (`row`, `leg`): a variant costs the credits of all its legs and would refuse when any leg would."""
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("row") is not None for r in rows):
+        return rows
+    labels = [v["label"] for v in variants]
+    legs = {label: [r for r in rows if r["row"] == label] for label in labels}
+    if any(not group for group in legs.values()) or sum(map(len, legs.values())) != len(rows):
+        return rows
+    out = []
+    for label, group in legs.items():
+        refused = [r for r in group if r.get("status") == "would_refuse"]
+        credits = [r.get("creditsPerHour") for r in group]
+        numeric = all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in credits)
+        out.append({"label": label, "status": "would_refuse" if refused else "would_start",
+                    "detail": "; ".join(f"{r.get('leg')}: {r.get('detail') or r.get('reason')}" for r in refused) or None,
+                    "creditsPerHour": sum(credits) if numeric else None})
+    return out
 
 
 def _plan_variants(variants):
