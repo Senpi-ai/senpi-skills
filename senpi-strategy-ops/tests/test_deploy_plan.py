@@ -371,6 +371,31 @@ class Plan(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertEqual(list((self.root / deploy.PLAN_RECORD_DIR).glob("*.json")), [])
 
+    def test_a_label_with_percent_or_spaces_is_converted_and_the_quote_and_record_use_it(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                   "--variant", "stop-4%|leverage=4|stop at 4%",
+                                   "--variant", "stop 5 %|leverage=6|stop at 5%")
+        self.assertEqual(code, 0, err)
+        [quote] = [p for m, p in self.calls if m == BATCH]
+        self.assertEqual([v["label"] for v in quote["variants"]], ["as-designed", "stop-4pct", "stop-5-pct"])
+        self.assertIn("stop-4pct", out)
+        [rec] = [json.loads(f.read_text()) for f in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json")]
+        self.assertEqual([v["label"] for v in rec["variants"]], ["stop-4pct", "stop-5-pct"])
+
+    def test_labels_that_convert_to_the_same_label_are_refused_naming_it(self):
+        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t",
+                                    "--variant", "stop-4%|leverage=4|a", "--variant", "stop-4pct|leverage=6|b")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("stop-4pct is used twice", err)
+        self.assertEqual(self.calls, [])
+
+    def test_plan_label_conversions(self):
+        for raw, want in [("stop-4%", "stop-4pct"), ("lev 3x", "lev-3x"), ("+2 lev", "plus2-lev"),
+                          ("tp/sl 2:1", "tp-sl-2-1"), ("v1", "v1"), ("a.b_c", "a.b_c"), ("%", "pct"), ("!!", "")]:
+            self.assertEqual(deploy.plan_label(raw), want, raw)
+        with self.assertRaises(deploy.PlanInputError):
+            deploy.parse_plan_variant("!!|leverage=2|x")
+
     def test_labels_that_differ_only_in_case_are_refused_before_any_quote(self):
         code, _out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY[:8],
                                     "--variant", "V1|leverage=99|again")
