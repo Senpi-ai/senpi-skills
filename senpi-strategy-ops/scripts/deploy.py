@@ -113,6 +113,11 @@ from mcp_client import MCPClient  # noqa: E402
 # up (a 60 s CLI START once did, and the job funded a wallet after this script had exited), so it
 # goes through `_recover_lost_start`.
 START_RPC_MS, START_WALL_S = 30000, 40
+# A simulation quote (`startBatch` dry run) resolves every row and leg before it answers, and the bridge
+# records it whatever this script does. A plan of a strategy with several wallets on a box running many
+# simulations took 21-57 s, so a quote gets its own longer budget: a quote that times out is a plan the
+# user never sees, and a retry is a second quote.
+QUOTE_RPC_MS, QUOTE_WALL_S = 120000, 130
 STATUS_RPC_MS, STATUS_WALL_S = 30000, 40
 STATUS_TIMEOUT = 30     # MCP `strategy_list` budget in verify
 # After a START whose reply was lost: how long to keep reading the job record for our job.
@@ -656,7 +661,7 @@ def _simulation_dry_run(pkg, method, params, a):
         raise SystemExit(0)
     quote_params = {k: v for k, v in params.items() if k != "userSaidYes"}
     quote_params["dryRun"] = True
-    r = _gw(method, quote_params, START_RPC_MS, START_WALL_S)
+    r = _gw(method, quote_params, QUOTE_RPC_MS, QUOTE_WALL_S)
     payload = r["payload"] if isinstance(r["payload"], dict) else {}
     if r["kind"] == "ok" and payload.get("dryRun") is True:
         print(f"Quote for {pkg.id} as a simulation (virtual money, nothing real moves):")
@@ -813,8 +818,9 @@ def cmd_call(a):
               f"it is: '<their word>|-|the strategy as it is'), relayed as given; end your turn; on their yes, "
               f"`deploy.py start-plan {params['strategy']} --budget {budget:g} --user-said-yes`.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    r = _gw(a.method, params, START_RPC_MS if starts else _cli.READ_RPC_MS,
-            START_WALL_S if starts else _cli.READ_WALL_S)
+    quote = starts and params.get("dryRun") is True
+    r = _gw(a.method, params, QUOTE_RPC_MS if quote else START_RPC_MS if starts else _cli.READ_RPC_MS,
+            QUOTE_WALL_S if quote else START_WALL_S if starts else _cli.READ_WALL_S)
     if _cli.is_sigkill(r["rc"]):
         return _cli.emit_oom("  " + _cli.oom_stop(
             "Whether it ran is not known." if starts else "Nothing was changed by this read.",
@@ -2867,7 +2873,7 @@ def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=Non
         params = {"requestId": f"quote-{_plan_key(ref)}-{stamp}-{n}", **_plan_batch_source(ref, local),
                   "budgetUsd": budget, "dryRun": True, "variants": batch,
                   **({"forkedFrom": forked_from} if forked_from else {})}
-        r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
+        r = _gw("senpi.simulations.startBatch", params, QUOTE_RPC_MS, QUOTE_WALL_S)
         payload = r["payload"] if isinstance(r["payload"], dict) else {}
         rows = _rows_by_variant(payload.get("rows"), batch) if r["kind"] == "ok" and payload.get("dryRun") is True else None
         if not isinstance(rows, list) or len(rows) != len(batch):
@@ -3081,7 +3087,7 @@ def cmd_plan(a):
     if off is not None:
         print(off[1], file=sys.stderr)
         return off[0]
-    begin_command_budget(START_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label)) + 1))
+    begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label)) + 1))
     try:
         return _plan_quote_and_print(a, variants, budgets, design_label, replaces)
     finally:

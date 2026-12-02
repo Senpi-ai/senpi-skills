@@ -70,8 +70,12 @@ class Call(unittest.TestCase):
                                                       "senpi.simulations.batchStatus"])
 
     def test_a_batch_start_gets_the_start_timeout_not_the_read_one(self):
-        self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1", "dryRun": true}')
+        self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1", "userSaidYes": true}')
         self.assertEqual(self.calls[0][2], deploy.START_RPC_MS)
+
+    def test_a_batch_quote_waits_longer_than_a_start(self):
+        self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1", "dryRun": true}')
+        self.assertGreater(self.calls[0][2], deploy.START_RPC_MS)
 
     def test_a_deploy_start_is_refused_with_nothing_sent(self):
         for method in ("senpi.deploy.start", "senpi.deploy.startSimulation", "senpi.deleteRuntime"):
