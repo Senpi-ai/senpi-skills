@@ -109,6 +109,15 @@ instance — which is also how each instance gets its own proof.
 Another deploy is running. Watch it (`python3 deploy.py status`) and do not re-run `create`. There is nothing
 to cancel; a wedged job times out and frees the slot on its own.
 
+### `[E_BATCH_ALREADY_STARTED]`
+
+`plan`, `start-plan` or `call senpi.simulations.startBatch` was refused: this box started the same strategy with
+the same variants in the last 6 hours and at least one of those simulations still runs. Nothing was started.
+Read the earlier batch (`deploy.py batch-wait <requestId>`) and restart only rows that are not running, through
+the same batch (`deploy.py runtime <package> --simulation --request-id <requestId>`). `--again` only when the
+user explicitly asks to run the same versions again alongside the running ones. Closing the earlier batch lifts
+the refusal; an unreadable list of simulations never causes it.
+
 ### `[E_ROLLBACK_INCOMPLETE]`
 
 A wallet this deploy created and funded had its install fail, and the

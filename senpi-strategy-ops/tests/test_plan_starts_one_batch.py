@@ -127,6 +127,9 @@ class APlanStartsAsOneBatch(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 

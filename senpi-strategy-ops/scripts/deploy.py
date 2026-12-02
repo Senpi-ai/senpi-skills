@@ -705,7 +705,8 @@ def _take_live_needs_the_runtime(a):
 # `call`: the runtime methods the skill text names, through the gateway. `senpi call` runs only where
 # the runtime daemon is installed; `openclaw gateway call` answers in plugin mode too.
 CALL_METHODS = {"senpi.packages.list": False, "senpi.packages.get": False,
-                "senpi.simulations.startBatch": True, "senpi.simulations.batchStatus": False}
+                "senpi.simulations.startBatch": True, "senpi.simulations.batchStatus": False,
+                "senpi.strategies.settings": False}
 
 
 def _call_batch_too_large(method, params):
@@ -819,12 +820,22 @@ def cmd_call(a):
               f"`deploy.py start-plan {params['strategy']} --budget {budget:g} --user-said-yes`.", file=sys.stderr)
         return EXIT_CODES["refused"]
     quote = starts and params.get("dryRun") is True
+    batch_rows = (params["variants"] if starts and not quote and isinstance(params.get("variants"), list) else None)
+    batch_key = _call_batch_key(params) if batch_rows else None
+    if batch_key:
+        rid = params.get("requestId")
+        refusal = _started_batch_guard(batch_key, batch_rows, [rid] if isinstance(rid, str) else (),
+                                       getattr(a, "again", False))
+        if refusal is not None:
+            return refusal
     r = _gw(a.method, params, QUOTE_RPC_MS if quote else START_RPC_MS if starts else _cli.READ_RPC_MS,
             QUOTE_WALL_S if quote else START_WALL_S if starts else _cli.READ_WALL_S)
     if _cli.is_sigkill(r["rc"]):
         return _cli.emit_oom("  " + _cli.oom_stop(
             "Whether it ran is not known." if starts else "Nothing was changed by this read.",
             "the box is out of memory"), False, {"method": a.method})
+    if batch_key and r["kind"] in ("ok", "transport", "timeout") and isinstance(params.get("requestId"), str):
+        _note_batch_started(batch_key, {params["requestId"]: batch_rows})
     if r["kind"] == "ok":
         if a.method == "senpi.simulations.startBatch" and params.get("dryRun") is True:
             if isinstance(r["payload"], dict) and r["payload"].get("dryRun") is True:
@@ -846,6 +857,102 @@ def cmd_call(a):
         print(f"  No answer came back: the batch MAY have started. Read it with `deploy.py batch-wait "
               f"<its requestId>` before anything else.", file=sys.stderr)
     return EXIT_CODES["refused"] if r["kind"] == "refused" else EXIT_INTERNAL
+
+
+SETTINGS_METHOD = "senpi.strategies.settings"
+SETTINGS_OLD_RUNTIME = "this box's runtime has no settings list; read the strategy's runtime.yaml for keys"
+
+
+def _settings_params(arg):
+    """`settings <id-or-dir>` → `(params, note, error)`, resolving the source exactly as `plan` does
+    (`_plan_source_ref`, which never makes a fork): `simulation-…` is a parentId; a package directory an
+    absolute packageDir; otherwise a catalog id. An explicit path (`/` in it, or a leading `.` or `~`) that
+    is no package is an error, never a catalog lookup."""
+    if arg.startswith("simulation-"):
+        return {"parentId": arg}, None, None
+    ref = os.path.expanduser(arg)
+    try:
+        pkg, note = _plan_source_ref(ref)
+    except _fork.ForkError as e:
+        return None, None, f"[INVALID_REQUEST] {arg}: {e}. Nothing was read."
+    if pkg is not None and (Path(pkg) / "strategy.yaml").is_file():
+        return {"packageDir": str(Path(pkg).resolve())}, note, None
+    if "/" in arg or arg.startswith((".", "~")):
+        return None, None, f"[INVALID_REQUEST] {arg!r} is not a strategy package (no strategy.yaml there). Nothing was read."
+    return {"strategy": arg}, note, None
+
+
+def _settings_readable(answer):
+    """A settings answer this script can read: `{legs, settings}` (one list for every leg, since a batch row
+    writes the same settings to each), or the older `{instances: [{name, settings}]}`."""
+    return isinstance(answer, dict) and (isinstance(answer.get("settings"), list) or isinstance(answer.get("instances"), list))
+
+
+def _settings_lines(answer):
+    """One line per setting. The older per-instance answer is grouped under each instance's name."""
+    def line(s, indent=""):
+        key = s.get("key")
+        label = s.get("label") or key
+        check = "own check" if s.get("changesScanner") is True else "shares the check"
+        values = s.get("values")
+        shown = (", ".join(f"{leg} {json.dumps(v)}" for leg, v in values.items())
+                 if isinstance(values, dict) and values else json.dumps(s.get("value")))
+        also = s.get("alsoSets")
+        tail = f"; also sets {', '.join(str(k) for k in also)}" if isinstance(also, list) and also else ""
+        return f"{indent}{label}: {key} = {shown}  ({check}{tail})"
+
+    if isinstance(answer.get("settings"), list):
+        rows = [line(s) for s in answer["settings"] if isinstance(s, dict)]
+        legs = [str(leg) for leg in answer.get("legs") or []]
+        if rows and len(legs) > 1:
+            rows.insert(0, f"every leg ({', '.join(legs)}) takes these; a variation sets them on all of them:")
+        return rows
+    instances = [i for i in answer.get("instances") or [] if isinstance(i, dict)]
+    lines = []
+    for inst in instances:
+        indent = ""
+        if len(instances) > 1:
+            lines.append(f"{inst.get('name') or '?'}:")
+            indent = "  "
+        lines += [line(s, indent) for s in inst.get("settings") or [] if isinstance(s, dict)]
+    return lines
+
+
+def cmd_settings(a):
+    """Read-only: the keys a variation may change. Exit 0 listed · 2 refused (the runtime's message) · 1 unreadable."""
+    params, note, bad = _settings_params(a.target)
+    if bad:
+        print(bad, file=sys.stderr)
+        return EXIT_INTERNAL
+    if note:
+        print(note, file=sys.stderr)
+    r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+    if _cli.is_sigkill(r["rc"]):
+        return _cli.emit_oom("  " + _cli.oom_stop("Nothing was changed by this read.",
+                                                   "the box is out of memory"), False, {"method": SETTINGS_METHOD})
+    if r["kind"] == "unknown_method" or (r["kind"] == "cli_parse" and "unknown method" in (r["message"] or "")):
+        print(SETTINGS_OLD_RUNTIME, file=sys.stderr)
+        return EXIT_INTERNAL
+    if r["kind"] == "refused":
+        print(r["message"] or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    payload = r["payload"] if r["kind"] == "ok" else None
+    if isinstance(payload, dict) and payload.get("ok") is False:
+        err = payload.get("error")
+        msg = err.get("message") if isinstance(err, dict) else err
+        print(msg or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    answer = payload.get("answer", payload) if isinstance(payload, dict) else None
+    if not _settings_readable(answer):
+        print(r["message"] or f"{SETTINGS_METHOD}: no readable answer ({r['kind']}). Nothing was changed.",
+              file=sys.stderr)
+        return EXIT_INTERNAL
+    if a.json:
+        print(json.dumps(answer, indent=2))
+        return 0
+    lines = _settings_lines(answer)
+    print("\n".join(lines) if lines else f"no settings found for {a.target}")
+    return 0
 
 
 def _journal_read(pkg_id):
@@ -2665,7 +2772,51 @@ BATCH_STARTING = ("queued", "validating", "deploying")
 BATCH_NOT_STARTED = EXIT_CODES["failed"]
 
 
+JOB_RECORD_LOST = "running (job record lost)"
+
+
+def _row_interrupted(row):
+    return "interrupted" in (row.get("status"), row.get("phase"))
+
+
+def _is_open(o):
+    return _cli.strategy_open(o) and str(_cli.strategy_status(o) or "").upper() != "STOPPED"
+
+
+def _row_runs(row, number, batch_id, open_rows):
+    """Whether this batch row's simulation is open: the list row with the row's simulation id, else the one
+    whose variant name (`skillName`) ends `-<tag>-<row number>`: the runtime names variants
+    `<strategy prefix>-<batchId[6:12]>-<row number>` (the prefix can be cut short). Closed, failed and
+    stopped simulations do not count."""
+    sid = row.get("simulationId")
+    if isinstance(sid, str) and sid:
+        return any(_cli.strategy_id_of(o) == sid and _is_open(o) for o in open_rows)
+    if not (isinstance(batch_id, str) and len(batch_id) >= 12):
+        return False
+    suffix = f"-{batch_id[6:12]}-{number}".lower()
+    return any(_is_open(o) and str(_cli.strategy_skill_declared(o) or "").lower().endswith(suffix)
+               for o in open_rows)
+
+
+def _recheck_interrupted(rows, batch_id=None):
+    """`interrupted` rows read against the user's open simulations, once for the whole batch: the runtime can
+    prune a job record of a simulation that deployed and runs. A row found running is marked
+    `jobRecordLost` (and counts as running); the rest, and every row when the read fails, stay as reported."""
+    interrupted = [r for r in rows if _row_interrupted(r)]
+    if not interrupted:
+        return rows
+    open_rows = _open_simulations()
+    if open_rows is None:
+        print("note: the user's open simulations could not be read, so whether the interrupted rows run was not "
+              "checked; they stay interrupted as reported.", file=sys.stderr)
+        return rows
+    return [{**r, "jobRecordLost": True} if _row_interrupted(r) and _row_runs(r, n, batch_id, open_rows) else r
+            for n, r in enumerate(rows, start=1)]
+
+
 def _batch_row_state(row):
+    if row.get("jobRecordLost"):
+        return "started"
     if row.get("status") != "started":
         return "not_started"
     phase = row.get("phase")
@@ -2704,6 +2855,8 @@ def cmd_batch_wait(a):
         print(f"Could not read batch {a.request_id}: {failure or 'no answer'} {_budget_note()}. Nothing was "
               f"started or changed by this command.", file=sys.stderr)
         return EXIT_INTERNAL
+    answer["rows"] = _recheck_interrupted(answer["rows"], answer.get("batchId"))
+    _remember_simulation_ids(a.request_id, answer["rows"], answer.get("batchId"))
     states = [_batch_row_state(row) for row in answer["rows"]]
     outcome, code = (("not_started", BATCH_NOT_STARTED) if "not_started" in states else
                      ("still_starting", EXIT_PENDING) if "starting" in states else ("started", 0))
@@ -2711,7 +2864,8 @@ def cmd_batch_wait(a):
         print(json.dumps({"requestId": a.request_id, "outcome": outcome, "rows": answer["rows"]}, indent=2))
         return code
     for row in answer["rows"]:
-        where = row.get("phase") if row.get("status") == "started" else row.get("status")
+        where = (JOB_RECORD_LOST if row.get("jobRecordLost") else
+                 row.get("phase") if row.get("status") == "started" else row.get("status"))
         sim = f" ({row['simulationId']})" if row.get("simulationId") else ""
         print(f"  {row.get('label')}: {where}{sim} — {row.get('detail') or ''}".rstrip(" —"))
     print({"started": "Every simulation in the batch is running.",
@@ -2803,22 +2957,47 @@ def _plan_money(v):
     return f"${v:,.0f}" if float(v).is_integer() else f"${v:,.2f}"
 
 
+def _plan_resolve(ref):
+    """The read-only part of choosing what `plan` quotes: `("dir", path)` for a path or a package of the user's
+    own, `("catalog", None)` for a catalog batch, `("fork", pkg)` for a catalog template of several wallets
+    (which a catalog batch refuses and `plan` quotes as the user's fork of it). Reads only."""
+    if "/" in ref or Path(ref).is_dir():
+        return "dir", _pkg.resolve_pkg_dir(ref)
+    try:
+        pkg = _pkg.load(ref)
+    except Exception:  # noqa: BLE001 — not on this box: the catalog batch quotes it
+        return "catalog", None
+    if not _forks_as_template(pkg, ref):
+        return "dir", Path(pkg.dir)
+    if len(pkg.instances) <= 1:
+        return "catalog", None
+    return "fork", pkg
+
+
+def _plan_source_ref(ref):
+    """`(dir, note)`: the directory `plan` would quote for `ref`, or None for the catalog, without ever making
+    the user's fork. `note` says why a several-wallet template lists the catalog (no fork yet). A fork
+    conflict raises `_fork.ForkError`."""
+    kind, pkg = _plan_resolve(ref)
+    if kind != "fork":
+        return pkg, None
+    owner = _username()
+    if owner:
+        dest, reused = _fork.resolve(pkg, _pkg.strategies_root(), owner=owner, simulation=True)
+        if reused:
+            return dest, None
+    return None, f"no fork of {ref} yet; listing the catalog's settings"
+
+
 def _plan_source(ref):
     """`(dir, copy)`: the package directory `plan` quotes and starts as one `packageDir` batch, or None for
     a catalog batch; `copy` names the user's fork when `dir` is it. A path or a package of the user's own
     quotes as itself. A catalog template of several wallets, which a catalog batch refuses, quotes the
     user's fork of it, edits and all, made now when there is none: the start runs exactly the directory
     the quote names."""
-    if "/" in ref or Path(ref).is_dir():
-        return _pkg.resolve_pkg_dir(ref), None
-    try:
-        pkg = _pkg.load(ref)
-    except Exception:  # noqa: BLE001 — not on this box: the catalog batch quotes it
-        return None, None
-    if not _forks_as_template(pkg, ref):
-        return Path(pkg.dir), None
-    if len(pkg.instances) <= 1:
-        return None, None
+    kind, pkg = _plan_resolve(ref)
+    if kind != "fork":
+        return pkg, None
     owner = _username()
     if not owner:
         raise PlanInputError(f"{ref} has several wallets and simulates as the user's own copy, and their Senpi "
@@ -2833,13 +3012,7 @@ def _plan_source(ref):
 
 def _plan_source_is_local(ref):
     """Whether `plan` quotes `ref` as a package directory, read without making the user's copy."""
-    if "/" in ref or Path(ref).is_dir():
-        return True
-    try:
-        pkg = _pkg.load(ref)
-    except Exception:  # noqa: BLE001
-        return False
-    return not _forks_as_template(pkg, ref) or len(pkg.instances) > 1
+    return _plan_resolve(ref)[0] != "catalog"
 
 
 def _several_wallets(local):
@@ -3121,16 +3294,15 @@ def cmd_plan(a):
         if len(variants) + bool(design_label) > 1 and not (a.design and a.trades):
             raise PlanInputError("a test plan needs --design (one sentence) and --trades (how often it "
                                  "should trade)")
+        unread = []  # settings whose design value is not on disk: checked against the settings list below
         for v in variants:
             v["settings"] = _full_setting_keys(a.package, v)
             for key, value in v["settings"].items():
                 have = _design_value(a.package, key)
-                if have is not _MISSING and _same_value(have, value):
-                    raise PlanInputError(f"--variant {v['label']}: {key} = {value!r} is already the design's "
-                                         f"own value, so it changes nothing. If the user asked for the strategy "
-                                         f"as it is, that is the design row: '{v['label']}|-|the strategy as it "
-                                         f"is'; else leave that setting out; never change another setting to "
-                                         f"make it differ")
+                if have is _MISSING:
+                    unread.append((v["label"], key, value))
+                elif _same_value(have, value):
+                    raise PlanInputError(_design_value_refusal(v["label"], key, value))
         budgets = [a.budget] if a.budget is not None else parse_budget_choices(a.budget_choices)
         if a.budget is not None and a.budget_choices is not None:
             raise PlanInputError("pass --budget (the user named one) or --budget-choices, not both")
@@ -3146,6 +3318,21 @@ def cmd_plan(a):
     if off is not None:
         print(off[1], file=sys.stderr)
         return off[0]
+    local = _plan_source_is_local(a.package)
+    refusal = _started_batch_guard(_plan_key(a.package), _batch_rows(
+        _plan_batches(variants, design_label, local), _auto_baseline(variants, design_label, local)), (),
+        getattr(a, "again", False))
+    if refusal is not None:
+        return refusal
+    # The design's files are not on the box when the agent took its keys from `deploy.py settings`; the same
+    # list then gives the design's values, read only once everything else about the plan holds.
+    listed = {}
+    for label, key, value in unread:
+        have = _listed_design_value(a.package, key, listed)
+        if have is not _MISSING and _same_value(have, value):
+            print(f"[INVALID_REQUEST] {_design_value_refusal(label, key, value)}. Nothing was quoted or started.",
+                  file=sys.stderr)
+            return EXIT_CODES["refused"]
     # + 2: the health read, and one more quote when the first names more books than the batches were split for
     begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label)) + 2))
     try:
@@ -3324,7 +3511,7 @@ def _plan_record(ref):
     return rec if isinstance(rec, dict) else None
 
 
-def _note_started(ref, rec, request_ids):
+def _note_started(ref, rec, request_ids, rows_by_rid=None):
     """Keeps the request ids a start of this plan was sent as, so a later start the runtime refuses as
     spent names the batches the yes already started, and `runtime --simulation` restarts them."""
     try:
@@ -3332,6 +3519,202 @@ def _note_started(ref, rec, request_ids):
                                                       "startedBatches": request_ids}))
     except OSError:
         pass
+    _note_batch_started(_plan_key(ref), rows_by_rid or {})
+
+
+# A batch this box started is remembered (strategy, request ids, each request's rows by hash and label, the
+# simulation ids a read of it named) so a start of any of those versions can be refused while it still runs.
+BATCH_RECORD_PREFIX = "started-"
+BATCH_GUARD_TTL_S = 6 * 3600
+
+
+def _batch_rows(batches, auto_first=False):
+    """The rows of `batches` as label and settings; `auto_first` marks the first as the baseline row `plan`
+    added itself, which keeps its row number but is never matched by the guard."""
+    rows = [{"label": r.get("label"), "settings": r.get("settings") or {}} for b in batches for r in b]
+    if auto_first and rows:
+        rows[0]["auto"] = True
+    return rows
+
+
+def _auto_baseline(variants, design_label, local):
+    """Whether `_plan_batches` adds its own `as-designed` row to this plan."""
+    return not design_label and (bool(local) or len(variants) != 1)
+
+
+def _same_number(settings, whole):
+    """`settings` with every number (never a bool) in one form: a float, or with `whole` an integral one as an
+    int. The agent writes one value as `7` in one chat and `7.0` in the next; both are the same version."""
+    def one(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return v
+        if whole:
+            return int(v) if isinstance(v, int) or (math.isfinite(v) and v.is_integer()) else v
+        return float(v)
+    return {k: one(v) for k, v in settings.items()}
+
+
+def _row_hash(row, whole=False):
+    """One version: its label and settings, numbers compared by value (`7` and `7.0` are one version)."""
+    settings = row.get("settings") or {}
+    if isinstance(settings, dict):
+        settings = _same_number(settings, whole)
+    return hashlib.sha256(json.dumps([str(row.get("label")).strip().lower(), settings],
+                                     sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _row_hashes(row):
+    """Every hash a recorded row of this version may carry: the one recorded now (numbers as floats), and the
+    whole-number form, which is what a record written before numbers were compared by value holds for `7`."""
+    return {_row_hash(row), _row_hash(row, whole=True)}
+
+
+def _batch_records_dir():
+    return _pkg.strategies_root() / PLAN_RECORD_DIR
+
+
+def _fresh_batch_records(key):
+    """`[(path, record)]` of the batches this box started for `key` within the TTL; older records are deleted."""
+    out = []
+    try:
+        paths = list(_batch_records_dir().glob(f"{BATCH_RECORD_PREFIX}*.json"))
+    except OSError:
+        return out
+    for path in paths:
+        try:
+            rec = json.loads(path.read_text())
+            fresh = isinstance(rec, dict) and time.time() - rec["at"] <= BATCH_GUARD_TTL_S
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not fresh:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        elif rec.get("strategy") == key and isinstance(rec.get("batches"), dict):
+            out.append((path, rec))
+    return out
+
+
+def _call_batch_key(params):
+    """What names the strategy of a `call` batch, the same word `plan` keys it by."""
+    for k in ("strategy", "packageDir"):
+        if isinstance(params.get(k), str) and params[k].strip():
+            return _plan_key(params[k])
+    if isinstance(params.get("parentId"), str) and params["parentId"].strip():
+        return "parent:" + params["parentId"].strip()
+    return None
+
+
+def _note_batch_started(key, rows_by_rid):
+    """Records that this box started these request ids (`{requestId: rows}`) of `key`; one record per start,
+    joined to an earlier one that shares a request id. Best-effort."""
+    rows_by_rid = {r: rows for r, rows in rows_by_rid.items() if isinstance(r, str) and rows}
+    if not key or not rows_by_rid:
+        return
+    mine = {r: [{"hash": _row_hash(x), "label": x.get("label"), **({"auto": True} if x.get("auto") else {})}
+                for x in rows] for r, rows in rows_by_rid.items()}
+    path, old = None, {}
+    for p, rec in _fresh_batch_records(key):
+        if set(rec["batches"]) & set(mine):
+            path, old = p, rec
+            break
+    if path is None:
+        digest = hashlib.sha256(f"{key}|{sorted(mine)[0]}".encode()).hexdigest()[:24]
+        path = _batch_records_dir() / f"{BATCH_RECORD_PREFIX}{digest}.json"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"strategy": key, "batches": {**old.get("batches", {}), **mine},
+                                    "at": time.time(), "rowSims": old.get("rowSims", {}),
+                                    "batchIds": old.get("batchIds", {})}))
+    except OSError:
+        pass
+
+
+def _remember_simulation_ids(request_id, rows, batch_id=None):
+    """Adds what a read of batch `request_id` named, row by row (simulation ids, the batch id), to the
+    record of the batch it belongs to."""
+    found = {f"{request_id}:{n}": r["simulationId"] for n, r in enumerate(rows, start=1)
+             if isinstance(r, dict) and isinstance(r.get("simulationId"), str) and r["simulationId"]}
+    if not found and not batch_id:
+        return
+    try:
+        paths = list(_batch_records_dir().glob(f"{BATCH_RECORD_PREFIX}*.json"))
+    except OSError:
+        return
+    for path in paths:
+        try:
+            rec = json.loads(path.read_text())
+            if request_id in rec.get("batches", {}):
+                rec["rowSims"] = {**rec.get("rowSims", {}), **found}
+                if isinstance(batch_id, str) and batch_id:
+                    rec["batchIds"] = {**rec.get("batchIds", {}), request_id: batch_id}
+                path.write_text(json.dumps(rec))
+        except (OSError, ValueError, AttributeError):
+            continue
+
+
+def _open_labels(rec, wanted, open_rows):
+    """The labels of the recorded rows whose hash is in `wanted` (never the auto baseline row) and whose
+    simulation is open, by the matcher batch-wait uses (the row's simulation id, else the variant name
+    `-<tag>-<row number>`). A batch whose read failed or has no such row is tied through the simulation id and
+    batch id remembered for that row; a row tied to nothing is not counted."""
+    labels = []
+    for rid, rows in rec["batches"].items():
+        if not any(x["hash"] in wanted and not x.get("auto") for x in rows):
+            continue
+        r = _gw("senpi.simulations.batchStatus", {"requestId": rid}, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+        read = (r["payload"].get("rows") if r["kind"] == "ok" and isinstance(r["payload"], dict) else None)
+        batch_id = (r["payload"].get("batchId") if read is not None else None) or (rec.get("batchIds") or {}).get(rid)
+        for n, row in enumerate(rows, start=1):
+            if row["hash"] not in wanted or row.get("auto"):
+                continue
+            got = read[n - 1] if isinstance(read, list) and n - 1 < len(read) and isinstance(read[n - 1], dict) \
+                else None
+            if got is None:
+                sid = (rec.get("rowSims") or {}).get(f"{rid}:{n}")
+                got = {"simulationId": sid} if sid else {}
+            if _row_runs(got, n, batch_id, open_rows):
+                labels.append(row["label"])
+    return labels
+
+
+def _started_batch_guard(key, rows, request_ids=(), again=False):
+    """None to go on, else the exit code of the refusal `[E_BATCH_ALREADY_STARTED]`: a version (label and
+    settings) of this start was started on this box for the same strategy in the last 6 hours and its
+    simulation still runs. `again` skips it; a start sharing a request id with a recorded batch is a retry of
+    it, not a second one. An unreadable list of simulations does not block."""
+    if again or not key or not rows:
+        return None
+    mine = {h for r in rows if isinstance(r, dict) and not r.get("auto") for h in _row_hashes(r)}
+    if not mine:
+        return None
+    records = [(p, rec) for p, rec in _fresh_batch_records(key)
+               if not set(request_ids) & set(rec["batches"])
+               and mine & {x["hash"] for b in rec["batches"].values() for x in b if not x.get("auto")}]
+    if not records:
+        return None
+    open_rows = _open_simulations()
+    if open_rows is None:
+        print("note: the user's open simulations could not be read, so the check for versions already started "
+              "did not run and this start goes on.", file=sys.stderr)
+        return None
+    labels, rids = [], []
+    for _p, rec in records:
+        found = _open_labels(rec, mine, open_rows)
+        if found:
+            labels += found
+            rids += list(rec["batches"])
+    if not labels:
+        return None
+    rids = list(dict.fromkeys(rids))
+    package = key[len("parent:"):] if key.startswith("parent:") else key
+    print(f"[E_BATCH_ALREADY_STARTED] Nothing was started: these versions of {key} are already running from "
+          f"batch {', '.join(rids)} on this box: {', '.join(dict.fromkeys(map(str, labels)))}.\n"
+          f"  Next: if a row of it was reported interrupted, read `deploy.py batch-wait {rids[-1]}`; restart "
+          f"only through the same batch: `deploy.py runtime {package} --simulation --request-id {rids[-1]}`. "
+          f"Never start a new plan or batch for versions of a batch that was already started. Only if the user "
+          f"explicitly asks to run the same versions again alongside the running ones, re-run this with "
+          f"--again.", file=sys.stderr)
+    return EXIT_CODES["refused"]
 
 
 def _fresh_plan(ref):
@@ -3436,9 +3819,15 @@ def cmd_start_plan(a):
     forked = {"forkedFrom": rec["forked_from"]} if rec.get("forked_from") else {}
     plan_flag = "" if abs(budget - PLAN_BUDGET_USD) < 0.005 else f" --budget {budget:g}"
     earlier = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
+    auto = _auto_baseline(rec.get("variants") or [], rec.get("design_label"), rec.get("local"))
     begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
     try:
-        sent, refused, unconfirmed, ids = [], [], [], []
+        refusal = _started_batch_guard(key, _batch_rows(batches, auto),
+                                       [_plan_request_id(key, rec, budget, n) for n in range(1, k + 1)],
+                                       getattr(a, "again", False))
+        if refusal is not None:
+            return refusal
+        sent, refused, unconfirmed, ids, rows_by_rid = [], [], [], [], {}
         for n, batch in enumerate(batches, start=1):
             rid = _plan_request_id(key, rec, budget, n)
             what = f"Batch {n} of {k} ({', '.join(str(v.get('label')) for v in batch)})"
@@ -3447,9 +3836,10 @@ def cmd_start_plan(a):
                                                      **forked}, START_RPC_MS, START_WALL_S)
             if r["kind"] not in NOT_DISPATCHED and r["kind"] != "refused":
                 ids.append(rid)
+                rows_by_rid[rid] = _batch_rows([batch], auto and n == 1)
             if _cli.is_sigkill(r["rc"]):
                 if ids:
-                    _note_started(a.package, rec, ids)
+                    _note_started(a.package, rec, ids, rows_by_rid)
                 return _cli.emit_oom("  " + _cli.oom_stop(
                     f"Whether batch {n} of {k} started is not known, and no batch after it was sent.",
                     "the box is out of memory"))
@@ -3461,7 +3851,7 @@ def cmd_start_plan(a):
             else:
                 sent.append((what, rid))
         if ids:
-            _note_started(a.package, rec, ids)
+            _note_started(a.package, rec, ids, rows_by_rid)
         codes = [EXIT_INTERNAL] * bool(unconfirmed) + [EXIT_CODES["refused"]] * bool(refused)
         wait_until = time.monotonic() + BATCH_WAIT_BUDGET
         for what, rid in sent:
@@ -3678,6 +4068,43 @@ def _full_setting_keys(ref, variant):
     return out
 
 
+def _design_value_refusal(label, key, value):
+    return (f"--variant {label}: {key} = {value!r} is already the design's own value, so it changes nothing. If "
+            f"the user asked for the strategy as it is, that is the design row: '{label}|-|the strategy as it "
+            f"is'; else leave that setting out; never change another setting to make it differ")
+
+
+def _listed_design_value(ref, key, cache):
+    """The design's value for a variation key as `senpi.strategies.settings` lists it, for a strategy whose
+    files are not on this box (the agent took its keys from `deploy.py settings` and never fetched them), or
+    _MISSING. One read per plan (`cache`). A key several books list with different values has no single design
+    value, so it is _MISSING; so is any read that fails or a runtime without the method: the check then does
+    not run, as it did not before."""
+    if "answer" not in cache:
+        cache["answer"] = None
+        params, _note, bad = _settings_params(ref)
+        if not bad:
+            r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+            payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
+            if payload is not None and payload.get("ok") is not False:
+                answer = payload.get("answer", payload)
+                if _settings_readable(answer):
+                    cache["answer"] = answer
+    answer = cache["answer"]
+    if answer is None:
+        return _MISSING
+    wanted = {key} if key.startswith("scanner.inputs.") or "." in key else {key, f"scanner.inputs.{key}"}
+    # A linked key (the scanner's leverage input beside strategy.default_leverage) is listed once, under alsoSets.
+    listed = (answer["settings"] if isinstance(answer.get("settings"), list)
+              else [st for inst in answer.get("instances") or [] if isinstance(inst, dict) for st in inst.get("settings") or []])
+    values = [st["value"] for st in listed
+              if isinstance(st, dict) and "value" in st
+              and (st.get("key") in wanted or wanted & set(st.get("alsoSets") or []))]
+    if not values or any(not _same_value(values[0], other) for other in values[1:]):
+        return _MISSING
+    return values[0]
+
+
 def _same_value(a, b):
     if isinstance(a, bool) or isinstance(b, bool):
         return a is b
@@ -3749,6 +4176,9 @@ def _main(argv):
                     help="Seconds the job waits to observe one verified scanner tick (0 skips).")
     pc.add_argument("--dry-run", action="store_true")
     _simulation_flag(pc)
+    pc.add_argument("--again", action="store_true",
+                    help="Skip the check for a simulation batch of these same versions already running. Only for when the user "
+                            "explicitly asks to run the same versions again alongside the running ones.")
     pc.add_argument("--from-simulation", dest="from_simulation", default=None, metavar="SIMULATION_ID",
                     help="Take a simulation live: deploy this package live and keep that simulation's group, "
                          "variant and settings. Not with --simulation.")
@@ -3835,6 +4265,14 @@ def _main(argv):
                                          + ", ".join(CALL_METHODS) + ". Prints the answer as JSON.")
     pcall.add_argument("method", help="One of: " + ", ".join(CALL_METHODS))
     pcall.add_argument("--params", default="{}", help="The method's params, a JSON object.")
+    pcall.add_argument("--again", action="store_true",
+                       help="Skip the check for a batch of these same versions already running. Only for when the user "
+                            "explicitly asks to run the same versions again alongside the running ones.")
+
+    pset = sub.add_parser("settings", help="READ-ONLY: list the keys a variation may change, with each one's value "
+                                           "and whether it needs its own check (senpi.strategies.settings).")
+    pset.add_argument("target", help="Catalog id, simulation-<id>, or a package dir.")
+    pset.add_argument("--json", action="store_true", help="Print the runtime's answer as JSON.")
 
     pbw = sub.add_parser("batch-wait",
                          help="READ-ONLY: wait for a started simulation batch (senpi.simulations.batchStatus) "
@@ -3852,6 +4290,9 @@ def _main(argv):
                      help="The budget they picked, when the plan offered choices. Default: the one it quoted.")
     psp.add_argument("--user-said-yes", dest="user_said_yes", action="store_true",
                      help="The user said an explicit yes to the plan in a message after it was shown.")
+    psp.add_argument("--again", action="store_true",
+                     help="Skip the check for a batch of these same versions already running. Only for when the user "
+                            "explicitly asks to run the same versions again alongside the running ones.")
 
     pp = sub.add_parser("plan",
                         help="READ-ONLY: quote a strategy and its variations (up to 99) as simulations "
@@ -3868,6 +4309,9 @@ def _main(argv):
     pp.add_argument("--name", default=None, help="The strategy's name as the user knows it.")
     pp.add_argument("--replaces", default=None, metavar="SIMULATION_ID",
                     help="The running simulation this one replaces: start-plan stops it only once the new one runs.")
+    pp.add_argument("--again", action="store_true",
+                    help="Skip the check for a batch of these same versions already running. Only for when the user "
+                            "explicitly asks to run the same versions again alongside the running ones.")
     pp.add_argument("--forked-from", dest="forked_from", default=None, metavar="STRATEGY_ID",
                     help="The hand-off's `Source strategy id`: the batch's forkedFrom, so every variation records "
                          "that strategy as its parent. start-plan sends what the plan recorded.")
@@ -3920,6 +4364,8 @@ def _main(argv):
         return 0
     if a.cmd == "call":
         sys.exit(cmd_call(a))
+    if a.cmd == "settings":
+        sys.exit(cmd_settings(a))
     if a.cmd == "batch-wait":
         sys.exit(cmd_batch_wait(a))
     if a.cmd == "start-plan":
