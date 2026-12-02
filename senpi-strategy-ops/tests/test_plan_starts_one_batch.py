@@ -291,6 +291,49 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(slept, [15])
         self.assertNotIn("end your turn", err)
 
+    def _fresh_once(self):
+        slept, answers = [], [{"kind": "refused", "code": "E_QUOTE_TOO_FRESH", "message":
+                               "[E_QUOTE_TOO_FRESH] Nothing was started: this exact batch was quoted 16 seconds ago. "
+                               "Show the user the quote, ask whether to start it, and end your turn."}]
+        deploy._sleep = slept.append
+        gateway = _cli.gateway_call
+
+        def _gw(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            if method == BATCH and not (params or {}).get("dryRun") and answers:
+                self.calls.append((method, json.loads(json.dumps(params))))
+                return {**_answer("refused"), **answers.pop()}
+            return gateway(method, params, rpc_timeout_ms, timeout_s)
+        _cli.gateway_call = _gw
+        return slept
+
+    def _call_dry_run_shown(self):
+        batch = {"parentId": "simulation-11111111-2222-4333-8444-555555555555", "budgetUsd": 100,
+                 "variants": [{"label": "a", "settings": {"strategy.default_leverage": 6}}]}
+        code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params",
+                                     json.dumps({"requestId": "quote-v-2", "dryRun": True, **batch}))
+        self.assertEqual(code, 0, err)
+        for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("call-*.json"):
+            rec.write_text(json.dumps({"at": json.loads(rec.read_text())["at"] - deploy.PLAN_MIN_GAP_S - 1}))
+        return {"requestId": "start-v-2", "dryRun": False, "userSaidYes": True, **batch}
+
+    def test_a_quick_yes_to_a_call_dry_run_starts_it_without_asking_again(self):
+        start = self._call_dry_run_shown()
+        self.user_wrote_at = time.time()
+        slept = self._fresh_once()
+        code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(start))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._starts()), 2)
+        self.assertEqual(slept, [15])
+
+    def test_a_too_fresh_call_start_with_no_reply_since_its_dry_run_waits_for_nothing(self):
+        start = self._call_dry_run_shown()
+        self.user_wrote_at = time.time() - 3600
+        slept = self._fresh_once()
+        code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(start))
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(slept, [])
+        self.assertLessEqual(len(self._starts()), 1)
+
     def test_a_quote_too_fresh_with_no_reply_since_the_plan_is_still_refused(self):
         pkg = _write_package(self.root, "my-moose")
         self.assertEqual(self._plan(str(pkg))[0], 0)
