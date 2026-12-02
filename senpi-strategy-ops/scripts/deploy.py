@@ -762,8 +762,8 @@ def cmd_call(a):
                 f"{count} simulations in one batch; a batch takes at most {PLAN_MAX_SIMULATIONS} (the design and "
                 f"{PLAN_MAX_VARIATIONS} variations)")
         print(f"[E_BATCH_TOO_LARGE] {what}. Nothing was quoted or started.\n"
-              f"  Next: pick up to {PLAN_MAX_VARIATIONS} variations and quote that batch. Offer the rest as a second "
-              f"batch, started only after its own quote and the user's yes to it. Never start it another way.",
+              f"  Next: tell the user one batch starts up to {PLAN_MAX_SIMULATIONS} simulations and ask which to "
+              f"run; quote only those, in one batch. Never split it into batches or start it another way.",
               file=sys.stderr)
         return EXIT_CODES["refused"]
     quote = starts and params.get("dryRun") is True
@@ -2656,8 +2656,9 @@ def cmd_batch_wait(a):
 
 PLAN_QUESTION = "Simulate these first, or take it live as it is now?"
 PLAN_BUDGET_USD = 1000.0
-PLAN_MAX_VARIATIONS = 4
-PLAN_MAX_SIMULATIONS = 1 + PLAN_MAX_VARIATIONS
+# The runtime's per-batch limit (MAX_BATCH_SIMULATIONS): one quote and one yes start up to 100.
+PLAN_MAX_SIMULATIONS = 100
+PLAN_MAX_VARIATIONS = PLAN_MAX_SIMULATIONS - 1
 _VARIANT_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}\Z")
 
 
@@ -2907,9 +2908,9 @@ def cmd_plan(a):
     try:
         variants = [parse_plan_variant(t) for t in (a.variant or [])]
         if len(variants) > PLAN_MAX_VARIATIONS:
-            raise PlanInputError("a test plan has two to four variations (--variant), each with every "
-                                 "setting it changes; one --variant quotes one simulation with its settings, "
-                                 "none the strategy as it is")
+            raise PlanInputError(f"a test plan has up to {PLAN_MAX_VARIATIONS} variations (--variant), each "
+                                 "with every setting it changes; one --variant quotes one simulation with its "
+                                 "settings, none the strategy as it is")
         if len(variants) > 1 and not (a.design and a.trades):
             raise PlanInputError("a test plan needs --design (one sentence) and --trades (how often it "
                                  "should trade)")
@@ -3354,8 +3355,8 @@ def _main(argv):
                      help="The user said an explicit yes to the plan in a message after it was shown.")
 
     pp = sub.add_parser("plan",
-                        help="READ-ONLY: quote a strategy and two to four variations as simulations "
-                             "and print the test plan to relay as given. Starts nothing.")
+                        help=f"READ-ONLY: quote a strategy and up to {PLAN_MAX_VARIATIONS} variations as "
+                             "simulations in one batch and print the test plan to relay as given. Starts nothing.")
     pp.add_argument("package", help="Catalog id (e.g. hawk) or the package dir the user's strategy lives in.")
     pp.add_argument("--design", default=None, help="The strategy as designed, in one plain sentence (required with --variant).")
     pp.add_argument("--trades", default=None, help="How often it should trade, in plain words (required with --variant).")
