@@ -2,7 +2,7 @@
 name: senpi-strategy-ops
 description: >-
   Deploy / monitor / close a NAMED Senpi trading strategy. Monitoring is on demand:
-  never an agent-turn cron to watch a strategy — the runtime
+  never an agent-turn cron — the runtime
   supervises it at zero model cost. Simulations: virtual money on a copy of Hyperliquid, no real balance read or moved; recommended before live, after the user's yes.
   Use when the user names a strategy to run — "install spider", "deploy polar",
   "set up kodiak", "reinstall athena", "run the spider strategy", "is my strategy live?",
@@ -23,10 +23,8 @@ description: >-
   in senpi-strategy-author, the only skill that knows the scanner / yaml / DSL
   schema — and "tighten the ratchet / change the tiers / the locks" on a LIVE strategy
   is applied here (update --apply), never parked "for the next position". `deploy.py
-  create <id> --budget <usd>` takes a package live end to end (it gates the package,
-  then runs the runtime's detached deploy job; watch with `deploy.py status`);
-  close.py tears down (flattens positions,
-  returns funds). Before a live budget question ops runs THE WALKTHROUGH (Step 0.75; one sim: a short confirm):
+  create <id> --budget <usd>` takes a package live (gates it, then runs
+  the runtime's deploy job; watch with `deploy.py status`); close.py flattens and returns funds. Before a live budget question ops runs THE WALKTHROUGH (Step 0.75; one sim: a short confirm):
   what the template does, how it is set, the two levers worth shifting — all in
   bullets and plain words, never a config key — and its name: every template deploys
   as the user's own fork, named after their Senpi username (`deploy.py create <template>` → `ignas-phalanx`,
