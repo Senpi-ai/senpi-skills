@@ -711,6 +711,21 @@ def _write_call_quote(params):
         print(f"note: the quote could not be recorded ({e}); its start will ask for the quote again.", file=sys.stderr)
 
 
+def _call_quoted_at(params):
+    """When the quote a `call` batch start stands on was shown: its `call` dry run, else its catalog plan."""
+    paths = [_call_quote_path(params)]
+    if isinstance(params.get("strategy"), str) and params["strategy"]:
+        paths.append(_plan_record_path(params["strategy"]))
+    for path in paths:
+        try:
+            at = json.loads(path.read_text()).get("at")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            return at
+    return None
+
+
 def _call_quote_on_record(params):
     """None when `call` quoted this exact batch with a dry run in an earlier turn within PLAN_RECORD_TTL_S."""
     try:
@@ -809,8 +824,16 @@ def cmd_call(a):
         print(f"[E_NO_PLAN] Nothing was started: {why}. A batch starts only as the user saw it quoted, after "
               f"their yes in a later message.\n  Next: {nxt}.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    r = _gw(a.method, params, START_RPC_MS if starts else _cli.READ_RPC_MS,
-            START_WALL_S if starts else _cli.READ_WALL_S)
+    quoted_at = _call_quoted_at(params) if a.method == "senpi.simulations.startBatch" and starts else None
+    if quoted_at is not None and params.get("dryRun") is not True:
+        begin_command_budget(2 * START_WALL_S + BOX_QUOTE_MIN_AGE_S)
+        try:
+            r = _start_after_the_yes(params, quoted_at)
+        finally:
+            end_command_budget()
+    else:
+        r = _gw(a.method, params, START_RPC_MS if starts else _cli.READ_RPC_MS,
+                START_WALL_S if starts else _cli.READ_WALL_S)
     if _cli.is_sigkill(r["rc"]):
         return _cli.emit_oom("  " + _cli.oom_stop(
             "Whether it ran is not known." if starts else "Nothing was changed by this read.",
@@ -3141,13 +3164,16 @@ BOX_QUOTE_MIN_AGE_S = 30   # the runtime's QUOTE_MIN_AGE_MS
 _QUOTED_AGO = re.compile(r"quoted (\d+) seconds ago")
 
 
-def _start_after_the_yes(params):
-    """Sends the start `start-plan` checked the user's reply for. A yes sooner than the box quote's minimum
-    age is refused E_QUOTE_TOO_FRESH: the reply is already on record, so wait out the rest of that age and
-    send the same start once more instead of asking the user again."""
+def _start_after_the_yes(params, quoted_at=None):
+    """Sends a batch start after the user's yes. A yes sooner than the box quote's minimum age is refused
+    E_QUOTE_TOO_FRESH: when the user wrote after the quote (`start-plan`'s gate checked it; for a `call`
+    start, `quoted_at` is its dry run's time and is checked here), wait out the rest of that age and send
+    the same start once more instead of asking the user again."""
     r = _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
     m = _QUOTED_AGO.search(r.get("message") or "") if r.get("code") == "E_QUOTE_TOO_FRESH" else None
     if r["kind"] != "refused" or m is None:
+        return r
+    if quoted_at is not None and _user_wrote_since(quoted_at) is not True:
         return r
     _sleep(max(1, BOX_QUOTE_MIN_AGE_S - int(m.group(1)) + 1))
     return _gw("senpi.simulations.startBatch", params, START_RPC_MS, START_WALL_S)
