@@ -705,7 +705,8 @@ def _take_live_needs_the_runtime(a):
 # `call`: the runtime methods the skill text names, through the gateway. `senpi call` runs only where
 # the runtime daemon is installed; `openclaw gateway call` answers in plugin mode too.
 CALL_METHODS = {"senpi.packages.list": False, "senpi.packages.get": False,
-                "senpi.simulations.startBatch": True, "senpi.simulations.batchStatus": False}
+                "senpi.simulations.startBatch": True, "senpi.simulations.batchStatus": False,
+                "senpi.strategies.settings": False}
 
 
 def _call_batch_too_large(method, params):
@@ -846,6 +847,85 @@ def cmd_call(a):
         print(f"  No answer came back: the batch MAY have started. Read it with `deploy.py batch-wait "
               f"<its requestId>` before anything else.", file=sys.stderr)
     return EXIT_CODES["refused"] if r["kind"] == "refused" else EXIT_INTERNAL
+
+
+SETTINGS_METHOD = "senpi.strategies.settings"
+SETTINGS_OLD_RUNTIME = "this box's runtime has no settings list; read the strategy's runtime.yaml for keys"
+
+
+def _settings_params(arg):
+    """`settings <id-or-dir>` → `(params, note, error)`, resolving the source exactly as `plan` does
+    (`_plan_source_ref`, which never makes a fork): `simulation-…` is a parentId; a package directory an
+    absolute packageDir; otherwise a catalog id. An explicit path (`/` in it, or a leading `.` or `~`) that
+    is no package is an error, never a catalog lookup."""
+    if arg.startswith("simulation-"):
+        return {"parentId": arg}, None, None
+    ref = os.path.expanduser(arg)
+    try:
+        pkg, note = _plan_source_ref(ref)
+    except _fork.ForkError as e:
+        return None, None, f"[INVALID_REQUEST] {arg}: {e}. Nothing was read."
+    if pkg is not None and (Path(pkg) / "strategy.yaml").is_file():
+        return {"packageDir": str(Path(pkg).resolve())}, note, None
+    if "/" in arg or arg.startswith((".", "~")):
+        return None, None, f"[INVALID_REQUEST] {arg!r} is not a strategy package (no strategy.yaml there). Nothing was read."
+    return {"strategy": arg}, note, None
+
+
+def _settings_lines(answer):
+    """One line per setting, grouped under the instance name when the package has several."""
+    instances = [i for i in answer.get("instances") or [] if isinstance(i, dict)]
+    lines = []
+    for inst in instances:
+        indent = ""
+        if len(instances) > 1:
+            lines.append(f"{inst.get('name') or '?'}:")
+            indent = "  "
+        for s in inst.get("settings") or []:
+            if not isinstance(s, dict):
+                continue
+            key = s.get("key")
+            label = s.get("label") or key
+            check = "own check" if s.get("changesScanner") is True else "shares the check"
+            lines.append(f"{indent}{label}: {key} = {json.dumps(s.get('value'))}  ({check})")
+    return lines
+
+
+def cmd_settings(a):
+    """Read-only: the keys a variation may change. Exit 0 listed · 2 refused (the runtime's message) · 1 unreadable."""
+    params, note, bad = _settings_params(a.target)
+    if bad:
+        print(bad, file=sys.stderr)
+        return EXIT_INTERNAL
+    if note:
+        print(note, file=sys.stderr)
+    r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+    if _cli.is_sigkill(r["rc"]):
+        return _cli.emit_oom("  " + _cli.oom_stop("Nothing was changed by this read.",
+                                                   "the box is out of memory"), False, {"method": SETTINGS_METHOD})
+    if r["kind"] == "unknown_method" or (r["kind"] == "cli_parse" and "unknown method" in (r["message"] or "")):
+        print(SETTINGS_OLD_RUNTIME, file=sys.stderr)
+        return EXIT_INTERNAL
+    if r["kind"] == "refused":
+        print(r["message"] or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    payload = r["payload"] if r["kind"] == "ok" else None
+    if isinstance(payload, dict) and payload.get("ok") is False:
+        err = payload.get("error")
+        msg = err.get("message") if isinstance(err, dict) else err
+        print(msg or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    answer = payload.get("answer", payload) if isinstance(payload, dict) else None
+    if not isinstance(answer, dict) or not isinstance(answer.get("instances"), list):
+        print(r["message"] or f"{SETTINGS_METHOD}: no readable answer ({r['kind']}). Nothing was changed.",
+              file=sys.stderr)
+        return EXIT_INTERNAL
+    if a.json:
+        print(json.dumps(answer, indent=2))
+        return 0
+    lines = _settings_lines(answer)
+    print("\n".join(lines) if lines else f"no settings found for {a.target}")
+    return 0
 
 
 def _journal_read(pkg_id):
@@ -2801,22 +2881,47 @@ def _plan_money(v):
     return f"${v:,.0f}" if float(v).is_integer() else f"${v:,.2f}"
 
 
+def _plan_resolve(ref):
+    """The read-only part of choosing what `plan` quotes: `("dir", path)` for a path or a package of the user's
+    own, `("catalog", None)` for a catalog batch, `("fork", pkg)` for a catalog template of several wallets
+    (which a catalog batch refuses and `plan` quotes as the user's fork of it). Reads only."""
+    if "/" in ref or Path(ref).is_dir():
+        return "dir", _pkg.resolve_pkg_dir(ref)
+    try:
+        pkg = _pkg.load(ref)
+    except Exception:  # noqa: BLE001 — not on this box: the catalog batch quotes it
+        return "catalog", None
+    if not _forks_as_template(pkg, ref):
+        return "dir", Path(pkg.dir)
+    if len(pkg.instances) <= 1:
+        return "catalog", None
+    return "fork", pkg
+
+
+def _plan_source_ref(ref):
+    """`(dir, note)`: the directory `plan` would quote for `ref`, or None for the catalog, without ever making
+    the user's fork. `note` says why a several-wallet template lists the catalog (no fork yet). A fork
+    conflict raises `_fork.ForkError`."""
+    kind, pkg = _plan_resolve(ref)
+    if kind != "fork":
+        return pkg, None
+    owner = _username()
+    if owner:
+        dest, reused = _fork.resolve(pkg, _pkg.strategies_root(), owner=owner, simulation=True)
+        if reused:
+            return dest, None
+    return None, f"no fork of {ref} yet; listing the catalog's settings"
+
+
 def _plan_source(ref):
     """`(dir, copy)`: the package directory `plan` quotes and starts as one `packageDir` batch, or None for
     a catalog batch; `copy` names the user's fork when `dir` is it. A path or a package of the user's own
     quotes as itself. A catalog template of several wallets, which a catalog batch refuses, quotes the
     user's fork of it, edits and all, made now when there is none: the start runs exactly the directory
     the quote names."""
-    if "/" in ref or Path(ref).is_dir():
-        return _pkg.resolve_pkg_dir(ref), None
-    try:
-        pkg = _pkg.load(ref)
-    except Exception:  # noqa: BLE001 — not on this box: the catalog batch quotes it
-        return None, None
-    if not _forks_as_template(pkg, ref):
-        return Path(pkg.dir), None
-    if len(pkg.instances) <= 1:
-        return None, None
+    kind, pkg = _plan_resolve(ref)
+    if kind != "fork":
+        return pkg, None
     owner = _username()
     if not owner:
         raise PlanInputError(f"{ref} has several wallets and simulates as the user's own copy, and their Senpi "
@@ -2831,13 +2936,7 @@ def _plan_source(ref):
 
 def _plan_source_is_local(ref):
     """Whether `plan` quotes `ref` as a package directory, read without making the user's copy."""
-    if "/" in ref or Path(ref).is_dir():
-        return True
-    try:
-        pkg = _pkg.load(ref)
-    except Exception:  # noqa: BLE001
-        return False
-    return not _forks_as_template(pkg, ref) or len(pkg.instances) > 1
+    return _plan_resolve(ref)[0] != "catalog"
 
 
 def _several_wallets(local):
@@ -3688,6 +3787,11 @@ def _main(argv):
     pcall.add_argument("method", help="One of: " + ", ".join(CALL_METHODS))
     pcall.add_argument("--params", default="{}", help="The method's params, a JSON object.")
 
+    pset = sub.add_parser("settings", help="READ-ONLY: list the keys a variation may change, with each one's value "
+                                           "and whether it needs its own check (senpi.strategies.settings).")
+    pset.add_argument("target", help="Catalog id, simulation-<id>, or a package dir.")
+    pset.add_argument("--json", action="store_true", help="Print the runtime's answer as JSON.")
+
     pbw = sub.add_parser("batch-wait",
                          help="READ-ONLY: wait for a started simulation batch (senpi.simulations.batchStatus) "
                               "until no row is still starting, then print each row. Starts nothing.")
@@ -3772,6 +3876,8 @@ def _main(argv):
         return 0
     if a.cmd == "call":
         sys.exit(cmd_call(a))
+    if a.cmd == "settings":
+        sys.exit(cmd_settings(a))
     if a.cmd == "batch-wait":
         sys.exit(cmd_batch_wait(a))
     if a.cmd == "start-plan":
