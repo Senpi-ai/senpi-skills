@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.23.2"
+  version: "3.23.7"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -65,7 +65,7 @@ The user is the driver and Senpi is the tool: what goes live is theirs, shaped b
 
 - **Offer the start; don't pre-pick it.** Build it from scratch together (the interview below), or start from a template if they would like one. A specific idea leads with building; an open ask with no idea yet can offer either. Search templates (`senpi-strategy-discover`: their words as `--theme`, any stocks or coins they name as `--assets`) only when they want one or name one, never before; a named ticker never turns the ask into research on that asset, and checking tickers against `market_list_instruments` is a build step. A template fits only if it trades the same idea (the market, the edge, the horizon), not just the same asset; if you'd call it "not a tight fit", it doesn't fit: say none fits and build. One fitting template, by name, never a menu.
 - **A mandate is still their strategy.** "Trade for me", "you pick", "be aggressive": ask the one or two questions that turn it into a thesis (what they believe will move, how much risk they take), then build. Never hand-pick positions for them.
-- **Then propose the test, unprompted, with one command.** Once there is a design (built here, or a template they picked), pick two to four variations, each changing one setting the design left open (a variation the user asked for keeps every setting they named, `;` between them in its `--variant`; never drop one) (scoring, a scanner threshold, entry management, exit management; [`references/variations.md`](references/variations.md)), and run `python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py plan <package dir or catalog id> --design "<one sentence>" --trades "<how often>" --variant "<label>|<key>=<value>[;<key>=<value>…]|<what it tests>[|<how often it trades>]"` (one `--variant` each; `--budget` if they named one). Relay what it prints as given, adding nothing, and end your turn: it carries the quote and ends "simulate these first, or take it live as it is now?". Only "yes", "simulate", "go" or a tapped budget in their next message starts them, with the command its note names; "your call" or "sounds good" is not a yes: recommend, and ask again.
+- **Then propose the test, unprompted, with one command.** Once there is a design (built here, or a template they picked), pick two to four variations, each changing one setting the design left open (a variation the user asked for keeps every setting they named, `;` between them in its `--variant`; never drop one) (scoring, a scanner threshold, entry management, exit management; [`references/variations.md`](references/variations.md)), and run `python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py plan <package dir or catalog id> --design "<one sentence>" --trades "<how often>" --variant "<label>|<key>=<value>[;<key>=<value>…]|<what it tests>[|<how often it trades>]"` (one `--variant` each; `--budget` if they named one). Relay what it prints as given, adding nothing, and end your turn: it carries the quote and ends "simulate these first, or take it live as it is now?". If it exits `[E_SIMULATIONS_OFF]`, simulations are off: no test and no simulation pitch; offer live. Only "yes", "simulate", "go" or a tapped budget in their next message starts them, with the command its note names; "your call" or "sounds good" is not a yes: recommend, and ask again.
 - **Follow the user.** No simulation pitch when they ask to launch a strategy live, or to take a simulation live (ops `--from-simulation`): go. After a no, don't ask again in that conversation. When their recent strategies went straight live (`status.py --recent` in senpi-strategy-ops), lead with "go live now, or simulate a few options first?". A lasting preference they state ("I don't simulate") goes in MEMORY.md in their words, and you follow it.
 - **Make a template theirs.** Ops deploys a template as their fork (`<User>'s <Template>`); the variations are how they make it theirs, and so is a lever or a rule of their own ("Editing an existing strategy"). If they want it unchanged, it goes as it is, with no re-pitch.
 - **Cost is a fact, never a sales line.** Building takes roughly two to three times the agent work of deploying a template, and every simulation uses credits each hour it runs. Say it when asked and in the test plan; never use it to steer them to a template or away from a test.
@@ -96,7 +96,9 @@ ticker, field name, enum value, unit, MCP tool/arg, or output key compiles fine,
 and ask — never paper over the gap with a plausible value.** This is not optional polish; it is the
 single most common way a strategy silently does nothing.
 
-**And when you cannot check a source, run the code.** `openclaw senpi validate <recipe-dir> --stage import`
+`senpi …` is the runtime's own CLI and works while the agent sleeps; where it answers *not installed on this box yet*, run the same command as `openclaw senpi …` (same flags, output and exit codes).
+
+**And when you cannot check a source, run the code.** `senpi validate <recipe-dir> --stage import`
 loads every scanner file in about a second, with no credentials and no wallet — the fastest way to
 find out that a name you were confident about does not resolve. Use it while you write, not only at
 the end. **`<recipe-dir>` is the directory holding the `runtime.yaml`** — the package root for the
@@ -278,9 +280,9 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
 9. **THE GATE — `senpi validate`. Authoring is not done until this is green.**
    ```
    # FLAT (stage 2's default: no `instances:` list) — the recipe is at the root, so the root is the target:
-   openclaw senpi validate /data/workspace/strategies/<id>
+   senpi validate /data/workspace/strategies/<id>
    # `instances:` LISTED — one run per instance, each pointed at its own dir:
-   openclaw senpi validate /data/workspace/strategies/<id>/<instance>
+   senpi validate /data/workspace/strategies/<id>/<instance>
    ```
    **Point it at the directory holding that instance's `runtime.yaml`.** It resolves ONE recipe, so
    the target is whichever directory holds one: the package **root** for the flat layout you built at
@@ -336,12 +338,12 @@ or shut down anything the user is already running. So:
 
 - **Default to running it alongside.** If the user already has a strategy live, the new one gets its
   **own new wallet** and runs concurrently. **Never tell the user they must stop an existing strategy
-  to start a new one — that is wrong.** "You're already running X, so this needs its own wallet"
-  is a one-line statement of fact, not a blocker.
-- **Multiple strategies / wallets at once is normal and encouraged** — a long book beside a short
-  hedge, a swing leg beside a scalp leg, several theses in parallel. Each is fully isolated (its own
-  wallet, slots, risk gates); they don't share margin or interfere. A "fund" that is one long
-  strategy + one short hedge is just **two instances / two wallets**, deployed and running together.
+  to start a new one** — wallets never block each other; only the strategy limits can (running and new
+  per cycle). Closing one frees only a running slot, and is the user's choice. "You're already running X, so this needs its own wallet" is a fact.
+- **Multiple strategies / wallets at once is normal — within the user's strategy limits.** Each is fully
+  isolated (own wallet, slots, risk gates), but every wallet is one strategy against the plan's limits:
+  before proposing more than one, call `strategy_get_limits`; when `enforced` is true, size the proposal
+  to `runningLeft` and `startsLeft` (a `null` left is no limit); another plan's limits come from the `senpi-account-status` plan table, never memory. If `strategy_get_limits` fails (`SERR185`, a timeout, `NOT_FOUND`), retry once at most (never after `NOT_FOUND`), then propose as if there were no limits and say nothing about it: the deploy and strategy-manager still enforce them. If a multi-wallet design does not fit, say so and quote `summary`; never drop one leg of a hedged design to make it fit. A long book + short hedge "fund" is **two instances / two wallets**, two slots.
 - **Funding the new wallet** ($10/wallet floor) comes from the embedded wallet at deploy. If the
   embedded wallet is short on USDC because funds are in other strategies, **offer options** — deposit
   more, or `strategy_withdraw_funds` from an existing strategy (it keeps running) and fund the new
@@ -401,13 +403,13 @@ warns on fee options the order type ignores.
 
 ## Handoff & the live gate — deploy is `senpi-strategy-ops` (NEVER raw MCP); "done" means verified LIVE
 
-A package an outside AI uploaded (`deploy.py call senpi.packages.list`) is not one you authored: it runs only as simulations and can't go live yet. Say so, and never copy it into the strategies root. Authoring produces the **package** only; going live is a **separate, gated loop**, and a strategy is live
+A package an outside AI uploaded (`deploy.py call senpi.packages.list`) is not one you authored: it can go live only from one of its simulations, after the user approves that exact code, where the runtime offers that (senpi-strategy-ops, taking a simulation live). Never copy it into the strategies root. Authoring produces the **package** only; going live is a **separate, gated loop**, and a strategy is live
 only once **`senpi-strategy-ops` deploys it AND that deploy's report says `overall: live`**. Walk the full
 loop every time:
 
 > **Was this an edit to a strategy that is ALREADY LIVE?** (you changed the scoring / scanner / DSL of a
 > deployed package — "make my live strategy more aggressive", re-tune, re-score) — then hand it to
-> **`senpi-strategy-ops`**, which applies it IN PLACE with `openclaw senpi update`: no close, no fresh
+> **`senpi-strategy-ops`**, which applies it IN PLACE with `senpi update`: no close, no fresh
 > wallet, no market exit — call it an **update**, never a "redeploy". **Re-running `create` will NOT apply it** — the deploy verb is idempotent, so it
 > adopts the existing wallet and leaves the deployed scanner as it is. Tell the user two things:
 > `dsl_preset` is **forward-only** — new entries only, never a position already open (other `exit:` fields
@@ -435,9 +437,9 @@ loop every time:
    [`refusal-playbook.md`](../senpi-strategy-ops/references/refusal-playbook.md).
 4. **GATE — the deploy report's `overall`**: `live` (every instance installed **and** a scanner tick
    observed) is the only value you may call live. `installed-unobserved` means the tick was not seen in
-   the window — say exactly that and re-read `openclaw senpi scanner -r <runtime_id>` in a few minutes;
+   the window — say exactly that and re-read `senpi scanner -r <runtime_id>` in a few minutes;
    `refused` / `failed` name their cause — fix it and re-run. Re-read the verdict **read-only** with
-   `openclaw senpi deploy status` (or `status.py <id>` / `deploy.py verify <id>`, both read-only). The
+   `senpi deploy status` (or `status.py <id>` / `deploy.py verify <id>`, both read-only). The
    command that RESUMES a deploy is `deploy.py runtime <id>` (or `create <id> --budget <usd>`): that one
    installs, starts trading, and can create+fund a wallet — reach for it only when you mean to resume.
    **Never tell the user it's live until a report says `overall: live`.**
