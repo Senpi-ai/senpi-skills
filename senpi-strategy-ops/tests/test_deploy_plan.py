@@ -367,9 +367,73 @@ class Plan(unittest.TestCase):
         self.assertEqual(groups, [
             "- exit.stop 4–6 in steps of 1 · 3 versions · trades t · $1,000 each · 10 credits an hour each",
             "- risk.lev 2, 5 · 2 versions · trades t · $1,000 each · 10 credits an hour each",
-            "- exit.stop 3; risk.lev 9 (each version sets all) · 1 version · trades t · $1,000 each · "
+            "- exit.stop/risk.lev: 3/9 · 1 version · trades t · $1,000 each · "
             "10 credits an hour each"])
         self.assertIn("All 7: 70 credits an hour (1680 a day)", out)
+
+    def _plan6(self, *variants, extra=()):
+        return self._run("hawk", "--design", "d", "--trades", "t", *extra, *variants)
+
+    @staticmethod
+    def _v(label, settings, pace=None):
+        return ("--variant", f"{label}|{settings}|x" + (f"|{pace}" if pace else ""))
+
+    def _groups(self, out):
+        return [ln for ln in out.splitlines() if ln.startswith("- ")]
+
+    def test_two_settings_that_are_not_a_cross_product_keep_their_pairs(self):
+        vs = [x for i, st in enumerate(["a=2;b=3", "a=3;b=2", "a=2;b=2", "a=3;b=3", "a=2;b=4"])
+              for x in self._v(f"v{i}", st)]
+        code, out, err = self._plan6(*vs)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._groups(out)[0].split(" · ")[0], "- a/b: 2/3, 3/2, 2/2, 3/3, 2/4")
+
+    def test_a_full_cross_product_may_list_each_setting(self):
+        vs = [x for i, st in enumerate(["a=2;b=3", "a=2;b=4", "a=3;b=3", "a=3;b=4", "a=4;b=3", "a=4;b=4"])
+              for x in self._v(f"v{i}", st)]
+        code, out, err = self._plan6(*vs)
+        self.assertEqual(self._groups(out)[0].split(" · ")[0],
+                         "- a 2–4 in steps of 1; b 3, 4 (every combination)")
+
+    def test_repeated_values_are_all_listed_and_never_a_range(self):
+        vs = [x for i, v in enumerate([3, 3, 4, 5, 5]) for x in self._v(f"v{i}", f"a={v}")]
+        code, out, err = self._plan6(*vs)
+        self.assertEqual(self._groups(out)[0].split(" · ")[:2], ["- a 3, 3, 4, 5, 5", "5 versions"])
+
+    def test_numbers_print_exactly_never_rounded(self):
+        vs = [x for i, v in enumerate([1234567, 1234568, 1234569, 1234570, 1234571]) for x in self._v(f"v{i}", f"a={v}")]
+        vs += [x for i, v in enumerate([0.1234567, 0.2234567]) for x in self._v(f"f{i}", f"b={v}")]
+        code, out, err = self._plan6(*vs)
+        g = self._groups(out)
+        self.assertEqual(g[0].split(" · ")[0], "- a 1234567–1234571 in steps of 1")
+        self.assertEqual(g[1].split(" · ")[0], "- b 0.1234567, 0.2234567")
+
+    def test_uneven_steps_are_a_list(self):
+        vs = [x for i, v in enumerate([1, 2, 4, 8, 16]) for x in self._v(f"v{i}", f"a={v}")]
+        code, out, err = self._plan6(*vs)
+        self.assertEqual(self._groups(out)[0].split(" · ")[0], "- a 1, 2, 4, 8, 16")
+
+    def test_decimal_steps_are_a_range_only_when_exact(self):
+        vs = [x for i, v in enumerate([0.1, 0.2, 0.3, 0.4, 0.5]) for x in self._v(f"v{i}", f"a={v}")]
+        code, out, err = self._plan6(*vs)
+        self.assertEqual(self._groups(out)[0].split(" · ")[0], "- a 0.1–0.5 in steps of 0.1")
+
+    def test_two_books_say_each_version_starts_that_many_simulations(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(5))
+        self.assertEqual(code, 0, err)
+        out2 = deploy.render_plan("hawk", "d", "t", [deploy.parse_plan_variant(f"v{i}|a={i}|x") for i in range(5)],
+                                  {1000.0: ([10.0] * 6, 60)}, books=["fast", "slow"])
+        self.assertIn("so each version below starts 2 simulations.", out2)
+        self.assertIn("All 6, 12 simulations: 60 credits an hour (1440 a day).", out2)
+
+    def test_different_paces_are_not_merged(self):
+        vs = [*self._v("a", "x=1", "daily"), *self._v("b", "x=2", "daily"), *self._v("c", "x=3", "daily"),
+              *self._v("d", "x=4", "weekly"), *self._v("e", "x=5", "weekly")]
+        code, out, err = self._plan6(*vs)
+        g = self._groups(out)
+        self.assertEqual(len(g), 2)
+        self.assertIn("trades daily", g[0])
+        self.assertIn("trades weekly", g[1])
 
     def test_a_summary_with_mixed_costs_shows_the_range_and_the_total_stays_exact(self):
         self.batch = lambda params: _answer("ok", {

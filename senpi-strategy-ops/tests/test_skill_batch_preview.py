@@ -122,8 +122,9 @@ class LargeBatchesAreQuotedAndReportedShort(unittest.TestCase):
     QUOTE = VARIATIONS[VARIATIONS.find("**Show the batch"):VARIATIONS.find("Then ask; create nothing")]
 
     def test_over_five_the_quote_is_one_line_per_group_as_plan_prints_it(self):
-        self.assertIn("over 5 versions: one line per group changing one setting, as `plan` prints", self.QUOTE)
-        self.assertIn("stop-loss 4%–13% in 1% steps, 10 versions, $1,000 each", self.QUOTE)
+        self.assertIn("over 5 versions, design counted: a line per group, as `plan` prints", self.QUOTE)
+        self.assertIn("a range only if evenly stepped, else every value; several settings as tuples; "
+                      "budgets when they differ", self.QUOTE)
 
     def test_the_short_quote_still_carries_what_the_yes_needs(self):
         self.assertIn("every variation of the count, each with its name, what it changes", self.QUOTE)
