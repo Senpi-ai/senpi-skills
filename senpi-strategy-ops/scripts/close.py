@@ -112,34 +112,54 @@ def _refuse_if_simulations_exist(name, targets, instance, read_sims):
         f"  Close the simulation(s):  {base} --simulation")
 
 
-def _upload_instances(name):
-    """The instance names of the stored upload `name`, which decide how the runtime cut its copy id.
-    `main` too: the store keeps only the latest upload, and a flat package's instance is `main`."""
+def _stored_uploads():
+    """`{strategy id: instance names}` for each upload this box stores. The instances decide how the
+    runtime cut its copy ids; `main` is always among them (a flat package's instance)."""
     import deploy  # lazy: only uploaded closes read the store
-    names = ["main"]
+    out = {}
     for d, record in deploy._stored_uploads():
-        if str(record.get("strategyId") or "").lower() == name:
-            names += deploy._instance_names(d)
-    return list(dict.fromkeys(names))
+        sid = str(record.get("strategyId") or "").strip().lower()
+        if sid:
+            out[sid] = list(dict.fromkeys(out.get(sid, ["main"]) + deploy._instance_names(d)))
+    return out
 
 
 def _uploaded_rows(mcp, name, why, simulation, statuses=None):
     """The strategies of uploaded code that `name` names, by attribution: the copy's own id, or a copy
     id the runtime made from the uploaded strategy's id (`_fork.is_copy_of`). None when `strategy_list`
     could not be read. Uploaded code has no `strategy.yaml` in the strategies root or the repo: it runs
-    from the runtime's copy."""
+    from the runtime's copy.
+
+    The runtime cuts a long id to about 15 characters, so `momentum-breakout-btc` and
+    `momentum-breakout-eth` both run as `momentum-breako-<tag>-<n>`. A cut copy is this upload's only
+    when the store places it there and no other stored upload cuts to it; otherwise this refuses,
+    closing nothing, and names the candidates."""
     want = str(name or "").strip().lower()
     rows = _cli.list_strategies_or_none(mcp, statuses=statuses, why=why, simulation=simulation)
     if rows is None:
         return None
     if not want:
         return []
-    instances = _upload_instances(want)
-    out = []
+    if _fork.COPY_ID.match(want):
+        return [s for s in rows if str(_cli.strategy_skill_declared(s) or "").strip().lower() == want]
+    stored = _stored_uploads()
+    out, others = [], set()
     for s in rows:
         skill = str(_cli.strategy_skill_declared(s) or "").strip().lower()
-        if (skill == want and _fork.COPY_ID.match(want)) or _fork.is_copy_of(skill, want, instances):
-            out.append(s)
+        if not _fork.is_copy_of(skill, want, stored.get(want, ["main"])):
+            continue
+        out.append(s)
+        owners = {sid for sid, instances in stored.items() if _fork.is_copy_of(skill, sid, instances)}
+        if owners - {want} or (want not in owners and _fork.COPY_ID.match(skill)["prefix"] != want):
+            others |= owners - {want} or {"(not in this box's upload store)"}
+    if others:
+        flag = " --simulation" if simulation else ""
+        raise SystemExit(
+            f"error: the runtime cuts {want!r} to its first characters in the ids it runs, and that cut also "
+            f"fits {', '.join(sorted(others))}, so which run is {want!r} can't be told and NOTHING was "
+            f"closed.\n  Candidates: " + ", ".join(
+                f"{_cli.strategy_id_of(s)} ({_cli.strategy_skill_declared(s)})" for s in out)
+            + f"\n  Close the one the user means:  close.py --strategy-id <id>{flag}")
     return out
 
 

@@ -190,6 +190,16 @@ class TakeLiveUploaded(_Rig):
         self.sim_answer = _gw("ok", {"packageId": "pkg-0000000000000001", "strategyId": COPY_ID})
         self.assertTookLiveFromTheStoredPackage(STRATEGY_ID)
 
+    def test_a_re_upload_is_not_guessed_between_two_uploads_that_share_the_cut(self):
+        for sid in ("momentum-breakout-btc", "momentum-breakout-eth"):
+            _write_package(self.state / "uploaded-packages" / sid, sid,
+                           {"packageId": f"pkg-{sid[-3:]}", "strategyId": sid})
+        self.sim_answer = _gw("ok", {"packageId": "pkg-0000000000000001", "strategyId": "momentum-breako-abc123-1"})
+        code, text = self._create(SIMULATION_ID)
+        self.assertNotEqual(code, 0, text)
+        self.assertIn("E_PACKAGE_NOT_FOUND", text)
+        self.assertEqual(self._starts(), [])
+
     def test_an_unanswered_simulation_read_still_finds_the_named_upload(self):
         self.sim_answer = _gw("timeout")
         self.assertTookLiveFromTheStoredPackage(STRATEGY_ID)
