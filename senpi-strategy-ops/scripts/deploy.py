@@ -1653,6 +1653,10 @@ def stale_proof_dirs(snap, pkg):
 
     if any(evidence(r).get("reason") != STALE_PROOF_REASON for r in refusals):
         return []
+    # The dir the job deployed: a take-live of uploaded code deploys the simulation's copy, not the
+    # stored package this wrapper loaded, and the copy holds the proof.
+    ran = ((snap or {}).get("meta") or {}).get("packageDir")
+    root = Path(ran) if isinstance(ran, str) and Path(ran).is_absolute() else Path(pkg.dir)
     dirs = []
     for r in refusals:
         rel = evidence(r).get("instance_dir")
@@ -1665,10 +1669,12 @@ def stale_proof_dirs(snap, pkg):
         p = Path(rel)
         if p.is_absolute() or ".." in p.parts:
             return []
-        d = str(Path(pkg.dir) / p)
+        d = str(root / p)
         if d not in dirs:
             dirs.append(d)
-    return dirs or _instance_dirs(pkg)
+    if dirs or root == Path(pkg.dir):
+        return dirs or _instance_dirs(pkg)
+    return [str(root / os.path.relpath(d, pkg.dir)) for d in _instance_dirs(pkg)]
 
 
 def revalidate(dirs, log, measure=False):
