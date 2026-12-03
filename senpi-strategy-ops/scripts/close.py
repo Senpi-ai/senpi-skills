@@ -7,6 +7,7 @@
                                                                 # or app-created) — <id>/--all only resolve a package
   python3 close.py <id> --simulation                         # the same, for simulations only (any form above)
   python3 close.py <id> --live                               # live only, though the package also has a simulation
+  python3 close.py <uploaded id>                             # uploaded code: no package here, found by attribution
 
 Does NOT wait for the on-chain flatten — it hands off to the agent to poll. Per strategy (discovered
 from strategy_list by attribution skillName == manifest id, or directly by strategyId/wallet for
@@ -49,6 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _cli  # noqa: E402
 import _fetch  # noqa: E402
+import _fork  # noqa: E402
 import _journal  # noqa: E402
 import _pkg  # noqa: E402
 from mcp_client import MCPClient, MCPError  # noqa: E402
@@ -83,31 +85,96 @@ def _read_or_refuse(rows, why, what, simulation=False):
         f"open first (read-only):  python3 status.py")
 
 
-def _refuse_if_simulations_exist(mcp, pkg, targets, instance):
+def _refuse_if_simulations_exist(name, targets, instance, read_sims):
     """A plain package close must not take the live strategy when the same package also has a
     simulation: an agent that meant the simulation and dropped `--simulation` would close real money.
     Refuses, naming both worlds and the command for each. An MCP with no simulation router has no
     simulations, so it passes; any other unreadable answer refuses too, since a simulation may exist.
     True when a simulation router answered, so the close it lets through is known to be the live world."""
     why = []
-    sims = _cli.strategies_for_or_none(mcp, skill_name=pkg.id, statuses=LIVE_STATUSES, why=why, simulation=True)
-    base = f"close.py {pkg.id}" + (f" --instance {instance}" if instance else "")
+    sims = read_sims(why)
+    base = f"close.py {name}" + (f" --instance {instance}" if instance else "")
     if sims is None:
         if why and isinstance(why[0], _cli.NoSimulationRouter):
             return False
         raise SystemExit(
-            f"error: {pkg.id} has live strategies to close, but its simulations could not be read, so "
+            f"error: {name} has live strategies to close, but its simulations could not be read, so "
             f"NOTHING was closed.\n  Cause: {why[0] if why else 'no cause reported'}\n"
             f"  A simulation may exist. To close the live strategy only:  {base} --live")
     sims = [s for s in sims if _cli.strategy_open(s)]
     if not sims:
         return True
     raise SystemExit(
-        f"error: {pkg.id} has both live strategies and simulations, so NOTHING was closed.\n"
+        f"error: {name} has both live strategies and simulations, so NOTHING was closed.\n"
         f"  Live ({len(targets)}): {', '.join(str(_cli.strategy_id_of(s))[:8] for _l, s in targets)}\n"
         f"  Simulation ({len(sims)}): {', '.join(str(_cli.strategy_id_of(s))[:8] for s in sims)}\n"
         f"  Close the live one(s):  {base} --live\n"
         f"  Close the simulation(s):  {base} --simulation")
+
+
+def _stored_uploads():
+    """`{strategy id: instance names}` for each upload this box stores. The instances decide how the
+    runtime cut its copy ids; `main` is always among them (a flat package's instance)."""
+    import deploy  # lazy: only uploaded closes read the store
+    out = {}
+    for d, record in deploy._stored_uploads():
+        sid = str(record.get("strategyId") or "").strip().lower()
+        if sid:
+            out[sid] = list(dict.fromkeys(out.get(sid, ["main"]) + deploy._instance_names(d)))
+    return out
+
+
+def _uploaded_rows(mcp, name, why, simulation, statuses=None):
+    """The strategies of uploaded code that `name` names, by attribution: the copy's own id, or a copy
+    id the runtime made from the uploaded strategy's id (`_fork.is_copy_of`). None when `strategy_list`
+    could not be read. Uploaded code has no `strategy.yaml` in the strategies root or the repo: it runs
+    from the runtime's copy.
+
+    The runtime cuts a long id to about 15 characters, so `momentum-breakout-btc` and
+    `momentum-breakout-eth` both run as `momentum-breako-<tag>-<n>`. A cut copy is this upload's only
+    when the store places it there and no other stored upload cuts to it; otherwise this refuses,
+    closing nothing, and names the candidates."""
+    want = str(name or "").strip().lower()
+    rows = _cli.list_strategies_or_none(mcp, statuses=statuses, why=why, simulation=simulation)
+    if rows is None:
+        return None
+    if not want:
+        return []
+    if _fork.COPY_ID.match(want):
+        return [s for s in rows if str(_cli.strategy_skill_declared(s) or "").strip().lower() == want]
+    stored = _stored_uploads()
+    out, others = [], set()
+    for s in rows:
+        skill = str(_cli.strategy_skill_declared(s) or "").strip().lower()
+        if not _fork.is_copy_of(skill, want, stored.get(want, ["main"])):
+            continue
+        out.append(s)
+        owners = {sid for sid, instances in stored.items() if _fork.is_copy_of(skill, sid, instances)}
+        if owners - {want} or (want not in owners and _fork.COPY_ID.match(skill)["prefix"] != want):
+            others |= owners - {want} or {"(not in this box's upload store)"}
+    if others:
+        flag = " --simulation" if simulation else ""
+        raise SystemExit(
+            f"error: the runtime cuts {want!r} to its first characters in the ids it runs, and that cut also "
+            f"fits {', '.join(sorted(others))}, so which run is {want!r} can't be told and NOTHING was "
+            f"closed.\n  Candidates: " + ", ".join(
+                f"{_cli.strategy_id_of(s)} ({_cli.strategy_skill_declared(s)})" for s in out)
+            + f"\n  Close the one the user means:  close.py --strategy-id <id>{flag}")
+    return out
+
+
+def _refuse_if_a_package_shares_the_name(mcp, name, uploads, why, simulation):
+    """An open strategy attributed to `name` itself, other than the `uploads` it names, is a package's
+    (a fork, or one the user authored): closing by the name cannot tell which one the user means."""
+    rows = _read_or_refuse(_cli.strategies_for_or_none(mcp, skill_name=name, statuses=LIVE_STATUSES,
+                                                       why=why, simulation=simulation), why, name, simulation)
+    mine = {_cli.strategy_id_of(s) for s in uploads}
+    rows = [s for s in rows if _cli.strategy_open(s) and _cli.strategy_id_of(s) not in mine]
+    if rows:
+        raise SystemExit(
+            f"error: {name!r} names both an uploaded strategy and a package's strategy "
+            f"({', '.join(str(_cli.strategy_id_of(s)) for s in rows)}), so NOTHING was closed. "
+            f"Read the strategy ids from status.py and close the one the user means with --strategy-id <id>.")
 
 
 def _simulation_close_blocked(targets):
@@ -266,15 +333,15 @@ def _inventory_or_stop(rerun, as_json, soft=False):
     nothing is about to be closed: an unreadable inventory returns None (the caller reports the
     strategies and "runtimes not checked") instead of the stop. A killed read stops either way."""
     vwhy, rwhy = [], []
-    _cli.openclaw_available(why=vwhy)
+    _cli.runtime_cli_available(why=vwhy)
     runtimes = _cli.list_runtimes_or_none(why=rwhy)
     if runtimes is not None:
         return runtimes
     head = (f"error: the runtime inventory (`senpi.listRuntimes`) could not be read "
             f"({_cli.cause_fact(rwhy[0]) if rwhy else 'no cause'}), so no runtime could be stopped first. "
             f"NOTHING WAS CLOSED and no runtime was stopped.")
-    # The kill comes first: a killed `openclaw --version` (rc -9) is openclaw running out of memory,
-    # never openclaw missing from this host.
+    # The kill comes first: a killed `senpi --version` / `openclaw --version` (rc -9) is the box
+    # running out of memory, never the runtime CLI missing from this host.
     if _cli.sigkilled(rwhy, vwhy):
         sys.exit(_cli.emit_oom(f"{head}\n  {oom_not_closed(rerun)}", as_json,
                                {"status": "failed", "instances": []}))
@@ -282,7 +349,7 @@ def _inventory_or_stop(rerun, as_json, soft=False):
         return None
     rc0 = getattr(vwhy[0], "rc", None) if vwhy else 0
     if rc0 != 0 and not (isinstance(rc0, int) and rc0 < -1):
-        cure = ("openclaw is not available on this host, so no runtime can be stopped from here. Run "
+        cure = ("No runtime CLI (`senpi` or `openclaw`) is available on this host, so no runtime can be stopped from here. Run "
                 "this command on the agent's own box, where the runtimes run.")
     else:
         cure = "Re-run this command; if it keeps failing, the gateway is not answering."
@@ -396,10 +463,10 @@ def close_one(label, strat, runtimes, dry_run, log, rerun=None, sweep=False):
                                 f"sent. Read what is running now (read-only): python3 {_cli.STATUS_PY}, "
                                 f"then re-run: {_close_rerun(rerun)}")
                 return rec
-            delete = shlex.join(_cli.gateway_argv("senpi.deleteRuntime", {"id": rname}, DELETE_RPC_MS))
+            delete = _cli.runtime_call_hint("senpi.deleteRuntime", {"id": rname}, DELETE_RPC_MS)
             rec["error"] = (f"runtime {rname!r} still in (or unreadable from) `senpi.listRuntimes` after "
                             f"delete — it may re-enter positions, so strategy_close was NOT sent. Delete "
-                            f"it (`{delete}`) then re-run close")
+                            f"it ({delete}) then re-run close")
             return rec
         rec["runtime"] = "stopped"
     else:
@@ -503,6 +570,7 @@ def main(argv):
     log = (lambda m: msgs.append(m)) if a.json else (lambda m: print(m))
     mcp = MCPClient()
     pkg = None
+    uploaded = None   # uploaded code closed by its name through attribution: it has no package here
     why = []
     rerun = shlex.join(["python3", str(Path(__file__).resolve())] + list(argv[1:]))
     runtimes = None   # the inventory, read once (`--instance` reads it before targeting)
@@ -542,10 +610,26 @@ def main(argv):
         hdr = f"{'simulation' if a.simulation else 'strategy'} {sid[:8]} (no package attribution)"
         strategy_label = sid
     else:
+        sid = Path(a.package).name
+        missing = None
         try:
             pkg = _pkg.load(a.package)
         except _pkg.BadPackage as e:
-            sid = Path(a.package).name
+            missing = e
+        # Uploaded code is looked up before any fetch: the catalog fetch resolves `<anything>-<template>`
+        # to the template, so `btc-hawk` would close the `hawk` strategy. A package here whose id is not
+        # the name is such a fetch's leftover, never the upload's.
+        if (pkg is None or pkg.id.lower() != sid.lower()) and not (a.instance or a.ref):
+            ever = _read_or_refuse(_uploaded_rows(mcp, sid, why, a.simulation), why, sid, a.simulation)
+            if ever:
+                if any(_cli.strategy_open(s) for s in ever):
+                    _refuse_if_a_package_shares_the_name(mcp, sid, ever, why, a.simulation)
+                uploaded, pkg = sid, None
+            elif not a.simulation and _uploaded_rows(mcp, sid, [], True):
+                raise SystemExit(
+                    f"error: {sid} is uploaded code with no live strategy on this account, only "
+                    f"simulations, so NOTHING was closed.\n  Close its simulations:  close.py {sid} --simulation")
+        if pkg is None and not uploaded:
             try:
                 # Same durable, CWD-independent fetch root as deploy.py (see _pkg.strategies_root).
                 dest_root = _pkg.strategies_root()
@@ -553,9 +637,17 @@ def main(argv):
                 pkg = _pkg.load(dest_root / sid)
             except (_fetch.FetchError, _pkg.BadPackage):
                 raise SystemExit(
-                    f"error: {e}\n  If this wallet has no package — unattributed, or created "
+                    f"error: {missing}\n  If this wallet has no package — unattributed, or created "
                     f"directly in the app — address it instead: --strategy-id <id> or "
                     f"--address <wallet> (read either from status.py).")
+    if uploaded:
+        targets = [(f"{uploaded}[{i + 1}]", s) for i, s in enumerate(s for s in ever if _cli.strategy_open(s))]
+        if targets and not a.simulation and not a.live and _refuse_if_simulations_exist(
+                uploaded, targets, None, lambda w: _uploaded_rows(mcp, uploaded, w, True, LIVE_STATUSES)):
+            poll_sfx = " --live"
+        hdr = f"{uploaded} (uploaded)" + (" (simulation)" if a.simulation else "")
+        strategy_label = uploaded
+    elif pkg is not None:
         if a.instance and a.instance not in {i.name for i in pkg.instances}:
             raise SystemExit(f"error: no instance {a.instance!r} in {pkg.id} (have: {', '.join(i.name for i in pkg.instances)})")
         rows = _read_or_refuse(_cli.strategies_for_or_none(mcp, skill_name=pkg.id,
@@ -576,8 +668,9 @@ def main(argv):
                                  f"runtime ({rid}). Omit --instance to close all of {pkg.id}{sfx}.")
         else:
             targets = [(f"{pkg.id}[{i + 1}]", s) for i, s in enumerate(opens)]
-        if targets and not a.simulation and not a.live and _refuse_if_simulations_exist(mcp, pkg, targets,
-                                                                                         a.instance):
+        if targets and not a.simulation and not a.live and _refuse_if_simulations_exist(
+                pkg.id, targets, a.instance, lambda w: _cli.strategies_for_or_none(
+                    mcp, skill_name=pkg.id, statuses=LIVE_STATUSES, why=w, simulation=True)):
             # The gate proved the world, so the poll names it: a simulation outage then cannot
             # refuse the poll of a close that is flattening live positions.
             poll_sfx = " --live"
@@ -641,6 +734,11 @@ def main(argv):
         note = ("\n  Runtimes not checked: the runtime inventory (`senpi.listRuntimes`) could not be "
                 "read, so the runtime of a strategy closed elsewhere may still be running. Re-run on "
                 f"the agent's own box, where the runtimes run: {rerun}") if unchecked else ""
+        if uploaded:
+            seen = sorted({str(_cli.strategy_status(r) or "?").upper() for r in ever})
+            print(f"{hdr}: closed — {len(ever)} {'strategy' if len(ever) == 1 else 'strategies'}, "
+                  f"all {'/'.join(seen)}.")
+            sys.exit(0)
         if pkg is not None:
             if ever:
                 # Rows exist but none is LIVE, so every one is terminal. Name the statuses rather
@@ -726,6 +824,8 @@ def main(argv):
         if overall == "closing" and not oom:
             if pkg:
                 poll = f"close.py {pkg.id}{poll_sfx}"
+            elif uploaded:
+                poll = f"close.py {uploaded}{poll_sfx}"
             elif direct:
                 poll = (f"close.py --strategy-id {a.strategy_id}{sfx}" if a.strategy_id
                         else f"close.py --address {a.address}{sfx}")
