@@ -364,11 +364,31 @@ def local_pkg(arg):
     return _pkg.load(arg) if (_pkg.resolve_pkg_dir(arg) / "strategy.yaml").is_file() else None
 
 
+def _json_value(path, *keys):
+    """`keys` read down a JSON file, or None when the file or a key is missing."""
+    try:
+        value = json.loads(Path(path).read_text())
+        for k in keys:
+            value = value[k]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def _uploaded_stores():
-    """Where the runtime stores uploaded packages, as it lists them itself: its state dir
-    (`SENPI_STATE_DIR`, else /data/runtime/state) and the plugin's ~/.openclaw/senpi-state."""
-    state = Path(os.environ.get("SENPI_STATE_DIR", "").strip() or "/data/runtime/state").expanduser()
-    return list(dict.fromkeys(d / "uploaded-packages" for d in (state, Path.home() / ".openclaw" / "senpi-state")))
+    """Every place the runtime may store uploaded packages: `uploaded-packages` under each state dir it
+    can run with. The daemon uses `SENPI_STATE_DIR`, else /data/runtime/state. The gateway plugin
+    resolves its `stateDir` config, the `state-dir` CLI preference, `SENPI_STATE_DIR`,
+    `<OPENCLAW_STATE_DIR>/senpi-state`, then ~/.openclaw/senpi-state (src/cli/senpi-cli-config.ts).
+    On a box HOME is not OpenClaw's state dir's parent, so each one is read, not derived."""
+    env = os.environ
+    openclaw = Path(env.get("OPENCLAW_STATE_DIR", "").strip() or Path.home() / ".openclaw").expanduser()
+    cli_prefs = env.get("OPENCLAW_SENPI_CLI_CONFIG", "").strip() or Path.home() / ".openclaw" / "senpi-cli.json"
+    dirs = (env.get("SENPI_STATE_DIR", "").strip(), "/data/runtime/state",
+            _json_value(openclaw / "openclaw.json", "plugins", "entries", "runtime", "config", "stateDir"),
+            _json_value(cli_prefs, "state-dir"),
+            openclaw / "senpi-state", Path.home() / ".openclaw" / "senpi-state")
+    return list(dict.fromkeys(Path(str(d).strip()).expanduser() / "uploaded-packages" for d in dirs if d))
 
 
 def _stored_uploads():
