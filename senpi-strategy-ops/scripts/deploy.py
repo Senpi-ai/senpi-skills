@@ -633,7 +633,7 @@ def _quote_lines(payload):
 
 
 BATCH_FULL_STOP = ("  Stop: this batch is full. Tell the user which of its simulations started and that a batch "
-                   "holds up to 100 (the design and 99 variations). Start no more now: not under a new batch id, not "
+                   "holds up to 20 (the design and 19 variations). Start no more now: not under a new batch id, not "
                    "without --variant-of, not another way. A second batch needs its own quote and the user's "
                    "yes to it in a later message.")
 
@@ -2882,8 +2882,8 @@ def cmd_batch_wait(a):
 PLAN_QUESTION = "Simulate these first, or take it live as it is now?"
 PLAN_BUDGET_USD = 1000.0
 # Matches the runtime's per-batch limit (senpi-trading-runtime MAX_BATCH_SIMULATIONS): one quote and
-# one yes start up to 100 simulations; the user's credits and the box's room decide how many start.
-PLAN_MAX_SIMULATIONS = 100
+# one yes start up to 20 simulations; the user's credits and the box's room decide how many start.
+PLAN_MAX_SIMULATIONS = 20
 PLAN_MAX_VARIATIONS = PLAN_MAX_SIMULATIONS - 1
 _VARIANT_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}\Z")
 
@@ -2936,7 +2936,7 @@ def parse_plan_variant(text):
         key, raw = key.strip(), raw.strip()
         if not sep or not key or not raw or "=" in raw or "," in key or " " in key:
             raise PlanInputError(f"--variant {text!r}: each setting is key=value, several separated by ';' "
-                                 f"(e.g. maxLeverage=2;minScore=3)")
+                                 f"(e.g. scanner.inputs.maxLeverage=2;scanner.inputs.minScore=3)")
         if key in settings:
             raise PlanInputError(f"--variant {text!r}: {key} is set twice")
         settings[key] = _plan_value(raw)
@@ -3213,6 +3213,7 @@ def cmd_plan(a):
             seen.add(v["label"])
         unread = []  # settings whose design value is not on disk: checked against the settings list below
         for v in variants:
+            v["settings"] = _full_setting_keys(a.package, v)
             for key, value in v["settings"].items():
                 have = _design_value(a.package, key)
                 if have is _MISSING:
@@ -3254,7 +3255,8 @@ def _plan_quote_and_print(a, variants, budgets):
         each, after, refusals, error = _plan_quote(a.package, variants, b, local)
         if refusals:
             print(f"The quote at {_plan_money(b)} would refuse: " + "; ".join(refusals)
-                  + ". Fix those variations (or the budget) and run plan again. Nothing was started.", file=sys.stderr)
+                  + "." + _bare_key_hint(variants, refusals)
+                  + " Fix those variations (or the budget) and run plan again. Nothing was started.", file=sys.stderr)
             return EXIT_CODES["refused"]
         if error:
             print(f"The cost could not be quoted ({error}). Nothing was started, and nothing can start "
@@ -3686,6 +3688,75 @@ def _design_value(ref, key):
     return _MISSING
 
 
+def _runtime_docs(ref):
+    """Every runtime.yaml of `ref` on disk, parsed, or [] when the package is not here."""
+    try:
+        pkg_dir = _pkg.resolve_pkg_dir(ref)
+    except Exception:  # noqa: BLE001 — no package on disk
+        return []
+    docs = []
+    for rt in sorted(Path(pkg_dir).glob("runtime.yaml")) + sorted(Path(pkg_dir).glob("*/runtime.yaml")):
+        try:
+            doc = _pkg.yaml.safe_load(rt.read_text())
+        except Exception:  # noqa: BLE001 — an unreadable runtime is validate's to report
+            continue
+        if isinstance(doc, dict):
+            docs.append(doc)
+    return docs
+
+
+def _bare_key_paths(docs, name):
+    """The full setting keys a bare name can be in these runtimes: a scanner input, a `strategy:` key,
+    an entry (open action) param, or a top-level `exit:` / `risk:` key."""
+    found = []
+    for doc in docs:
+        for sc in doc.get("scanners") or []:
+            if isinstance(sc, dict) and isinstance(sc.get("inputs"), dict) and name in sc["inputs"]:
+                found.append(f"scanner.inputs.{name}")
+        for section in ("strategy", "exit", "risk"):
+            if isinstance(doc.get(section), dict) and name in doc[section]:
+                found.append(f"{section}.{name}")
+        for act in doc.get("actions") or []:
+            if (isinstance(act, dict) and act.get("action_type") == "OPEN_POSITION"
+                    and isinstance(act.get("params"), dict) and name in act["params"]):
+                found.append(f"entry.{name}")
+    return list(dict.fromkeys(found))
+
+
+def _full_setting_keys(ref, variant):
+    """A variation's settings with each bare name (`minScore`) written as the one full key it is in the
+    package on disk (`scanner.inputs.minScore`): the runtime takes a setting only by its full path. A name
+    that is in several places is refused, naming them; one that is in none, or a package not on disk, is
+    sent as given (the quote refuses it and plan names the full form)."""
+    docs = None
+    out = {}
+    for key, value in variant["settings"].items():
+        if "." not in key:
+            docs = _runtime_docs(ref) if docs is None else docs
+            paths = _bare_key_paths(docs, key)
+            if len(paths) > 1:
+                raise PlanInputError(f"--variant {variant['label']}: {key} is in more than one place in this "
+                                     f"strategy ({', '.join(paths)}); name the one to change by its full key")
+            if len(paths) == 1:
+                key = paths[0]
+        if key in out:
+            raise PlanInputError(f"--variant {variant['label']}: {key} is set twice")
+        out[key] = value
+    return out
+
+
+def _bare_key_hint(variants, refusals):
+    """A note for a refusal of a setting named without its path (`minScore`): the runtime keys every
+    setting by its full path, so a bare name is never one."""
+    bare = [k for v in variants for k in v["settings"] if "." not in k
+            and any(f"{k}:" in r or f"{k} " in r for r in refusals)]
+    if not bare:
+        return ""
+    k = bare[0]
+    return (f" A setting is named by its full path, never alone: scanner.inputs.{k} for a scanner input (or "
+            f"strategy.<key>, entry.<param>, exit.<path>, risk.<path>), not {k}.")
+
+
 def _design_value_refusal(label, key, value):
     return (f"--variant {label}: {key} = {value!r} is already the design's own value, so it changes nothing; "
             f"vary it to something else, or leave it out")
@@ -3878,14 +3949,14 @@ def _main(argv):
                           "explicitly asks to run the same versions again alongside the running ones.")
 
     pp = sub.add_parser("plan",
-                        help="READ-ONLY: quote a strategy and its variations (up to 99) as simulations "
+                        help="READ-ONLY: quote a strategy and its variations (up to 19) as simulations "
                              "and print the test plan to relay as given. Starts nothing.")
     pp.add_argument("package", help="Catalog id (e.g. hawk) or the package dir the user's strategy lives in.")
     pp.add_argument("--design", default=None, help="The strategy as designed, in one plain sentence (required with --variant).")
     pp.add_argument("--trades", default=None, help="How often it should trade, in plain words (required with --variant).")
     pp.add_argument("--variant", action="append", metavar="LABEL|KEY=VALUE[;KEY=VALUE]|WHAT IT TESTS",
                     help="One variation: a label, every setting it changes (';' between them), and what it "
-                         "tests. Up to 99.")
+                         "tests. Up to 19.")
     pp.add_argument("--budget", type=float, default=None, help="The budget the user named, in USD.")
     pp.add_argument("--budget-choices", default=None,
                     help="Two to four budgets to offer as choices (e.g. 100,500,1000), each quoted.")
@@ -3918,7 +3989,7 @@ def _main(argv):
                if variant is not None and not _SIMULATION_ID_SHAPE.match(variant) else
                "--batch needs --variant-of" if variant is None else
                "--variant-of needs --batch <id>, one id shared by every variation started together "
-               "(a batch holds at most 100 simulations)" if batch is None else
+               "(a batch holds at most 20 simulations)" if batch is None else
                f"--batch: {batch!r} is not a batch id (1-100 characters of A-Z a-z 0-9 _ -)"
                if batch is not None and not _BATCH_ID_SHAPE.match(batch) else None)
     if problem:

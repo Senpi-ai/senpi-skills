@@ -87,7 +87,7 @@ def _write_pkg(root, name="dip-gift"):
     return pkg
 
 
-TWENTY = [x for i in range(1, 21) for x in ("--variant", f"v{i}|leverage={i + 10}|leverage {i + 10}")]
+NINETEEN = [x for i in range(1, 20) for x in ("--variant", f"v{i}|leverage={i + 10}|leverage {i + 10}")]
 
 # These tests pin the per-batch limit at the old 5 so they keep covering a plan over the limit with a
 # small one; the runtime's limit is 100.
@@ -171,7 +171,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("2. pickier: pickier entries (scanner.inputs.minScore = 7) · trades about once a week · "
                       "$1,000 · 10 credits an hour", out)
-        self.assertIn("3. ok: half leverage (leverage = 3) · trades a few times a week ·", out)
+        self.assertIn("3. ok: half leverage (scanner.inputs.leverage = 3) · trades a few times a week ·", out)
 
     def test_the_plan_starts_nothing(self):
         self._catalog()
@@ -194,17 +194,17 @@ class Plan(unittest.TestCase):
                                    "--variant", "lev2-low|maxLeverage=2;minScore=3|leverage 2, lower score",
                                    "--variant", "lev3-low|maxLeverage=3; minScore=3|leverage 3, lower score")
         self.assertEqual(code, 0, err)
-        self.assertIn("2. lev2-low: leverage 2, lower score (maxLeverage = 2, minScore = 3) · trades t ·", out)
-        self.assertIn("3. lev3-low: leverage 3, lower score (maxLeverage = 3, minScore = 3) · trades t ·", out)
+        self.assertIn("2. lev2-low: leverage 2, lower score (maxLeverage = 2, scanner.inputs.minScore = 3) · trades t ·", out)
+        self.assertIn("3. lev3-low: leverage 3, lower score (maxLeverage = 3, scanner.inputs.minScore = 3) · trades t ·", out)
         [quote] = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([v["settings"] for v in quote["variants"]],
-                         [{}, {"maxLeverage": 2, "minScore": 3}, {"maxLeverage": 3, "minScore": 3}])
+                         [{}, {"maxLeverage": 2, "scanner.inputs.minScore": 3}, {"maxLeverage": 3, "scanner.inputs.minScore": 3}])
 
     def test_one_simulation_with_two_settings_shows_both(self):
         code, out, err = self._run("hawk", "--variant", "lev2-low|maxLeverage=2;minScore=3|a calmer entry")
         self.assertEqual(code, 0, err)
         self.assertTrue(out.startswith("Simulation of hawk, on virtual money (nothing real moves): lev2-low: a calmer "
-                                       "entry (maxLeverage = 2, minScore = 3) · $1,000"), out)
+                                       "entry (maxLeverage = 2, scanner.inputs.minScore = 3) · $1,000"), out)
 
     def test_a_value_with_a_comma_stays_one_setting(self):
         code, out, err = self._run("hawk", "--variant", "majors|scanner.inputs.coins=BTC,ETH;maxLeverage=2|majors only")
@@ -527,19 +527,19 @@ class Plan(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("up to 4 variations", err)
 
-    def test_twenty_variations_are_one_plan_quoted_in_one_batch(self):
-        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY)
+    def test_nineteen_variations_are_one_plan_quoted_in_one_batch(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *NINETEEN)
         self.assertEqual(code, 0, err)
         quotes = [p for m, p in self.calls if m == BATCH]
-        self.assertEqual([len(q["variants"]) for q in quotes], [21])
+        self.assertEqual([len(q["variants"]) for q in quotes], [20])
         self.assertTrue(quotes[0]["dryRun"] is True)
-        self.assertEqual([v["label"] for v in quotes[0]["variants"]], ["as-designed"] + [f"v{i}" for i in range(1, 21)])
+        self.assertEqual([v["label"] for v in quotes[0]["variants"]], ["as-designed"] + [f"v{i}" for i in range(1, 20)])
 
-    def test_more_than_99_variations_is_refused(self):
-        many = [x for i in range(100) for x in ("--variant", f"v{i}|leverage={i + 1}|lev {i + 1}")]
+    def test_more_than_19_variations_is_refused(self):
+        many = [x for i in range(20) for x in ("--variant", f"v{i}|leverage={i + 1}|lev {i + 1}")]
         code, _out, err = self._run("hawk", "--design", "d", "--trades", "t", *many)
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("up to 99 variations", err)
+        self.assertIn("up to 19 variations", err)
         self.assertEqual(self.calls, [])
 
     def test_a_refused_variation_prints_no_plan(self):
@@ -1054,7 +1054,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(start["strategy"], "hawk")
         self.assertEqual(start["budgetUsd"], 1000)
         self.assertEqual([v["settings"] for v in start["variants"]],
-                         [{}, {"scanner.inputs.minScore": 7}, {"leverage": 3}])
+                         [{}, {"scanner.inputs.minScore": 7}, {"scanner.inputs.leverage": 3}])
         self.assertIn("as-designed: live (simulation-1)", out)
 
     def test_the_opening_request_is_not_the_yes(self):
@@ -1120,12 +1120,12 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self._plan("--variant", "lev2-low|maxLeverage=2;minScore=3|leverage 2, lower score",
                    "--variant", "lev4-low|maxLeverage=4;minScore=3|leverage 4, lower score")
         rec = json.loads(next((self.root / deploy.PLAN_RECORD_DIR).glob("*.json")).read_text())
-        self.assertEqual(rec["variants"], [{"label": "lev2-low", "settings": {"maxLeverage": 2, "minScore": 3}},
-                                           {"label": "lev4-low", "settings": {"maxLeverage": 4, "minScore": 3}}])
+        self.assertEqual(rec["variants"], [{"label": "lev2-low", "settings": {"maxLeverage": 2, "scanner.inputs.minScore": 3}},
+                                           {"label": "lev4-low", "settings": {"maxLeverage": 4, "scanner.inputs.minScore": 3}}])
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
         self.assertEqual([v["settings"] for v in self._starts()[0]["variants"]],
-                         [{}, {"maxLeverage": 2, "minScore": 3}, {"maxLeverage": 4, "minScore": 3}])
+                         [{}, {"maxLeverage": 2, "scanner.inputs.minScore": 3}, {"maxLeverage": 4, "scanner.inputs.minScore": 3}])
 
     def test_one_named_setting_starts_alone(self):
         code, _out, err = self._main("plan", "hawk", "--variant", "lev3|leverage=3|half the leverage")
@@ -1134,7 +1134,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         rec.write_text(json.dumps({**json.loads(rec.read_text()), "at": time.time() - deploy.PLAN_MIN_GAP_S - 1}))
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
-        self.assertEqual([v["settings"] for v in self._starts()[0]["variants"]], [{"leverage": 3}])
+        self.assertEqual([v["settings"] for v in self._starts()[0]["variants"]], [{"scanner.inputs.leverage": 3}])
 
     def test_a_start_the_runtime_refuses_says_so_and_sends_the_agent_back_to_plan(self):
         self._plan()
@@ -1262,20 +1262,20 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertIn("[E_BATCH_TOO_LARGE]", err)
         self.assertEqual(self.calls, [])
 
-    def test_more_than_a_hundred_simulations_through_call_are_refused(self):
-        many = [{"label": f"v{i}", "settings": {"leverage": 2}} for i in range(101)]
+    def test_more_than_twenty_simulations_through_call_are_refused(self):
+        many = [{"label": f"v{i}", "settings": {"leverage": 2}} for i in range(21)]
         code, _out, err = self._call_start(variants=many)
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_BATCH_TOO_LARGE]", err)
-        self.assertIn("at most 100", err)
+        self.assertIn("at most 20", err)
         self.assertEqual(self.calls, [])
 
-    def test_twenty_variations_start_as_one_batch_on_one_yes(self):
-        self._plan(*TWENTY)
+    def test_nineteen_variations_start_as_one_batch_on_one_yes(self):
+        self._plan(*NINETEEN)
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
         [start] = self._starts()
-        self.assertEqual([v["label"] for v in start["variants"]], ["as-designed"] + [f"v{i}" for i in range(1, 21)])
+        self.assertEqual([v["label"] for v in start["variants"]], ["as-designed"] + [f"v{i}" for i in range(1, 20)])
 
     def test_five_simulations_through_call_are_quoted(self):
         five = [{"label": f"v{i}", "settings": {"leverage": i + 1}} for i in range(5)]
@@ -1286,6 +1286,56 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         _code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t")
         self.assertIn("deploy.py start-plan hawk --user-said-yes", err)
         self.assertNotIn("senpi.simulations.startBatch", err)
+
+
+class ABareSettingNameIsWrittenAsItsFullKey(unittest.TestCase):
+    """The runtime takes a setting only by its full path: on a test box `minScore=3` was refused as "not a
+    setting of this strategy" and the agent spent turns finding `scanner.inputs.minScore`."""
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.root = Path(tmp)
+
+    def _pkg(self, extra_strategy=""):
+        pkg = self.root / "dip"
+        pkg.mkdir()
+        (pkg / "runtime.yaml").write_text(RUNTIME_YAML.replace("  default_leverage: 3\n",
+                                                               "  default_leverage: 3\n" + extra_strategy))
+        return pkg
+
+    def test_a_name_in_one_place_becomes_that_key(self):
+        pkg = self._pkg()
+        v = {"label": "a", "settings": {"minScore": 7, "default_leverage": 2, "exit.dsl_preset.phase1.max_loss_pct": 4}}
+        self.assertEqual(deploy._full_setting_keys(str(pkg), v),
+                         {"scanner.inputs.minScore": 7, "strategy.default_leverage": 2,
+                          "exit.dsl_preset.phase1.max_loss_pct": 4})
+
+    def test_a_name_in_two_places_is_refused_naming_both(self):
+        pkg = self._pkg("  minScore: 4\n")
+        with self.assertRaises(deploy.PlanInputError) as e:
+            deploy._full_setting_keys(str(pkg), {"label": "a", "settings": {"minScore": 7}})
+        self.assertIn("scanner.inputs.minScore, strategy.minScore", str(e.exception))
+
+    def test_a_name_and_its_full_key_together_are_one_setting_set_twice(self):
+        pkg = self._pkg()
+        with self.assertRaises(deploy.PlanInputError) as e:
+            deploy._full_setting_keys(str(pkg), {"label": "a", "settings": {"minScore": 7,
+                                                                              "scanner.inputs.minScore": 6}})
+        self.assertIn("set twice", str(e.exception))
+
+    def test_a_name_in_no_place_or_off_disk_is_sent_as_given(self):
+        pkg = self._pkg()
+        self.assertEqual(deploy._full_setting_keys(str(pkg), {"label": "a", "settings": {"nope": 1}}), {"nope": 1})
+        self.assertEqual(deploy._full_setting_keys("no-such-strategy-here", {"label": "a", "settings": {"minScore": 1}}),
+                         {"minScore": 1})
+
+    def test_a_refused_bare_name_names_its_full_form(self):
+        hint = deploy._bare_key_hint([{"label": "a", "settings": {"minScore": 3}}],
+                                     ["a: minScore: is not a setting of this strategy"])
+        self.assertIn("scanner.inputs.minScore", hint)
+        self.assertEqual(deploy._bare_key_hint([{"label": "a", "settings": {"scanner.inputs.x": 3}}],
+                                               ["a: scanner.inputs.x: is not a setting"]), "")
 
 
 if __name__ == "__main__":
