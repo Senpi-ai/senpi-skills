@@ -457,6 +457,100 @@ class MainDirectAddressing(unittest.TestCase):
         self.assertEqual(self.closed, [])
 
 
+class MainUploadedLiveByName(unittest.TestCase):
+    """A strategy uploaded from an outside AI runs live from a frozen copy, attributed to its simulation
+    copy's id `<strategy id>-<batch>-<n>`. No `strategy.yaml` for it is in the strategies root or the
+    repo, so `close.py <name>` must find it by its attribution in `strategy_list` and close it."""
+
+    _LIVE = {"strategyId": "s1", "strategyWalletAddress": "0xabc", "status": "ACTIVE",
+             "strategyMetadata": {"skillName": "my-fader-b4513a-1"}}
+    _OTHER = {"strategyId": "s2", "strategyWalletAddress": "0xdef", "status": "ACTIVE",
+              "strategyMetadata": {"skillName": "my-fader-two-c0ffee-1"}}
+
+    def setUp(self):
+        self._orig = (close.MCPClient, _cli.list_strategies_or_none, _cli.list_runtimes_or_none,
+                      _cli.run_cli, close._pkg.load, close._fetch.fetch_package)
+        self.closed, self.rows, self.sims = [], [], []
+        outer = self
+
+        class _FakeMCP:
+            def mcp_call(self, name, timeout=None, **kw):
+                if name == "strategy_close":
+                    outer.closed.append(kw.get("strategyId"))
+                    for r in outer.rows:
+                        if r["strategyId"] == kw.get("strategyId"):
+                            r["status"] = "CLOSED"
+                    return {"success": True}
+                raise AssertionError(f"unexpected mcp_call {name!r}")
+        close.MCPClient = _FakeMCP
+
+        def _list(mcp, timeout=15, statuses=None, why=None, simulation=False):
+            rows = outer.sims if simulation else outer.rows
+            want = {str(x).upper() for x in statuses} if statuses else None
+            return [dict(r) for r in rows if want is None or r["status"] in want]
+        _cli.list_strategies_or_none = _list
+        _cli.list_runtimes_or_none = lambda *a, **k: []
+        _cli.run_cli = lambda args, timeout=60: (0, "", "")
+
+        def _no_pkg(p):
+            raise close._pkg.BadPackage(f"{p!r}: no strategy.yaml found")
+        close._pkg.load = _no_pkg
+
+        def _no_fetch(*a, **k):
+            raise close._fetch.FetchError("not in the repo")
+        close._fetch.fetch_package = _no_fetch
+
+    def tearDown(self):
+        (close.MCPClient, _cli.list_strategies_or_none, _cli.list_runtimes_or_none,
+         _cli.run_cli, close._pkg.load, close._fetch.fetch_package) = self._orig
+
+    def _run(self, *args):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as ctx:
+                close.main(["close.py", *args])
+        return buf.getvalue(), ctx.exception.code
+
+    def test_the_uploaded_strategy_name_closes_its_live_run(self):
+        self.rows = [dict(self._LIVE), dict(self._OTHER)]
+        out, code = self._run("my-fader")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.closed, ["s1"])
+        self.assertIn("close.py my-fader", out)
+
+    def test_the_live_copy_id_closes_it_too(self):
+        self.rows = [dict(self._LIVE)]
+        _out, code = self._run("my-fader-b4513a-1")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.closed, ["s1"])
+
+    def test_the_poll_after_the_close_reports_closed(self):
+        self.rows = [dict(self._LIVE, status="CLOSED")]
+        out, code = self._run("my-fader")
+        self.assertEqual(code, 0)
+        self.assertIn("closed", out)
+        self.assertEqual(self.closed, [])
+
+    def test_an_unknown_name_still_refuses_and_names_strategy_id(self):
+        self.rows = [dict(self._OTHER)]
+        with self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "my-fader"])
+        self.assertIn("--strategy-id", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+
+    def test_a_simulation_of_the_same_upload_refuses_a_plain_close(self):
+        self.rows = [dict(self._LIVE)]
+        self.sims = [{"strategyId": "simulation-1", "strategyWalletAddress": "0x1", "status": "ACTIVE",
+                      "strategyMetadata": {"skillName": "my-fader-b4513a-1"}}]
+        with self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "my-fader"])
+        self.assertIn("close.py my-fader --live", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+        _out, code = self._run("my-fader", "--live")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.closed, ["s1"])
+
+
 class ReadOrRefuse(unittest.TestCase):
     """An unreadable `strategy_list` must not become "no OPEN strategies to close." + exit 0 — a
     positive all-clear on the one path where being wrong strands live, funded wallets."""

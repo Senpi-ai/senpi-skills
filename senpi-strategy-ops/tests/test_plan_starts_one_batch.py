@@ -127,6 +127,9 @@ class APlanStartsAsOneBatch(unittest.TestCase):
             if method == "senpi.simulations.batchStatus":
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
+            if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
+                return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
+                        "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 
@@ -208,6 +211,23 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertIn("cannot be simulated on their agent yet", err)
         self.assertEqual(self._starts(), [])
 
+    def test_a_package_of_several_wallets_whose_quote_times_out_says_the_cost_could_not_be_read(self):
+        pkg = _write_package(self.root, "two-books", books=("long", "short"))
+        orig = _cli.gateway_call
+
+        def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            if method == BATCH and (params or {}).get("dryRun"):
+                self.calls.append((method, json.loads(json.dumps(params))))
+                return _answer("timeout", None, "the gateway gave up after 30s")
+            return orig(method, params, rpc_timeout_ms, timeout_s)
+        _cli.gateway_call = _gateway
+        code, out, err = self._plan(str(pkg))
+        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
+        self.assertEqual(out, "")
+        self.assertIn("The cost could not be quoted (the gateway gave up after 30s)", err)
+        self.assertNotIn("cannot be simulated", err)
+        self.assertEqual(self._starts(), [])
+
     def test_a_package_of_several_wallets_starts_as_its_quote_once_the_runtime_takes_it(self):
         self.one_instance_only = False
         pkg = _write_package(self.root, "two-books", books=("long", "short"))
@@ -240,7 +260,8 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("several wallets", err)
         self.assertIn("$200 · 20 credits an hour", out)
-        self.assertIn("All 3, 6 simulations: 60 credits an hour", out)
+        self.assertIn("It has 2 books (long, short), so each version below starts 2 simulations.", out)
+        self.assertIn("All 3 versions × 2 books = 6 simulations: 60 credits an hour", out)
         self._assert_the_start_is_the_quote(("start-plan", str(pkg), "--user-said-yes"))
 
     def test_a_row_with_a_leg_the_quote_would_refuse_is_named_and_nothing_starts(self):

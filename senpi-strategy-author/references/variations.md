@@ -7,10 +7,15 @@ is a recommendation, never a gate: they can take it live as it is at any point.
 
 ## How many
 
-The strategy as designed plus two to four variations: at most 4 variations in a batch. When they ask for more
-("test 10 versions"), start the first batch and offer the rest as a second batch, after its own quote and yes. Each
+The strategy as designed plus two to four variations. When they ask for more ("test 10 versions") of a catalog
+strategy, every variation they asked for goes in ONE `plan`: it splits them into batches and quotes them all; relay
+it; on the yes, ONE `start-plan` starts them all. Never quote or start a batch at a time, and never run `plan` again
+after the yes. A package of their own takes at most 4 in its plan: offer the rest after that plan's yes. Each
 simulation uses credits every hour it runs and room on their agent's box, so a small set that answers real
 questions beats a sweep.
+When their list names the design itself ("3x, standard and 10x"), that one is the design row, under their word
+(`--variant "Standard|-|the strategy as it is"`), never a fourth simulation and never a setting changed to make it
+differ: 3 asked = 3 quoted = 3 started.
 
 ## What to vary: one thing per variation
 
