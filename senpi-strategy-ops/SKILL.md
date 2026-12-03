@@ -38,7 +38,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.50"
+  version: "3.43.51"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -357,6 +357,7 @@ to close all). **Starting over on a new wallet** = `senpi validate` → `close` 
 ## Applying an edit to a strategy that is already LIVE
 
 "Make my live strategy more aggressive." **The edit is authored in `senpi-strategy-author`**, never here. **Read the runtime's own state first** (`status.py <id>` / `senpi status -r <runtime>`): a `Runtime paused: Max Entries/Day` line or a gate that is not `OPEN` means nothing opens today at any balance: a top-up "for a fifth position" is the wrong advice; free margin for a perp book is the perps `withdrawable`, never spot-side USDC. The clearinghouse alone cannot say why nothing is opening.
+**A running SIMULATION is never edited or updated in place:** no `senpi update`, no `deploy.py update`, no edit of its files or of the runtime's state copy. A change to a simulation ("change my aggressive sim to 3x leverage") is always a quoted replacement: `deploy.py plan <id> --replaces simulation-<id>` with the changed settings, relayed, and `start-plan` only on the user's yes in their next message (the replacement rules above). Everything below is for live strategies only.
 **Re-running `create` (or `senpi deploy`) will NOT apply it** — it is idempotent, so it adopts the existing wallet and leaves
 the deployed scanner as it is.
 
