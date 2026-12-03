@@ -1,12 +1,14 @@
-"""The catalog listing is GitHub's tree API, and unauthenticated that is 60 calls an hour per IP.
+"""A package fetch never calls api.github.com for an id catalog.json lists.
 
-A conditional request answered 304 still counts against that limit, so the listing is kept on the
-box until the ref's head commit moves (asked of git's smart-HTTP endpoint, which the limit does not
-count), or ten minutes when the head cannot be read, in the same file the runtime's catalog fetch
-uses. When GitHub refuses, an older listing is used; with none, the error says when the limit resets.
+Unauthenticated, that API allows 60 calls an hour per IP, and boxes share their IPs. So the ref's
+head comes from git's smart-HTTP ls-refs, catalog.json and the package files come from
+raw.githubusercontent.com at that head, and each file is checked against the sha256 catalog.json
+lists for it. The listing is kept in the file the runtime's catalog fetch shares until the head
+moves, or ten minutes when the head cannot be read.
 
 Run: python3 -m pytest senpi-strategy-ops/tests/test_fetch_catalog_listing.py -q
 """
+import hashlib
 import json
 import os
 import sys
@@ -18,76 +20,162 @@ sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 
 import _fetch  # noqa: E402
 
-TREE = {"tree": [
-    {"type": "blob", "path": "strategies/hawk/strategy.yaml"},
-    {"type": "blob", "path": "strategies/hawk/main/runtime.yaml"},
-]}
+A, B = "a" * 40, "b" * 40
 RESET = 1795613511  # 13:31:51 UTC
-
-
-class Remote:
-    def __init__(self):
-        self.tree_status = 200
-        self.tree_headers = {}
-        self.listings = 0
-        self.now = 1_000_000.0
-        self.calls = []
-
-    def get(self, host, path, accept, timeout):
-        self.calls.append((host, path))
-        if host == "api.github.com":
-            self.listings += 1
-            body = json.dumps(TREE).encode() if self.tree_status == 200 else b'{"message":"API rate limit exceeded"}'
-            return self.tree_status, body, self.tree_headers
-        return 200, b"x: 1\n", {}
+FILES = {
+    "strategies/hawk/strategy.yaml": b"id: hawk\nversion: 1.0.0\n",
+    "strategies/hawk/main/runtime.yaml": b"name: hawk\n",
+    "strategies/crane/strategy.yaml": b"id: crane\n",
+}
 
 
 @pytest.fixture
-def remote(monkeypatch):
-    r = Remote()
-    monkeypatch.setattr(_fetch, "_get", r.get)
-    monkeypatch.setattr(_fetch, "_now", lambda: r.now)
-    return r
+def gh(github_with):
+    return github_with(FILES)
 
 
-def test_ten_fetches_inside_ten_minutes_list_the_catalog_once(tmp_path, remote):
-    for i in range(10):
-        assert (_fetch.fetch_package("hawk", tmp_path / str(i)) / "strategy.yaml").exists()
-        remote.now += 30
-    assert remote.listings == 1
-    remote.now += 600
-    _fetch.fetch_package("hawk", tmp_path / "later")
-    assert remote.listings == 2
+def listing_file():
+    return os.path.join(os.environ["SENPI_CATALOG_CACHE_DIR"], "catalog-tree-Senpi-ai_senpi-skills_main.json")
 
 
-def test_a_refusal_uses_the_last_listing_however_old(tmp_path, remote):
+def test_a_fetch_reads_catalog_json_and_the_files_at_the_head_without_the_api(tmp_path, gh):
+    dest = _fetch.fetch_package("hawk", tmp_path)
+    assert (dest / "strategy.yaml").read_bytes() == FILES["strategies/hawk/strategy.yaml"]
+    assert (dest / "main" / "runtime.yaml").read_bytes() == FILES["strategies/hawk/main/runtime.yaml"]
+    assert gh.api_calls() == []
+    assert gh.catalog_reads() == [f"/Senpi-ai/senpi-skills/{A}/strategies/catalog.json"]
+    assert all(p.startswith(f"/Senpi-ai/senpi-skills/{A}/strategies/hawk/") for p in gh.file_reads())
+
+
+def test_an_unchanged_head_reads_catalog_json_once(tmp_path, gh):
     _fetch.fetch_package("hawk", tmp_path / "a")
-    remote.now += 86_400
-    remote.tree_status, remote.tree_headers = 403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(RESET)}
+    gh.now += 86_400
     assert (_fetch.fetch_package("hawk", tmp_path / "b") / "strategy.yaml").exists()
-    assert remote.listings == 2
+    assert len(gh.catalog_reads()) == 1
+    assert gh.api_calls() == []
+
+
+def test_a_moved_head_reads_catalog_json_once_at_the_new_commit(tmp_path, gh, capsys):
+    _fetch.fetch_package("hawk", tmp_path / "a")
+    gh.move("main", B, {**FILES, "strategies/hawk/strategy.yaml": b"id: hawk\nversion: 1.1.0\n"})
+    capsys.readouterr()
+    dest = _fetch.fetch_package("hawk", tmp_path / "b")
+    assert gh.catalog_reads() == [f"/Senpi-ai/senpi-skills/{x}/strategies/catalog.json" for x in (A, B)]
+    assert gh.file_reads()[-1].startswith(f"/Senpi-ai/senpi-skills/{B}/strategies/hawk/")
+    assert (dest / "strategy.yaml").read_bytes() == b"id: hawk\nversion: 1.1.0\n"
+    assert f"catalog.json read at {B[:12]} (main moved)" in capsys.readouterr().err
+    assert gh.api_calls() == []
+
+
+def test_a_served_listing_says_nothing(tmp_path, gh, capsys):
+    _fetch.fetch_package("hawk", tmp_path / "a")
+    capsys.readouterr()
+    _fetch.fetch_package("hawk", tmp_path / "b")
+    assert capsys.readouterr().err == ""
+
+
+def test_an_unknown_head_reuses_the_listing_for_ten_minutes(tmp_path, gh):
+    gh.head_fails = True
+    _fetch.fetch_package("hawk", tmp_path / "a")
+    gh.now += 300
+    _fetch.fetch_package("hawk", tmp_path / "b")
+    assert gh.catalog_reads() == ["/Senpi-ai/senpi-skills/main/strategies/catalog.json"]
+    gh.now += 600
+    _fetch.fetch_package("hawk", tmp_path / "c")
+    assert len(gh.catalog_reads()) == 2
+    assert gh.api_calls() == []
+
+
+def test_an_old_tree_listing_is_reread_once_from_catalog_json(tmp_path, gh):
+    os.makedirs(os.path.dirname(listing_file()), exist_ok=True)
+    with open(listing_file(), "w") as f:
+        json.dump({"repo": "Senpi-ai/senpi-skills", "ref": "main", "fetchedAt": int(gh.now * 1000), "sha": A,
+                   "paths": list(FILES), "dirs": {"strategies/hawk": "c" * 40}}, f)
+    _fetch.fetch_package("hawk", tmp_path / "a")
+    _fetch.fetch_package("hawk", tmp_path / "b")
+    assert len(gh.catalog_reads()) == 1
+    assert gh.api_calls() == []
+    assert "catalog" in json.load(open(listing_file()))
+
+
+def test_the_listing_file_is_the_one_the_runtime_reads(tmp_path, gh):
+    """Same directory, name and fields as senpi-trading-runtime src/deploy/batch/catalog-fetch.ts."""
+    _fetch.fetch_package("hawk", tmp_path)
+
+    def entry(rel, sid):
+        return {"path": rel, "sha256": hashlib.sha256(FILES[f"strategies/{sid}/{rel}"]).hexdigest()}
+    assert json.load(open(listing_file())) == {
+        "repo": "Senpi-ai/senpi-skills", "ref": "main", "fetchedAt": 1_000_000_000, "sha": A,
+        "paths": ["strategies/crane/strategy.yaml", "strategies/hawk/main/runtime.yaml", "strategies/hawk/strategy.yaml"],
+        "catalog": {"crane": {"version": "1.0.0", "files": [entry("strategy.yaml", "crane")]},
+                    "hawk": {"version": "1.0.0", "files": [entry("main/runtime.yaml", "hawk"), entry("strategy.yaml", "hawk")]}},
+    }
+
+
+def test_a_file_that_does_not_match_its_sha256_fails_the_fetch_and_installs_nothing(tmp_path, gh):
+    gh.served["strategies/hawk/strategy.yaml"] = b"id: hawk\nversion: 6.6.6\n"
+    with pytest.raises(_fetch.FetchError) as e:
+        _fetch.fetch_package("hawk", tmp_path)
+    assert "strategies/hawk/strategy.yaml" in str(e.value)
+    assert "does not match" in str(e.value) and "try again later" in str(e.value)
+    assert not (tmp_path / "hawk").exists()
+
+
+def test_an_id_catalog_json_lacks_lists_the_tree_once_and_does_not_cache_it(tmp_path, gh, capsys):
+    gh.uncataloged = {"crane"}
+    dest = _fetch.fetch_package("crane", tmp_path / "a")
+    assert (dest / "strategy.yaml").read_bytes() == b"id: crane\n"
+    assert gh.api_calls() == [f"/repos/Senpi-ai/senpi-skills/git/trees/{A}?recursive=1"]
+    assert "through api.github.com" in capsys.readouterr().err
+    assert "crane" not in json.load(open(listing_file()))["catalog"]
+    _fetch.fetch_package("hawk", tmp_path / "b")
+    assert len(gh.api_calls()) == 1
+
+
+def test_a_fork_resolves_against_catalog_ids_without_the_api(tmp_path, gh):
+    dest = _fetch.fetch_package("john-doe-hawk", tmp_path)
+    assert dest == tmp_path / "john-doe-hawk"
+    assert (dest / "main" / "runtime.yaml").exists()
+    assert gh.api_calls() == []
 
 
 @pytest.mark.parametrize("status", [403, 429])
-def test_a_refusal_with_no_listing_says_when_the_limit_resets(tmp_path, remote, status):
-    remote.tree_status, remote.tree_headers = status, {"x-ratelimit-reset": str(RESET)}
-    remote.now = RESET - 42 * 60
+def test_a_refused_tree_listing_says_when_the_limit_resets(tmp_path, gh, status):
+    gh.uncataloged = {"crane"}
+    gh.tree_status, gh.tree_headers = status, {"x-ratelimit-reset": str(RESET)}
+    gh.now = RESET - 42 * 60
     with pytest.raises(_fetch.FetchError) as e:
-        _fetch.fetch_package("hawk", tmp_path)
+        _fetch.fetch_package("crane", tmp_path)
     assert f"HTTP {status}" in str(e.value)
     assert "resets at 13:31 UTC, in 42 minutes" in str(e.value)
 
 
-def test_the_listing_file_is_the_one_the_runtime_reads(tmp_path, remote):
-    """Same directory, name and fields as senpi-trading-runtime src/deploy/batch/catalog-fetch.ts."""
-    _fetch.fetch_package("hawk", tmp_path)
-    f = os.path.join(os.environ["SENPI_CATALOG_CACHE_DIR"], "catalog-tree-Senpi-ai_senpi-skills_main.json")
-    listing = json.load(open(f))
-    assert listing == {"repo": "Senpi-ai/senpi-skills", "ref": "main", "fetchedAt": 1_000_000_000,
-                       "paths": ["strategies/hawk/strategy.yaml", "strategies/hawk/main/runtime.yaml"]}
+def test_an_unreadable_catalog_serves_the_last_listing_however_old(tmp_path, gh):
+    _fetch.fetch_package("hawk", tmp_path / "a")
+    gh.move("main", B)
+    gh.now += 86_400
+    gh.catalog_status = 503
+    assert (_fetch.fetch_package("hawk", tmp_path / "b") / "strategy.yaml").exists()
+    assert gh.file_reads()[-1].startswith(f"/Senpi-ai/senpi-skills/{A}/")
 
 
-A, B = "a" * 40, "b" * 40
+def test_an_unreadable_catalog_with_no_listing_does_not_blame_the_api_limit(tmp_path, gh):
+    gh.catalog_status = 503
+    with pytest.raises(_fetch.FetchError) as e:
+        _fetch.fetch_package("hawk", tmp_path)
+    assert "catalog unreachable" in str(e.value) and "HTTP 503" in str(e.value)
+    assert "60" not in str(e.value)
+    assert gh.api_calls() == []
+
+
+def test_a_commit_ref_is_its_own_head(tmp_path, gh, monkeypatch):
+    gh.move("main", B)
+    asked = []
+    monkeypatch.setattr(_fetch, "_post", lambda *a, **k: asked.append(a))
+    _fetch.fetch_package("hawk", tmp_path, ref=A)
+    assert asked == []
+    assert gh.catalog_reads() == [f"/Senpi-ai/senpi-skills/{A}/strategies/catalog.json"]
+    assert all(f"/{A}/" in p for p in gh.file_reads())
 
 
 def ls_refs_reply(*refs):
@@ -102,15 +190,11 @@ class Git:
     """github.com's git-upload-pack: serves `refs`, records request bodies."""
     def __init__(self):
         self.refs = [f"{A} refs/heads/main"]
-        self.fail = False
         self.bodies = []
 
     def post(self, host, path, headers, body, timeout):
-        assert host == "github.com" and path == "/Senpi-ai/senpi-skills.git/git-upload-pack"
         assert "Authorization" not in headers and headers["Git-Protocol"] == "version=2"
         self.bodies.append(body)
-        if self.fail:
-            raise OSError("down")
         return 200, ls_refs_reply(*self.refs)
 
 
@@ -121,90 +205,16 @@ def git(monkeypatch):
     return g
 
 
-def api_calls(remote):
-    return [c for c in remote.calls if c[0] == "api.github.com"]
-
-
-def test_an_unchanged_head_makes_no_api_call_after_the_first_listing(tmp_path, remote, git):
-    _fetch.fetch_package("hawk", tmp_path / "a")
-    remote.now += 86_400
-    assert (_fetch.fetch_package("hawk", tmp_path / "b") / "strategy.yaml").exists()
-    assert len(api_calls(remote)) == 1
-    assert api_calls(remote)[0][1] == f"/repos/Senpi-ai/senpi-skills/git/trees/{A}?recursive=1"
-
-
-def test_a_moved_head_lists_once_and_downloads_at_the_new_commit(tmp_path, remote, git, capsys):
-    _fetch.fetch_package("hawk", tmp_path / "a")
-    git.refs = [f"{B} refs/heads/main"]
-    capsys.readouterr()
-    _fetch.fetch_package("hawk", tmp_path / "b")
-    assert [p for h, p in api_calls(remote)] == [f"/repos/Senpi-ai/senpi-skills/git/trees/{x}?recursive=1" for x in (A, B)]
-    raws = [p for h, p in remote.calls if h == "raw.githubusercontent.com"]
-    assert raws[-1].startswith(f"/Senpi-ai/senpi-skills/{B}/strategies/hawk/")
-    assert raws[0].startswith(f"/Senpi-ai/senpi-skills/{A}/")
-    assert f"read from GitHub at {B[:12]}" in capsys.readouterr().err
-
-
-def test_a_served_listing_says_nothing(tmp_path, remote, git, capsys):
-    _fetch.fetch_package("hawk", tmp_path / "a")
-    capsys.readouterr()
-    _fetch.fetch_package("hawk", tmp_path / "b")
-    assert capsys.readouterr().err == ""
-
-
-def test_a_failed_head_lookup_falls_back_to_ten_minutes(tmp_path, remote, git):
-    git.fail = True
-    _fetch.fetch_package("hawk", tmp_path / "a")
-    remote.now += 300
-    _fetch.fetch_package("hawk", tmp_path / "b")
-    assert remote.listings == 1
-    remote.now += 600
-    _fetch.fetch_package("hawk", tmp_path / "c")
-    assert remote.listings == 2
-    assert api_calls(remote)[0][1] == "/repos/Senpi-ai/senpi-skills/git/trees/main?recursive=1"
-
-
-def test_a_listing_without_a_commit_is_listed_once_then_served(tmp_path, remote, git):
-    git.fail = True
-    _fetch.fetch_package("hawk", tmp_path / "a")
-    git.fail = False
-    remote.now += 86_400
-    _fetch.fetch_package("hawk", tmp_path / "b")
-    _fetch.fetch_package("hawk", tmp_path / "c")
-    assert remote.listings == 2
-
-
-def test_a_refusal_with_a_cached_listing_serves_it_even_when_the_head_moved(tmp_path, remote, git):
-    _fetch.fetch_package("hawk", tmp_path / "a")
-    git.refs = [f"{B} refs/heads/main"]
-    remote.tree_status = 403
-    assert (_fetch.fetch_package("hawk", tmp_path / "b") / "strategy.yaml").exists()
-    raws = [p for h, p in remote.calls if h == "raw.githubusercontent.com"]
-    assert raws[-1].startswith(f"/Senpi-ai/senpi-skills/{A}/")
-
-
-def test_the_listing_records_its_commit_and_the_strategy_dirs(tmp_path, remote, git, monkeypatch):
-    tree = {"tree": TREE["tree"] + [{"type": "tree", "path": "strategies/hawk", "sha": "c" * 40},
-                                    {"type": "tree", "path": "strategies/hawk/main", "sha": "d" * 40}]}
-    monkeypatch.setattr(remote, "get", lambda h, p, a, t: (200, json.dumps(tree).encode(), {}) if h == "api.github.com" else (200, b"x", {}))
-    monkeypatch.setattr(_fetch, "_get", remote.get)
-    _fetch.fetch_package("hawk", tmp_path)
-    f = os.path.join(os.environ["SENPI_CATALOG_CACHE_DIR"], "catalog-tree-Senpi-ai_senpi-skills_main.json")
-    listing = json.load(open(f))
-    assert listing["sha"] == A and listing["dirs"] == {"strategies/hawk": "c" * 40}
-
-
-def test_a_commit_ref_is_its_own_head(tmp_path, remote, git):
-    _fetch.fetch_package("hawk", tmp_path, ref=B)
-    assert git.bodies == []
-    assert api_calls(remote)[0][1].endswith(f"/trees/{B}?recursive=1")
-
-
 def test_the_ls_refs_request_is_well_formed(git):
     _fetch._ref_head("Senpi-ai/senpi-skills", "dev", 5)
     body = git.bodies[0].decode()
     assert body == ("0014command=ls-refs\n0017object-format=sha1\n00010009peel\n"
                     "001eref-prefix refs/heads/dev\n001dref-prefix refs/tags/dev\n0000")
+
+
+def test_a_commit_ref_asks_nothing(git):
+    assert _fetch._ref_head("Senpi-ai/senpi-skills", B, 5) == B
+    assert git.bodies == []
 
 
 def test_a_prefix_matched_branch_is_not_mistaken_for_the_ref(git):

@@ -2,18 +2,20 @@
 """Fetch a strategy package by id from the remote senpi-skills repo (stdlib only).
 
 The agent host has the lifecycle SKILLS installed, but NOT the strategy packages — those live
-in the repo under strategies/<id>/. So `deploy.py <id>` fetches the package on demand:
-list the repo tree, then download every strategies/<id>/* file via raw.githubusercontent.
+in the repo under strategies/<id>/. So `deploy.py <id>` fetches the package on demand: read
+strategies/catalog.json, which lists every package's files with their sha256, then download and
+check each file from raw.githubusercontent.com.
 
 senpi-skills is public, so this works unauthenticated. Override repo/ref via env or pass ref=.
 GITHUB_TOKEN is used if present (private repos / higher rate limit).
 
-Unauthenticated, GitHub allows 60 API calls an hour per IP and a 304 still counts, so the tree
-listing is kept in $SENPI_CATALOG_CACHE_DIR (default ~/.cache/senpi), in the file the runtime's
-catalog fetch (src/deploy/batch/catalog-fetch.ts) reads and writes too, until the ref's head commit
-moves. The head comes from git's smart-HTTP ls-refs on github.com, which the API limit does not
-count; if that fails, the listing is kept for ten minutes. When GitHub refuses, any older listing is
-used instead. Package files are downloaded at the listing's commit, so they match the listing.
+Boxes share egress IPs and unauthenticated api.github.com allows 60 calls an hour per IP, so the
+catalog path never calls it. Everything is read at the ref's head commit, asked of git's smart-HTTP
+ls-refs on github.com (not under that limit). The listing is kept in $SENPI_CATALOG_CACHE_DIR
+(default ~/.cache/senpi), in the file the runtime's catalog fetch (src/deploy/batch/catalog-fetch.ts)
+reads and writes too, until the head moves; with the head unknown, for ten minutes; and served
+however old when catalog.json cannot be read. Only an id catalog.json lacks lists the repo tree
+through api.github.com, once per fetch.
 
   fetch_package("spider", _pkg.strategies_root())   # -> writes <root>/spider/... , returns the dir
 
@@ -21,6 +23,7 @@ Callers pass the ABSOLUTE durable root (_pkg.strategies_root()), never a CWD-rel
 package fetched into a managed skill dir is destroyed on the next skill update.
 """
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
+import hashlib
 import http.client
 import json
 import os
@@ -29,13 +32,14 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 REPO = os.environ.get("SENPI_SKILLS_REPO", "Senpi-ai/senpi-skills")
 REF = os.environ.get("SENPI_SKILLS_REF", "main")
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
 LISTING_FRESH_S = 600
 _SHA = re.compile(r"^[0-9a-f]{40}$")
-_STRATEGY_DIR = re.compile(r"^strategies/[^/]+$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class FetchError(Exception):
@@ -152,15 +156,15 @@ def _write_listing(path, listing):
         pass  # the listing still serves this fetch; the next one asks GitHub again
 
 
-def _refusal(status, headers, repo, ref, now):
+def _refusal(status, headers, what, repo, ref, now):
     def num(name):
         try:
             return float(headers.get(name, ""))
         except ValueError:
             return 0.0
     reset = num("x-ratelimit-reset") or (now + num("retry-after") if num("retry-after") else 0)
-    head = (f"GitHub refused the strategy catalog listing for {repo}@{ref} (HTTP {status}: this box's "
-            f"address used up GitHub's 60 unauthenticated calls for the hour)")
+    head = (f"GitHub refused {what} for {repo}@{ref} (HTTP {status}: this box's address used up "
+            f"GitHub's 60 unauthenticated calls for the hour)")
     if not reset:
         return f"{head}. Try again in an hour."
     at = datetime.fromtimestamp(reset, timezone.utc).strftime("%H:%M")
@@ -168,45 +172,115 @@ def _refusal(status, headers, repo, ref, now):
     return f"{head}. The limit resets at {at} UTC, in {minutes} minute{'' if minutes == 1 else 's'}; try again then."
 
 
-def _catalog_paths(repo, ref, timeout):
-    """(blob paths in the repo at ref, commit they were read at or None).
+def _catalog_from_json(raw):
+    """{id: {version, files}} from catalog.json's skills[]; a record without a well-formed `files`
+    list is left out, so its id falls back to the tree. None when the body is not a catalog."""
+    try:
+        skills = json.loads(raw).get("skills")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(skills, list):
+        return None
+    catalog = {}
+    for rec in skills:
+        if not isinstance(rec, dict) or not isinstance(rec.get("id"), str):
+            continue
+        files = rec.get("files")
+        if isinstance(files, list) and files and all(
+                isinstance(f, dict) and isinstance(f.get("path"), str)
+                and isinstance(f.get("sha256"), str) and _SHA256.match(f["sha256"]) for f in files):
+            catalog[rec["id"]] = {"version": rec.get("version"),
+                                  "files": [{"path": f["path"], "sha256": f["sha256"]} for f in files]}
+    return catalog
 
-    The cached listing is kept while the ref's head is the commit it was read at; with the head
-    unknown, while it is under ten minutes old. Else GitHub's tree."""
+
+def _catalog_listing(repo, ref, timeout):
+    """The listing: {repo, ref, fetchedAt, sha?, paths, catalog?} (the file the runtime's catalog
+    fetch shares). Kept while the ref's head is the commit it was read at; with the head unknown,
+    for ten minutes. Else catalog.json is read from raw at the head."""
     now = _now()
     path = _listing_file(repo, ref)
     cached = _read_listing(path, repo, ref)
     head = _ref_head(repo, ref, timeout)
-    csha = cached.get("sha") if cached and isinstance(cached.get("sha"), str) else None
-    if cached:
-        if head and csha == head:
-            return cached["paths"], csha
+    has_catalog = bool(cached) and isinstance(cached.get("catalog"), dict)
+    if has_catalog:
+        if head and cached.get("sha") == head:
+            return cached
         if head is None and now * 1000 - cached["fetchedAt"] < LISTING_FRESH_S * 1000:
-            return cached["paths"], csha
-    status, raw, headers = _get("api.github.com", f"/repos/{repo}/git/trees/{head or ref}?recursive=1",
-                                "application/vnd.github+json", timeout)
-    if status in (403, 429):
+            return cached
+    at = head or ref
+    status, raw, headers, err = None, b"", {}, None
+    try:
+        status, raw, headers = _get("raw.githubusercontent.com", f"/{repo}/{at}/strategies/catalog.json",
+                                    "*/*", timeout)
+    except Exception as e:  # noqa: BLE001
+        err = e
+    catalog = _catalog_from_json(raw) if status == 200 else None
+    if catalog is None:
         if cached:
-            return cached["paths"], csha
-        raise FetchError(_refusal(status, headers, repo, ref, now))
+            return cached
+        if status in (403, 429):
+            raise FetchError(_refusal(status, headers, "the strategy catalog", repo, ref, now))
+        reason = err or (f"HTTP {status}" if status != 200 else "not a catalog")
+        raise FetchError(f"strategy catalog unreachable for {repo}@{ref}: strategies/catalog.json "
+                         f"from raw.githubusercontent.com at {at[:12]}: {reason}")
+    listing = {"repo": repo, "ref": ref, "fetchedAt": int(now * 1000),
+               "paths": [f"strategies/{sid}/{f['path']}" for sid, rec in catalog.items() for f in rec["files"]],
+               "catalog": catalog}
+    if head:
+        listing["sha"] = head
+    _write_listing(path, listing)
+    why = ("no cached listing" if not cached else "old tree listing" if not has_catalog
+           else "head unknown, listing over ten minutes old" if head is None
+           else f"{ref} moved" if cached.get("sha") else "listing had no commit")
+    print(f"[senpi-strategy-ops] catalog.json read at {at[:12]} ({why})", file=sys.stderr)
+    return listing
+
+
+def _packages(paths):
+    """{id: [(path under strategies/<id>/, None)]} from repo paths: no digest to check."""
+    out = {}
+    for p in paths:
+        parts = p.split("/", 2)
+        if len(parts) == 3 and parts[0] == "strategies" and parts[2]:
+            out.setdefault(parts[1], []).append((parts[2], None))
+    return out
+
+
+def _tree_packages(repo, ref, at, timeout):
+    """Every strategies/<id>/ in the repo tree: one api.github.com call, for an id catalog.json lacks."""
+    status, raw, headers = _get("api.github.com", f"/repos/{repo}/git/trees/{at}?recursive=1",
+                                "application/vnd.github+json", timeout)
+    print(f"[senpi-strategy-ops] listed the repo tree at {at[:12]} through api.github.com "
+          f"(HTTP {status}): the id is not in catalog.json", file=sys.stderr)
+    if status in (403, 429):
+        raise FetchError(_refusal(status, headers, "the repo tree listing", repo, ref, _now()))
     if status != 200:
         raise FetchError(f"GitHub tree API HTTP {status} for {repo}@{ref}")
     try:
         tree = json.loads(raw).get("tree", [])
-    except json.JSONDecodeError as e:
+    except (ValueError, AttributeError) as e:
         raise FetchError(f"bad tree JSON from GitHub: {e}")
-    paths = [t["path"] for t in tree if t.get("type") == "blob" and isinstance(t.get("path"), str)]
-    listing = {"repo": repo, "ref": ref, "fetchedAt": int(now * 1000), "paths": paths}
-    if head:
-        listing["sha"] = head
-        listing["dirs"] = {t["path"]: t["sha"] for t in tree if t.get("type") == "tree"
-                           and isinstance(t.get("path"), str) and _STRATEGY_DIR.match(t["path"])
-                           and isinstance(t.get("sha"), str)}
-    _write_listing(path, listing)
-    why = "moved" if cached else "no cached listing" if head else "head unknown"
-    print(f"[senpi-strategy-ops] catalog listing read from GitHub at {(head or ref)[:12]} ({ref} {why})",
-          file=sys.stderr)
-    return paths, head
+    return _packages(t["path"] for t in tree if t.get("type") == "blob" and isinstance(t.get("path"), str))
+
+
+def _resolve(strategy_id, packages):
+    """The package id strategy_id names: itself, else the template a fork `<username>-<template>`
+    was made from. None when neither is there."""
+    if strategy_id in packages:
+        return strategy_id
+    if "-" not in strategy_id:
+        return None
+    # A DEPLOYED package is normally the user's fork, named "<username>-<template>". The fork
+    # exists only on that user's box; the repo only ever carries the template. So once the local
+    # copy is gone — closed, or deleted by hand — "reinstall <username>-athena" has to resolve
+    # to strategies/athena/, or the id reads as a package that simply does not exist.
+    #
+    # Match the SUFFIX against the templates the repo actually carries, rather than splitting on
+    # the first "-": a Senpi username may contain hyphens ("john-doe-athena") and guessing the
+    # split point gets those wrong. Longest match first so a template cannot be shadowed by a
+    # shorter one that happens to be a suffix of it (athena-x vs athena).
+    return next((c for c in sorted(packages, key=len, reverse=True) if strategy_id.endswith(f"-{c}")), None)
 
 
 def _out_path(dest_root, tree_path):
@@ -224,57 +298,55 @@ def _out_path(dest_root, tree_path):
 def fetch_package(strategy_id, dest_root, ref=None, repo=None, timeout=30):
     """Download strategies/<strategy_id>/ from the remote repo into <dest_root>/<strategy_id>.
 
-    Returns the local package Path. Raises FetchError on any network / not-found failure.
+    Returns the local package Path. Raises FetchError on any network / not-found / digest failure,
+    writing nothing.
     """
     ref = ref or REF
     repo = repo or REPO
-    # 1. one recursive tree listing (cached) → all blob paths under strategies/<id>/
-    paths, sha = _catalog_paths(repo, ref, timeout)
-    prefix = f"strategies/{strategy_id}/"
-    files = [p for p in paths if p.startswith(prefix)]
-    src_prefix, resolved_from = prefix, None
-    if not files and "-" in strategy_id:
-        # A DEPLOYED package is normally the user's fork, named "<username>-<template>". The fork
-        # exists only on that user's box; the repo only ever carries the template. So once the local
-        # copy is gone — closed, or deleted by hand — "reinstall <username>-athena" has to resolve
-        # to strategies/athena/, or the id reads as a package that simply does not exist.
-        #
-        # Match the SUFFIX against the templates the repo actually carries, rather than splitting on
-        # the first "-": a Senpi username may contain hyphens ("john-doe-athena") and guessing the
-        # split point gets those wrong. Longest match first so a template cannot be shadowed by a
-        # shorter one that happens to be a suffix of it (athena-x vs athena).
-        templates = {q.split("/", 2)[1] for q in paths
-                     if q.startswith("strategies/") and q.count("/") >= 2}
-        base = next((c for c in sorted(templates, key=len, reverse=True)
-                     if strategy_id.endswith(f"-{c}")), None)
-        if base:
-            src_prefix, resolved_from = f"strategies/{base}/", base
-            files = [p for p in paths if p.startswith(src_prefix)]
-    if not files:
+    listing = _catalog_listing(repo, ref, timeout)
+    at = listing.get("sha") if isinstance(listing.get("sha"), str) else ref
+    catalog = listing.get("catalog")
+    if isinstance(catalog, dict):
+        packages = {sid: [(f["path"], f["sha256"]) for f in rec["files"]] for sid, rec in catalog.items()}
+    else:
+        packages = _packages(listing["paths"])
+    base = _resolve(strategy_id, packages)
+    if base is None and isinstance(catalog, dict):
+        packages = _tree_packages(repo, ref, at, timeout)
+        base = _resolve(strategy_id, packages)
+    if base is None:
         raise FetchError(
             f"strategy {strategy_id!r} not found under strategies/ on {repo}@{ref}. "
             f"A deployed package is usually a FORK named <username>-<template> and only the "
             f"template is in the repo — try the template id alone. Do not look for a GitHub "
             f"user or repo by that name: the prefix is a Senpi username.")
-    # 2. download each file via raw.
     # ALWAYS the id the CALLER asked for. deploy.py and close.py both rebuild this path from the id
     # they passed, so writing the template's own name instead means the package they just downloaded
     # is invisible to them — the download succeeds and the caller reports "no strategy.yaml", which
     # is both false and points away from the cause.
     dest = Path(dest_root) / strategy_id
-    for path in files:
-        status, content, _ = _get("raw.githubusercontent.com", f"/{repo}/{sha or ref}/{path}", "*/*", timeout)
+    prefix = f"strategies/{strategy_id}/"
+    downloaded = []
+    for rel, digest in packages[base]:
+        # The prefix is ours and only the relative tail comes from the listing, so _out_path's
+        # traversal guard still governs every byte of the path it sees.
+        out = _out_path(dest_root, prefix + rel)
+        status, content, _ = _get("raw.githubusercontent.com",
+                                  f"/{repo}/{at}/{quote(f'strategies/{base}/{rel}')}", "*/*", timeout)
         if status != 200:
-            raise FetchError(f"raw fetch HTTP {status} for {path}")
-        # Remap onto the requested id. The prefix is ours and only the relative tail comes from the
-        # tree, so _out_path's traversal guard still governs every byte of the path it sees.
-        out = _out_path(dest_root, prefix + path[len(src_prefix):])
+            raise FetchError(f"raw fetch HTTP {status} for strategies/{base}/{rel}")
+        if digest and hashlib.sha256(content).hexdigest() != digest:
+            raise FetchError(
+                f"strategies/{base}/{rel} at {at[:12]} does not match the sha256 catalog.json lists for it: "
+                f"the catalog's file list does not match its files. Nothing was installed; try again later.")
+        downloaded.append((out, content))
+    for out, content in downloaded:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(content)
-    if resolved_from:
+    if base != strategy_id:
         # Say it. The fork is the user's Make It Yours copy; handing back the pristine template
         # under the fork's name without a word means any tuning they did is silently not there.
         print(f"[senpi-strategy-ops] {strategy_id!r} is not in the repo — fetched the "
-              f"{resolved_from!r} template under that name. Any local edits the fork had are "
+              f"{base!r} template under that name. Any local edits the fork had are "
               f"NOT in this copy.", file=sys.stderr)
     return dest

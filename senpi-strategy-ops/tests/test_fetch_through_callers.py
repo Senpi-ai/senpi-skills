@@ -14,7 +14,6 @@ because every one of them called `fetch_package` directly. That is the gap this 
 
 Run: python3 -m pytest senpi-strategy-ops/tests/test_fetch_through_callers.py -q
 """
-import json
 import os
 import sys
 
@@ -26,20 +25,16 @@ sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 import _fetch  # noqa: E402
 import deploy  # noqa: E402
 
-TREE = {"tree": [
-    {"type": "blob", "path": "strategies/athena/strategy.yaml"},
-    {"type": "blob", "path": "strategies/athena/phalanx/runtime.yaml"},
-    {"type": "blob", "path": "strategies/zec/strategy.yaml"},
-]}
+FILES = {
+    "strategies/athena/strategy.yaml": b"id: athena\n",
+    "strategies/athena/phalanx/runtime.yaml": b"id: athena\n",
+    "strategies/zec/strategy.yaml": b"id: athena\n",
+}
 
 
 @pytest.fixture
-def remote(monkeypatch):
-    def _get(host, path, accept, timeout):
-        if host == "api.github.com":
-            return 200, json.dumps(TREE).encode(), {}
-        return 200, b"id: athena\n", {}
-    monkeypatch.setattr(_fetch, "_get", _get)
+def remote(github_with):
+    return github_with(FILES)
 
 
 @pytest.mark.parametrize("sid", ["athena", "ignasteamsenpi-athena", "john-doe-athena"])
@@ -61,3 +56,11 @@ def test_close_py_reconstruction_finds_the_package(tmp_path, remote):
     _fetch.fetch_package(sid, tmp_path)
     assert (tmp_path / sid / "strategy.yaml").is_file(), (
         "close.py rebuilds <dest_root>/<sid> and would raise BadPackage")
+
+
+def test_deploy_treats_a_digest_mismatch_as_unreachable_and_keeps_no_partial_package(tmp_path, remote):
+    remote.served["strategies/athena/phalanx/runtime.yaml"] = b"tampered\n"
+    said = []
+    assert deploy._fetch_fresh("athena", None, said.append, tmp_path) is None
+    assert list(tmp_path.iterdir()) == []
+    assert "phalanx/runtime.yaml" in said[0] and "does not match" in said[0]
