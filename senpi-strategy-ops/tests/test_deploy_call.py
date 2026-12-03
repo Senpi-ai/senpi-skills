@@ -6,6 +6,9 @@ through `openclaw gateway call`, which answers on a plugin-mode box as well as a
     python3 -m pytest senpi-strategy-ops/tests/test_deploy_call.py
 """
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
+import tempfile
+import shutil
+import os
 import contextlib
 import io
 import json
@@ -30,6 +33,12 @@ def _gw(kind, payload=None, message=None, rc=0):
 
 class Call(unittest.TestCase):
     def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old = os.environ.get("SENPI_STRATEGIES_DIR")
+        os.environ["SENPI_STRATEGIES_DIR"] = tmp
+        self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old) if old is not None
+                        else os.environ.pop("SENPI_STRATEGIES_DIR", None))
         self._orig = _cli.gateway_call
         self.calls = []
         self.answer = _gw("ok", payload={"strategyId": "hawk", "settings": {"leverage": 3}})
