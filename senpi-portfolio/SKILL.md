@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.40.3"
+  version: "1.40.4"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -326,6 +326,7 @@ question needs before you answer. These hold always:
 - No signals, scanner healthy: **Nothing qualified.** The entry bar has not been met — name it, never
   "being selective": the binding gate, its threshold and the universe count from its `runtime.yaml`
   (`senpi-strategy-ops` `references/liveness-verification.md`, "Healthy, live — and it has never traded").
+  **Always say when it last looked and what it saw:** `python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py call senpi.getScanners --params '{"runtimeId":"<runtime>","limit":3}'`, then state the signal scanner's `lastCheckAt` in UTC with how long ago, and quote the newest `scanner.empty_scan` `summary` ("last checked 22:19 UTC, 3 min ago: Scan found no signals"). A summary that says only "Scan found no signals" carries no values: say the strategy does not record what it compared, never present its rulebook as what it saw.
 - **Do not offer "close and relaunch" for `withdrawable_unavailable`.** Wait, then support. Do not send
   anyone to redeploy over a row marked "no". ("do they act?" in `references/why-not-trading.md`.)
 - `position_open_failed` (the exchange rejected the order): Give the exchange's own message, which rides
