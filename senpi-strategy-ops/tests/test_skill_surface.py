@@ -522,5 +522,29 @@ class CloseIsNeverARepair(unittest.TestCase):
                          'wallet path in other words')
 
 
+
+class UploadedCodeGoesLiveOnlyWhereTheRuntimeOffersIt(unittest.TestCase):
+    """A runtime without the live-code approval refuses with "stays a simulation" and has no
+    `senpi_approve_live_code`; the text must branch on the refusal, not assume the approval exists."""
+
+    def _rule(self):
+        body = _skill_body(OPS)
+        start = body.find("**A strategy an outside AI uploaded**")
+        self.assertNotEqual(start, -1, "the uploaded-strategy rule is gone from the ops body")
+        return body[start:body.index("**Taking a simulation live**", start)]
+
+    def test_the_approval_is_offered_only_when_the_refusal_names_it(self):
+        rule = self._rule()
+        self.assertIn("When the refusal names `senpi_approve_live_code` and a `packageDir`", rule)
+
+    def test_a_refusal_without_the_approval_stops_and_never_calls_it(self):
+        rule = self._rule()
+        self.assertIn("When it says the strategy stays a simulation", rule)
+        self.assertIn("never call `senpi_approve_live_code`", rule)
+
+    def test_author_does_not_promise_the_approval_on_every_runtime(self):
+        self.assertIn("where the runtime offers that", _skill_body(AUTHOR))
+
+
 if __name__ == "__main__":
     unittest.main()
