@@ -1428,6 +1428,15 @@ def _live_rows(sl):
     return [s for s in (_strategy_rows_of(sl) or []) if not (isinstance(s, dict) and s.get("simulation") is True)]
 
 
+def _sim_label(s):
+    """The name the user knows a simulation by, as Your strategies shows it: "hawk aggressive" from its
+    `identity` (group name, variation label), or None when it carries neither."""
+    ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
+    group = (ident.get("group") or {}).get("name") if isinstance(ident.get("group"), dict) else None
+    label = (ident.get("variant") or {}).get("label") if isinstance(ident.get("variant"), dict) else None
+    return " ".join(str(p).strip() for p in (group, label) if isinstance(p, str) and p.strip()) or None
+
+
 def fetch_simulations(client):
     """Simulations, read with their OWN `strategy_list {simulation: true}` call and kept apart from live:
     never in `strategies`, the book, the totals or any reconcile. `status` says what the read proved:
@@ -1459,7 +1468,7 @@ def fetch_simulations(client):
         name, name_source = _strategy_name_and_source(s)
         meta_obj = _field(s, "strategyMetadata", "metadata")
         skill_name = _field(meta_obj, "skillName", "skill_name") if isinstance(meta_obj, dict) else None
-        sims.append({"name": name, "name_source": name_source,
+        sims.append({"name": name, "name_source": name_source, "label": _sim_label(s),
                      "skill_name": skill_name or _field(s, "skillName", "skill_name", "skill"),
                      "wallet": wallet, "strategy_id": _field(s, "id", "strategyId", "strategy_id"),
                      "status": _field(s, "status", default="ACTIVE"),
