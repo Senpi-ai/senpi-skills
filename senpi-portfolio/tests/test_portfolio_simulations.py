@@ -174,3 +174,18 @@ def test_money_step_carries_the_simulations_section():
     assert SIMULATION_WALLET not in {s["wallet"] for s in out["strategies"]}
     again = portfolio.step_strategies(_Recording(_fixture()), state_path=state)
     assert [s["strategy_id"] for s in again["simulations"]["strategies"]] == [SIMULATION_ID]
+
+
+def test_a_simulation_carries_the_label_the_user_knows_it_by():
+    row = {**_simulation_row(), "strategyName": "hawk-c9a7fb-1",
+           "identity": {"group": {"id": "g1", "name": "hawk"}, "variant": {"label": "aggressive"}}}
+    fx = _with_simulation(_fixture(), {"success": True, "data": {"simulation_routing": True, "strategies": [row]}})
+    [sim] = _run(_Recording(fx))["simulations"]["strategies"]
+    assert (sim["name"], sim["label"]) == ("hawk-c9a7fb-1", "hawk aggressive")
+
+
+def test_a_simulation_without_identity_has_no_label():
+    fx = _with_simulation(_fixture(), {"success": True, "data": {"simulation_routing": True,
+                                                             "strategies": [_simulation_row()]}})
+    [sim] = _run(_Recording(fx))["simulations"]["strategies"]
+    assert sim["label"] is None
