@@ -229,3 +229,26 @@ def test_a_tag_uses_its_peeled_commit_and_a_branch_wins_over_a_tag(git):
     assert _fetch._ref_head("Senpi-ai/senpi-skills", "v1", 5) == A
     git.refs = [f"{B} refs/tags/v1", f"{A} refs/heads/v1"]
     assert _fetch._ref_head("Senpi-ai/senpi-skills", "v1", 5) == A
+
+
+_CATALOG_IDS = _fetch.catalog_ids  # conftest stubs it for every other test
+
+
+def test_catalog_ids_come_from_the_listing_however_old(tmp_path, github_with):
+    gh = github_with({"strategies/hawk/strategy.yaml": b"id: hawk\n"})
+    _fetch.fetch_package("hawk", tmp_path / "a")
+    gh.now += 86_400
+    gh.catalog_status = 503
+    assert _CATALOG_IDS() == {"hawk"}
+
+
+def test_catalog_ids_come_from_raw_catalog_json_without_a_listing(github_with):
+    github_with({"strategies/hawk/strategy.yaml": b"id: hawk\n", "strategies/polar/strategy.yaml": b"id: polar\n"})
+    assert _CATALOG_IDS() == {"hawk", "polar"}
+
+
+def test_catalog_ids_are_unknown_when_raw_is_unreachable(monkeypatch):
+    def refused(*a):
+        raise ConnectionRefusedError(111, "refused")
+    monkeypatch.setattr(_fetch, "_get", refused)
+    assert _CATALOG_IDS() is None

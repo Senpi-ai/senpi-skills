@@ -2005,5 +2005,61 @@ class AnUnreachableCatalogStopsAFetch(unittest.TestCase):
         self.assertNotIn("E_CATALOG_UNREACHABLE", msg)
 
 
+def _hand_built_hawk(root, forked_from=False):
+    """A complete hawk package curled from raw into the strategies root, as a box agent built it on dev."""
+    pkg = root / "hawk"
+    (pkg / "main" / "scanners").mkdir(parents=True)
+    (pkg / "main" / "scanners" / "scan.py").write_text("")
+    (pkg / "strategy.yaml").write_text("id: hawk\nversion: 1.2.2\ncatalog:\n  tier: starter\n"
+                                       + ("forked_from:\n  id: hawk\n" if forked_from else "")
+                                       + "instances:\n  - name: main\n    runtime: main/runtime.yaml\n"
+                                       "    wallet_env: HAWK_WALLET\n")
+    (pkg / "main" / "runtime.yaml").write_text(RUNTIME_YAML.replace("DIP_GIFT", "HAWK"))
+    return pkg
+
+
+class AHandBuiltCatalogCopyNeverRuns(unittest.TestCase):
+    """Pressed to retry, a box agent curled hawk's three files into place and planned the directory."""
+    setUp, tearDown, _run = Plan.setUp, Plan.tearDown, Plan._run
+
+    def _catalog(self, ids):
+        patcher = mock.patch.object(deploy._fetch, "catalog_ids", lambda *a, **k: ids)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_plan_of_its_directory_is_refused_before_any_quote(self):
+        self._catalog({"hawk", "polar"})
+        pkg = _hand_built_hawk(self.root)
+        code, out, err = self._run(str(pkg), "--budget", "100")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertEqual(out, "")
+        self.assertIn(f"[E_CATALOG_COPY] {pkg.resolve()} is a copy of the catalog strategy hawk", err)
+        self.assertIn("use its id (hawk), never a directory", err)
+        self.assertEqual([m for m, _p in self.calls if m == BATCH], [])
+
+    def test_the_users_fork_of_it_still_quotes(self):
+        self._catalog({"hawk"})
+        code, _out, err = self._run(str(_hand_built_hawk(self.root, forked_from=True)), "--budget", "100")
+        self.assertEqual(code, 0, err)
+
+    def test_a_package_of_the_users_own_still_quotes(self):
+        self._catalog({"polar"})
+        code, _out, err = self._run(str(_hand_built_hawk(self.root)), "--budget", "100")
+        self.assertEqual(code, 0, err)
+
+    def test_an_unreadable_catalog_list_blocks_nothing(self):
+        self._catalog(None)
+        code, _out, err = self._run(str(_hand_built_hawk(self.root)), "--budget", "100")
+        self.assertEqual(code, 0, err)
+
+    def test_its_bare_id_with_the_catalog_unreachable_is_not_deployed_from_disk(self):
+        self._catalog({"hawk"})
+        _hand_built_hawk(self.root)
+        with mock.patch.object(deploy._fetch, "fetch_package", side_effect=ConnectionRefusedError(111, "refused")):
+            with self.assertRaises(SystemExit) as e:
+                deploy.ensure_pkg("hawk", None, lambda m: None)
+        self.assertIn("[E_CATALOG_UNREACHABLE]", str(e.exception.code))
+
+
 if __name__ == "__main__":
     unittest.main()

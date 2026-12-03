@@ -287,6 +287,23 @@ def _resolve(strategy_id, packages):
     return next((c for c in sorted(packages, key=len, reverse=True) if strategy_id.endswith(f"-{c}")), None)
 
 
+def catalog_ids(ref=None, repo=None, timeout=10):
+    """The catalog's strategy ids: from the cached listing however old, else `strategies/catalog.json` on
+    raw (the host a hand-built package is fetched from). None when neither can be read."""
+    ref, repo = ref or REF, repo or REPO
+    cached = _read_listing(_listing_file(repo, ref), repo, ref)
+    if cached:
+        listed = cached["catalog"] if isinstance(cached.get("catalog"), dict) else {}
+        return set(listed) | {p.split("/")[1] for p in cached["paths"] if p.startswith("strategies/")
+                              and p.count("/") == 2 and p.endswith("/strategy.yaml")}
+    try:
+        status, raw, _ = _get("raw.githubusercontent.com", f"/{repo}/{ref}/strategies/catalog.json", "*/*", timeout)
+        skills = json.loads(raw).get("skills") if status == 200 else None
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    return {s["id"] for s in skills if isinstance(s, dict) and isinstance(s.get("id"), str)} if isinstance(skills, list) else None
+
+
 def _out_path(dest_root, tree_path):
     """Local dest for a remote tree entry (strategies/<id>/...), refusing any path that escapes
     dest_root. Defense-in-depth: git won't emit `..` in tree paths, but the repo/ref this fetches

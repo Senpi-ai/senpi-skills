@@ -261,6 +261,22 @@ def _with_catalog_stop(msg):
     return catalog_unreachable(msg) if msg and _CATALOG_TAG in msg else msg
 
 
+def _catalog_copy(pkg):
+    """The catalog id `pkg` copies when it is a catalog strategy on disk that is not the user's fork, else None.
+    Such a copy may be hand-built from raw files, so it only ever runs as the catalog serves it, by id."""
+    if (getattr(pkg, "manifest", None) or {}).get("forked_from"):
+        return None
+    ids = _fetch.catalog_ids()
+    return pkg.id if ids and pkg.id in ids else None
+
+
+def catalog_copy_refusal(pkg):
+    return (f"[E_CATALOG_COPY] {pkg.dir} is a copy of the catalog strategy {pkg.id}, and a catalog strategy runs "
+            f"only as the catalog serves it: use its id ({pkg.id}), never a directory. Nothing was quoted, started "
+            f"or changed. If the catalog cannot be reached, tell the user to try again in a few minutes and end "
+            f"your turn; never fetch, copy or build a catalog strategy's files yourself.")
+
+
 def ensure_pkg(arg, ref, log):
     """Resolve `arg` (package PATH or bare catalog id) to a Package, REFRESHING a bare id from the
     remote so a deploy installs the current version.
@@ -303,9 +319,12 @@ def ensure_pkg(arg, ref, log):
     fresh, unreachable = _fetch_fresh(sid, ref, log, dest_root)
     if fresh is None:
         if loadable:
+            pkg = _pkg.load(local)
+            if unreachable and _catalog_copy(pkg):
+                raise SystemExit(catalog_unreachable(unreachable))
             log(f"WARNING: could not refresh {sid!r} — deploying the LOCAL copy ({_pkg_version(local)}), "
                 f"which may be stale if this id is in the catalog")
-            return _pkg.load(local)
+            return pkg
         if unreachable:
             raise SystemExit(catalog_unreachable(unreachable))
         raise SystemExit(
@@ -3694,6 +3713,10 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
     gaps = _package_gaps(local) if local else []
+    copied = None if gaps or not local else _catalog_copy(_pkg.load(local))
+    if copied:
+        print(catalog_copy_refusal(_pkg.load(local)), file=sys.stderr)
+        return EXIT_CODES["refused"]
     if gaps:
         print(f"[E_PACKAGE_INCOMPLETE] {local} cannot start: {'; '.join(gaps)}. Nothing was quoted or started. "
               f"Never fetch, copy or rebuild a catalog strategy's files by hand: plan a catalog strategy by its "
