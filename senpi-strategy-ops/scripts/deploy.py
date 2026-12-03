@@ -631,7 +631,7 @@ def _quote_lines(payload):
 
 
 BATCH_FULL_STOP = ("  Stop: this batch is full. Tell the user which of its simulations started and that a batch "
-                   "holds 5 (the design and 4 variations). Start no more now: not under a new batch id, not "
+                   "holds up to 100 (the design and 99 variations). Start no more now: not under a new batch id, not "
                    "without --variant-of, not another way. A second batch needs its own quote and the user's "
                    "yes to it in a later message.")
 
@@ -2709,8 +2709,10 @@ def cmd_batch_wait(a):
 
 PLAN_QUESTION = "Simulate these first, or take it live as it is now?"
 PLAN_BUDGET_USD = 1000.0
-PLAN_MAX_VARIATIONS = 4
-PLAN_MAX_SIMULATIONS = 1 + PLAN_MAX_VARIATIONS
+# Matches the runtime's per-batch limit (senpi-trading-runtime MAX_BATCH_SIMULATIONS): one quote and
+# one yes start up to 100 simulations; the user's credits and the box's room decide how many start.
+PLAN_MAX_SIMULATIONS = 100
+PLAN_MAX_VARIATIONS = PLAN_MAX_SIMULATIONS - 1
 _VARIANT_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}\Z")
 
 
@@ -2942,7 +2944,7 @@ def cmd_plan(a):
     try:
         variants = [parse_plan_variant(t) for t in (a.variant or [])]
         if len(variants) > PLAN_MAX_VARIATIONS:
-            raise PlanInputError("a test plan has two to four variations (--variant), each with every "
+            raise PlanInputError(f"a test plan has up to {PLAN_MAX_VARIATIONS} variations (--variant), each with every "
                                  "setting it changes; one --variant quotes one simulation with its settings, "
                                  "none the strategy as it is")
         if len(variants) == 1 and _plan_source(a.package)[0] is not None:
@@ -3367,14 +3369,14 @@ def _main(argv):
                      help="The user said an explicit yes to the plan in a message after it was shown.")
 
     pp = sub.add_parser("plan",
-                        help="READ-ONLY: quote a strategy and two to four variations as simulations "
+                        help="READ-ONLY: quote a strategy and its variations (up to 99) as simulations "
                              "and print the test plan to relay as given. Starts nothing.")
     pp.add_argument("package", help="Catalog id (e.g. hawk) or the package dir the user's strategy lives in.")
     pp.add_argument("--design", default=None, help="The strategy as designed, in one plain sentence (required with --variant).")
     pp.add_argument("--trades", default=None, help="How often it should trade, in plain words (required with --variant).")
     pp.add_argument("--variant", action="append", metavar="LABEL|KEY=VALUE[;KEY=VALUE]|WHAT IT TESTS",
                     help="One variation: a label, every setting it changes (';' between them), and what it "
-                         "tests. Two to four.")
+                         "tests. Up to 99.")
     pp.add_argument("--budget", type=float, default=None, help="The budget the user named, in USD.")
     pp.add_argument("--budget-choices", default=None,
                     help="Two to four budgets to offer as choices (e.g. 100,500,1000), each quoted.")
@@ -3396,7 +3398,7 @@ def _main(argv):
                if variant is not None and not _SIMULATION_ID_SHAPE.match(variant) else
                "--batch needs --variant-of" if variant is None else
                "--variant-of needs --batch <id>, one id shared by every variation started together "
-               "(a batch holds at most 5 simulations)" if batch is None else
+               "(a batch holds at most 100 simulations)" if batch is None else
                f"--batch: {batch!r} is not a batch id (1-100 characters of A-Z a-z 0-9 _ -)"
                if batch is not None and not _BATCH_ID_SHAPE.match(batch) else None)
     if problem:

@@ -16,6 +16,7 @@ import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -84,6 +85,13 @@ def _write_pkg(root, name="dip-gift"):
     (pkg / "strategy.yaml").write_text(f"id: {name}\nname: {name}\n")
     (pkg / "runtime.yaml").write_text(RUNTIME_YAML)
     return pkg
+
+
+TWENTY = [x for i in range(1, 21) for x in ("--variant", f"v{i}|leverage={i + 10}|leverage {i + 10}")]
+
+# These tests pin the per-batch limit at the old 5 so they keep covering a plan over the limit with a
+# small one; the runtime's limit is 100.
+SMALL_BATCHES = mock.patch.multiple(deploy, PLAN_MAX_SIMULATIONS=5, PLAN_MAX_VARIATIONS=4)
 
 
 class Plan(unittest.TestCase):
@@ -293,11 +301,27 @@ class Plan(unittest.TestCase):
         [quote] = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([v["settings"] for v in quote["variants"]], [{"exit.dsl_preset.phase1.max_loss_pct": 4}])
 
+    @SMALL_BATCHES
     def test_more_than_four_variations_is_refused(self):
         many = [x for i in range(5) for x in ("--variant", f"v{i}|leverage={i + 1}|lev {i + 1}")]
         code, _out, err = self._run("hawk", "--design", "d", "--trades", "t", *many)
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("two to four variations", err)
+        self.assertIn("up to 4 variations", err)
+
+    def test_twenty_variations_are_one_plan_quoted_in_one_batch(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY)
+        self.assertEqual(code, 0, err)
+        quotes = [p for m, p in self.calls if m == BATCH]
+        self.assertEqual([len(q["variants"]) for q in quotes], [21])
+        self.assertTrue(quotes[0]["dryRun"] is True)
+        self.assertEqual([v["label"] for v in quotes[0]["variants"]], ["as-designed"] + [f"v{i}" for i in range(1, 21)])
+
+    def test_more_than_99_variations_is_refused(self):
+        many = [x for i in range(100) for x in ("--variant", f"v{i}|leverage={i + 1}|lev {i + 1}")]
+        code, _out, err = self._run("hawk", "--design", "d", "--trades", "t", *many)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("up to 99 variations", err)
+        self.assertEqual(self.calls, [])
 
     def test_a_refused_variation_prints_no_plan(self):
         self.batch = lambda params: _batch_quote(params, refuse="pickier")
@@ -988,6 +1012,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual([v["budgetUsd"] for v in self._starts()[0]["variants"]], [60, 80])
 
+    @SMALL_BATCHES
     def test_more_than_five_simulations_through_call_are_refused_quote_or_start(self):
         ten = [{"label": f"v{i}", "settings": {"leverage": i + 1}} for i in range(10)]
         variation = {"requestId": "r-3", "parentId": "simulation-1", "budgetUsd": 1000, "dryRun": False,
@@ -1003,6 +1028,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
             self.assertIn("second batch", err)
         self.assertEqual(self.calls, [])
 
+    @SMALL_BATCHES
     def test_five_variations_of_a_running_simulation_through_call_are_refused(self):
         five = [{"label": f"v{i}", "settings": {"leverage": i + 1}} for i in range(5)]
         body = {"requestId": "r-5", "parentId": "simulation-1", "budgetUsd": 1000, "dryRun": True, "variants": five}
@@ -1010,6 +1036,21 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_BATCH_TOO_LARGE]", err)
         self.assertEqual(self.calls, [])
+
+    def test_more_than_a_hundred_simulations_through_call_are_refused(self):
+        many = [{"label": f"v{i}", "settings": {"leverage": 2}} for i in range(101)]
+        code, _out, err = self._call_start(variants=many)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_BATCH_TOO_LARGE]", err)
+        self.assertIn("at most 100", err)
+        self.assertEqual(self.calls, [])
+
+    def test_twenty_variations_start_as_one_batch_on_one_yes(self):
+        self._plan(*TWENTY)
+        code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        [start] = self._starts()
+        self.assertEqual([v["label"] for v in start["variants"]], ["as-designed"] + [f"v{i}" for i in range(1, 21)])
 
     def test_five_simulations_through_call_are_quoted(self):
         five = [{"label": f"v{i}", "settings": {"leverage": i + 1}} for i in range(5)]
