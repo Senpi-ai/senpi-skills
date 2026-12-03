@@ -605,6 +605,10 @@ def main(argv):
                 if any(_cli.strategy_open(s) for s in ever):
                     _refuse_if_a_package_shares_the_name(mcp, sid, ever, why, a.simulation)
                 uploaded, pkg = sid, None
+            elif not a.simulation and _uploaded_rows(mcp, sid, [], True):
+                raise SystemExit(
+                    f"error: {sid} is uploaded code with no live strategy on this account, only "
+                    f"simulations, so NOTHING was closed.\n  Close its simulations:  close.py {sid} --simulation")
         if pkg is None and not uploaded:
             try:
                 # Same durable, CWD-independent fetch root as deploy.py (see _pkg.strategies_root).

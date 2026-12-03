@@ -39,7 +39,8 @@ def remote(github_with):
 
 @pytest.mark.parametrize("sid", ["athena", "ignasteamsenpi-athena", "john-doe-athena"])
 def test_deploy_fetch_fresh_returns_a_package_dir(tmp_path, remote, sid):
-    got = deploy._fetch_fresh(sid, None, lambda m: None, tmp_path)
+    got, unreachable = deploy._fetch_fresh(sid, None, lambda m: None, tmp_path)
+    assert unreachable is None
     assert got is not None, f"{sid}: _fetch_fresh swallowed a successful download"
     assert got.name == sid, f"{sid}: returned {got.name!r} — the caller rebuilds the path from the id"
     assert (got / "strategy.yaml").is_file()
@@ -47,7 +48,7 @@ def test_deploy_fetch_fresh_returns_a_package_dir(tmp_path, remote, sid):
 
 def test_deploy_fetch_fresh_still_refuses_a_non_fork(tmp_path, remote):
     """`zec-fade` has no `strategies/fade/`; the caller must get None, not someone else's package."""
-    assert deploy._fetch_fresh("zec-fade", None, lambda m: None, tmp_path) is None
+    assert deploy._fetch_fresh("zec-fade", None, lambda m: None, tmp_path) == (None, None)
 
 
 def test_close_py_reconstruction_finds_the_package(tmp_path, remote):
