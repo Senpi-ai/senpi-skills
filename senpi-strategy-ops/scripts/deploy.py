@@ -3326,15 +3326,16 @@ def _remember_design_ids(key, ids):
 
 
 def _design_runs(ref, local):
-    """Whether the user's own package `local` already runs as it is: a simulation of the design row a plan
-    of it started is ACTIVE, or every book runs under the deploy verb's wallet name (`create <dir>
-    --simulation`). An unreadable list of simulations reads as not running, and the plan quotes the design."""
+    """Whether the strategy `ref` (a catalog id, or the user's own package `local`) already runs as it is: a
+    simulation of a design row a plan of it started is ACTIVE, or every book of `local` runs under the deploy
+    verb's wallet name (`create <dir> --simulation`). An unreadable list of simulations reads as not
+    running, and the plan quotes the design."""
     ids = set(_recorded_design_ids(_plan_key(ref)))
     if ids:
         rows = _open_simulations()
         if rows and ids & {_cli.strategy_id_of(r) for r in rows}:
             return True
-    return _running_design(*_design_wallet_names(local)) is not None
+    return bool(local) and _running_design(*_design_wallet_names(local)) is not None
 
 
 def _plan_has_design(variants, design_label=None, local=False):
@@ -3596,9 +3597,10 @@ def cmd_plan(a):
         print(off[1], file=sys.stderr)
         return off[0]
     local = _plan_source_is_local(a.package)
+    running = bool(variants) and _plan_has_design(variants, design_label, local) and _design_runs(a.package, a.package if local else None)
     refusal = _started_batch_guard(_plan_key(a.package), _batch_rows(
-        _plan_batches(variants, design_label, local), _auto_baseline(variants, design_label, local)), (),
-        getattr(a, "again", False))
+        _plan_batches(variants, design_label, local, baseline=False if running else None),
+        not running and _auto_baseline(variants, design_label, local)), (), getattr(a, "again", False))
     if refusal is not None:
         return refusal
     # The design's files are not on the box when the agent took its keys from `deploy.py settings`; the same
@@ -3614,7 +3616,7 @@ def cmd_plan(a):
     # + 2: the health read, and one more quote when the first names more books than the batches were split for
     begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label, local)) + 2))
     try:
-        return _plan_quote_and_print(a, variants, budgets, design_label, replaces)
+        return _plan_quote_and_print(a, variants, budgets, design_label, replaces, running)
     finally:
         end_command_budget()
 
@@ -3687,7 +3689,7 @@ def _bare_key_hint(variants, refusals):
             f"strategy.<key>, entry.<param>, exit.<path>, risk.<path>), not {k}.")
 
 
-def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None):
+def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None, running=False):
     try:
         local, copy = _plan_source(a.package)
     except PlanInputError as e:
@@ -3703,7 +3705,6 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
         return EXIT_CODES["refused"]
     name = a.name or Path(a.package.rstrip("/")).name
     quotes, names = {}, []
-    running = bool(local) and _auto_baseline(variants, design_label, local) and _design_runs(a.package, local)
     with_design = _plan_has_design(variants, design_label, local) and not running
     legs = _plan_legs(local)
     for b in budgets:
@@ -3909,7 +3910,8 @@ def _note_batch_started(key, rows_by_rid):
     rows_by_rid = {r: rows for r, rows in rows_by_rid.items() if isinstance(r, str) and rows}
     if not key or not rows_by_rid:
         return
-    mine = {r: [{"hash": _row_hash(x), "label": x.get("label"), **({"auto": True} if x.get("auto") else {})}
+    mine = {r: [{"hash": _row_hash(x), "label": x.get("label"), **({"auto": True} if x.get("auto") else {}),
+                 **({"design": True} if not x.get("settings") else {})}
                 for x in rows] for r, rows in rows_by_rid.items()}
     path, old = None, {}
     for p, rec in _fresh_batch_records(key):
@@ -3943,10 +3945,11 @@ def _remember_simulation_ids(request_id, rows, batch_id=None):
         try:
             rec = json.loads(path.read_text())
             if request_id in rec.get("batches", {}):
-                if any(x.get("auto") for x in rec["batches"][request_id]):
+                labels = {x.get("label") for x in rec["batches"][request_id] if x.get("auto") or x.get("design")}
+                if labels:
                     design = [r["simulationId"] for r in rows if isinstance(r, dict)
                               and isinstance(r.get("simulationId"), str) and r["simulationId"]
-                              and (r.get("row") or r.get("label")) == DESIGN_ROW_LABEL]
+                              and (r.get("row") or r.get("label")) in labels]
                     if design:
                         _remember_design_ids(rec.get("strategy"), design)
                 rec["rowSims"] = {**rec.get("rowSims", {}), **found}
