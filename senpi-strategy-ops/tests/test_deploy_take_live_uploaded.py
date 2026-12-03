@@ -105,7 +105,7 @@ class _Rig(unittest.TestCase):
     def setUp(self):
         self._orig = _cli.gateway_call
         self._fetch = deploy._fetch_fresh
-        deploy._fetch_fresh = lambda *a, **k: None   # offline: no catalog has these ids
+        deploy._fetch_fresh = lambda *a, **k: (None, None)   # offline: no catalog has these ids
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         self.root, self.state = tmp / "strategies", tmp / "state"

@@ -38,6 +38,10 @@ class FetchError(Exception):
     pass
 
 
+class CatalogNotFound(FetchError):
+    """The catalog answered and has no such strategy. Every other failure is the catalog unreachable."""
+
+
 def _get(host, path, accept, timeout):
     conn = http.client.HTTPSConnection(host, timeout=timeout)
     headers = {"User-Agent": "senpi-strategy-ops", "Accept": accept}
@@ -167,7 +171,7 @@ def fetch_package(strategy_id, dest_root, ref=None, repo=None, timeout=30):
             src_prefix, resolved_from = f"strategies/{base}/", base
             files = [p for p in paths if p.startswith(src_prefix)]
     if not files:
-        raise FetchError(
+        raise CatalogNotFound(
             f"strategy {strategy_id!r} not found under strategies/ on {repo}@{ref}. "
             f"A deployed package is usually a FORK named <username>-<template> and only the "
             f"template is in the repo — try the template id alone. Do not look for a GitHub "

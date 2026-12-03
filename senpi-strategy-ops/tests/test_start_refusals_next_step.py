@@ -83,6 +83,8 @@ class TheRuntimeHoldsTheYes(unittest.TestCase):
         self.pkg.mkdir()
         (self.pkg / "strategy.yaml").write_text("id: my-moose\nversion: \"1.0.0\"\n")
         (self.pkg / "runtime.yaml").write_text(RUNTIME_YAML)
+        (self.pkg / "scanners").mkdir(exist_ok=True)
+        (self.pkg / "scanners" / "scan.py").write_text("")
         self.calls = []
         self.refuse_start = None
         self.refuse_quote = None
@@ -156,6 +158,8 @@ class TheRuntimeHoldsTheYes(unittest.TestCase):
         code, _out, err = self._main("plan", str(self.pkg))
         self.assertEqual(code, 0, err)
         (self.pkg / "runtime.yaml").write_text(RUNTIME_YAML.replace("default_leverage: 3", "default_leverage: 40"))
+        (self.pkg / "scanners").mkdir(exist_ok=True)
+        (self.pkg / "scanners" / "scan.py").write_text("")
         self.refuse_start = SOURCE_CHANGED
         code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
@@ -195,6 +199,8 @@ class TheRuntimeHoldsTheYes(unittest.TestCase):
         for book in ("long", "short"):
             (books / book).mkdir()
             (books / book / "runtime.yaml").write_text(RUNTIME_YAML)
+            (books / book / "scanners").mkdir(exist_ok=True)
+            (books / book / "scanners" / "scan.py").write_text("")
         self.refuse_quote = QUOTE_NOT_REGISTERED
         code, out, err = self._main("plan", str(books))
         self.assertEqual(code, deploy.EXIT_INTERNAL)

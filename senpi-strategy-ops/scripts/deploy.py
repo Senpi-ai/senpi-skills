@@ -226,22 +226,39 @@ def _stage_aside(dest_root, sid, log, why):
 
 
 def _fetch_fresh(sid, ref, log, dest_root):
-    """Fetch <sid> into a staging dir INSIDE the durable root, and return it, or None if the remote
-    lacks it / is unreachable. Staging first is the safety property: a failed download can never
-    leave the durable root without a package. Staging *inside* dest_root (not /tmp) keeps the final
-    swap on one filesystem, so it is a rename rather than a cross-device copy+delete that could
-    fail half-way on a full disk."""
+    """`(dir, unreachable)`: <sid> fetched into a staging dir INSIDE the durable root, or `(None, None)`
+    when the catalog has no such id, or `(None, why)` when the catalog could not be read. Staging first
+    is the safety property: a failed download can never leave the durable root without a package.
+    Staging *inside* dest_root (not /tmp) keeps the final swap on one filesystem, so it is a rename
+    rather than a cross-device copy+delete that could fail half-way on a full disk."""
     dest_root.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f".senpi-fetch-{sid}-", dir=dest_root))
     try:
         _fetch.fetch_package(sid, tmp, ref=ref)      # contract: writes <dest_root>/<id>
         if not (tmp / sid / "strategy.yaml").is_file():
             raise _fetch.FetchError("fetched tree has no strategy.yaml")
-        return tmp / sid
+        return tmp / sid, None
     except Exception as e:                            # noqa — a fetch failure must not sink a deploy
         shutil.rmtree(tmp, ignore_errors=True)
         log(f"remote fetch of {sid!r} unavailable ({e})")
-        return None
+        return None, (None if isinstance(e, _fetch.CatalogNotFound) else str(e) or type(e).__name__)
+
+
+_CATALOG_TAG = "[E_CATALOG_UNREACHABLE]"
+
+
+def catalog_unreachable(why):
+    """What the agent is told when the strategy catalog cannot be read, whoever read it."""
+    why = str(why).replace(_CATALOG_TAG, "").strip()
+    return (f"{_CATALOG_TAG} The strategy catalog cannot be reached right now ({why}). Nothing was quoted or "
+            f"started. Tell the user the strategy catalog is unreachable right now and to try again in a few "
+            f"minutes, and end your turn. Never fetch, curl, clone or copy the strategy's files yourself, "
+            f"never assemble a package by hand and never plan a directory you made: a hand-built package "
+            f"misses or misplaces files, fails at start and spends the user's yes.")
+
+
+def _with_catalog_stop(msg):
+    return catalog_unreachable(msg) if msg and _CATALOG_TAG in msg else msg
 
 
 def ensure_pkg(arg, ref, log):
@@ -283,12 +300,14 @@ def ensure_pkg(arg, ref, log):
         log(f"{sid!r} carries deploy state — using the deployed copy ({_pkg_version(local)}), not refreshing")
         return _pkg.load(local)
 
-    fresh = _fetch_fresh(sid, ref, log, dest_root)
+    fresh, unreachable = _fetch_fresh(sid, ref, log, dest_root)
     if fresh is None:
         if loadable:
             log(f"WARNING: could not refresh {sid!r} — deploying the LOCAL copy ({_pkg_version(local)}), "
                 f"which may be stale if this id is in the catalog")
             return _pkg.load(local)
+        if unreachable:
+            raise SystemExit(catalog_unreachable(unreachable))
         raise SystemExit(
             f"error: {arg!r} is not a package on disk (tried {arg!r}, {local}, and "
             f"'strategies/{sid}' relative to the current directory) and could not be fetched as a "
@@ -1000,13 +1019,13 @@ def cmd_settings(a):
         print(SETTINGS_OLD_RUNTIME, file=sys.stderr)
         return EXIT_INTERNAL
     if r["kind"] == "refused":
-        print(r["message"] or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        print(_with_catalog_stop(r["message"]) or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
         return EXIT_CODES["refused"]
     payload = r["payload"] if r["kind"] == "ok" else None
     if isinstance(payload, dict) and payload.get("ok") is False:
         err = payload.get("error")
         msg = err.get("message") if isinstance(err, dict) else err
-        print(msg or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        print(_with_catalog_stop(msg) or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
         return EXIT_CODES["refused"]
     answer = payload.get("answer", payload) if isinstance(payload, dict) else None
     if not _settings_readable(answer):
@@ -3100,6 +3119,14 @@ def _plan_source(ref):
     return dest, dest.name if info.get("reused") else f"{dest.name}, made from {ref} just now"
 
 
+def _package_gaps(local):
+    """Why the package directory a plan would quote cannot start, as the runtime's start would refuse it."""
+    try:
+        return _pkg.missing_files(_pkg.load(local))
+    except _pkg.BadPackage as e:
+        return [str(e)]
+
+
 def _plan_source_is_local(ref):
     """Whether `plan` quotes `ref` as a package directory, read without making the user's copy."""
     return _plan_resolve(ref)[0] != "catalog"
@@ -3645,6 +3672,14 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     except PlanInputError as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    gaps = _package_gaps(local) if local else []
+    if gaps:
+        print(f"[E_PACKAGE_INCOMPLETE] {local} cannot start: {'; '.join(gaps)}. Nothing was quoted or started. "
+              f"Never fetch, copy or rebuild a catalog strategy's files by hand: plan a catalog strategy by its "
+              f"id, and if the catalog cannot be reached, tell the user to try again in a few minutes and end "
+              f"your turn. The user's own package is fixed in senpi-strategy-author, then planned again.",
+              file=sys.stderr)
+        return EXIT_CODES["refused"]
     name = a.name or Path(a.package.rstrip("/")).name
     quotes, names = {}, []
     running = bool(local) and _auto_baseline(variants, design_label, local) and _design_runs(a.package, local)
@@ -3664,6 +3699,9 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
             print(f"{error}\n  Next: show no plan and never estimate a cost; in a minute run `deploy.py plan "
                   f"{a.package}` again with the same flags. If it fails again, tell the user their simulation "
                   f"could not be quoted just now and nothing was started, and end your turn.", file=sys.stderr)
+            return EXIT_INTERNAL
+        if _CATALOG_TAG in (error or ""):
+            print(catalog_unreachable(error), file=sys.stderr)
             return EXIT_INTERNAL
         if refused and local and _several_wallets(local):
             print(f"The quote was refused ({error}). {SEVERAL_WALLETS_HINT}", file=sys.stderr)

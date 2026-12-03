@@ -47,6 +47,8 @@ class ATestPlansRowsStartOnceEach(Base):
         shutil.copytree(parent, fork)
         rt = (fork / "runtime.yaml").read_text().replace("name: churn-main", f"name: {name}-main")
         (fork / "runtime.yaml").write_text(rt.replace("default_leverage: 10", f"default_leverage: {leverage}"))
+        (fork / "scanners").mkdir(exist_ok=True)
+        (fork / "scanners" / "scan.py").write_text("")
         (fork / "strategy.yaml").write_text(f"id: {name}\nname: {name}\nforked_from:\n  id: churn\n")
         return fork
 

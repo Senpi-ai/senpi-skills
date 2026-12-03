@@ -64,6 +64,8 @@ class ResumeGoesThroughTheBatch(unittest.TestCase):
         self.pkg.mkdir()
         (self.pkg / "strategy.yaml").write_text("id: my-moose\nversion: \"1.0.0\"\n")
         (self.pkg / "runtime.yaml").write_text(RUNTIME_YAML)
+        (self.pkg / "scanners").mkdir(exist_ok=True)
+        (self.pkg / "scanners" / "scan.py").write_text("")
         self.calls = []
         self.capabilities = dict(CAPABILITIES)
         self.refuse_resume = None

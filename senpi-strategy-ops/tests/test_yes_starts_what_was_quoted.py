@@ -56,6 +56,8 @@ def _write_pkg(root, name, leverage=3):
     pkg.mkdir()
     (pkg / "strategy.yaml").write_text(f"id: {name}\nname: {name}\n")
     (pkg / "runtime.yaml").write_text(RUNTIME_YAML.format(name=name, leverage=leverage))
+    (pkg / "scanners").mkdir()
+    (pkg / "scanners" / "scan.py").write_text("")
     return pkg
 
 
@@ -150,7 +152,6 @@ class Rig(unittest.TestCase):
 class AVariationStartNeedsItsPlan(Rig):
     def _local_plan(self):
         parent = _write_pkg(self.root, "churn", leverage=10)
-        (parent / "scanners").mkdir()
         (parent / "scanners" / "scan.py").write_text("def scan(inputs, ctx):\n    return []\n")
         self._plan(str(parent), "--design", "d", "--trades", "t",
                    "--variant", "lev5|strategy.default_leverage=5|half the leverage",

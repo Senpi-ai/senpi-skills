@@ -87,6 +87,8 @@ def _write_pkg(root, name="dip-gift"):
     pkg.mkdir()
     (pkg / "strategy.yaml").write_text(f"id: {name}\nname: {name}\n")
     (pkg / "runtime.yaml").write_text(RUNTIME_YAML)
+    (pkg / "scanners").mkdir(exist_ok=True)
+    (pkg / "scanners" / "scan.py").write_text("")
     return pkg
 
 
@@ -713,8 +715,7 @@ class Plan(unittest.TestCase):
         self.assertEqual([p["budgetUsd"] for m, p in self.calls if m == BATCH], [250])
 
     def test_the_users_own_package_is_quoted_as_one_batch_of_the_design_and_its_variations(self):
-        pkg = self.root / "dip-gift"
-        pkg.mkdir()
+        pkg = _write_pkg(self.root)
         code, out, err = self._run(str(pkg), "--design", "buys BTC and ETH dips in an uptrend",
                                    "--trades", "1 to 3 times a week", *self.VARIANTS)
         self.assertEqual(code, 0, err)
@@ -889,6 +890,8 @@ class AStartNeedsItsPlan(unittest.TestCase):
         for book in ("long", "short"):
             (pkg / book).mkdir()
             (pkg / book / "runtime.yaml").write_text(RUNTIME_YAML)
+            (pkg / book / "scanners").mkdir(exist_ok=True)
+            (pkg / book / "scanners" / "scan.py").write_text("")
         self.instances = ["long", "short"]
         return pkg
 
@@ -1084,6 +1087,8 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
     def _write_book(pkg_dir, book):
         (pkg_dir / book / "scanners").mkdir(parents=True)
         (pkg_dir / book / "runtime.yaml").write_text(BOOK_RUNTIME.format(book=book, upper=book.upper()))
+        (pkg_dir / book / "scanners").mkdir(exist_ok=True)
+        (pkg_dir / book / "scanners" / "scan.py").write_text("")
         (pkg_dir / book / "scanners" / "scan.py").write_text("def scan(inputs, ctx):\n    return []\n")
 
     def _fork(self):
@@ -1556,8 +1561,7 @@ class ACatalogPlanStartsOnlyWhatWasAsked(unittest.TestCase):
         self.assertEqual(rec["design_label"], "standard")
 
     def test_the_users_own_package_still_quotes_its_design_row_first(self):
-        pkg = self.root / "dip-gift"
-        pkg.mkdir()
+        pkg = _write_pkg(self.root)
         out, err = self._plan(*self.TWO, ref=str(pkg))
         [quote] = self._quotes()
         self.assertEqual(quote["packageDir"], str(pkg))
@@ -1645,8 +1649,7 @@ class VariationsOfARunningDesignStartOnlyTheVariations(unittest.TestCase):
     def setUp(self):
         ACatalogPlanStartsFromItsRecord.setUp(self)
         self.open_ids = None
-        self.pkg = self.root / "my-spidey"
-        self.pkg.mkdir()
+        self.pkg = _write_pkg(self.root, "my-spidey")
         orig_open = deploy._open_simulations
         self.addCleanup(lambda: setattr(deploy, "_open_simulations", orig_open))
         deploy._open_simulations = lambda: (None if self.open_ids is None else
