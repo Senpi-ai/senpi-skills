@@ -1719,19 +1719,50 @@ class VariationsOfARunningDesignStartOnlyTheVariations(unittest.TestCase):
     _main = ACatalogPlanStartsFromItsRecord._main
     _starts = ACatalogPlanStartsFromItsRecord._starts
 
-    def _plan_and_start(self, *variants):
-        code, out, err = self._main("plan", str(self.pkg), "--design", "d", "--trades", "t", *variants)
+    def _plan_and_start(self, *variants, src=None):
+        src = src or str(self.pkg)
+        code, out, err = self._main("plan", src, "--design", "d", "--trades", "t", *variants)
         self.assertEqual(code, 0, err)
         self.calls.clear()
-        code, _o, start_err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        code, _o, start_err = self._main("start-plan", src, "--user-said-yes")
         self.assertEqual(code, 0, start_err)
         [start] = self._starts()
         return out, err, start
 
-    def _design_started(self):
-        _out, _err, start = self._plan_and_start()
-        self.assertEqual([v["label"] for v in start["variants"]], ["as-designed"])
+    def _design_started(self, *variants, src=None, label="as-designed"):
+        _out, _err, start = self._plan_and_start(*variants, src=src)
+        self.assertEqual([v["label"] for v in start["variants"]][0], label)
         return [f"simulation-{start['requestId']}-{n}" for n in (1, 2)]
+
+    STANDARD = ("--variant", "Standard|-|the strategy as it is")
+
+    def test_variations_of_a_running_catalog_design_start_only_the_variations_even_with_a_design_row(self):
+        self.open_ids = self._design_started(src="hawk")
+        self.calls.clear()
+        out, err, start = self._plan_and_start(*self.STANDARD, *self.TWO, src="hawk")
+        self.assertEqual([v["label"] for v in start["variants"]], ["lev3", "slots2"])
+        self.assertIn("already runs as a simulation", err)
+        self.assertNotIn("Standard", out)
+
+    def test_a_design_row_the_user_named_is_not_started_again_while_it_runs(self):
+        self.open_ids = self._design_started(*self.STANDARD, "--variant", "slots5|strategy.slots=5|more slots",
+                                             src="hawk", label="Standard")
+        self.calls.clear()
+        _out, err, start = self._plan_and_start(*self.STANDARD, *self.TWO, src="hawk")
+        self.assertEqual([v["label"] for v in start["variants"]], ["lev3", "slots2"])
+        self.assertIn("already runs as a simulation", err)
+
+    def test_a_named_design_row_of_the_users_running_package_is_not_started_again(self):
+        self.open_ids = self._design_started()
+        self.calls.clear()
+        _out, _err, start = self._plan_and_start(*self.STANDARD, *self.TWO)
+        self.assertEqual([v["label"] for v in start["variants"]], ["lev3", "slots2"])
+
+    def test_a_catalog_design_that_stopped_is_quoted_when_asked_for(self):
+        self._design_started(src="hawk")
+        self.open_ids = ["simulation-someone-else"]
+        _out, _err, start = self._plan_and_start(*self.STANDARD, *self.TWO, src="hawk")
+        self.assertEqual([v["label"] for v in start["variants"]], ["Standard", "lev3", "slots2"])
 
     def test_variations_of_a_running_design_quote_and_start_only_the_variations(self):
         self.open_ids = self._design_started()
