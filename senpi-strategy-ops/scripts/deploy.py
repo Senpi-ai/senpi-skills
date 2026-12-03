@@ -693,7 +693,8 @@ def _take_live_needs_the_runtime(a):
 # `call`: the runtime methods the skill text names, through the gateway. `senpi call` runs only where
 # the runtime daemon is installed; `openclaw gateway call` answers in plugin mode too.
 CALL_METHODS = {"senpi.packages.list": False, "senpi.packages.get": False,
-                "senpi.simulations.startBatch": True, "senpi.simulations.batchStatus": False}
+                "senpi.simulations.startBatch": True, "senpi.simulations.batchStatus": False,
+                "senpi.strategies.settings": False}
 
 
 def _call_batch_too_large(method, params):
@@ -849,6 +850,100 @@ def cmd_call(a):
         print(f"  No answer came back: the batch MAY have started. Read it with `deploy.py batch-wait "
               f"<its requestId>` before anything else.", file=sys.stderr)
     return EXIT_CODES["refused"] if r["kind"] == "refused" else EXIT_INTERNAL
+
+
+SETTINGS_METHOD = "senpi.strategies.settings"
+SETTINGS_OLD_RUNTIME = "this box's runtime has no settings list; read the strategy's runtime.yaml for keys"
+
+
+def _settings_params(arg):
+    """`settings <id-or-dir>` → `(params, error)`, resolving the source exactly as `plan` does (`_plan_source`,
+    which never makes a fork): `simulation-…` is a parentId; a package directory an absolute packageDir;
+    otherwise a catalog id. An explicit path (`/` in it, or a leading `.` or `~`) that is no package is an
+    error, never a catalog lookup."""
+    if arg.startswith("simulation-"):
+        return {"parentId": arg}, None
+    ref = os.path.expanduser(arg)
+    try:
+        pkg, _copy = _plan_source(ref)
+    except Exception:  # noqa: BLE001 — not a package on disk: an explicit path is an error below
+        pkg = None
+    if pkg is not None and (Path(pkg) / "strategy.yaml").is_file():
+        return {"packageDir": str(Path(pkg).resolve())}, None
+    if "/" in arg or arg.startswith((".", "~")):
+        return None, f"[INVALID_REQUEST] {arg!r} is not a strategy package (no strategy.yaml there). Nothing was read."
+    return {"strategy": arg}, None
+
+
+def _settings_readable(answer):
+    """A settings answer this script can read: `{legs, settings}` (one list for every leg, since a batch row
+    writes the same settings to each), or the older `{instances: [{name, settings}]}`."""
+    return isinstance(answer, dict) and (isinstance(answer.get("settings"), list) or isinstance(answer.get("instances"), list))
+
+
+def _settings_lines(answer):
+    """One line per setting. The older per-instance answer is grouped under each instance's name."""
+    def line(s, indent=""):
+        key = s.get("key")
+        label = s.get("label") or key
+        check = "own check" if s.get("changesScanner") is True else "shares the check"
+        values = s.get("values")
+        shown = (", ".join(f"{leg} {json.dumps(v)}" for leg, v in values.items())
+                 if isinstance(values, dict) and values else json.dumps(s.get("value")))
+        also = s.get("alsoSets")
+        tail = f"; also sets {', '.join(str(k) for k in also)}" if isinstance(also, list) and also else ""
+        return f"{indent}{label}: {key} = {shown}  ({check}{tail})"
+
+    if isinstance(answer.get("settings"), list):
+        rows = [line(s) for s in answer["settings"] if isinstance(s, dict)]
+        legs = [str(leg) for leg in answer.get("legs") or []]
+        if rows and len(legs) > 1:
+            rows.insert(0, f"every leg ({', '.join(legs)}) takes these; a variation sets them on all of them:")
+        return rows
+    instances = [i for i in answer.get("instances") or [] if isinstance(i, dict)]
+    lines = []
+    for inst in instances:
+        indent = ""
+        if len(instances) > 1:
+            lines.append(f"{inst.get('name') or '?'}:")
+            indent = "  "
+        lines += [line(s, indent) for s in inst.get("settings") or [] if isinstance(s, dict)]
+    return lines
+
+
+def cmd_settings(a):
+    """Read-only: the keys a variation may change. Exit 0 listed · 2 refused (the runtime's message) · 1 unreadable."""
+    params, bad = _settings_params(a.target)
+    if bad:
+        print(bad, file=sys.stderr)
+        return EXIT_INTERNAL
+    r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+    if _cli.is_sigkill(r["rc"]):
+        return _cli.emit_oom("  " + _cli.oom_stop("Nothing was changed by this read.",
+                                                   "the box is out of memory"), False, {"method": SETTINGS_METHOD})
+    if r["kind"] == "unknown_method" or (r["kind"] == "cli_parse" and "unknown method" in (r["message"] or "")):
+        print(SETTINGS_OLD_RUNTIME, file=sys.stderr)
+        return EXIT_INTERNAL
+    if r["kind"] == "refused":
+        print(r["message"] or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    payload = r["payload"] if r["kind"] == "ok" else None
+    if isinstance(payload, dict) and payload.get("ok") is False:
+        err = payload.get("error")
+        msg = err.get("message") if isinstance(err, dict) else err
+        print(msg or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    answer = payload.get("answer", payload) if isinstance(payload, dict) else None
+    if not _settings_readable(answer):
+        print(r["message"] or f"{SETTINGS_METHOD}: no readable answer ({r['kind']}). Nothing was changed.",
+              file=sys.stderr)
+        return EXIT_INTERNAL
+    if a.json:
+        print(json.dumps(answer, indent=2))
+        return 0
+    lines = _settings_lines(answer)
+    print("\n".join(lines) if lines else f"no settings found for {a.target}")
+    return 0
 
 
 def _journal_read(pkg_id):
@@ -3023,13 +3118,14 @@ def cmd_plan(a):
                                  "should trade)")
         if len({v["label"] for v in variants}) != len(variants):
             raise PlanInputError("each variation needs its own label")
+        unread = []  # settings whose design value is not on disk: checked against the settings list below
         for v in variants:
             for key, value in v["settings"].items():
                 have = _design_value(a.package, key)
-                if have is not _MISSING and _same_value(have, value):
-                    raise PlanInputError(f"--variant {v['label']}: {key} = {value!r} is already the design's "
-                                         f"own value, so it changes nothing; vary it to something else, or "
-                                         f"leave it out")
+                if have is _MISSING:
+                    unread.append((v["label"], key, value))
+                elif _same_value(have, value):
+                    raise PlanInputError(_design_value_refusal(v["label"], key, value))
         budgets = [a.budget] if a.budget is not None else parse_budget_choices(a.budget_choices)
         if a.budget is not None and a.budget_choices is not None:
             raise PlanInputError("pass --budget (the user named one) or --budget-choices, not both")
@@ -3041,6 +3137,15 @@ def cmd_plan(a):
                                    (), getattr(a, "again", False))
     if refusal is not None:
         return refusal
+    # The design's files are not on the box when the agent took its keys from `deploy.py settings`; the same
+    # list then gives the design's values, read only once everything else about the plan holds.
+    listed = {}
+    for label, key, value in unread:
+        have = _listed_design_value(a.package, key, listed)
+        if have is not _MISSING and _same_value(have, value):
+            print(f"[INVALID_REQUEST] {_design_value_refusal(label, key, value)}. Nothing was quoted or started.",
+                  file=sys.stderr)
+            return EXIT_CODES["refused"]
     begin_command_budget(START_WALL_S * (len(budgets) + 1))
     try:
         return _plan_quote_and_print(a, variants, budgets)
@@ -3488,6 +3593,42 @@ def _design_value(ref, key):
     return _MISSING
 
 
+def _design_value_refusal(label, key, value):
+    return (f"--variant {label}: {key} = {value!r} is already the design's own value, so it changes nothing; "
+            f"vary it to something else, or leave it out")
+
+
+def _listed_design_value(ref, key, cache):
+    """The design's value for a variation key as `senpi.strategies.settings` lists it, for a strategy whose
+    files are not on this box (the agent took its keys from `deploy.py settings` and never fetched them), or
+    _MISSING. One read per plan (`cache`). A key several books list with different values has no single design
+    value, so it is _MISSING; so is any read that fails or a runtime without the method: the check then does
+    not run, as it did not before."""
+    if "answer" not in cache:
+        cache["answer"] = None
+        params, bad = _settings_params(ref)
+        if not bad:
+            r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+            payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
+            if payload is not None and payload.get("ok") is not False:
+                answer = payload.get("answer", payload)
+                if _settings_readable(answer):
+                    cache["answer"] = answer
+    answer = cache["answer"]
+    if answer is None:
+        return _MISSING
+    wanted = {key} if key.startswith("scanner.inputs.") or "." in key else {key, f"scanner.inputs.{key}"}
+    # A linked key (the scanner's leverage input beside strategy.default_leverage) is listed once, under alsoSets.
+    listed = (answer["settings"] if isinstance(answer.get("settings"), list)
+              else [st for inst in answer.get("instances") or [] if isinstance(inst, dict) for st in inst.get("settings") or []])
+    values = [st["value"] for st in listed
+              if isinstance(st, dict) and "value" in st
+              and (st.get("key") in wanted or wanted & set(st.get("alsoSets") or []))]
+    if not values or any(not _same_value(values[0], other) for other in values[1:]):
+        return _MISSING
+    return values[0]
+
+
 def _same_value(a, b):
     if isinstance(a, bool) or isinstance(b, bool):
         return a is b
@@ -3660,6 +3801,11 @@ def _main(argv):
                     help="Skip the check for a batch of these same versions already running. Only for when the user "
                          "explicitly asks to run the same versions again alongside the running ones.")
 
+    pset = sub.add_parser("settings", help="READ-ONLY: list the keys a variation may change, with each one's value "
+                                           "and whether it needs its own check (senpi.strategies.settings).")
+    pset.add_argument("target", help="Catalog id, simulation-<id>, or a package dir.")
+    pset.add_argument("--json", action="store_true", help="Print the runtime's answer as JSON.")
+
     pcall = sub.add_parser("call", help="Call one runtime method through the gateway (works in plugin and daemon mode): "
                                          + ", ".join(CALL_METHODS) + ". Prints the answer as JSON.")
     pcall.add_argument("method", help="One of: " + ", ".join(CALL_METHODS))
@@ -3712,6 +3858,8 @@ def _main(argv):
         sys.exit(cmd_plan(a))
     if a.cmd == "call":
         sys.exit(cmd_call(a))
+    if a.cmd == "settings":
+        sys.exit(cmd_settings(a))
 
     log = (lambda m: None) if a.json else (lambda m: print(m))
 
