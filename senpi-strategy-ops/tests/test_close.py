@@ -551,6 +551,119 @@ class MainUploadedLiveByName(unittest.TestCase):
         self.assertEqual(self.closed, ["s1"])
 
 
+class MainUploadedNameEndsInATemplateId(unittest.TestCase):
+    """An upload named `btc-hawk` ends in the catalog id `hawk`, which the catalog fetch resolves by
+    suffix. `close.py btc-hawk` must close the upload's live run, never the catalog `hawk` strategy."""
+
+    _UPLOAD = {"strategyId": "upload", "strategyWalletAddress": "0xaaa", "status": "ACTIVE",
+               "strategyMetadata": {"skillName": "btc-hawk-b4513a-1"}}
+    _HAWK = {"strategyId": "catalog-hawk", "strategyWalletAddress": "0xbbb", "status": "ACTIVE",
+             "strategyMetadata": {"skillName": "hawk"}}
+    _LONG = {"strategyId": "long-upload", "strategyWalletAddress": "0xccc", "status": "ACTIVE",
+             "strategyMetadata": {"skillName": "funding-spike-f-b4513a-1"}}
+
+    def setUp(self):
+        self._orig = (close.MCPClient, _cli.list_strategies_or_none, _cli.list_runtimes_or_none,
+                      _cli.run_cli, close._fetch.fetch_package, os.environ.get("SENPI_STRATEGIES_DIR"))
+        self.root = Path(tempfile.mkdtemp())
+        os.environ["SENPI_STRATEGIES_DIR"] = str(self.root)
+        self.closed, self.rows, self.fetched = [], [], []
+        outer = self
+
+        class _FakeMCP:
+            def mcp_call(self, name, timeout=None, **kw):
+                if name == "strategy_close":
+                    outer.closed.append(kw.get("strategyId"))
+                    return {"success": True}
+                raise AssertionError(f"unexpected mcp_call {name!r}")
+        close.MCPClient = _FakeMCP
+
+        def _list(mcp, timeout=15, statuses=None, why=None, simulation=False):
+            want = {str(x).upper() for x in statuses} if statuses else None
+            return [dict(r) for r in ([] if simulation else outer.rows) if want is None or r["status"] in want]
+        _cli.list_strategies_or_none = _list
+        _cli.list_runtimes_or_none = lambda *a, **k: []
+        _cli.run_cli = lambda args, timeout=60: (0, "", "")
+
+        def _fetch_by_suffix(sid, dest_root, ref=None, **k):
+            outer.fetched.append(sid)
+            template = Path(__file__).resolve().parents[2] / "strategies" / "hawk"
+            if not sid.endswith("-hawk") and sid != "hawk":
+                raise close._fetch.FetchError("not in the repo")
+            shutil.copytree(template, Path(dest_root) / sid)
+            return Path(dest_root) / sid
+        close._fetch.fetch_package = _fetch_by_suffix
+
+    def tearDown(self):
+        (close.MCPClient, _cli.list_strategies_or_none, _cli.list_runtimes_or_none,
+         _cli.run_cli, close._fetch.fetch_package, root) = self._orig
+        if root is None:
+            os.environ.pop("SENPI_STRATEGIES_DIR", None)
+        else:
+            os.environ["SENPI_STRATEGIES_DIR"] = root
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def _run(self, *args):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                close.main(["close.py", *args])
+        return buf.getvalue(), ctx.exception.code
+
+    def test_the_upload_closes_and_nothing_is_fetched(self):
+        self.rows = [dict(self._UPLOAD)]
+        out, code = self._run("btc-hawk")
+        self.assertEqual((code, self.closed, self.fetched), (0, ["upload"], []), out)
+        self.assertFalse((self.root / "btc-hawk").exists())
+
+    def test_a_live_catalog_hawk_keeps_running(self):
+        self.rows = [dict(self._UPLOAD), dict(self._HAWK)]
+        out, code = self._run("btc-hawk")
+        self.assertEqual((code, self.closed), (0, ["upload"]), out)
+
+    def test_a_template_copy_left_under_the_upload_name_is_not_its_close_target(self):
+        shutil.copytree(Path(__file__).resolve().parents[2] / "strategies" / "hawk", self.root / "btc-hawk")
+        self.rows = [dict(self._UPLOAD), dict(self._HAWK)]
+        out, code = self._run("btc-hawk")
+        self.assertEqual((code, self.closed), (0, ["upload"]), out)
+
+    def test_the_catalog_hawk_still_closes_by_its_own_name(self):
+        self.rows = [dict(self._UPLOAD), dict(self._HAWK)]
+        out, code = self._run("hawk")
+        self.assertEqual((code, self.closed), (0, ["catalog-hawk"]), out)
+
+    def test_an_upload_id_the_runtime_cut_closes_by_its_full_name(self):
+        self.rows = [dict(self._LONG)]
+        out, code = self._run("funding-spike-fader")
+        self.assertEqual((code, self.closed), (0, ["long-upload"]), out)
+
+    def test_a_package_and_an_upload_of_the_same_name_refuse(self):
+        self.rows = [dict(self._UPLOAD), dict(self._HAWK, strategyId="fork", strategyWalletAddress="0xddd",
+                                              strategyMetadata={"skillName": "btc-hawk"})]
+        with self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "btc-hawk"])
+        self.assertIn("--strategy-id", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+
+
+class UploadedCopyIds(unittest.TestCase):
+    """The runtime's variantPackageId: the strategy id cut to `SIMULATION_BASE_MAX - instance - suffix`."""
+
+    def test_copy_ids_the_runtime_makes(self):
+        cases = [("my-fader-b4513a-1", "my-fader", True),
+                 ("funding-spike-f-b4513a-1", "funding-spike-fader", True),
+                 ("funding-spike-b4513a-12", "funding-spike-fader", True),
+                 ("my-b4513a-1", "my-fader", False),
+                 ("btc-hawk-b4513a-1", "hawk", False),
+                 ("hawk", "hawk", False)]
+        for copy_id, name, want in cases:
+            self.assertEqual(close._fork.is_copy_of(copy_id, name), want, (copy_id, name))
+
+    def test_a_long_instance_name_cuts_harder(self):
+        self.assertTrue(close._fork.is_copy_of("funding-b4513a-1", "funding-spike-fader", ["aggressive"]))
+        self.assertFalse(close._fork.is_copy_of("funding-b4513a-1", "funding-spike-fader"))
+
+
 class ReadOrRefuse(unittest.TestCase):
     """An unreadable `strategy_list` must not become "no OPEN strategies to close." + exit 0 — a
     positive all-clear on the one path where being wrong strands live, funded wallets."""
