@@ -8697,7 +8697,7 @@
         },
         {
           "path": "tests/test_scan.py",
-          "sha256": "31519fa2115987f16b8b609acd99777d821411fb49867d8f5931fcd3f3b75c22"
+          "sha256": "ee6e1af3d78e4acfca9270b30c48de048ba2734f4c78022f6082e28b26566eeb"
         },
         {
           "path": "tests/test_scoring.py",
@@ -10527,29 +10527,27 @@
       ]
     },
     {
-      "id": "athena-concentrated",
-      "name": "Athena Concentrated — two large phalanx bets",
+      "id": "athena",
+      "name": "Athena — Smart-Money Hedge Fund",
       "emoji": "🏛️",
-      "varies": "athena",
-      "tagline": "Athena with the phalanx arm concentrated into two larger positions instead of three smaller ones — the same capital at risk, carried by fewer, bigger bets. The aegis hedge and the 65/35 split are unchanged.",
-      "belief_plain": "This is Athena with one change on its attacking side. Athena runs two arms: phalanx, which follows what proven smart-money traders are buying, and aegis, which hedges. Normally phalanx spreads its share across three positions. This version holds two instead, each half again as large, with exactly the same total amount of money at work. The hedge is untouched. The question is whether the phalanx signal is strong enough that backing fewer names harder beats spreading across more — concentration pays when the top signal is genuinely better than the third, and costs when it is not.",
+      "varies": null,
+      "tagline": "The smart-money hedge fund in one package: a Phalanx sleeve follows the proven cohort's rotation for alpha, an Aegis sleeve reads the tape to hedge the regime, and neither enters against a sharp move of the last two hours. 50/50 by default — you set the weighting.",
+      "belief_plain": "One strategy is one bet. A fund is two that disagree on purpose. Athena runs Phalanx and Aegis side by side in two wallets. Phalanx follows where the proven cohort (traders with >=$1M lifetime realized PnL) is moving its headcount — the smart money — and opens no new longs while 65% or more of that cohort's positions are short. Aegis reads market structure itself (funding crowding, gold and yen haven flows, OI velocity) to short risk and buy defensives when the tape turns risk-off, go long risk when it turns risk-on, and open nothing new in between. Neither sleeve enters a trade that price moved more than 1% against over the last two hours. The two read different things, so when the cohort hasn't rotated yet but the tape has, the hedge is already on. You choose the weighting; 50/50 is the default.",
       "version": "2.0.0",
-      "thesis": "Two inputs differ from athena, both on the phalanx arm: slots 3 -> 2 and margin_pct / marginPctBase 15 -> 22.5. Total phalanx exposure is unchanged at 45% of the sleeve — that is the point, because moving size and count together would make any difference unattributable. The aegis arm, the 65/35 funding split, both detectors, the exits and the hedge logic are athena's, verbatim. Concentration pays only if phalanx's ranking is informative — if its 1st and 2nd picks genuinely beat its 3rd. If the ranking is noise, this arm just raises variance for nothing, and that is exactly what running it against athena over the same window measures.",
+      "thesis": "A smart-money hedge fund needs an alpha engine and a hedge that doesn't share its blind spot. Phalanx is the alpha sleeve: it reads the proven cohort's positioning (headcount, not notional), requires conviction to be growing or to have held for an hour, raises conviction only when the cohort is actively shifting against the 4h crowd, and opens no long while 65% or more of the cohort's positions across all assets are short. It holds up to 2 positions at 4x, 35-42% of its wallet each, with a trailing floor 4.5% of price behind the best price until the first profit lock arms at +2%, and a 6% hard stop. Aegis is the hedge sleeve: a graduated regime score from funding regime, haven trends and OI velocity drives it short risk and long defensives in risk-off, long risk in risk-on, and nothing new in neutral. It holds up to 2 positions at 5x, 25-45% of its wallet each (more in a stronger regime), with a 3.33% stop and an early first lock at +2%, because regime calls reverse fast. Both sleeves skip any entry that price moved more than 1% against over the last two hourly bars. There is no daily limit on the number of entries; the brakes are a cooldown after three straight losses, a per-asset cooldown, and a drawdown halt at 28% (Phalanx) and 25% (Aegis) from the PnL peak, which stops new entries without closing what is open and stays on until you release it. The weighting is the user's lever: 50/50 by default, moved in the fork before funding.",
       "tags": [
-        "aegis",
-        "alpha-plus-hedge",
-        "concentration",
-        "cross-asset",
-        "dynamic-hedge",
-        "experiment",
+        "smart-money",
         "hedge-fund",
+        "smart-money-hedge-fund",
+        "alpha-plus-hedge",
+        "proven-cohort",
+        "rotation",
+        "regime-hedge",
+        "dynamic-hedge",
+        "cross-asset",
         "long-short",
         "phalanx",
-        "proven-cohort",
-        "regime-hedge",
-        "rotation",
-        "smart-money",
-        "smart-money-hedge-fund"
+        "aegis"
       ],
       "group": "smart-money",
       "archetype": "copy_trading",
@@ -10573,49 +10571,53 @@
       "leverage_max": 5,
       "time_horizon": "swing",
       "cadence_seconds": 300,
-      "min_budget": 30,
+      "min_budget": 25,
       "wallet_count": 2,
-      "min_budget_binding_wallet": "aegis",
+      "min_budget_binding_wallet": "phalanx",
       "instance_count": 2,
       "funding_split": [
-        0.65,
-        0.35
+        0.5,
+        0.5
       ],
-      "max_slots": 6,
+      "max_slots": 4,
       "branch": "main",
       "sort_order": 1,
       "files": [
         {
           "path": "aegis/runtime.yaml",
-          "sha256": "804130a8fcff2e84dbb34d14e7ba09294348523929f10a2899e06b6d3d2791c7"
+          "sha256": "6b58331d1032693303c294485ab25a45520cf2b34fa00e55ed0d911be909e1fc"
         },
         {
           "path": "aegis/scanners/scan.py",
-          "sha256": "111e209cd4121f3536792107f4900479860f4b11149995e229aa8ce2994dc9a1"
+          "sha256": "d4260316ba98688fb1a465d9be797630546acf86e79d1cc558eefa7ff5b5d857"
         },
         {
           "path": "aegis/scanners/scoring.py",
-          "sha256": "15501fa991be06c448942a737752cae71015ac98cd4247b9e8aa3a767c1950fc"
+          "sha256": "343a9daba949f881b3b9d0d6df64a12160bd3e399ff6f659b82e3ae3ea485515"
         },
         {
           "path": "phalanx/runtime.yaml",
-          "sha256": "70977c57ac0f6fa0fa9d6f2c2ac830cb258ca9aa1194ef0150853b3db49bb76c"
+          "sha256": "55f4985ecacade7d62732cbecd3a83e16609590952890d6e04a96e37c5ceae82"
         },
         {
           "path": "phalanx/scanners/scan.py",
-          "sha256": "17227f52fbca423990580515dfc7caa4fa36e4ce94221472cc75a9be2738b8f1"
+          "sha256": "6773d7a77afab011309743de0e8791b0630a1e0d0f38a511e7803821fd96982f"
         },
         {
           "path": "phalanx/scanners/scoring.py",
-          "sha256": "b7f036a7126471f489278de84eeaded9fece2276a67aa4c83a5cc85e99da8325"
+          "sha256": "8f2a35c58e182d6a0e24f5d5f7bbf60774ed3a5c248096a9b47fd1cd2a1b7b11"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "feb1f74374b11cd804afe58308e8e797788732a6489a9139de02b74644950e9b"
+          "sha256": "548de2136237444e74660d3cafc8b90910edda0fb3ab478358dea0c3d2300bde"
         },
         {
           "path": "tests/test_arm_sizing.py",
-          "sha256": "ab7c49d7f3693404416af2a7902eae031a10b08c983ee8d94a486a73d565433f"
+          "sha256": "a611e6f5a33754c5e332edcf7fada1567f5628a5feb85ff20f160ab9938828a3"
+        },
+        {
+          "path": "tests/test_entry_gates.py",
+          "sha256": "aca793fbc1bbbdbe55f5c9a12fe4d0641c65fb8e1e4e10633329650f600abda2"
         },
         {
           "path": "tests/test_hedge_exits.py",
@@ -10623,200 +10625,7 @@
         },
         {
           "path": "tests/test_legs_verbatim.py",
-          "sha256": "b174ab1794e2685ed680f3836eae6fb5adb80ffb9eb72a1c3162b9e2f52f61e7"
-        }
-      ]
-    },
-    {
-      "id": "athena",
-      "name": "Athena — Smart-Money Hedge Fund",
-      "emoji": "🏛️",
-      "varies": null,
-      "tagline": "The smart-money hedge fund in one package: a Phalanx sleeve follows the proven cohort's rotation for alpha, an Aegis sleeve reads the tape to hedge the regime. 65/35 by default — you set the weighting.",
-      "belief_plain": "One strategy is one bet. A fund is two that disagree on purpose. Athena runs Phalanx and Aegis side by side in two wallets: Phalanx follows where the proven cohort (traders with >=$1M lifetime realized PnL) is moving its headcount — the smart money — and Aegis reads market structure itself (funding crowding, gold and yen haven flows, OI velocity) to short risk and buy defensives when the tape turns risk-off, go long risk when it turns risk-on, and open nothing new in between. The two read different things, so when the cohort hasn't rotated yet but the tape has, the hedge is already on. You choose the weighting; 65% alpha / 35% hedge is the default.",
-      "version": "1.7.0",
-      "thesis": "A smart-money hedge fund needs an alpha engine and a hedge that doesn't share its blind spot. Phalanx is the alpha sleeve: it reads the proven cohort's positioning (headcount, not notional), requires conviction to be growing, boosts on divergence from the 4h crowd, and lets winners run on 3x with wide stops. Aegis is the hedge sleeve: a graduated regime score from funding regime, haven trends and OI velocity drives it short risk and long defensives in risk-off, long risk in risk-on, and flat in neutral — with tighter stops and earlier profit locks because regime calls reverse fast. The signals are independent by construction (crowd vs tape), which is what makes the second sleeve a real hedge rather than a second alpha bet. Each sleeve carries its own DSL protection and guard rails. The weighting is the user's lever: 65/35 alpha/hedge by default, moved in the fork before funding; every other number is each sleeve's own template, unchanged.",
-      "tags": [
-        "smart-money",
-        "hedge-fund",
-        "smart-money-hedge-fund",
-        "alpha-plus-hedge",
-        "proven-cohort",
-        "rotation",
-        "regime-hedge",
-        "dynamic-hedge",
-        "cross-asset",
-        "long-short",
-        "phalanx",
-        "aegis"
-      ],
-      "group": "smart-money",
-      "archetype": "copy_trading",
-      "archetype_label": "Copy-Trader",
-      "sub_style": "sm_hedge_fund",
-      "sub_style_label": "A smart-money alpha sleeve paired with an independent regime-hedge sleeve in one fund — two wallets, user-weighted.",
-      "asset_classes": [
-        "universe_crypto",
-        "btc_eth",
-        "major_alts",
-        "xyz_equities",
-        "commodities",
-        "indices",
-        "fx"
-      ],
-      "asset_scope": "follows_traders",
-      "assets": [],
-      "direction": "long_short",
-      "risk_level": "moderate",
-      "tier": "advanced",
-      "leverage_max": 5,
-      "time_horizon": "swing",
-      "cadence_seconds": 300,
-      "min_budget": 100,
-      "wallet_count": 2,
-      "min_budget_binding_wallet": "aegis",
-      "instance_count": 2,
-      "funding_split": [
-        0.65,
-        0.35
-      ],
-      "max_slots": 7,
-      "branch": "main",
-      "sort_order": 2,
-      "files": [
-        {
-          "path": "aegis/runtime.yaml",
-          "sha256": "76b37bcfcc0b02a76b49f04e1de786016432a4547da671835ca607b9938975f5"
-        },
-        {
-          "path": "aegis/scanners/scan.py",
-          "sha256": "111e209cd4121f3536792107f4900479860f4b11149995e229aa8ce2994dc9a1"
-        },
-        {
-          "path": "aegis/scanners/scoring.py",
-          "sha256": "15501fa991be06c448942a737752cae71015ac98cd4247b9e8aa3a767c1950fc"
-        },
-        {
-          "path": "phalanx/runtime.yaml",
-          "sha256": "b9a5058891582e34723765cb70ccc0377470344bd187c7699dbad14bb5562bf4"
-        },
-        {
-          "path": "phalanx/scanners/scan.py",
-          "sha256": "17227f52fbca423990580515dfc7caa4fa36e4ce94221472cc75a9be2738b8f1"
-        },
-        {
-          "path": "phalanx/scanners/scoring.py",
-          "sha256": "b7f036a7126471f489278de84eeaded9fece2276a67aa4c83a5cc85e99da8325"
-        },
-        {
-          "path": "strategy.yaml",
-          "sha256": "94c1dd3952c2815d67731a79416a4b8bb4e87dfe2c3db664f34e71fac015e071"
-        },
-        {
-          "path": "tests/test_hedge_exits.py",
-          "sha256": "d005b44605eeeec8e1c70ff25ed6d964289e17b99537b4387c5c92cdddbf8fc6"
-        },
-        {
-          "path": "tests/test_legs_verbatim.py",
-          "sha256": "2b59c397c926125fbad528544fd8e6ce3524d7ca68680d6166f727aee0f28ae9"
-        }
-      ]
-    },
-    {
-      "id": "athena-x",
-      "name": "Athena-X — Smart-Money Hedge Fund, Conviction Sizing",
-      "emoji": "🏛️",
-      "varies": null,
-      "tagline": "Athena at conviction size. Same two sleeves and the same selection — scanners byte-identical, stops rescaled to sit at the same place in price — but NOT the same entry behaviour: no daily loss halt and no cap on entries per day, so it fills faster and keeps adding while underwater. 5x instead of 3x, more margin per slot, one more slot each: about 3.6x the gross exposure, and 100% of each wallet committed at full slots. Take it only if you already run Athena and want conviction size behind the same calls.",
-      "belief_plain": "Athena decides WHAT to trade; Athena-X changes HOW MUCH, and loosens two gates that ration entries. Phalanx still follows the proven cohort (traders with >=$1M lifetime realized PnL) and Aegis still hedges the regime off the tape — the scanners are byte-identical to Athena's. What differs: 5x leverage instead of 3x, 25% of the alpha wallet per position instead of 15%, 20% of the hedge wallet instead of 12%, and one extra slot in each sleeve — about 3.6x the gross exposure for the same signals. At full slots each sleeve commits 100% of its wallet as margin, against 45% and 48% on Athena; that absence of headroom is the real change in character, not the leverage number. Two entry gates are also gone: there is no daily loss halt and no cap on entries per day, so the book can fill in one burst and can keep adding while it is underwater. Gains and drawdowns both scale with all of it.",
-      "version": "1.6.0",
-      "thesis": "Sizing is a separate decision from selection, and Athena-X exists to make it an explicit one rather than a fork users hand-edit. Selection is Athena's and unchanged: the scanners are byte-identical to the Phalanx and Aegis source templates and a test enforces that. What differs is size and the entry gates. Every DSL threshold is rescaled so the stops sit at the same place in PRICE terms as Athena rather than tightening with leverage, and the overall risk budget is 37%/35% of PnL from peak — the same ~7% adverse market move Athena tolerates at 10%. But the daily loss halt and the daily entry cap are removed, which is deliberate for a conviction hold and does mean the only brakes left are that drawdown budget, a consecutive-loss pause, a per-asset cooldown, and each position's own DSL stop. Nothing flattens the book. It suits an operator who has already watched Athena trade and wants conviction size behind the same calls; it is the wrong first strategy. Start on Athena, move here on evidence.",
-      "tags": [
-        "athena-x",
-        "conviction-sizing",
-        "aggressive-sizing",
-        "smart-money",
-        "hedge-fund",
-        "smart-money-hedge-fund",
-        "alpha-plus-hedge",
-        "proven-cohort",
-        "rotation",
-        "regime-hedge",
-        "dynamic-hedge",
-        "cross-asset",
-        "long-short",
-        "phalanx",
-        "aegis"
-      ],
-      "group": "smart-money",
-      "archetype": "copy_trading",
-      "archetype_label": "Copy-Trader",
-      "sub_style": "sm_hedge_fund",
-      "sub_style_label": "A smart-money alpha sleeve paired with an independent regime-hedge sleeve in one fund — two wallets, user-weighted.",
-      "asset_classes": [
-        "universe_crypto",
-        "btc_eth",
-        "major_alts",
-        "xyz_equities",
-        "commodities",
-        "indices",
-        "fx"
-      ],
-      "asset_scope": "follows_traders",
-      "assets": [],
-      "direction": "long_short",
-      "risk_level": "aggressive",
-      "tier": "advanced",
-      "leverage_max": 5,
-      "time_horizon": "swing",
-      "cadence_seconds": 300,
-      "min_budget": 100,
-      "wallet_count": 2,
-      "min_budget_binding_wallet": "aegis",
-      "instance_count": 2,
-      "funding_split": [
-        0.65,
-        0.35
-      ],
-      "max_slots": 9,
-      "branch": "main",
-      "sort_order": 3,
-      "files": [
-        {
-          "path": "aegis/runtime.yaml",
-          "sha256": "d3f2ffca297ad0b2503330157d78caa70a26dcb68412eb02dbf232f20868cce1"
-        },
-        {
-          "path": "aegis/scanners/scan.py",
-          "sha256": "111e209cd4121f3536792107f4900479860f4b11149995e229aa8ce2994dc9a1"
-        },
-        {
-          "path": "aegis/scanners/scoring.py",
-          "sha256": "15501fa991be06c448942a737752cae71015ac98cd4247b9e8aa3a767c1950fc"
-        },
-        {
-          "path": "phalanx/runtime.yaml",
-          "sha256": "c877dd926c96058d2d4b28d406554938e0c4d91387609eea7cf2421dd2fe9cd8"
-        },
-        {
-          "path": "phalanx/scanners/scan.py",
-          "sha256": "17227f52fbca423990580515dfc7caa4fa36e4ce94221472cc75a9be2738b8f1"
-        },
-        {
-          "path": "phalanx/scanners/scoring.py",
-          "sha256": "b7f036a7126471f489278de84eeaded9fece2276a67aa4c83a5cc85e99da8325"
-        },
-        {
-          "path": "strategy.yaml",
-          "sha256": "cafcf1c18eeb01b4dd997d72482e2bcc48f1d5093598ae3cc3d4775c710f2d27"
-        },
-        {
-          "path": "tests/test_hedge_exits_x.py",
-          "sha256": "d005b44605eeeec8e1c70ff25ed6d964289e17b99537b4387c5c92cdddbf8fc6"
-        },
-        {
-          "path": "tests/test_price_parity.py",
-          "sha256": "651033413e2a5b2cb8ce10d014f58ceb3268e17d3e979f67de1350dd7e610bed"
+          "sha256": "533fab3213e904a377f24b7d089fd949b949b94d9f7e3335f6b6d571ce3b4574"
         }
       ]
     },
@@ -10863,7 +10672,7 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 4,
+      "sort_order": 2,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -10933,7 +10742,7 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 5,
+      "sort_order": 3,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -11002,7 +10811,7 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 6,
+      "sort_order": 4,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -11034,7 +10843,7 @@
         },
         {
           "path": "tests/test_gate_attribution.py",
-          "sha256": "b972d491d4d0861c65a7d96524eaaa07bc470c3889bb581b7280ef18bfcc781e"
+          "sha256": "939a1464d204a7a12b0d8767afc232fbead730760a0725eb5de1d233660bf416"
         },
         {
           "path": "tests/test_ledger_totals.py",
@@ -11118,7 +10927,7 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 7,
+      "sort_order": 5,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -11215,7 +11024,7 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 8,
+      "sort_order": 6,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -11300,7 +11109,7 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 9,
+      "sort_order": 7,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -11382,7 +11191,7 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 10,
+      "sort_order": 8,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -11466,7 +11275,7 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 11,
+      "sort_order": 9,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -11546,7 +11355,7 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 12,
+      "sort_order": 10,
       "files": [
         {
           "path": "long/runtime.yaml",
