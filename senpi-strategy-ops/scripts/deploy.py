@@ -326,6 +326,71 @@ def local_pkg(arg):
     return _pkg.load(arg) if (_pkg.resolve_pkg_dir(arg) / "strategy.yaml").is_file() else None
 
 
+def _uploaded_stores():
+    """Where the runtime stores uploaded packages, as it lists them itself: its state dir
+    (`SENPI_STATE_DIR`, else /data/runtime/state) and the plugin's ~/.openclaw/senpi-state."""
+    state = Path(os.environ.get("SENPI_STATE_DIR", "").strip() or "/data/runtime/state").expanduser()
+    return list(dict.fromkeys(d / "uploaded-packages" for d in (state, Path.home() / ".openclaw" / "senpi-state")))
+
+
+def _stored_uploads():
+    """`(dir, record)` for each stored uploaded package, read from its `.package.json`."""
+    for store in _uploaded_stores():
+        try:
+            dirs = sorted(store.iterdir())
+        except OSError:
+            continue
+        for d in dirs:
+            try:
+                record = json.loads((d / ".package.json").read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(record, dict):
+                yield d, record
+
+
+def uploaded_take_live_pkg(arg, simulation_id, log):
+    """The stored uploaded package a take-live of `simulation_id` deploys, or None when that simulation
+    runs no uploaded package (catalog and local strategies resolve as before).
+
+    The runtime's `senpi.packages.get` answer for the simulation names the uploaded package it runs
+    (`packageId`; null for any other). That package, or a re-upload of the same strategy, is the only
+    stored package it may resolve to; when neither is stored, or the runtime does not find the simulation,
+    it refuses `E_PACKAGE_NOT_FOUND`. Only a runtime that could not answer that read falls back to `arg`
+    naming a stored upload (its strategy id, package id or dir). The store is not
+    under the strategies root and is never copied there: given `fromSimulationId`, the runtime deploys
+    the simulation's own copy and refuses when it has none."""
+    r = _gw("senpi.packages.get", {"simulationId": simulation_id}, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+    if r["kind"] != "ok" and r.get("code") == "E_PACKAGE_NOT_FOUND":
+        print(f"{r.get('message') or '[E_PACKAGE_NOT_FOUND]'} Nothing was started, no wallet was created and no "
+              f"funds moved. Tell the user; never copy, fork or rebuild its files.", file=sys.stderr)
+        raise SystemExit(EXIT_CODES["refused"])
+    answer = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
+    package_id = (answer or {}).get("packageId") or None
+    if answer is not None and package_id is None:
+        return None
+    stored = list(_stored_uploads())
+    if answer is not None:
+        # The answer names the package the simulation runs. Only a re-upload of that same strategy may stand
+        # in for it (the simulation copy's id is `<strategy id>-<batch>-<n>`), never another upload the
+        # agent names: the runtime deploys the simulation's own copy whatever dir is sent.
+        source = re.sub(r"-[0-9a-f]{6}-\d+$", "", str(answer.get("strategyId") or ""))
+        found = (next((d for d, rec in stored if rec.get("packageId") == package_id), None)
+                 or next((d for d, rec in stored if source and rec.get("strategyId") == source), None))
+    else:
+        named = {arg, Path(arg).name} - {None}
+        found = next((d for d, rec in stored if {rec.get("strategyId"), rec.get("packageId")} & named), None)
+    if found is None:
+        if package_id is None:
+            return None
+        print(f"[E_PACKAGE_NOT_FOUND] {simulation_id} runs the uploaded package {package_id}, and this box no "
+              f"longer stores it. Nothing was started, no wallet was created and no funds moved. Tell the user; "
+              f"never copy, fork or rebuild its files.", file=sys.stderr)
+        raise SystemExit(EXIT_CODES["refused"])
+    log(f"  {simulation_id} runs the uploaded package {found.name}: taking it live from its stored package {found}")
+    return _pkg.load(found)
+
+
 def full_validate(pkg):
     """Every error deploy.py can see, in ONE pass, with NO side effects: structural (`_pkg.validate`)
     plus a render dry-run per instance (unresolved `${...}`, a `decision_mode: llm` with no model). Lets
@@ -2642,6 +2707,15 @@ def _username():
     return str(_cli.dig(user, "userName") or "").strip() or None
 
 
+def _in_durable_root(path):
+    """True when `path` is under the durable strategies root, or the host has none to hold it to."""
+    root = _pkg.strategies_root()
+    if not root.is_absolute():
+        return True
+    root, here = root.resolve(), Path(path).resolve()
+    return here == root or root in here.parents
+
+
 def outside_durable_root(pkg, cmd, simulation=False, from_simulation=None):
     """The refusal for a package that lives outside the durable strategies root, or None.
 
@@ -2649,12 +2723,9 @@ def outside_durable_root(pkg, cmd, simulation=False, from_simulation=None):
     the box keeps only its volume across a restart. A package deployed from a `git clone` in /tmp
     trades until the next restart, then loses every scanner while the wallet stays funded. A host
     with no durable root (a dev checkout) has nothing to hold the package to."""
-    root = _pkg.strategies_root()
-    if not root.is_absolute():
+    if _in_durable_root(pkg.dir):
         return None
-    root, here = root.resolve(), Path(pkg.dir).resolve()
-    if here == root or root in here.parents:
-        return None
+    root, here = _pkg.strategies_root().resolve(), Path(pkg.dir).resolve()
     dest = root / (pkg.id or here.name)
     return (f"✗ {pkg.id}: {here} is outside the durable strategies root {root}. A runtime keeps "
             f"reading its scanners from the directory it was deployed from, and the box wipes "
@@ -3058,8 +3129,9 @@ _TOO_LARGE_COUNT = re.compile(r"\[E_BATCH_TOO_LARGE\]\s*(\d+) simulations in one
 def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=None, legs=1):
     """One quote at `budget` for the design and every variation, as the batches its start sends: of the
     package directory `local` (`packageDir`), else of the catalog batch `ref`. Returns (per_hour_each,
-    total_after, refusals, error, books): per_hour_each is a list (one per line of the plan, design first)
-    or None; books names the strategy's books when the quote answered one row a book, else []. A batch
+    total_after, refusals, error, books, refused): per_hour_each is a list (one per line of the plan, design
+    first) or None; books names the strategy's books when the quote answered one row a book, else [];
+    `refused` is whether the runtime refused the whole batch, not a timeout or other failure. A batch
     quoted with `forked_from` sends it as the batch's `forkedFrom`.
 
     `legs` is how many books the batches were split for. The quote names the real count (one row a
@@ -3068,7 +3140,7 @@ def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=Non
     if local:
         kind, caps = _deploy_capabilities(False)
         if not (isinstance(caps, dict) and caps.get("simulationBatchPackageDir") is True):
-            return None, None, [], "this runtime cannot quote a simulation of the user's own package", []
+            return None, None, [], "this runtime cannot quote a simulation of the user's own package", [], False
     legs = max(1, int(legs or 1))
     for _ in range(2):
         out, learned = _plan_quote_batches(ref, variants, budget, local, forked_from, design_label, legs)
@@ -3076,7 +3148,7 @@ def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=Non
                                               == _plan_batches(variants, design_label, bool(local), legs)):
             return out
         legs = learned
-    return None, None, [], out[3] or "the quote named a different number of books each time", []
+    return None, None, [], out[3] or "the quote named a different number of books each time", [], out[5]
 
 
 def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label, legs):
@@ -3090,17 +3162,17 @@ def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label,
         r = _gw("senpi.simulations.startBatch", params, QUOTE_RPC_MS, QUOTE_WALL_S)
         too_large = _TOO_LARGE_COUNT.search(r["message"] or "") if r["kind"] == "refused" else None
         if too_large and int(too_large.group(1)) % len(batch) == 0 and int(too_large.group(1)) // len(batch) > legs:
-            return (None, None, [], r["message"], []), int(too_large.group(1)) // len(batch)
+            return (None, None, [], r["message"], [], True), int(too_large.group(1)) // len(batch)
         payload = r["payload"] if isinstance(r["payload"], dict) else {}
         raw = payload.get("rows") if r["kind"] == "ok" and payload.get("dryRun") is True else None
         rows = _rows_by_variant(raw, batch) if raw is not None else None
         if not isinstance(rows, list) or len(rows) != len(batch):
-            return (None, None, [], r["message"] or f"the quote answered {r['kind']}", []), None
+            return (None, None, [], r["message"] or f"the quote answered {r['kind']}", [], r["kind"] == "refused"), None
         if n == 1:
             books = _quoted_books(raw, batch)
             if len(books) > legs and _plan_batches(variants, design_label, bool(local), len(books)) != \
                     _plan_batches(variants, design_label, bool(local), legs):
-                return (None, None, [], None, books), len(books)
+                return (None, None, [], None, books, False), len(books)
         refusals += [f"{row.get('label')}: {row.get('detail') or row.get('reason')}"
                      for row in rows if row.get("status") == "would_refuse"]
         each += [row.get("creditsPerHour") for row in rows]
@@ -3108,10 +3180,10 @@ def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label,
             running_and_first, first_rows = payload.get("creditsPerHourAfter"), len(rows)
     learned = len(books) or None
     if refusals or not all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in each):
-        return (None, None, refusals, None if refusals else "the quote named no credits an hour", books), learned
+        return (None, None, refusals, None if refusals else "the quote named no credits an hour", books, False), learned
     if not isinstance(running_and_first, (int, float)) or isinstance(running_and_first, bool):
-        return (each, None, [], None, books), learned
-    return (each, running_and_first + sum(each[first_rows:]), [], None, books), learned
+        return (each, None, [], None, books, False), learned
+    return (each, running_and_first + sum(each[first_rows:]), [], None, books, False), learned
 
 
 def _quoted_books(rows, batch):
@@ -3147,37 +3219,43 @@ def _rows_by_variant(rows, variants):
 
 
 def _open_simulations():
-    """The user's open simulations from `strategy_list`, or None when it could not be read."""
+    """The user's running (ACTIVE) simulations from `strategy_list`, or None when it could not be read.
+    A paused, starting or closing one is not a running design: the plan quotes the design for it."""
     try:
-        return _cli.list_strategies_or_none(MCPClient(), timeout=STATUS_TIMEOUT, statuses=_cli.LIVE_STATUSES,
+        return _cli.list_strategies_or_none(MCPClient(), timeout=STATUS_TIMEOUT, statuses=["ACTIVE"],
                                             simulation=True)
     except Exception:  # noqa: BLE001 — an unreadable list plans as if nothing ran
         return None
 
 
 def _design_wallet_names(ref):
-    """The strategy names the deploy verb gives this local package's books (`<id>-<book>`, or the bare
-    `<id>` for one book), or [] when the package cannot be read."""
+    """This local package's id and the strategy names the deploy verb gives its books (`<id>-<book>`,
+    or the bare `<id>` for one book), or (None, []) when the package cannot be read."""
     try:
         pkg = _pkg.load(ref)
     except (_pkg.BadPackage, OSError):
-        return []
-    return [_wallet_name(pkg, inst) for inst in pkg.instances]
+        return None, []
+    return pkg.id, [_wallet_name(pkg, inst) for inst in pkg.instances]
 
 
-def _running_design(names):
-    """The simulation id of the design when every one of its books already runs as a simulation under
-    its wallet name (`_design_wallet_names`), else None. `create <dir> --simulation` adopts those
-    instead of starting new ones."""
+def _running_design(pkg_id, names):
+    """The simulation id of the design when every one of its books already runs as exactly one of this
+    package's simulations under its wallet name (`_design_wallet_names`), else None. `create <dir>
+    --simulation` adopts those instead of starting new ones."""
     rows = _open_simulations() if names else None
     if not rows:
         return None
     found = {}
     for row in rows:
+        sid = _cli.strategy_id_of(row)
+        if not sid or _cli.strategy_skill_declared(row) not in (None, pkg_id):
+            continue  # another package's simulation; an unattributed one can still be ours
         for n in names:
-            if _cli.strategy_name_match(_cli.strategy_name(row), n) and _cli.strategy_id_of(row):
-                found.setdefault(n, _cli.strategy_id_of(row))
-    return found[names[0]] if len(found) == len(names) else None
+            if _cli.strategy_name_match(_cli.strategy_name(row), n):
+                found.setdefault(n, set()).add(sid)
+    if len(found) != len(names) or any(len(ids) != 1 for ids in found.values()):
+        return None
+    return next(iter(found[names[0]]))
 
 
 def _plan_has_design(variants, design_label=None, local=False):
@@ -3535,7 +3613,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     quotes, running, names = {}, None, []
     legs = _plan_legs(local)
     for b in budgets:
-        each, after, refusals, error, quoted = _plan_quote(a.package, variants, b, local, a.forked_from,
+        each, after, refusals, error, quoted, refused = _plan_quote(a.package, variants, b, local, a.forked_from,
                                                            design_label, legs)
         names = quoted or names
         legs = max(len(names), 1) if names else legs
@@ -3549,7 +3627,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
                   f"{a.package}` again with the same flags. If it fails again, tell the user their simulation "
                   f"could not be quoted just now and nothing was started, and end your turn.", file=sys.stderr)
             return EXIT_INTERNAL
-        if error and local and _several_wallets(local):
+        if refused and local and _several_wallets(local):
             print(f"The quote was refused ({error}). {SEVERAL_WALLETS_HINT}", file=sys.stderr)
             return EXIT_CODES["refused"]
         if error:
@@ -4620,12 +4698,17 @@ def _main(argv):
     if a.cmd == "update":
         sys.exit(cmd_update(a))
 
-    pkg = ensure_pkg(a.package, a.ref, log)
+    uploaded = None
+    if a.cmd == "create" and src is not None:
+        local = _pkg.resolve_pkg_dir(a.package)
+        if not ((local / "strategy.yaml").is_file() and _in_durable_root(local)):
+            uploaded = uploaded_take_live_pkg(a.package, src, log)
+    pkg = uploaded or ensure_pkg(a.package, a.ref, log)
 
     if a.cmd == "fork":
         _copy_needs_its_plans_fork_of(a)
         sys.exit(cmd_fork(pkg, a, log))
-    if a.cmd in ("create", "runtime"):
+    if a.cmd in ("create", "runtime") and uploaded is None:
         pkg = _fork_for_deploy(pkg, a, log)
         refusal = outside_durable_root(pkg, a.cmd, getattr(a, "simulation", False),
                                        from_simulation=getattr(a, "from_simulation", None))
