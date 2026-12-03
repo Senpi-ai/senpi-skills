@@ -66,14 +66,6 @@ class SimulationNeedsTheUsersYes(unittest.TestCase):
     def test_a_local_directory_waits_for_the_yes_too(self):
         self._assert_waits_for_the_yes("create", "/data/workspace/strategies/spider", "--simulation")
 
-    def test_a_variation_waits_for_the_yes(self):
-        self._assert_waits_for_the_yes("create", "spider", "--budget", "1000", "--simulation",
-                                       "--variant-of", "simulation-11111111-2222-4333-8444-555555555555",
-                                       "--batch", "b-1")
-
-    def test_runtime_simulation_without_the_yes_starts_nothing(self):
-        self._assert_waits_for_the_yes("runtime", "spider", "--simulation")
-
     def test_the_yes_flag_passes(self):
         _code, text = self._main("create", "spider", "--budget", "1000", "--simulation", "--user-said-yes")
         self.assertNotIn("E_NEEDS_USER_YES", text)
