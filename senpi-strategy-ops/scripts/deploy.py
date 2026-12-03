@@ -864,7 +864,7 @@ def _take_live_needs_the_runtime(a):
 # the runtime daemon is installed; `openclaw gateway call` answers in plugin mode too.
 CALL_METHODS = {"senpi.packages.list": False, "senpi.packages.get": False,
                 "senpi.simulations.startBatch": True, "senpi.simulations.batchStatus": False,
-                "senpi.strategies.settings": False}
+                "senpi.strategies.settings": False, "senpi.getScanners": False}
 
 
 def _call_batch_too_large(method, params):
