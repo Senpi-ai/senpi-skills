@@ -61,7 +61,7 @@ def test_close_py_reconstruction_finds_the_package(tmp_path, remote):
 
 def test_deploy_treats_a_digest_mismatch_as_unreachable_and_keeps_no_partial_package(tmp_path, remote):
     remote.served["strategies/athena/phalanx/runtime.yaml"] = b"tampered\n"
-    said = []
-    assert deploy._fetch_fresh("athena", None, said.append, tmp_path) is None
+    got, unreachable = deploy._fetch_fresh("athena", None, lambda m: None, tmp_path)
+    assert got is None
     assert list(tmp_path.iterdir()) == []
-    assert "phalanx/runtime.yaml" in said[0] and "does not match" in said[0]
+    assert "phalanx/runtime.yaml" in unreachable and "does not match" in unreachable
