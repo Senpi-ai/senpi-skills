@@ -349,6 +349,15 @@ def _stored_uploads():
                 yield d, record
 
 
+def _instance_names(pkg_dir):
+    """A stored upload's instance names, `main` (a flat package's) included."""
+    try:
+        names = [i.name for i in _pkg.load(pkg_dir).instances]
+    except _pkg.BadPackage:
+        names = []
+    return list(dict.fromkeys(["main", *names]))
+
+
 def uploaded_take_live_pkg(arg, simulation_id, log):
     """The stored uploaded package a take-live of `simulation_id` deploys, or None when that simulation
     runs no uploaded package (catalog and local strategies resolve as before).
@@ -372,11 +381,12 @@ def uploaded_take_live_pkg(arg, simulation_id, log):
     stored = list(_stored_uploads())
     if answer is not None:
         # The answer names the package the simulation runs. Only a re-upload of that same strategy may stand
-        # in for it (the simulation copy's id is `<strategy id>-<batch>-<n>`), never another upload the
-        # agent names: the runtime deploys the simulation's own copy whatever dir is sent.
-        source = re.sub(r"-[0-9a-f]{6}-\d+$", "", str(answer.get("strategyId") or ""))
+        # in for it (the simulation copy's id is the strategy id cut to fit, `-<batch>-<n>`), never another
+        # upload the agent names: the runtime deploys the simulation's own copy whatever dir is sent.
+        copy_id = str(answer.get("strategyId") or "")
         found = (next((d for d, rec in stored if rec.get("packageId") == package_id), None)
-                 or next((d for d, rec in stored if source and rec.get("strategyId") == source), None))
+                 or next((d for d, rec in stored
+                          if _fork.is_copy_of(copy_id, rec.get("strategyId"), _instance_names(d))), None))
     else:
         named = {arg, Path(arg).name} - {None}
         found = next((d for d, rec in stored if {rec.get("strategyId"), rec.get("packageId")} & named), None)
