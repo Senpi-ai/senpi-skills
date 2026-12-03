@@ -180,7 +180,7 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
         # plan prices are fixed and quotable; the trial grant has moved more than once, so the
         # catalog may carry every plan number and still no trial number
         section = _flat(_section(_split(SKILL)[1], PLANS))
-        self.assertIn("Never quote a trial figure", section)
+        self.assertIn("Never quote a trial credit figure", section)
         self.assertIn("open positions are NOT auto-closed", section)
         self.assertIn("expires **14 days", section)   # the one trial number that IS published
 

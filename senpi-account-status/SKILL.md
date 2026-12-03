@@ -15,7 +15,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.11.10"
+  version: "1.11.13"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -27,10 +27,9 @@ cleanly**: points and rank, the Senpi fee, and referral earnings.
 
 ## Golden rules
 
-- **Run the engine; never hand-pull.** `python3 scripts/status.py` gathers points, the fee, and
+- **Run the engine; never hand-pull.** `python3 scripts/status.py` gathers points, the fee and
   referral together. Read its JSON.
-- **Real-time, not from memory.** Points/rank move — never quote a figure from earlier in the
-  conversation; re-run.
+- **Real-time.** Points/rank move — never quote an earlier figure; re-run.
 - **The fee comes from the data, never from memory.** Quote `fee.pct` as returned. Asked what an
   account with no plan and no credits pays, quote the flat fee in the Senpi MCP's fee rule (in its
   instructions, already in context) in the same reply; state no rate that neither gives.
@@ -38,8 +37,7 @@ cleanly**: points and rank, the Senpi fee, and referral earnings.
   suggest reaching, keeping or regaining a tier, and never close with a next-tier offer. If the user
   asks about their tier or where it went, say tiers carry no benefit right now. Points still accrue
   at the plan multiplier and still set leaderboard rank.
-- **Lead with what they asked.** If they asked about points, lead with points + rank. Don't dump
-  every section if they asked one question — but the engine returns all of it so you can.
+- **Lead with what they asked.** Points question: lead with points + rank. Don't dump every section.
 - **Credits:** see "AI credits — the usage meter" below.
 - **Plans and free credits are published.** Quote the catalog and the end of the milestones in
   "Plans & free credits" below, and only from there.
@@ -71,7 +69,7 @@ Lead with the section they asked about; otherwise a tight standing card:
 2. **Fee** — `fee.pct` as returned.
 3. **Referral** — pending `balance_usdc` (and that it's claimable if > 0).
 
-Formatting: clean, scannable, numbers from the data; emoji sparingly.
+Formatting: scannable, numbers from the data.
 
 ## AI credits — the usage meter
 
@@ -178,11 +176,11 @@ it and can upgrade, but cannot return to it after leaving.
   restarts, and unused credits are credited against the price, so they pay the difference.
   **Downgrading or cancelling takes effect at the next renewal**, never mid-cycle; benefits are kept
   until then and there are no mid-cycle refunds.
-- **Payment is web only** (Stripe, senpi.ai/settings/subscription). The app shows plan, credits and
-  renewal date but links out to the web page to change anything.
+- **Payment is web only** (Stripe, senpi.ai/settings/subscription); the app links out to change anything.
 - **Free trial:** activates when the user **deploys their agent**, is one-time, and expires **14 days
-  after activation**. **Never quote a trial figure** — the starting amount has changed more than once;
-  their subscription page is the only source of truth. When it expires with no credits left, the
+  after activation**. Always "free trial", never "Pro trial" or a plan beside it. **Never quote a trial
+  credit figure** — the starting amount has changed more than once; their subscription page is the
+  only source of truth. When it expires with no credits left, the
   agent stops until they subscribe: active strategies pause, **open positions are NOT auto-closed**,
   funds untouched.
 - **On an active plan, out of credits stops chat and simulations, not the agent.** At 100% AI chat
@@ -206,7 +204,7 @@ them pays any more, and the "Unlock Free AI Credits" card shows nothing. Its "De
 went with it: the app built that row from the trial credit, and it was never a milestone.
 
 - **Milestone credit already earned stays until the next renewal** — a different clock from the
-  14-day trial expiry, so credit that vanished at a renewal boundary is working as designed.
+  14-day trial expiry; credit that vanished at a renewal boundary is working as designed.
 - **The trial credit still activates when the user deploys their agent** (see Free trial above).
 - Never offer a bonus for a strategy, a deposit, volume or subscribing. If the user's own page or
   card disagrees with this text, their page is right — never argue a user out of what is on their
@@ -219,12 +217,10 @@ App-scoped → no user resolves and `meta.degraded`; say so rather than reportin
 
 ## Skill Attribution
 
-Guide/analysis skill — it *reads* the user's standing; it does not mutate anything (claiming referral
-rewards is a separate explicit action via `user_claim_referral_rewards`, which this skill never calls).
-
+Read-only: it never mutates (claiming referral rewards is `user_claim_referral_rewards`, which this skill never calls).
 
 ## Install — both scripts are required
 
-The engine is **two files** in `scripts/`: `status.py` (the engine) and `mcp_client.py` (its vendored
-MCP helper, imported at runtime). **Install the whole `scripts/` directory** — copying `status.py`
-alone fails with `No module named 'mcp_client'`. Stdlib only, no other runtime dependencies.
+The engine is **two files** in `scripts/`: `status.py` and its vendored helper `mcp_client.py`.
+**Install the whole `scripts/` directory** — `status.py` alone fails with `No module named 'mcp_client'`.
+Stdlib only.
