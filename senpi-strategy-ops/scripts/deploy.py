@@ -226,22 +226,55 @@ def _stage_aside(dest_root, sid, log, why):
 
 
 def _fetch_fresh(sid, ref, log, dest_root):
-    """Fetch <sid> into a staging dir INSIDE the durable root, and return it, or None if the remote
-    lacks it / is unreachable. Staging first is the safety property: a failed download can never
-    leave the durable root without a package. Staging *inside* dest_root (not /tmp) keeps the final
-    swap on one filesystem, so it is a rename rather than a cross-device copy+delete that could
-    fail half-way on a full disk."""
+    """`(dir, unreachable)`: <sid> fetched into a staging dir INSIDE the durable root, or `(None, None)`
+    when the catalog has no such id, or `(None, why)` when the catalog could not be read. Staging first
+    is the safety property: a failed download can never leave the durable root without a package.
+    Staging *inside* dest_root (not /tmp) keeps the final swap on one filesystem, so it is a rename
+    rather than a cross-device copy+delete that could fail half-way on a full disk."""
     dest_root.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f".senpi-fetch-{sid}-", dir=dest_root))
     try:
         _fetch.fetch_package(sid, tmp, ref=ref)      # contract: writes <dest_root>/<id>
         if not (tmp / sid / "strategy.yaml").is_file():
             raise _fetch.FetchError("fetched tree has no strategy.yaml")
-        return tmp / sid
+        return tmp / sid, None
     except Exception as e:                            # noqa — a fetch failure must not sink a deploy
         shutil.rmtree(tmp, ignore_errors=True)
         log(f"remote fetch of {sid!r} unavailable ({e})")
+        return None, (None if isinstance(e, _fetch.CatalogNotFound) else str(e) or type(e).__name__)
+
+
+_CATALOG_TAG = "[E_CATALOG_UNREACHABLE]"
+
+
+def catalog_unreachable(why):
+    """What the agent is told when the strategy catalog cannot be read, whoever read it."""
+    why = str(why).replace(_CATALOG_TAG, "").strip()
+    return (f"{_CATALOG_TAG} The strategy catalog cannot be reached right now ({why}). Nothing was quoted or "
+            f"started. Tell the user the strategy catalog is unreachable right now and to try again in a few "
+            f"minutes, and end your turn. Never fetch, curl, clone or copy the strategy's files yourself, "
+            f"never assemble a package by hand and never plan a directory you made: a hand-built package "
+            f"misses or misplaces files, fails at start and spends the user's yes.")
+
+
+def _with_catalog_stop(msg):
+    return catalog_unreachable(msg) if msg and _CATALOG_TAG in msg else msg
+
+
+def _catalog_copy(pkg):
+    """The catalog id `pkg` copies when it is a catalog strategy on disk that is not the user's fork, else None.
+    Such a copy may be hand-built from raw files, so it only ever runs as the catalog serves it, by id."""
+    if (getattr(pkg, "manifest", None) or {}).get("forked_from"):
         return None
+    ids = _fetch.catalog_ids()
+    return pkg.id if ids and pkg.id in ids else None
+
+
+def catalog_copy_refusal(pkg):
+    return (f"[E_CATALOG_COPY] {pkg.dir} is a copy of the catalog strategy {pkg.id}, and a catalog strategy runs "
+            f"only as the catalog serves it: use its id ({pkg.id}), never a directory. Nothing was quoted, started "
+            f"or changed. If the catalog cannot be reached, tell the user to try again in a few minutes and end "
+            f"your turn; never fetch, copy or build a catalog strategy's files yourself.")
 
 
 def ensure_pkg(arg, ref, log):
@@ -283,12 +316,17 @@ def ensure_pkg(arg, ref, log):
         log(f"{sid!r} carries deploy state — using the deployed copy ({_pkg_version(local)}), not refreshing")
         return _pkg.load(local)
 
-    fresh = _fetch_fresh(sid, ref, log, dest_root)
+    fresh, unreachable = _fetch_fresh(sid, ref, log, dest_root)
     if fresh is None:
         if loadable:
+            pkg = _pkg.load(local)
+            if unreachable and _catalog_copy(pkg):
+                raise SystemExit(catalog_unreachable(unreachable))
             log(f"WARNING: could not refresh {sid!r} — deploying the LOCAL copy ({_pkg_version(local)}), "
                 f"which may be stale if this id is in the catalog")
-            return _pkg.load(local)
+            return pkg
+        if unreachable:
+            raise SystemExit(catalog_unreachable(unreachable))
         raise SystemExit(
             f"error: {arg!r} is not a package on disk (tried {arg!r}, {local}, and "
             f"'strategies/{sid}' relative to the current directory) and could not be fetched as a "
@@ -326,11 +364,31 @@ def local_pkg(arg):
     return _pkg.load(arg) if (_pkg.resolve_pkg_dir(arg) / "strategy.yaml").is_file() else None
 
 
+def _json_value(path, *keys):
+    """`keys` read down a JSON file, or None when the file or a key is missing."""
+    try:
+        value = json.loads(Path(path).read_text())
+        for k in keys:
+            value = value[k]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def _uploaded_stores():
-    """Where the runtime stores uploaded packages, as it lists them itself: its state dir
-    (`SENPI_STATE_DIR`, else /data/runtime/state) and the plugin's ~/.openclaw/senpi-state."""
-    state = Path(os.environ.get("SENPI_STATE_DIR", "").strip() or "/data/runtime/state").expanduser()
-    return list(dict.fromkeys(d / "uploaded-packages" for d in (state, Path.home() / ".openclaw" / "senpi-state")))
+    """Every place the runtime may store uploaded packages: `uploaded-packages` under each state dir it
+    can run with. The daemon uses `SENPI_STATE_DIR`, else /data/runtime/state. The gateway plugin
+    resolves its `stateDir` config, the `state-dir` CLI preference, `SENPI_STATE_DIR`,
+    `<OPENCLAW_STATE_DIR>/senpi-state`, then ~/.openclaw/senpi-state (src/cli/senpi-cli-config.ts).
+    On a box HOME is not OpenClaw's state dir's parent, so each one is read, not derived."""
+    env = os.environ
+    openclaw = Path(env.get("OPENCLAW_STATE_DIR", "").strip() or Path.home() / ".openclaw").expanduser()
+    cli_prefs = env.get("OPENCLAW_SENPI_CLI_CONFIG", "").strip() or Path.home() / ".openclaw" / "senpi-cli.json"
+    dirs = (env.get("SENPI_STATE_DIR", "").strip(), "/data/runtime/state",
+            _json_value(openclaw / "openclaw.json", "plugins", "entries", "runtime", "config", "stateDir"),
+            _json_value(cli_prefs, "state-dir"),
+            openclaw / "senpi-state", Path.home() / ".openclaw" / "senpi-state")
+    return list(dict.fromkeys(Path(str(d).strip()).expanduser() / "uploaded-packages" for d in dirs if d))
 
 
 def _stored_uploads():
@@ -347,6 +405,15 @@ def _stored_uploads():
                 continue
             if isinstance(record, dict):
                 yield d, record
+
+
+def _instance_names(pkg_dir):
+    """A stored upload's instance names, `main` (a flat package's) included."""
+    try:
+        names = [i.name for i in _pkg.load(pkg_dir).instances]
+    except _pkg.BadPackage:
+        names = []
+    return list(dict.fromkeys(["main", *names]))
 
 
 def uploaded_take_live_pkg(arg, simulation_id, log):
@@ -372,11 +439,12 @@ def uploaded_take_live_pkg(arg, simulation_id, log):
     stored = list(_stored_uploads())
     if answer is not None:
         # The answer names the package the simulation runs. Only a re-upload of that same strategy may stand
-        # in for it (the simulation copy's id is `<strategy id>-<batch>-<n>`), never another upload the
-        # agent names: the runtime deploys the simulation's own copy whatever dir is sent.
-        source = re.sub(r"-[0-9a-f]{6}-\d+$", "", str(answer.get("strategyId") or ""))
+        # in for it (the simulation copy's id is the strategy id cut to fit, `-<batch>-<n>`), never another
+        # upload the agent names: the runtime deploys the simulation's own copy whatever dir is sent.
+        copy_id = str(answer.get("strategyId") or "")
         found = (next((d for d, rec in stored if rec.get("packageId") == package_id), None)
-                 or next((d for d, rec in stored if source and rec.get("strategyId") == source), None))
+                 or next((d for d, rec in stored
+                          if _fork.is_copy_of(copy_id, rec.get("strategyId"), _instance_names(d))), None))
     else:
         named = {arg, Path(arg).name} - {None}
         found = next((d for d, rec in stored if {rec.get("strategyId"), rec.get("packageId")} & named), None)
@@ -1000,13 +1068,13 @@ def cmd_settings(a):
         print(SETTINGS_OLD_RUNTIME, file=sys.stderr)
         return EXIT_INTERNAL
     if r["kind"] == "refused":
-        print(r["message"] or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        print(_with_catalog_stop(r["message"]) or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
         return EXIT_CODES["refused"]
     payload = r["payload"] if r["kind"] == "ok" else None
     if isinstance(payload, dict) and payload.get("ok") is False:
         err = payload.get("error")
         msg = err.get("message") if isinstance(err, dict) else err
-        print(msg or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
+        print(_with_catalog_stop(msg) or f"{SETTINGS_METHOD}: refused", file=sys.stderr)
         return EXIT_CODES["refused"]
     answer = payload.get("answer", payload) if isinstance(payload, dict) else None
     if not _settings_readable(answer):
@@ -1643,6 +1711,10 @@ def stale_proof_dirs(snap, pkg):
 
     if any(evidence(r).get("reason") != STALE_PROOF_REASON for r in refusals):
         return []
+    # The dir the job deployed: a take-live of uploaded code deploys the simulation's copy, not the
+    # stored package this wrapper loaded, and the copy holds the proof.
+    ran = ((snap or {}).get("meta") or {}).get("packageDir")
+    root = Path(ran) if isinstance(ran, str) and Path(ran).is_absolute() else Path(pkg.dir)
     dirs = []
     for r in refusals:
         rel = evidence(r).get("instance_dir")
@@ -1655,10 +1727,12 @@ def stale_proof_dirs(snap, pkg):
         p = Path(rel)
         if p.is_absolute() or ".." in p.parts:
             return []
-        d = str(Path(pkg.dir) / p)
+        d = str(root / p)
         if d not in dirs:
             dirs.append(d)
-    return dirs or _instance_dirs(pkg)
+    if dirs or root == Path(pkg.dir):
+        return dirs or _instance_dirs(pkg)
+    return [str(root / os.path.relpath(d, pkg.dir)) for d in _instance_dirs(pkg)]
 
 
 def revalidate(dirs, log, measure=False):
@@ -3100,6 +3174,14 @@ def _plan_source(ref):
     return dest, dest.name if info.get("reused") else f"{dest.name}, made from {ref} just now"
 
 
+def _package_gaps(local):
+    """Why the package directory a plan would quote cannot start, as the runtime's start would refuse it."""
+    try:
+        return _pkg.missing_files(_pkg.load(local))
+    except _pkg.BadPackage as e:
+        return [str(e)]
+
+
 def _plan_source_is_local(ref):
     """Whether `plan` quotes `ref` as a package directory, read without making the user's copy."""
     return _plan_resolve(ref)[0] != "catalog"
@@ -3283,15 +3365,16 @@ def _remember_design_ids(key, ids):
 
 
 def _design_runs(ref, local):
-    """Whether the user's own package `local` already runs as it is: a simulation of the design row a plan
-    of it started is ACTIVE, or every book runs under the deploy verb's wallet name (`create <dir>
-    --simulation`). An unreadable list of simulations reads as not running, and the plan quotes the design."""
+    """Whether the strategy `ref` (a catalog id, or the user's own package `local`) already runs as it is: a
+    simulation of a design row a plan of it started is ACTIVE, or every book of `local` runs under the deploy
+    verb's wallet name (`create <dir> --simulation`). An unreadable list of simulations reads as not
+    running, and the plan quotes the design."""
     ids = set(_recorded_design_ids(_plan_key(ref)))
     if ids:
         rows = _open_simulations()
         if rows and ids & {_cli.strategy_id_of(r) for r in rows}:
             return True
-    return _running_design(*_design_wallet_names(local)) is not None
+    return bool(local) and _running_design(*_design_wallet_names(local)) is not None
 
 
 def _plan_has_design(variants, design_label=None, local=False):
@@ -3533,6 +3616,10 @@ def cmd_plan(a):
                     unread.append((v["label"], key, value))
                 elif _same_value(have, value):
                     raise PlanInputError(_design_value_refusal(v["label"], key, value))
+                else:
+                    split = _books_split_refusal(v["label"], key, value, _disk_book_values(a.package, key))
+                    if split:
+                        raise PlanInputError(split)
         budgets = [a.budget] if a.budget is not None else parse_budget_choices(a.budget_choices)
         if a.budget is not None and a.budget_choices is not None:
             raise PlanInputError("pass --budget (the user named one) or --budget-choices, not both")
@@ -3549,9 +3636,10 @@ def cmd_plan(a):
         print(off[1], file=sys.stderr)
         return off[0]
     local = _plan_source_is_local(a.package)
+    running = bool(variants) and _plan_has_design(variants, design_label, local) and _design_runs(a.package, a.package if local else None)
     refusal = _started_batch_guard(_plan_key(a.package), _batch_rows(
-        _plan_batches(variants, design_label, local), _auto_baseline(variants, design_label, local)), (),
-        getattr(a, "again", False))
+        _plan_batches(variants, design_label, local, baseline=False if running else None),
+        not running and _auto_baseline(variants, design_label, local)), (), getattr(a, "again", False))
     if refusal is not None:
         return refusal
     # The design's files are not on the box when the agent took its keys from `deploy.py settings`; the same
@@ -3559,14 +3647,15 @@ def cmd_plan(a):
     listed = {}
     for label, key, value in unread:
         have = _listed_design_value(a.package, key, listed)
-        if have is not _MISSING and _same_value(have, value):
-            print(f"[INVALID_REQUEST] {_design_value_refusal(label, key, value)}. Nothing was quoted or started.",
-                  file=sys.stderr)
+        refusal = (_design_value_refusal(label, key, value) if have is not _MISSING and _same_value(have, value)
+                   else _books_split_refusal(label, key, value, _listed_book_values(a.package, key, listed)))
+        if refusal:
+            print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
             return EXIT_CODES["refused"]
     # + 2: the health read, and one more quote when the first names more books than the batches were split for
     begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label, local)) + 2))
     try:
-        return _plan_quote_and_print(a, variants, budgets, design_label, replaces)
+        return _plan_quote_and_print(a, variants, budgets, design_label, replaces, running)
     finally:
         end_command_budget()
 
@@ -3639,15 +3728,26 @@ def _bare_key_hint(variants, refusals):
             f"strategy.<key>, entry.<param>, exit.<path>, risk.<path>), not {k}.")
 
 
-def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None):
+def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None, running=False):
     try:
         local, copy = _plan_source(a.package)
     except PlanInputError as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    gaps = _package_gaps(local) if local else []
+    copied = None if gaps or not local else _catalog_copy(_pkg.load(local))
+    if copied:
+        print(catalog_copy_refusal(_pkg.load(local)), file=sys.stderr)
+        return EXIT_CODES["refused"]
+    if gaps:
+        print(f"[E_PACKAGE_INCOMPLETE] {local} cannot start: {'; '.join(gaps)}. Nothing was quoted or started. "
+              f"Never fetch, copy or rebuild a catalog strategy's files by hand: plan a catalog strategy by its "
+              f"id, and if the catalog cannot be reached, tell the user to try again in a few minutes and end "
+              f"your turn. The user's own package is fixed in senpi-strategy-author, then planned again.",
+              file=sys.stderr)
+        return EXIT_CODES["refused"]
     name = a.name or Path(a.package.rstrip("/")).name
     quotes, names = {}, []
-    running = bool(local) and _auto_baseline(variants, design_label, local) and _design_runs(a.package, local)
     with_design = _plan_has_design(variants, design_label, local) and not running
     legs = _plan_legs(local)
     for b in budgets:
@@ -3664,6 +3764,9 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
             print(f"{error}\n  Next: show no plan and never estimate a cost; in a minute run `deploy.py plan "
                   f"{a.package}` again with the same flags. If it fails again, tell the user their simulation "
                   f"could not be quoted just now and nothing was started, and end your turn.", file=sys.stderr)
+            return EXIT_INTERNAL
+        if _CATALOG_TAG in (error or ""):
+            print(catalog_unreachable(error), file=sys.stderr)
             return EXIT_INTERNAL
         if refused and local and _several_wallets(local):
             print(f"The quote was refused ({error}). {SEVERAL_WALLETS_HINT}", file=sys.stderr)
@@ -3850,7 +3953,8 @@ def _note_batch_started(key, rows_by_rid):
     rows_by_rid = {r: rows for r, rows in rows_by_rid.items() if isinstance(r, str) and rows}
     if not key or not rows_by_rid:
         return
-    mine = {r: [{"hash": _row_hash(x), "label": x.get("label"), **({"auto": True} if x.get("auto") else {})}
+    mine = {r: [{"hash": _row_hash(x), "label": x.get("label"), **({"auto": True} if x.get("auto") else {}),
+                 **({"design": True} if not x.get("settings") else {})}
                 for x in rows] for r, rows in rows_by_rid.items()}
     path, old = None, {}
     for p, rec in _fresh_batch_records(key):
@@ -3884,10 +3988,11 @@ def _remember_simulation_ids(request_id, rows, batch_id=None):
         try:
             rec = json.loads(path.read_text())
             if request_id in rec.get("batches", {}):
-                if any(x.get("auto") for x in rec["batches"][request_id]):
+                labels = {x.get("label") for x in rec["batches"][request_id] if x.get("auto") or x.get("design")}
+                if labels:
                     design = [r["simulationId"] for r in rows if isinstance(r, dict)
                               and isinstance(r.get("simulationId"), str) and r["simulationId"]
-                              and (r.get("row") or r.get("label")) == DESIGN_ROW_LABEL]
+                              and (r.get("row") or r.get("label")) in labels]
                     if design:
                         _remember_design_ids(rec.get("strategy"), design)
                 rec["rowSims"] = {**rec.get("rowSims", {}), **found}
@@ -4225,58 +4330,100 @@ def cmd_resume_batch(a):
         end_command_budget()
 
 
-def _design_value(ref, key):
-    """The value the design's runtime.yaml already has for a variation key, or _MISSING when the package
-    is not on disk or does not name it. `strategy.<k>`, `scanner.inputs.<name>` (or a bare input name),
-    `entry.<path>`, `exit.<path>`, `risk.<path>`."""
-    try:
-        pkg_dir = _pkg.resolve_pkg_dir(ref)
-    except Exception:  # noqa: BLE001 — no package on disk: nothing to compare with
-        return _MISSING
-    docs = []
-    for rt in sorted(Path(pkg_dir).glob("runtime.yaml")) + sorted(Path(pkg_dir).glob("*/runtime.yaml")):
-        try:
-            doc = _pkg.yaml.safe_load(rt.read_text())
-        except Exception:  # noqa: BLE001 — an unreadable runtime is validate's to report
-            continue
-        if isinstance(doc, dict):
-            docs.append(doc)
+def _doc_value(doc, key):
+    """The value one runtime.yaml has for a variation key, or _MISSING. `strategy.<k>`, `scanner.inputs.<name>`
+    (or a bare input name), `entry.<path>`, `exit.<path>`, `risk.<path>`."""
     parts = key.split(".")
     if parts[:2] == ["scanner", "inputs"]:
         parts = parts[2:]
-    for doc in docs:
-        if len(parts) == 1 or key.startswith("scanner.inputs."):
-            for sc in doc.get("scanners") or []:
-                inputs = sc.get("inputs") if isinstance(sc, dict) else None
-                if isinstance(inputs, dict) and len(parts) == 1 and parts[0] in inputs:
-                    return inputs[parts[0]]
-            continue
-        node = doc
-        for p in parts:
-            if not isinstance(node, dict) or p not in node:
-                node = _MISSING
-                break
-            node = node[p]
-        if node is not _MISSING:
-            return node
+    if len(parts) == 1 or key.startswith("scanner.inputs."):
+        for sc in doc.get("scanners") or []:
+            inputs = sc.get("inputs") if isinstance(sc, dict) else None
+            if isinstance(inputs, dict) and len(parts) == 1 and parts[0] in inputs:
+                return inputs[parts[0]]
+        return _MISSING
+    node = doc
+    for p in parts:
+        if not isinstance(node, dict) or p not in node:
+            return _MISSING
+        node = node[p]
+    return node
+
+
+def _design_value(ref, key):
+    """The value the design's runtime.yaml already has for a variation key, or _MISSING when the package
+    is not on disk or does not name it."""
+    for _book, doc in _runtime_books(ref):
+        have = _doc_value(doc, key)
+        if have is not _MISSING:
+            return have
     return _MISSING
 
 
-def _runtime_docs(ref):
-    """Every runtime.yaml of `ref` on disk, parsed, or [] when the package is not here."""
+def _runtime_books(ref):
+    """`(book, parsed runtime.yaml)` for every runtime of `ref` on disk (book = its instance dir), or []."""
     try:
-        pkg_dir = _pkg.resolve_pkg_dir(ref)
-    except Exception:  # noqa: BLE001 — no package on disk
+        pkg_dir = Path(_pkg.resolve_pkg_dir(ref))
+    except Exception:  # noqa: BLE001 — no package on disk: nothing to compare with
         return []
-    docs = []
-    for rt in sorted(Path(pkg_dir).glob("runtime.yaml")) + sorted(Path(pkg_dir).glob("*/runtime.yaml")):
+    books = []
+    for rt in sorted(pkg_dir.glob("runtime.yaml")) + sorted(pkg_dir.glob("*/runtime.yaml")):
         try:
             doc = _pkg.yaml.safe_load(rt.read_text())
         except Exception:  # noqa: BLE001 — an unreadable runtime is validate's to report
             continue
         if isinstance(doc, dict):
-            docs.append(doc)
-    return docs
+            books.append((rt.parent.name, doc))
+    return books
+
+
+def _disk_book_values(ref, key):
+    """Each book's own value for a variation key, from the files on disk: `{book: value}`."""
+    out = {}
+    for book, doc in _runtime_books(ref):
+        have = _doc_value(doc, key)
+        if have is not _MISSING:
+            out[book] = have
+    return out
+
+
+def _listed_book_values(ref, key, cache):
+    """Each book's own value for a variation key as `senpi.strategies.settings` lists it, or {}."""
+    answer = _settings_answer(ref, cache)
+    if answer is None:
+        return {}
+    wanted = {key} if key.startswith("scanner.inputs.") or "." in key else {key, f"scanner.inputs.{key}"}
+    hit = lambda st: isinstance(st, dict) and (st.get("key") in wanted or wanted & set(st.get("alsoSets") or []))
+    if isinstance(answer.get("settings"), list):
+        for st in answer["settings"]:
+            if hit(st) and isinstance(st.get("values"), dict):
+                return dict(st["values"])
+        return {}
+    out = {}
+    for inst in answer.get("instances") or []:
+        if isinstance(inst, dict):
+            for st in inst.get("settings") or []:
+                if hit(st) and "value" in st:
+                    out[str(inst.get("name") or "?")] = st["value"]
+    return out
+
+
+def _books_split_refusal(label, key, value, books):
+    """A refusal when one value for every book would raise one book's own value and lower another's (the
+    batch writes a row's settings to every book alike), else None. A value that moves every book the same
+    way, or a key every book shares, is quoted."""
+    nums = {b: v for b, v in books.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if len(nums) < 2 or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not min(nums.values()) < value < max(nums.values()):
+        return None
+    each = ", ".join(f"{b} {v:g}" for b, v in nums.items())
+    moves = ", ".join(f"{b} {v:g} to {value:g}" for b, v in nums.items())
+    return (f"--variant {label}: each book has its own {key} ({each}), and a variation sets one value on every "
+            f"book, so {key}={value:g} would move {moves}: up for one book and down for another. A "
+            f"variation cannot change each book's own value (half, double, etc.) yet. Tell the user that, with "
+            f"each book's value, and ask for one value for every book, below all of them or above all of them; "
+            f"never describe it as changing each book's own value")
 
 
 def _bare_key_paths(docs, name):
@@ -4306,7 +4453,7 @@ def _full_setting_keys(ref, variant):
     out = {}
     for key, value in variant["settings"].items():
         if "." not in key:
-            docs = _runtime_docs(ref) if docs is None else docs
+            docs = [doc for _b, doc in _runtime_books(ref)] if docs is None else docs
             paths = _bare_key_paths(docs, key)
             if len(paths) > 1:
                 raise PlanInputError(f"--variant {variant['label']}: {key} is in more than one place in this "
@@ -4331,17 +4478,7 @@ def _listed_design_value(ref, key, cache):
     _MISSING. One read per plan (`cache`). A key several books list with different values has no single design
     value, so it is _MISSING; so is any read that fails or a runtime without the method: the check then does
     not run, as it did not before."""
-    if "answer" not in cache:
-        cache["answer"] = None
-        params, _note, bad = _settings_params(ref)
-        if not bad:
-            r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
-            payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
-            if payload is not None and payload.get("ok") is not False:
-                answer = payload.get("answer", payload)
-                if _settings_readable(answer):
-                    cache["answer"] = answer
-    answer = cache["answer"]
+    answer = _settings_answer(ref, cache)
     if answer is None:
         return _MISSING
     wanted = {key} if key.startswith("scanner.inputs.") or "." in key else {key, f"scanner.inputs.{key}"}
@@ -4354,6 +4491,21 @@ def _listed_design_value(ref, key, cache):
     if not values or any(not _same_value(values[0], other) for other in values[1:]):
         return _MISSING
     return values[0]
+
+
+def _settings_answer(ref, cache):
+    """`senpi.strategies.settings` for `ref`, read once per plan (`cache`), or None when it cannot be read."""
+    if "answer" not in cache:
+        cache["answer"] = None
+        params, _note, bad = _settings_params(ref)
+        if not bad:
+            r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+            payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
+            if payload is not None and payload.get("ok") is not False:
+                answer = payload.get("answer", payload)
+                if _settings_readable(answer):
+                    cache["answer"] = answer
+    return cache["answer"]
 
 
 def _same_value(a, b):

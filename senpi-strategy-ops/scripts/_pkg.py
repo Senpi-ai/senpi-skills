@@ -340,6 +340,28 @@ def load(pkg_dir) -> Package:
     return Package(pkg, man)
 
 
+def scanner_entrypoint(inst):
+    """The file the runtime spawns for the instance's external scanner, or None when it has none."""
+    es = inst.external_scanner
+    if not es:
+        return None
+    return inst.runtime_path.parent / (es.get("path") or ".").lstrip("./") / es.get("entrypoint", "scan.py")
+
+
+def missing_files(pkg: Package) -> list:
+    """The files a start needs that this package lacks: each instance's runtime and scanner entrypoint."""
+    gaps = []
+    for inst in pkg.instances:
+        tag = f"instance {inst.name or '?'}"
+        if not inst.runtime_rel or inst.runtime_path is None or not inst.runtime_path.is_file():
+            gaps.append(f"{tag}: runtime {inst.runtime_rel!r} not found")
+            continue
+        ep = scanner_entrypoint(inst)
+        if ep is not None and not ep.is_file():
+            gaps.append(f"{tag}: scanner entrypoint {ep.name!r} not found at {ep.parent}")
+    return gaps
+
+
 def validate(pkg: Package) -> list:
     """Return a list of consistency errors ([] == valid). Asserts the manifest ↔ runtime ↔
     package invariants deploy relies on, including the group/name linkage convention."""
@@ -412,8 +434,7 @@ def validate(pkg: Package) -> list:
         if not es:
             errs.append(f"{tag}: runtime has no external_scanner")
         else:
-            sub = (es.get("path") or ".").lstrip("./")
-            ep = inst.runtime_path.parent / sub / es.get("entrypoint", "scan.py")
+            ep = scanner_entrypoint(inst)
             if not ep.is_file():
                 errs.append(f"{tag}: scanner entrypoint {ep.name!r} not found at {ep.parent}")
             # the runtime engine requires a non-empty signal_data_schema MAP on the external_scanner,

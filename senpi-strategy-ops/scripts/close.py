@@ -42,7 +42,6 @@ reports its own outcome.
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
 import argparse
 import json
-import re
 import shlex
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -51,6 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _cli  # noqa: E402
 import _fetch  # noqa: E402
+import _fork  # noqa: E402
 import _journal  # noqa: E402
 import _pkg  # noqa: E402
 from mcp_client import MCPClient, MCPError  # noqa: E402
@@ -112,24 +112,49 @@ def _refuse_if_simulations_exist(name, targets, instance, read_sims):
         f"  Close the simulation(s):  {base} --simulation")
 
 
-# A live run of uploaded code is attributed to its simulation copy's id: `<strategy id>-<batch>-<n>`.
-_UPLOADED_COPY = re.compile(r"-[0-9a-f]{6}-\d+$")
+def _upload_instances(name):
+    """The instance names of the stored upload `name`, which decide how the runtime cut its copy id.
+    `main` too: the store keeps only the latest upload, and a flat package's instance is `main`."""
+    import deploy  # lazy: only uploaded closes read the store
+    names = ["main"]
+    for d, record in deploy._stored_uploads():
+        if str(record.get("strategyId") or "").lower() == name:
+            names += deploy._instance_names(d)
+    return list(dict.fromkeys(names))
 
 
 def _uploaded_rows(mcp, name, why, simulation, statuses=None):
-    """The strategies of uploaded code that `name` names, by attribution: the copy's own id, or the
-    uploaded strategy's id with the copy suffix. None when `strategy_list` could not be read. Uploaded
-    code has no `strategy.yaml` in the strategies root or the repo: it runs from the runtime's copy."""
+    """The strategies of uploaded code that `name` names, by attribution: the copy's own id, or a copy
+    id the runtime made from the uploaded strategy's id (`_fork.is_copy_of`). None when `strategy_list`
+    could not be read. Uploaded code has no `strategy.yaml` in the strategies root or the repo: it runs
+    from the runtime's copy."""
     want = str(name or "").strip().lower()
     rows = _cli.list_strategies_or_none(mcp, statuses=statuses, why=why, simulation=simulation)
     if rows is None:
         return None
+    if not want:
+        return []
+    instances = _upload_instances(want)
     out = []
     for s in rows:
         skill = str(_cli.strategy_skill_declared(s) or "").strip().lower()
-        if want and (skill == want or (_UPLOADED_COPY.search(skill) and _UPLOADED_COPY.sub("", skill) == want)):
+        if (skill == want and _fork.COPY_ID.match(want)) or _fork.is_copy_of(skill, want, instances):
             out.append(s)
     return out
+
+
+def _refuse_if_a_package_shares_the_name(mcp, name, uploads, why, simulation):
+    """An open strategy attributed to `name` itself, other than the `uploads` it names, is a package's
+    (a fork, or one the user authored): closing by the name cannot tell which one the user means."""
+    rows = _read_or_refuse(_cli.strategies_for_or_none(mcp, skill_name=name, statuses=LIVE_STATUSES,
+                                                       why=why, simulation=simulation), why, name, simulation)
+    mine = {_cli.strategy_id_of(s) for s in uploads}
+    rows = [s for s in rows if _cli.strategy_open(s) and _cli.strategy_id_of(s) not in mine]
+    if rows:
+        raise SystemExit(
+            f"error: {name!r} names both an uploaded strategy and a package's strategy "
+            f"({', '.join(str(_cli.strategy_id_of(s)) for s in rows)}), so NOTHING was closed. "
+            f"Read the strategy ids from status.py and close the one the user means with --strategy-id <id>.")
 
 
 def _simulation_close_blocked(targets):
@@ -565,24 +590,36 @@ def main(argv):
         hdr = f"{'simulation' if a.simulation else 'strategy'} {sid[:8]} (no package attribution)"
         strategy_label = sid
     else:
+        sid = Path(a.package).name
+        missing = None
         try:
             pkg = _pkg.load(a.package)
         except _pkg.BadPackage as e:
-            sid = Path(a.package).name
+            missing = e
+        # Uploaded code is looked up before any fetch: the catalog fetch resolves `<anything>-<template>`
+        # to the template, so `btc-hawk` would close the `hawk` strategy. A package here whose id is not
+        # the name is such a fetch's leftover, never the upload's.
+        if (pkg is None or pkg.id.lower() != sid.lower()) and not (a.instance or a.ref):
+            ever = _read_or_refuse(_uploaded_rows(mcp, sid, why, a.simulation), why, sid, a.simulation)
+            if ever:
+                if any(_cli.strategy_open(s) for s in ever):
+                    _refuse_if_a_package_shares_the_name(mcp, sid, ever, why, a.simulation)
+                uploaded, pkg = sid, None
+            elif not a.simulation and _uploaded_rows(mcp, sid, [], True):
+                raise SystemExit(
+                    f"error: {sid} is uploaded code with no live strategy on this account, only "
+                    f"simulations, so NOTHING was closed.\n  Close its simulations:  close.py {sid} --simulation")
+        if pkg is None and not uploaded:
             try:
                 # Same durable, CWD-independent fetch root as deploy.py (see _pkg.strategies_root).
                 dest_root = _pkg.strategies_root()
                 _fetch.fetch_package(sid, dest_root, ref=a.ref)
                 pkg = _pkg.load(dest_root / sid)
             except (_fetch.FetchError, _pkg.BadPackage):
-                ever = None if a.instance or a.ref else _read_or_refuse(
-                    _uploaded_rows(mcp, sid, why, a.simulation), why, sid, a.simulation)
-                if not ever:
-                    raise SystemExit(
-                        f"error: {e}\n  If this wallet has no package — unattributed, or created "
-                        f"directly in the app — address it instead: --strategy-id <id> or "
-                        f"--address <wallet> (read either from status.py).")
-                uploaded = sid
+                raise SystemExit(
+                    f"error: {missing}\n  If this wallet has no package — unattributed, or created "
+                    f"directly in the app — address it instead: --strategy-id <id> or "
+                    f"--address <wallet> (read either from status.py).")
     if uploaded:
         targets = [(f"{uploaded}[{i + 1}]", s) for i, s in enumerate(s for s in ever if _cli.strategy_open(s))]
         if targets and not a.simulation and not a.live and _refuse_if_simulations_exist(

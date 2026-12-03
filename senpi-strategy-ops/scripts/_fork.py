@@ -30,11 +30,29 @@ MIN_ID = 3         # the backend's floor for a strategy name
 # A simulation installs as `<id>-<instance>-simulation` under MAX_ID, and the runtime refuses an
 # `<id>-<instance>` longer than this rather than cutting it (src/deploy/package.ts).
 SIMULATION_BASE_MAX = MAX_ID - len("-simulation")
+# A batch variant's id, as the runtime's variantPackageId (src/deploy/batch/batch.ts) makes it:
+# `<strategy id cut to fit>-<batch tag>-<n>`. A live run of uploaded code is attributed to it.
+COPY_ID = re.compile(r"^(?:(?P<prefix>.+)-)?(?P<suffix>[0-9a-f]{6}-\d+)$")
 SKIP_NAMES = {".deploy-state.json", ".senpi-proof.json", "__pycache__", ".DS_Store"}
 
 
 class ForkError(ValueError):
     """A fork that must not be made — the message is the user-facing reason."""
+
+
+def is_copy_of(copy_id, strategy_id, instances=("main",)):
+    """Whether `copy_id` is a batch variant of `strategy_id` for one of `instances`, cut the way the
+    runtime cuts it. `main` is a flat package's instance."""
+    m = COPY_ID.match(str(copy_id or "").strip().lower())
+    want = str(strategy_id or "").strip().lower()
+    if not m or not want:
+        return False
+    prefix, suffix = m["prefix"] or "", m["suffix"]
+    for instance in instances:
+        room = SIMULATION_BASE_MAX - len(instance) - 1 - len(suffix) - 1
+        if prefix == (want[:room].rstrip("-_") if room > 0 else ""):
+            return True
+    return False
 
 
 def slug(text, cap=MAX_ID):

@@ -105,7 +105,7 @@ class _Rig(unittest.TestCase):
     def setUp(self):
         self._orig = _cli.gateway_call
         self._fetch = deploy._fetch_fresh
-        deploy._fetch_fresh = lambda *a, **k: None   # offline: no catalog has these ids
+        deploy._fetch_fresh = lambda *a, **k: (None, None)   # offline: no catalog has these ids
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         self.root, self.state = tmp / "strategies", tmp / "state"
@@ -250,6 +250,46 @@ class TakeLiveUploaded(_Rig):
         self.assertIn("[E_FUNDS_BELOW_FLOOR]", text)
         self.assertIn("no lower budget is valid", text)
         self.assertNotIn("Copy the package", text)
+
+
+class TakeLiveFindsTheStoreInEveryStateDir(_Rig):
+    """The runtime keeps uploads under its state dir, which depends on how the box runs it: the daemon's
+    `SENPI_STATE_DIR` (else /data/runtime/state), or the gateway plugin's `stateDir` config, the
+    `state-dir` CLI preference, `SENPI_STATE_DIR`, `<OPENCLAW_STATE_DIR>/senpi-state` or
+    ~/.openclaw/senpi-state. On a gateway box HOME is not the OpenClaw state dir's parent."""
+
+    def _move_store(self, state_dir, **env):
+        os.environ.pop("SENPI_STATE_DIR", None)
+        for k, v in env.items():
+            old = os.environ.get(k)
+            os.environ[k] = v
+            self.addCleanup(lambda k=k, old=old: os.environ.__setitem__(k, old) if old is not None
+                            else os.environ.pop(k, None))
+        dest = Path(state_dir) / "uploaded-packages" / STRATEGY_ID
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        self.stored = Path(shutil.move(str(self.stored), str(dest)))
+
+    def test_the_gateway_plugins_openclaw_state_dir(self):
+        oc = self.state.parent / "data-openclaw"
+        self._move_store(oc / "senpi-state", OPENCLAW_STATE_DIR=str(oc))
+        self.assertTookLiveFromTheStoredPackage(STRATEGY_ID)
+
+    def test_the_state_dir_cli_preference(self):
+        home = Path(os.environ["HOME"])
+        (home / ".openclaw").mkdir(parents=True)
+        custom = self.state.parent / "custom-state"
+        (home / ".openclaw" / "senpi-cli.json").write_text(json.dumps({"state-dir": str(custom)}))
+        self._move_store(custom)
+        self.assertTookLiveFromTheStoredPackage(STRATEGY_ID)
+
+    def test_the_plugins_state_dir_config(self):
+        oc = self.state.parent / "data-openclaw"
+        oc.mkdir()
+        custom = self.state.parent / "plugin-state"
+        (oc / "openclaw.json").write_text(json.dumps(
+            {"plugins": {"entries": {"runtime": {"config": {"stateDir": str(custom)}}}}}))
+        self._move_store(custom, OPENCLAW_STATE_DIR=str(oc))
+        self.assertTookLiveFromTheStoredPackage(STRATEGY_ID)
 
 
 class CatalogAndLocalUnchanged(_Rig):

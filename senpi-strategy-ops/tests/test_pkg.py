@@ -399,7 +399,7 @@ def test_ensure_pkg_keeps_local_when_the_remote_has_no_such_package(monkeypatch,
     make_flat(tmp_path / "durable", pkg_id="my-own", version="0.1.0")
 
     def _404(*a, **k):
-        raise deploy._fetch.FetchError("strategy 'my-own' not found under strategies/")
+        raise deploy._fetch.CatalogNotFound("strategy 'my-own' not found under strategies/")
 
     monkeypatch.setattr(deploy._fetch, "fetch_package", _404)
     msgs = []

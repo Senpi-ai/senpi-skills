@@ -87,6 +87,8 @@ def _write_pkg(root, name="dip-gift"):
     pkg.mkdir()
     (pkg / "strategy.yaml").write_text(f"id: {name}\nname: {name}\n")
     (pkg / "runtime.yaml").write_text(RUNTIME_YAML)
+    (pkg / "scanners").mkdir(exist_ok=True)
+    (pkg / "scanners" / "scan.py").write_text("")
     return pkg
 
 
@@ -352,6 +354,41 @@ class Plan(unittest.TestCase):
         self._listed(("core", {"risk.maxLeverage": 3}), ("dip", {"risk.maxLeverage": 2}))
         code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
                                     "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
+        self.assertEqual(code, 0, err)
+
+    def _two_books_on_disk(self):
+        pkg = self.root / "two-books"
+        pkg.mkdir()
+        (pkg / "strategy.yaml").write_text("id: two-books\nname: two-books\ninstances:\n"
+                                           "  - name: swing\n    runtime: swing/runtime.yaml\n"
+                                           "  - name: scalp\n    runtime: scalp/runtime.yaml\n")
+        for book, stop in (("swing", 12.0), ("scalp", 3)):
+            (pkg / book / "scanners").mkdir(parents=True)
+            (pkg / book / "scanners" / "scan.py").write_text("")
+            (pkg / book / "runtime.yaml").write_text(RUNTIME_YAML.replace("max_loss_pct: 6", f"max_loss_pct: {stop}"))
+        return pkg
+
+    def test_one_stop_that_tightens_one_book_and_loosens_the_other_is_refused_naming_each_books_stop(self):
+        books = [str(self._two_books_on_disk())]
+        self.settings = _answer("ok", {"source": "catalog hawk", "legs": ["swing", "scalp"], "settings": [
+            {"key": "exit.dsl_preset.phase1.max_loss_pct", "label": "stop", "changesScanner": False,
+             "values": {"swing": 12, "scalp": 3}}]})
+        for source in books + [LISTED_ONLY]:
+            self.calls.clear()
+            code, out, err = self._run(source, "--design", "d", "--trades", "t",
+                                       "--variant", "tighter-stop|exit.dsl_preset.phase1.max_loss_pct=6|half the stop",
+                                       "--variant", "lev-3|strategy.default_leverage=2|lower leverage")
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], (source, err))
+            self.assertIn("each book has its own exit.dsl_preset.phase1.max_loss_pct (", err)
+            for moved in ("swing 12 to 6", "scalp 3 to 6", "up for one book and down for another"):
+                self.assertIn(moved, err)
+            self.assertEqual(out, "")
+            self.assertEqual([m for m, _p in self.calls if m != deploy.SETTINGS_METHOD], [], source)
+
+    def test_one_stop_below_every_books_own_is_quoted(self):
+        code, _out, err = self._run(str(self._two_books_on_disk()), "--design", "d", "--trades", "t",
+                                    "--variant", "tight|exit.dsl_preset.phase1.max_loss_pct=2|2% on both",
+                                    "--variant", "lev-2|strategy.default_leverage=2|lower leverage")
         self.assertEqual(code, 0, err)
 
     def test_an_unreadable_settings_list_does_not_block_the_plan(self):
@@ -713,8 +750,7 @@ class Plan(unittest.TestCase):
         self.assertEqual([p["budgetUsd"] for m, p in self.calls if m == BATCH], [250])
 
     def test_the_users_own_package_is_quoted_as_one_batch_of_the_design_and_its_variations(self):
-        pkg = self.root / "dip-gift"
-        pkg.mkdir()
+        pkg = _write_pkg(self.root)
         code, out, err = self._run(str(pkg), "--design", "buys BTC and ETH dips in an uptrend",
                                    "--trades", "1 to 3 times a week", *self.VARIANTS)
         self.assertEqual(code, 0, err)
@@ -889,6 +925,8 @@ class AStartNeedsItsPlan(unittest.TestCase):
         for book in ("long", "short"):
             (pkg / book).mkdir()
             (pkg / book / "runtime.yaml").write_text(RUNTIME_YAML)
+            (pkg / book / "scanners").mkdir(exist_ok=True)
+            (pkg / book / "scanners" / "scan.py").write_text("")
         self.instances = ["long", "short"]
         return pkg
 
@@ -1084,6 +1122,8 @@ class AStartRunsWhatWasQuoted(unittest.TestCase):
     def _write_book(pkg_dir, book):
         (pkg_dir / book / "scanners").mkdir(parents=True)
         (pkg_dir / book / "runtime.yaml").write_text(BOOK_RUNTIME.format(book=book, upper=book.upper()))
+        (pkg_dir / book / "scanners").mkdir(exist_ok=True)
+        (pkg_dir / book / "scanners" / "scan.py").write_text("")
         (pkg_dir / book / "scanners" / "scan.py").write_text("def scan(inputs, ctx):\n    return []\n")
 
     def _fork(self):
@@ -1556,8 +1596,7 @@ class ACatalogPlanStartsOnlyWhatWasAsked(unittest.TestCase):
         self.assertEqual(rec["design_label"], "standard")
 
     def test_the_users_own_package_still_quotes_its_design_row_first(self):
-        pkg = self.root / "dip-gift"
-        pkg.mkdir()
+        pkg = _write_pkg(self.root)
         out, err = self._plan(*self.TWO, ref=str(pkg))
         [quote] = self._quotes()
         self.assertEqual(quote["packageDir"], str(pkg))
@@ -1645,8 +1684,7 @@ class VariationsOfARunningDesignStartOnlyTheVariations(unittest.TestCase):
     def setUp(self):
         ACatalogPlanStartsFromItsRecord.setUp(self)
         self.open_ids = None
-        self.pkg = self.root / "my-spidey"
-        self.pkg.mkdir()
+        self.pkg = _write_pkg(self.root, "my-spidey")
         orig_open = deploy._open_simulations
         self.addCleanup(lambda: setattr(deploy, "_open_simulations", orig_open))
         deploy._open_simulations = lambda: (None if self.open_ids is None else
@@ -1681,19 +1719,50 @@ class VariationsOfARunningDesignStartOnlyTheVariations(unittest.TestCase):
     _main = ACatalogPlanStartsFromItsRecord._main
     _starts = ACatalogPlanStartsFromItsRecord._starts
 
-    def _plan_and_start(self, *variants):
-        code, out, err = self._main("plan", str(self.pkg), "--design", "d", "--trades", "t", *variants)
+    def _plan_and_start(self, *variants, src=None):
+        src = src or str(self.pkg)
+        code, out, err = self._main("plan", src, "--design", "d", "--trades", "t", *variants)
         self.assertEqual(code, 0, err)
         self.calls.clear()
-        code, _o, start_err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        code, _o, start_err = self._main("start-plan", src, "--user-said-yes")
         self.assertEqual(code, 0, start_err)
         [start] = self._starts()
         return out, err, start
 
-    def _design_started(self):
-        _out, _err, start = self._plan_and_start()
-        self.assertEqual([v["label"] for v in start["variants"]], ["as-designed"])
+    def _design_started(self, *variants, src=None, label="as-designed"):
+        _out, _err, start = self._plan_and_start(*variants, src=src)
+        self.assertEqual([v["label"] for v in start["variants"]][0], label)
         return [f"simulation-{start['requestId']}-{n}" for n in (1, 2)]
+
+    STANDARD = ("--variant", "Standard|-|the strategy as it is")
+
+    def test_variations_of_a_running_catalog_design_start_only_the_variations_even_with_a_design_row(self):
+        self.open_ids = self._design_started(src="hawk")
+        self.calls.clear()
+        out, err, start = self._plan_and_start(*self.STANDARD, *self.TWO, src="hawk")
+        self.assertEqual([v["label"] for v in start["variants"]], ["lev3", "slots2"])
+        self.assertIn("already runs as a simulation", err)
+        self.assertNotIn("Standard", out)
+
+    def test_a_design_row_the_user_named_is_not_started_again_while_it_runs(self):
+        self.open_ids = self._design_started(*self.STANDARD, "--variant", "slots5|strategy.slots=5|more slots",
+                                             src="hawk", label="Standard")
+        self.calls.clear()
+        _out, err, start = self._plan_and_start(*self.STANDARD, *self.TWO, src="hawk")
+        self.assertEqual([v["label"] for v in start["variants"]], ["lev3", "slots2"])
+        self.assertIn("already runs as a simulation", err)
+
+    def test_a_named_design_row_of_the_users_running_package_is_not_started_again(self):
+        self.open_ids = self._design_started()
+        self.calls.clear()
+        _out, _err, start = self._plan_and_start(*self.STANDARD, *self.TWO)
+        self.assertEqual([v["label"] for v in start["variants"]], ["lev3", "slots2"])
+
+    def test_a_catalog_design_that_stopped_is_quoted_when_asked_for(self):
+        self._design_started(src="hawk")
+        self.open_ids = ["simulation-someone-else"]
+        _out, _err, start = self._plan_and_start(*self.STANDARD, *self.TWO, src="hawk")
+        self.assertEqual([v["label"] for v in start["variants"]], ["Standard", "lev3", "slots2"])
 
     def test_variations_of_a_running_design_quote_and_start_only_the_variations(self):
         self.open_ids = self._design_started()
@@ -1884,6 +1953,143 @@ class ABareSettingNameIsWrittenAsItsFullKey(unittest.TestCase):
         self.assertIn("scanner.inputs.minScore", hint)
         self.assertEqual(deploy._bare_key_hint([{"label": "a", "settings": {"scanner.inputs.x": 3}}],
                                                ["a: scanner.inputs.x: is not a setting"]), "")
+
+
+UNREACHABLE = ("[E_CATALOG_UNREACHABLE] the strategy catalog could not be read (fetch failed). Nothing was "
+               "started; try again.")
+HAND_BUILT = "never assemble a package by hand"
+
+
+class AnUnreachableCatalogStopsThePlan(unittest.TestCase):
+    """A box whose catalog fetch is refused said so, and its agent built the package by hand from raw files."""
+    setUp, tearDown, _run = Plan.setUp, Plan.tearDown, Plan._run
+
+    def test_a_refused_catalog_quote_tells_the_agent_to_stop_not_to_build_it(self):
+        self.batch = lambda params: _answer("refused", None, UNREACHABLE)
+        code, out, err = self._run("hawk", "--budget", "100")
+        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
+        self.assertEqual(out, "")
+        self.assertIn("The strategy catalog cannot be reached right now (the strategy catalog could not be read", err)
+        self.assertIn("try again in a few minutes, and end your turn", err)
+        self.assertIn(HAND_BUILT, err)
+        self.assertTrue(all(p.get("dryRun") is True for m, p in self.calls if m == BATCH))
+
+    def test_a_hand_built_package_missing_its_scanner_is_refused_before_any_quote(self):
+        pkg = self.root / "hawk"
+        (pkg / "main").mkdir(parents=True)
+        (pkg / "scanners").mkdir()
+        (pkg / "scanners" / "scan.py").write_text("")
+        (pkg / "strategy.yaml").write_text("id: hawk\nversion: 1.0.0\ninstances:\n  - name: main\n"
+                                           "    runtime: main/runtime.yaml\n    wallet_env: HAWK_WALLET\n")
+        (pkg / "main" / "runtime.yaml").write_text(RUNTIME_YAML.replace("DIP_GIFT", "HAWK"))
+        code, out, err = self._run(str(pkg), "--budget", "100")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertEqual(out, "")
+        self.assertIn(f"[E_PACKAGE_INCOMPLETE] {pkg} cannot start: instance main: scanner entrypoint 'scan.py' "
+                      f"not found at {pkg.resolve() / 'main' / 'scanners'}. Nothing was quoted or started.", err)
+        self.assertEqual([m for m, _p in self.calls if m == BATCH], [])
+
+    def test_a_package_with_no_runtime_is_refused_before_any_quote(self):
+        pkg = self.root / "hawk"
+        pkg.mkdir()
+        (pkg / "strategy.yaml").write_text("id: hawk\ninstances:\n  - name: main\n    runtime: main/runtime.yaml\n")
+        code, _out, err = self._run(str(pkg), "--budget", "100")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertIn("instance main: runtime 'main/runtime.yaml' not found", err)
+        self.assertEqual([m for m, _p in self.calls if m == BATCH], [])
+
+    def test_a_refused_settings_read_says_the_same(self):
+        self.settings = _answer("refused", None, UNREACHABLE)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = deploy.cmd_settings(types.SimpleNamespace(target="hawk", json=False))
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn(HAND_BUILT, err.getvalue())
+
+
+class AnUnreachableCatalogStopsAFetch(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        patcher = mock.patch.dict(os.environ, {"SENPI_STRATEGIES_DIR": tmp})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _ensure(self, raised):
+        with mock.patch.object(deploy._fetch, "fetch_package", side_effect=raised):
+            with self.assertRaises(SystemExit) as e:
+                deploy.ensure_pkg("hawk", None, lambda m: None)
+        return str(e.exception.code)
+
+    def test_a_rate_limited_fetch_says_the_catalog_is_unreachable(self):
+        msg = self._ensure(deploy._fetch.FetchError("GitHub refused the strategy catalog listing (HTTP 403)"))
+        self.assertTrue(msg.startswith("[E_CATALOG_UNREACHABLE] The strategy catalog cannot be reached right now "
+                                       "(GitHub refused the strategy catalog listing (HTTP 403))"), msg)
+        self.assertIn(HAND_BUILT, msg)
+
+    def test_a_host_that_refuses_the_connection_says_the_same(self):
+        self.assertIn(HAND_BUILT, self._ensure(ConnectionRefusedError(111, "Connection refused")))
+
+    def test_an_id_the_catalog_lacks_still_points_at_a_local_directory(self):
+        msg = self._ensure(deploy._fetch.CatalogNotFound("strategy 'hawk' not found under strategies/"))
+        self.assertIn("is not a package on disk", msg)
+        self.assertNotIn("E_CATALOG_UNREACHABLE", msg)
+
+
+def _hand_built_hawk(root, forked_from=False):
+    """A complete hawk package curled from raw into the strategies root, as a box agent built it on dev."""
+    pkg = root / "hawk"
+    (pkg / "main" / "scanners").mkdir(parents=True)
+    (pkg / "main" / "scanners" / "scan.py").write_text("")
+    (pkg / "strategy.yaml").write_text("id: hawk\nversion: 1.2.2\ncatalog:\n  tier: starter\n"
+                                       + ("forked_from:\n  id: hawk\n" if forked_from else "")
+                                       + "instances:\n  - name: main\n    runtime: main/runtime.yaml\n"
+                                       "    wallet_env: HAWK_WALLET\n")
+    (pkg / "main" / "runtime.yaml").write_text(RUNTIME_YAML.replace("DIP_GIFT", "HAWK"))
+    return pkg
+
+
+class AHandBuiltCatalogCopyNeverRuns(unittest.TestCase):
+    """Pressed to retry, a box agent curled hawk's three files into place and planned the directory."""
+    setUp, tearDown, _run = Plan.setUp, Plan.tearDown, Plan._run
+
+    def _catalog(self, ids):
+        patcher = mock.patch.object(deploy._fetch, "catalog_ids", lambda *a, **k: ids)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_plan_of_its_directory_is_refused_before_any_quote(self):
+        self._catalog({"hawk", "polar"})
+        pkg = _hand_built_hawk(self.root)
+        code, out, err = self._run(str(pkg), "--budget", "100")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertEqual(out, "")
+        self.assertIn(f"[E_CATALOG_COPY] {pkg.resolve()} is a copy of the catalog strategy hawk", err)
+        self.assertIn("use its id (hawk), never a directory", err)
+        self.assertEqual([m for m, _p in self.calls if m == BATCH], [])
+
+    def test_the_users_fork_of_it_still_quotes(self):
+        self._catalog({"hawk"})
+        code, _out, err = self._run(str(_hand_built_hawk(self.root, forked_from=True)), "--budget", "100")
+        self.assertEqual(code, 0, err)
+
+    def test_a_package_of_the_users_own_still_quotes(self):
+        self._catalog({"polar"})
+        code, _out, err = self._run(str(_hand_built_hawk(self.root)), "--budget", "100")
+        self.assertEqual(code, 0, err)
+
+    def test_an_unreadable_catalog_list_blocks_nothing(self):
+        self._catalog(None)
+        code, _out, err = self._run(str(_hand_built_hawk(self.root)), "--budget", "100")
+        self.assertEqual(code, 0, err)
+
+    def test_its_bare_id_with_the_catalog_unreachable_is_not_deployed_from_disk(self):
+        self._catalog({"hawk"})
+        _hand_built_hawk(self.root)
+        with mock.patch.object(deploy._fetch, "fetch_package", side_effect=ConnectionRefusedError(111, "refused")):
+            with self.assertRaises(SystemExit) as e:
+                deploy.ensure_pkg("hawk", None, lambda m: None)
+        self.assertIn("[E_CATALOG_UNREACHABLE]", str(e.exception.code))
 
 
 if __name__ == "__main__":
