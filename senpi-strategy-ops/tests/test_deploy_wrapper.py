@@ -2111,7 +2111,7 @@ class StaleProofRepair(unittest.TestCase):
         code, fake, _out, _err = self._run(responses)
         self.assertEqual(code, 0)
         self.assertEqual(fake.argv_for("validate")[0],
-                         ["openclaw", "senpi", "validate", copy, "--stage", "live"])
+                         ["senpi", "validate", copy, "--stage", "live"])
 
     def test_an_instance_dir_that_escapes_the_package_is_never_validated(self):
         # The path is joined onto the package root, so an absolute or `..` value would send a live
