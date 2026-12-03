@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`deploy.py settings <id-or-dir> [--json]`: the keys a variation may change, read from the runtime's
+"""`deploy.py settings <id> [--json]`: the keys a variation may change, read from the runtime's
 `senpi.strategies.settings` through the gateway. The runtime method is faked the way test_deploy_call.py
 fakes `_cli.gateway_call`.
 
@@ -137,12 +137,20 @@ class Settings(_Base):
         sim = "simulation-11111111-2222-4333-8444-555555555555"
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "strategy.yaml").write_text("id: x\n")
-            for arg, want in (("hawk", {"strategy": "hawk"}), (sim, {"parentId": sim}),
-                              (d, {"packageDir": str(Path(d).resolve())})):
+            for arg, want in (("hawk", {"strategy": "hawk"}), (sim, {"parentId": sim})):
                 self.calls.clear()
                 code, _, err = self._main("settings", arg)
                 self.assertEqual(code, 0, err)
                 self.assertEqual(self.calls[0][:2], ("senpi.strategies.settings", want))
+
+    def test_a_package_directory_is_refused_locally_with_the_files_to_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "strategy.yaml").write_text("id: x\n")
+            self.calls.clear()
+            code, _, err = self._main("settings", d)
+            self.assertNotEqual(code, 0)
+            self.assertIn("read the keys in its strategy.yaml and runtime.yaml", err)
+            self.assertEqual(self.calls, [])
 
     def test_a_wrapped_ok_answer_is_read_too(self):
         self.answer = _gw("ok", payload={"ok": True, "answer": HAWK})
@@ -258,13 +266,18 @@ class SameSourceAsPlan(_Base):
 
     def _same_as_plan(self, pid):
         before = sorted(p.name for p in self.root.iterdir())
+        self.calls.clear()
         code, _, err = self._main("settings", pid)
-        self.assertEqual(code, 0, err)
         local, _copy = deploy._plan_source(pid)
-        want = {"strategy": pid} if local is None else {"packageDir": str(Path(local).resolve())}
-        self.assertEqual(self.calls[-1][1], want)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), before)
-        return want
+        if local is None:
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.calls[-1][1], {"strategy": pid})
+            return {"strategy": pid}
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.calls, [])
+        self.assertIn(str(Path(local).resolve()), err)
+        return {"refused": str(Path(local).resolve())}
 
     def test_a_fetched_single_instance_template_is_the_catalog_in_both(self):
         _write_pkg(self.root, "hawk")
@@ -273,11 +286,11 @@ class SameSourceAsPlan(_Base):
     def test_a_several_book_template_with_its_fork_is_the_fork_in_both(self):
         tpl = _write_pkg(self.root, "spider", books=("long", "short"))
         dest, _ = _fork.fork(_pkg.load(str(tpl)), self.root, owner=self.OWNER, simulation=True)
-        self.assertEqual(self._same_as_plan("spider"), {"packageDir": str(dest.resolve())})
+        self.assertEqual(self._same_as_plan("spider"), {"refused": str(dest.resolve())})
 
     def test_a_several_book_template_without_a_fork_is_its_directory_and_makes_none(self):
         tpl = _write_pkg(self.root, "spider", books=("long", "short"))
-        self.assertEqual(self._same_as_plan("spider"), {"packageDir": str(tpl.resolve())})
+        self.assertEqual(self._same_as_plan("spider"), {"refused": str(tpl.resolve())})
 
 
 if __name__ == "__main__":

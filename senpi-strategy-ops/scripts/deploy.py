@@ -858,10 +858,11 @@ SETTINGS_OLD_RUNTIME = "this box's runtime has no settings list; read the strate
 
 
 def _settings_params(arg):
-    """`settings <id-or-dir>` → `(params, error)`, resolving the source exactly as `plan` does (`_plan_source`,
-    which never makes a fork): `simulation-…` is a parentId; a package directory an absolute packageDir;
-    otherwise a catalog id. An explicit path (`/` in it, or a leading `.` or `~`) that is no package is an
-    error, never a catalog lookup."""
+    """`settings <id>` → `(params, error)`, resolving the source exactly as `plan` does (`_plan_source`,
+    which never makes a fork): `simulation-…` is a parentId; otherwise a catalog id. This runtime lists the
+    settings of a catalog strategy or a simulation only, so a package directory (an explicit path, or a
+    catalog id `plan` would run from its several-book copy on disk) is an error naming the files to read
+    instead. An explicit path that is no package is an error too, never a catalog lookup."""
     if arg.startswith("simulation-"):
         return {"parentId": arg}, None
     ref = os.path.expanduser(arg)
@@ -870,7 +871,9 @@ def _settings_params(arg):
     except Exception:  # noqa: BLE001 — not a package on disk: an explicit path is an error below
         pkg = None
     if pkg is not None and (Path(pkg) / "strategy.yaml").is_file():
-        return {"packageDir": str(Path(pkg).resolve())}, None
+        return None, (f"[INVALID_REQUEST] settings lists a catalog strategy or a simulation on this box, not the "
+                      f"package at {Path(pkg).resolve()}: read the keys in its strategy.yaml and runtime.yaml instead. "
+                      f"Nothing was read.")
     if "/" in arg or arg.startswith((".", "~")):
         return None, f"[INVALID_REQUEST] {arg!r} is not a strategy package (no strategy.yaml there). Nothing was read."
     return {"strategy": arg}, None
@@ -3967,7 +3970,7 @@ def _main(argv):
 
     pset = sub.add_parser("settings", help="READ-ONLY: list the keys a variation may change, with each one's value "
                                            "and whether it needs its own check (senpi.strategies.settings).")
-    pset.add_argument("target", help="Catalog id, simulation-<id>, or a package dir.")
+    pset.add_argument("target", help="Catalog id or simulation-<id> (a package dir: read its strategy.yaml and runtime.yaml).")
     pset.add_argument("--json", action="store_true", help="Print the runtime's answer as JSON.")
 
     pcall = sub.add_parser("call", help="Call one runtime method through the gateway (works in plugin and daemon mode): "
