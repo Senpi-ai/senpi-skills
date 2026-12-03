@@ -234,7 +234,12 @@ def test_a_tag_uses_its_peeled_commit_and_a_branch_wins_over_a_tag(git):
 _CATALOG_IDS = _fetch.catalog_ids  # conftest stubs it for every other test
 
 
-def test_catalog_ids_come_from_the_listing_however_old(tmp_path, github_with):
+@pytest.fixture
+def no_bundled_catalog(tmp_path, monkeypatch):
+    monkeypatch.setattr(_fetch, "BUNDLED_CATALOG", tmp_path / "absent.json")
+
+
+def test_catalog_ids_come_from_the_listing_however_old(tmp_path, github_with, no_bundled_catalog):
     gh = github_with({"strategies/hawk/strategy.yaml": b"id: hawk\n"})
     _fetch.fetch_package("hawk", tmp_path / "a")
     gh.now += 86_400
@@ -242,13 +247,21 @@ def test_catalog_ids_come_from_the_listing_however_old(tmp_path, github_with):
     assert _CATALOG_IDS() == {"hawk"}
 
 
-def test_catalog_ids_come_from_raw_catalog_json_without_a_listing(github_with):
+def test_catalog_ids_come_from_raw_catalog_json_without_a_listing(github_with, no_bundled_catalog):
     github_with({"strategies/hawk/strategy.yaml": b"id: hawk\n", "strategies/polar/strategy.yaml": b"id: polar\n"})
     assert _CATALOG_IDS() == {"hawk", "polar"}
 
 
-def test_catalog_ids_are_unknown_when_raw_is_unreachable(monkeypatch):
+def test_catalog_ids_are_unknown_when_raw_is_unreachable(monkeypatch, no_bundled_catalog):
     def refused(*a):
         raise ConnectionRefusedError(111, "refused")
     monkeypatch.setattr(_fetch, "_get", refused)
     assert _CATALOG_IDS() is None
+
+
+def test_catalog_ids_come_from_the_installed_discover_catalog_with_raw_unreachable(monkeypatch):
+    def refused(*a):
+        raise ConnectionRefusedError(111, "refused")
+    monkeypatch.setattr(_fetch, "_get", refused)
+    ids = _CATALOG_IDS()
+    assert {"hawk", "polar"} <= ids, sorted(ids)[:5]

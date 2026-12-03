@@ -287,21 +287,39 @@ def _resolve(strategy_id, packages):
     return next((c for c in sorted(packages, key=len, reverse=True) if strategy_id.endswith(f"-{c}")), None)
 
 
+BUNDLED_CATALOG = Path(__file__).resolve().parents[2] / "senpi-strategy-discover" / "catalog.json"
+
+
+def _skill_ids(raw):
+    try:
+        skills = json.loads(raw).get("skills")
+    except (ValueError, AttributeError):
+        return set()
+    return {s["id"] for s in skills if isinstance(s, dict) and isinstance(s.get("id"), str)} if isinstance(skills, list) else set()
+
+
 def catalog_ids(ref=None, repo=None, timeout=10):
-    """The catalog's strategy ids: from the cached listing however old, else `strategies/catalog.json` on
-    raw (the host a hand-built package is fetched from). None when neither can be read."""
+    """The catalog's strategy ids: the cached listing however old and the catalog.json installed with
+    senpi-strategy-discover, both on disk; with neither, `strategies/catalog.json` on raw. None when no
+    source can be read."""
     ref, repo = ref or REF, repo or REPO
+    ids = set()
     cached = _read_listing(_listing_file(repo, ref), repo, ref)
     if cached:
-        listed = cached["catalog"] if isinstance(cached.get("catalog"), dict) else {}
-        return set(listed) | {p.split("/")[1] for p in cached["paths"] if p.startswith("strategies/")
-                              and p.count("/") == 2 and p.endswith("/strategy.yaml")}
+        ids |= set(cached["catalog"]) if isinstance(cached.get("catalog"), dict) else set()
+        ids |= {p.split("/")[1] for p in cached["paths"] if p.startswith("strategies/") and p.count("/") == 2
+                and p.endswith("/strategy.yaml")}
+    try:
+        ids |= _skill_ids(BUNDLED_CATALOG.read_bytes())
+    except OSError:
+        pass
+    if ids:
+        return ids
     try:
         status, raw, _ = _get("raw.githubusercontent.com", f"/{repo}/{ref}/strategies/catalog.json", "*/*", timeout)
-        skills = json.loads(raw).get("skills") if status == 200 else None
-    except (OSError, ValueError, http.client.HTTPException):
+    except (OSError, http.client.HTTPException):
         return None
-    return {s["id"] for s in skills if isinstance(s, dict) and isinstance(s.get("id"), str)} if isinstance(skills, list) else None
+    return (_skill_ids(raw) or None) if status == 200 else None
 
 
 def _out_path(dest_root, tree_path):
