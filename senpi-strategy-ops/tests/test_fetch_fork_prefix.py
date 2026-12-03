@@ -98,4 +98,5 @@ def test_the_substitution_is_announced(tmp_path, remote, capsys):
 
 def test_an_exact_match_says_nothing(tmp_path, remote, capsys):
     _fetch.fetch_package("athena", tmp_path)
-    assert capsys.readouterr().err == ""
+    err = capsys.readouterr().err
+    assert "not in the repo" not in err and "NOT in this copy" not in err

@@ -9,9 +9,11 @@ senpi-skills is public, so this works unauthenticated. Override repo/ref via env
 GITHUB_TOKEN is used if present (private repos / higher rate limit).
 
 Unauthenticated, GitHub allows 60 API calls an hour per IP and a 304 still counts, so the tree
-listing is kept in $SENPI_CATALOG_CACHE_DIR (default ~/.cache/senpi) for ten minutes, in the file the
-runtime's catalog fetch (src/deploy/batch/catalog-fetch.ts) reads and writes too. When GitHub
-refuses, any older listing is used instead.
+listing is kept in $SENPI_CATALOG_CACHE_DIR (default ~/.cache/senpi), in the file the runtime's
+catalog fetch (src/deploy/batch/catalog-fetch.ts) reads and writes too, until the ref's head commit
+moves. The head comes from git's smart-HTTP ls-refs on github.com, which the API limit does not
+count; if that fails, the listing is kept for ten minutes. When GitHub refuses, any older listing is
+used instead. Package files are downloaded at the listing's commit, so they match the listing.
 
   fetch_package("spider", _pkg.strategies_root())   # -> writes <root>/spider/... , returns the dir
 
@@ -32,6 +34,8 @@ REPO = os.environ.get("SENPI_SKILLS_REPO", "Senpi-ai/senpi-skills")
 REF = os.environ.get("SENPI_SKILLS_REF", "main")
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
 LISTING_FRESH_S = 600
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+_STRATEGY_DIR = re.compile(r"^strategies/[^/]+$")
 
 
 class FetchError(Exception):
@@ -55,8 +59,71 @@ def _get(host, path, accept, timeout):
             pass
 
 
+def _post(host, path, headers, body, timeout):
+    conn = http.client.HTTPSConnection(host, timeout=timeout)
+    try:
+        conn.request("POST", path, body=body, headers=headers)
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _now():
     return time.time()
+
+
+def _pkt(text):
+    data = text.encode()
+    return f"{len(data) + 4:04x}".encode() + data
+
+
+def _ls_refs_body(ref):
+    return b"".join([_pkt("command=ls-refs\n"), _pkt("object-format=sha1\n"), b"0001", _pkt("peel\n"),
+                     _pkt(f"ref-prefix refs/heads/{ref}\n"), _pkt(f"ref-prefix refs/tags/{ref}\n"), b"0000"])
+
+
+def _parse_ls_refs(body, ref):
+    """sha of refs/heads/<ref>, else of refs/tags/<ref> (peeled when annotated). ref-prefix matches
+    by prefix, so refs/heads/dev-test/x also comes back for ref=dev: only the exact name counts."""
+    found, pos = {}, 0
+    while pos + 4 <= len(body):
+        try:
+            n = int(body[pos:pos + 4], 16)
+        except ValueError:
+            return None
+        if n == 0:
+            break
+        if n == 1:
+            pos += 4
+            continue
+        if n < 4 or pos + n > len(body):
+            return None
+        parts = body[pos + 4:pos + n].decode("utf-8", "replace").rstrip("\n").split(" ")
+        pos += n
+        if len(parts) >= 2 and _SHA.match(parts[0]):
+            peeled = next((a[len("peeled:"):] for a in parts[2:] if a.startswith("peeled:")), None)
+            found[parts[1]] = peeled if peeled and _SHA.match(peeled) else parts[0]
+    return found.get(f"refs/heads/{ref}") or found.get(f"refs/tags/{ref}")
+
+
+def _ref_head(repo, ref, timeout):
+    """The commit ref points at, asked of git's smart-HTTP endpoint (not under the REST API limit).
+    None when it cannot be told."""
+    if _SHA.match(ref):
+        return ref
+    if not re.match(r"^[A-Za-z0-9._/-]+$", ref):
+        return None
+    headers = {"Git-Protocol": "version=2", "Content-Type": "application/x-git-upload-pack-request",
+               "Accept": "application/x-git-upload-pack-result", "User-Agent": "git/senpi-strategy-ops"}
+    try:
+        status, body = _post("github.com", f"/{repo}.git/git-upload-pack", headers, _ls_refs_body(ref), timeout)
+        return _parse_ls_refs(body, ref) if status == 200 else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _listing_file(repo, ref):
@@ -102,17 +169,25 @@ def _refusal(status, headers, repo, ref, now):
 
 
 def _catalog_paths(repo, ref, timeout):
-    """Every blob path in the repo at ref: the cached listing while fresh, else GitHub's tree."""
+    """(blob paths in the repo at ref, commit they were read at or None).
+
+    The cached listing is kept while the ref's head is the commit it was read at; with the head
+    unknown, while it is under ten minutes old. Else GitHub's tree."""
     now = _now()
     path = _listing_file(repo, ref)
     cached = _read_listing(path, repo, ref)
-    if cached and now * 1000 - cached["fetchedAt"] < LISTING_FRESH_S * 1000:
-        return cached["paths"]
-    status, raw, headers = _get("api.github.com", f"/repos/{repo}/git/trees/{ref}?recursive=1",
+    head = _ref_head(repo, ref, timeout)
+    csha = cached.get("sha") if cached and isinstance(cached.get("sha"), str) else None
+    if cached:
+        if head and csha == head:
+            return cached["paths"], csha
+        if head is None and now * 1000 - cached["fetchedAt"] < LISTING_FRESH_S * 1000:
+            return cached["paths"], csha
+    status, raw, headers = _get("api.github.com", f"/repos/{repo}/git/trees/{head or ref}?recursive=1",
                                 "application/vnd.github+json", timeout)
     if status in (403, 429):
         if cached:
-            return cached["paths"]
+            return cached["paths"], csha
         raise FetchError(_refusal(status, headers, repo, ref, now))
     if status != 200:
         raise FetchError(f"GitHub tree API HTTP {status} for {repo}@{ref}")
@@ -121,8 +196,17 @@ def _catalog_paths(repo, ref, timeout):
     except json.JSONDecodeError as e:
         raise FetchError(f"bad tree JSON from GitHub: {e}")
     paths = [t["path"] for t in tree if t.get("type") == "blob" and isinstance(t.get("path"), str)]
-    _write_listing(path, {"repo": repo, "ref": ref, "fetchedAt": int(now * 1000), "paths": paths})
-    return paths
+    listing = {"repo": repo, "ref": ref, "fetchedAt": int(now * 1000), "paths": paths}
+    if head:
+        listing["sha"] = head
+        listing["dirs"] = {t["path"]: t["sha"] for t in tree if t.get("type") == "tree"
+                           and isinstance(t.get("path"), str) and _STRATEGY_DIR.match(t["path"])
+                           and isinstance(t.get("sha"), str)}
+    _write_listing(path, listing)
+    why = "moved" if cached else "no cached listing" if head else "head unknown"
+    print(f"[senpi-strategy-ops] catalog listing read from GitHub at {(head or ref)[:12]} ({ref} {why})",
+          file=sys.stderr)
+    return paths, head
 
 
 def _out_path(dest_root, tree_path):
@@ -145,7 +229,7 @@ def fetch_package(strategy_id, dest_root, ref=None, repo=None, timeout=30):
     ref = ref or REF
     repo = repo or REPO
     # 1. one recursive tree listing (cached) → all blob paths under strategies/<id>/
-    paths = _catalog_paths(repo, ref, timeout)
+    paths, sha = _catalog_paths(repo, ref, timeout)
     prefix = f"strategies/{strategy_id}/"
     files = [p for p in paths if p.startswith(prefix)]
     src_prefix, resolved_from = prefix, None
@@ -179,7 +263,7 @@ def fetch_package(strategy_id, dest_root, ref=None, repo=None, timeout=30):
     # is both false and points away from the cause.
     dest = Path(dest_root) / strategy_id
     for path in files:
-        status, content, _ = _get("raw.githubusercontent.com", f"/{repo}/{ref}/{path}", "*/*", timeout)
+        status, content, _ = _get("raw.githubusercontent.com", f"/{repo}/{sha or ref}/{path}", "*/*", timeout)
         if status != 200:
             raise FetchError(f"raw fetch HTTP {status} for {path}")
         # Remap onto the requested id. The prefix is ours and only the relative tail comes from the
