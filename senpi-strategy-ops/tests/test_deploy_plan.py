@@ -1886,5 +1886,86 @@ class ABareSettingNameIsWrittenAsItsFullKey(unittest.TestCase):
                                                ["a: scanner.inputs.x: is not a setting"]), "")
 
 
+UNREACHABLE = ("[E_CATALOG_UNREACHABLE] the strategy catalog could not be read (fetch failed). Nothing was "
+               "started; try again.")
+HAND_BUILT = "never assemble a package by hand"
+
+
+class AnUnreachableCatalogStopsThePlan(unittest.TestCase):
+    """A box whose catalog fetch is refused said so, and its agent built the package by hand from raw files."""
+    setUp, tearDown, _run = Plan.setUp, Plan.tearDown, Plan._run
+
+    def test_a_refused_catalog_quote_tells_the_agent_to_stop_not_to_build_it(self):
+        self.batch = lambda params: _answer("refused", None, UNREACHABLE)
+        code, out, err = self._run("hawk", "--budget", "100")
+        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
+        self.assertEqual(out, "")
+        self.assertIn("The strategy catalog cannot be reached right now (the strategy catalog could not be read", err)
+        self.assertIn("try again in a few minutes, and end your turn", err)
+        self.assertIn(HAND_BUILT, err)
+        self.assertTrue(all(p.get("dryRun") is True for m, p in self.calls if m == BATCH))
+
+    def test_a_hand_built_package_missing_its_scanner_is_refused_before_any_quote(self):
+        pkg = self.root / "hawk"
+        (pkg / "main").mkdir(parents=True)
+        (pkg / "scanners").mkdir()
+        (pkg / "scanners" / "scan.py").write_text("")
+        (pkg / "strategy.yaml").write_text("id: hawk\nversion: 1.0.0\ninstances:\n  - name: main\n"
+                                           "    runtime: main/runtime.yaml\n    wallet_env: HAWK_WALLET\n")
+        (pkg / "main" / "runtime.yaml").write_text(RUNTIME_YAML.replace("DIP_GIFT", "HAWK"))
+        code, out, err = self._run(str(pkg), "--budget", "100")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertEqual(out, "")
+        self.assertIn(f"[E_PACKAGE_INCOMPLETE] {pkg} cannot start: instance main: scanner entrypoint 'scan.py' "
+                      f"not found at {pkg.resolve() / 'main' / 'scanners'}. Nothing was quoted or started.", err)
+        self.assertEqual([m for m, _p in self.calls if m == BATCH], [])
+
+    def test_a_package_with_no_runtime_is_refused_before_any_quote(self):
+        pkg = self.root / "hawk"
+        pkg.mkdir()
+        (pkg / "strategy.yaml").write_text("id: hawk\ninstances:\n  - name: main\n    runtime: main/runtime.yaml\n")
+        code, _out, err = self._run(str(pkg), "--budget", "100")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertIn("instance main: runtime 'main/runtime.yaml' not found", err)
+        self.assertEqual([m for m, _p in self.calls if m == BATCH], [])
+
+    def test_a_refused_settings_read_says_the_same(self):
+        self.settings = _answer("refused", None, UNREACHABLE)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = deploy.cmd_settings(types.SimpleNamespace(target="hawk", json=False))
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn(HAND_BUILT, err.getvalue())
+
+
+class AnUnreachableCatalogStopsAFetch(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        patcher = mock.patch.dict(os.environ, {"SENPI_STRATEGIES_DIR": tmp})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _ensure(self, raised):
+        with mock.patch.object(deploy._fetch, "fetch_package", side_effect=raised):
+            with self.assertRaises(SystemExit) as e:
+                deploy.ensure_pkg("hawk", None, lambda m: None)
+        return str(e.exception.code)
+
+    def test_a_rate_limited_fetch_says_the_catalog_is_unreachable(self):
+        msg = self._ensure(deploy._fetch.FetchError("GitHub refused the strategy catalog listing (HTTP 403)"))
+        self.assertTrue(msg.startswith("[E_CATALOG_UNREACHABLE] The strategy catalog cannot be reached right now "
+                                       "(GitHub refused the strategy catalog listing (HTTP 403))"), msg)
+        self.assertIn(HAND_BUILT, msg)
+
+    def test_a_host_that_refuses_the_connection_says_the_same(self):
+        self.assertIn(HAND_BUILT, self._ensure(ConnectionRefusedError(111, "Connection refused")))
+
+    def test_an_id_the_catalog_lacks_still_points_at_a_local_directory(self):
+        msg = self._ensure(deploy._fetch.CatalogNotFound("strategy 'hawk' not found under strategies/"))
+        self.assertIn("is not a package on disk", msg)
+        self.assertNotIn("E_CATALOG_UNREACHABLE", msg)
+
+
 if __name__ == "__main__":
     unittest.main()
