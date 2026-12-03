@@ -208,6 +208,23 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertIn("cannot be simulated on their agent yet", err)
         self.assertEqual(self._starts(), [])
 
+    def test_a_package_of_several_wallets_whose_quote_times_out_says_the_cost_could_not_be_read(self):
+        pkg = _write_package(self.root, "two-books", books=("long", "short"))
+        orig = _cli.gateway_call
+
+        def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            if method == BATCH and (params or {}).get("dryRun"):
+                self.calls.append((method, json.loads(json.dumps(params))))
+                return _answer("timeout", None, "the gateway gave up after 30s")
+            return orig(method, params, rpc_timeout_ms, timeout_s)
+        _cli.gateway_call = _gateway
+        code, out, err = self._plan(str(pkg))
+        self.assertEqual(code, deploy.EXIT_INTERNAL, err)
+        self.assertEqual(out, "")
+        self.assertIn("The cost could not be quoted (the gateway gave up after 30s)", err)
+        self.assertNotIn("cannot be simulated", err)
+        self.assertEqual(self._starts(), [])
+
     def test_a_package_of_several_wallets_starts_as_its_quote_once_the_runtime_takes_it(self):
         self.one_instance_only = False
         pkg = _write_package(self.root, "two-books", books=("long", "short"))

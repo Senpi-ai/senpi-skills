@@ -2785,26 +2785,27 @@ def _several_wallets(local):
 
 def _plan_quote(params):
     """One quote of the batch `params`, the design and every variation. Returns (per_hour_each,
-    total_after, refusals, error, books): per_hour_each is a list (one per simulation, design first) or
-    None; books names the strategy's books when the quote answered one row a book, else []."""
+    total_after, refusals, error, books, refused): per_hour_each is a list (one per simulation, design
+    first) or None; books names the strategy's books when the quote answered one row a book, else [];
+    `refused` is whether the runtime refused the whole batch, not a timeout or other failure."""
     if params.get("packageDir"):
         kind, caps = _deploy_capabilities(False)
         if not (isinstance(caps, dict) and caps.get("simulationBatchPackageDir") is True):
-            return None, None, [], "this runtime cannot quote a simulation of the user's own package", False
+            return None, None, [], "this runtime cannot quote a simulation of the user's own package", [], False
     key = _plan_key(params.get("packageDir") or params["strategy"])
     params = {"requestId": f"quote-{key}-{int(time.time())}", **params, "dryRun": True}
     r = _gw("senpi.simulations.startBatch", params, QUOTE_RPC_MS, QUOTE_WALL_S)
     payload = r["payload"] if isinstance(r["payload"], dict) else {}
     rows = _rows_by_variant(payload.get("rows"), params["variants"]) if r["kind"] == "ok" and payload.get("dryRun") is True else None
     if not isinstance(rows, list) or len(rows) != len(params["variants"]):
-        return None, None, [], r["message"] or f"the quote answered {r['kind']}", []
+        return None, None, [], r["message"] or f"the quote answered {r['kind']}", [], r["kind"] == "refused"
     refusals = [f"{row.get('label')}: {row.get('detail') or row.get('reason')}"
                 for row in rows if row.get("status") == "would_refuse"]
     each = [row.get("creditsPerHour") for row in rows]
     if refusals or not all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in each):
-        return None, None, refusals, None if refusals else "the quote named no credits an hour", _quoted_books(payload.get("rows"), params["variants"])
+        return None, None, refusals, None if refusals else "the quote named no credits an hour", _quoted_books(payload.get("rows"), params["variants"]), False
     after = payload.get("creditsPerHourAfter")
-    return each, after if isinstance(after, (int, float)) else None, [], None, _quoted_books(payload.get("rows"), params["variants"])
+    return each, after if isinstance(after, (int, float)) else None, [], None, _quoted_books(payload.get("rows"), params["variants"]), False
 
 
 def _rows_by_variant(rows, variants):
@@ -3032,7 +3033,7 @@ def _plan_quote_and_print(a, variants, budgets, local, copy):
     quotes, quoted, running, names = {}, [], None, []
     for b in budgets:
         params = _plan_params(a.package, variants, b, local)
-        each, after, refusals, error, quoted_books = _plan_quote(params)
+        each, after, refusals, error, quoted_books, refused = _plan_quote(params)
         names = quoted_books or names
         if refusals:
             print(f"The quote at {_plan_money(b)} would refuse: " + "; ".join(refusals)
@@ -3043,7 +3044,7 @@ def _plan_quote_and_print(a, variants, budgets, local, copy):
                   f"{a.package}` again with the same flags. If it fails again, tell the user their simulation "
                   f"could not be quoted just now and nothing was started, and end your turn.", file=sys.stderr)
             return EXIT_INTERNAL
-        if error and local and _several_wallets(local):
+        if refused and local and _several_wallets(local):
             print(f"The quote was refused ({error}). {SEVERAL_WALLETS_HINT}", file=sys.stderr)
             return EXIT_CODES["refused"]
         if error:
