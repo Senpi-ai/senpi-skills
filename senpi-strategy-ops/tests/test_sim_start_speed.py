@@ -228,7 +228,7 @@ class BatchWait(_Patched):
                     _row("lev3", None, "box is full", status="BOX_FULL")):
             code, out, _err = self._run([_gw(payload=_answer(_row("base", "live", "running"), row))])
             self.assertEqual(code, deploy.BATCH_NOT_STARTED, row)
-            self.assertIn(row["detail"], out)
+            self.assertIn("no room on the box" if row["status"] == "BOX_FULL" else row["detail"], out)
         self.assertNotIn(deploy.BATCH_NOT_STARTED, (0, deploy.EXIT_PENDING, deploy.EXIT_INTERNAL))
 
     def test_it_stops_at_its_budget_with_the_still_running_exit(self):

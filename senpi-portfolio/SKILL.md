@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.40.2"
+  version: "1.40.3"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -366,6 +366,7 @@ compute Sharpe or drawdown from the history or `today_snapshot` (today only). A 
 have it yet and give the reason in `not_available` (e.g. too few closed trades). **How many simulations**
 (running, paused, stopped, in total): call `simulation_counts` and quote its `counts`; never count rows
 from `strategy_list`, which holds only some of them.
+**A simulation the user names** ("my aggressive sim", "the hawk tight one"): match their words against each simulation's `label` ("hawk aggressive", as Your strategies shows it), never only its `name` (`hawk-c9a7fb-1`), and answer about that one.
 
 ## Judge each strategy against its OWN mandate — not a momentum benchmark
 

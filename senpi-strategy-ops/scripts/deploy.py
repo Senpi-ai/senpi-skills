@@ -749,6 +749,28 @@ def _credits(v):
     return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
+def _credits_balance():
+    """The account's credits left (`user_get_credits` `credits.remaining`), or None when unreadable."""
+    try:
+        res = MCPClient().mcp_call("user_get_credits", timeout=10)
+    except Exception:  # noqa: BLE001 — a plan without the balance line is still a plan
+        return None
+    data = res.get("data", res) if isinstance(res, dict) and res.get("success") is not False else None
+    left = (data.get("credits") or {}).get("remaining") if isinstance(data, dict) and isinstance(
+        data.get("credits"), dict) else None
+    return left if isinstance(left, (int, float)) and not isinstance(left, bool) and left >= 0 else None
+
+
+def _hours_left_line(left, per_hour):
+    """"Your 6,000 credits last about 60 hours at 100 credits an hour for everything you run.", or None."""
+    if left is None or not isinstance(per_hour, (int, float)) or isinstance(per_hour, bool) or per_hour <= 0:
+        return None
+    hours = left / per_hour
+    last = "less than an hour" if hours < 1 else f"about {hours:,.0f} hour{'' if round(hours) == 1 else 's'}"
+    return (f"Your {left:,.0f} credits last {last} at {per_hour:g} credits an hour for everything you run, "
+            f"once these start.")
+
+
 def _quote_lines(payload, books=()):
     """The runtime's simulation quote in words. A field the runtime did not send is left out.
     Each book (instance) is its own simulation, so a package of several is quoted as that many."""
@@ -3012,6 +3034,13 @@ def cmd_batch_wait(a):
         print(json.dumps({"requestId": a.request_id, "outcome": outcome, "rows": answer["rows"]}, indent=2))
         return code
     rows = answer["rows"]
+    no_room = [row for row in rows if row.get("status") in BOX_REFUSALS]
+    if no_room:
+        box = answer.get("box") if isinstance(answer.get("box"), dict) else {}
+        words = _box_refusal_words(no_room[0]["status"], len(no_room), states.count("started") or None,
+                                   box.get("beforeGb")).replace(" Nothing was started.", " Those did not start.")
+        rows = [{**row, "status": "did not start", "detail": "no room on the box (below)"} if row in no_room
+                else row for row in rows]
     if len(rows) > PLAN_COMPACT_OVER:
         # The report the agent relays as given: counts, then only the rows that are not running. Each
         # running row's simulation id is in `--json`.
@@ -3024,6 +3053,9 @@ def cmd_batch_wait(a):
                  row.get("phase") if row.get("status") == "started" else row.get("status"))
         sim = f" ({row['simulationId']})" if row.get("simulationId") else ""
         print(f"  {row.get('label')}: {where}{sim} — {row.get('detail') or ''}".rstrip(" —"))
+    if no_room:
+        print(words)
+        print(BOX_REFUSAL_NEXT, file=sys.stderr)
     print({"started": "Every simulation in the batch is running.",
            "not_started": "At least one did not start: report its detail above.",
            "still_starting": f"Still starting when this command stopped waiting {_budget_note()}: run "
@@ -3257,7 +3289,10 @@ def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label,
             if len(books) > legs and _plan_batches(variants, design_label, bool(local), len(books), baseline) != \
                     _plan_batches(variants, design_label, bool(local), legs, baseline):
                 return (None, None, [], None, books, False), len(books)
-        refusals += [f"{row.get('label')}: {row.get('detail') or row.get('reason')}"
+        box_gb = (payload.get("box") or {}).get("beforeGb") if isinstance(payload.get("box"), dict) else None
+        fits = sum(row.get("status") == "would_start" for row in rows)
+        refusals += [{"label": row.get("label"), "reason": row.get("reason"), "detail": row.get("detail"),
+                      "fits": fits, "boxGb": box_gb}
                      for row in rows if row.get("status") == "would_refuse"]
         each += [row.get("creditsPerHour") for row in rows]
         if n == 1:
@@ -3297,6 +3332,7 @@ def _rows_by_variant(rows, variants):
         credits = [r.get("creditsPerHour") for r in group]
         numeric = all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in credits)
         out.append({"label": label, "status": "would_refuse" if refused else "would_start",
+                    "reason": next((r.get("reason") for r in refused if r.get("reason")), None),
                     "detail": "; ".join(f"{r.get('leg')}: {r.get('detail') or r.get('reason')}" for r in refused) or None,
                     "creditsPerHour": sum(credits) if numeric else None})
     return out
@@ -3718,6 +3754,31 @@ def _plan_legs(local):
         return 1
 
 
+BOX_REFUSALS = ("BOX_UPGRADE", "BOX_FULL", "BOX_MEMORY")
+BOX_REFUSAL_NEXT = ("Next: tell the user the line above in your words. Never show them a code in brackets or "
+                    "the box's memory figures. To start fewer, run plan again with only the versions they pick.")
+
+
+def _box_refusal_words(reason, refused, fits=None, box_gb=None):
+    """What the user reads when their box has no room for `refused` simulations, from the refusal's
+    code and the quote's counts, never the runtime's sentence (its MB figures leave out the box's own
+    use and its headroom, so they read as a box with room). `fits` is how many of the same quote
+    would start, None when unknown."""
+    box = f"Your box ({box_gb:g} GB)" if isinstance(box_gb, (int, float)) and not isinstance(box_gb, bool) \
+        else "Your box"
+    if fits:
+        head = (f"{box} has room for {fits} of these {fits + refused} simulations, not all of them, "
+                f"next to what already runs.")
+    else:
+        head = f"{box} has no room for {'this simulation' if refused == 1 else 'these simulations'} next to what already runs."
+    how = {"BOX_UPGRADE": " To make room, stop a running simulation or start fewer at once. Paying accounts "
+                          "get a bigger box: top up credits or subscribe at senpi.ai.",
+           "BOX_FULL": " It is already at its largest size, so stop a running simulation or start fewer at once.",
+           "BOX_MEMORY": " It is being made bigger or its size could not be checked: try again in a few "
+                         "minutes, or start fewer at once."}[reason]
+    return head + how + " Nothing was started."
+
+
 def _bare_key_hint(variants, refusals):
     """A note for a refusal of a setting named without its path (`minScore`): the runtime keys every
     setting by its full path, so a bare name is never one."""
@@ -3758,9 +3819,18 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
         names = quoted or names
         legs = max(len(names), 1) if names else legs
         if refusals:
-            print(f"The quote at {_plan_money(b)} would refuse: " + "; ".join(refusals)
-                  + "." + _bare_key_hint(variants, refusals)
-                  + " Fix those variations (or the budget) and run plan again. Nothing was started.", file=sys.stderr)
+            box = [r for r in refusals if r["reason"] in BOX_REFUSALS]
+            other = [f"{r['label']}: {r['detail'] or r['reason']}" for r in refusals if r not in box]
+            if box:
+                single = len(_plan_batches(variants, design_label, bool(local), legs, with_design)) == 1
+                print(_box_refusal_words(box[0]["reason"], len(box), box[0]["fits"] if single else None,
+                                         box[0]["boxGb"]), file=sys.stderr)
+                print(BOX_REFUSAL_NEXT, file=sys.stderr)
+            if other:
+                print(f"The quote at {_plan_money(b)} would refuse: " + "; ".join(other)
+                      + "." + _bare_key_hint(variants, other)
+                      + " Fix those variations (or the budget) and run plan again. Nothing was started.",
+                      file=sys.stderr)
             return EXIT_CODES["refused"]
         if (error or "").startswith("[E_YES_CHECK_UNAVAILABLE]"):
             print(f"{error}\n  Next: show no plan and never estimate a cost; in a minute run `deploy.py plan "
@@ -3787,6 +3857,9 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
                         design_label=design_label, with_design=with_design).split("\n")
     if replaces:
         lines.insert(-1, f"Replaces {_replaced_name(replaces)}: it stops only once this one is running.")
+    hours = _hours_left_line(_credits_balance(), quotes[budgets[0]][1]) if len(budgets) == 1 else None
+    if hours:
+        lines.insert(-1, hours)
     print("\n".join(lines))
     print("\n" + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from),
           file=sys.stderr)
