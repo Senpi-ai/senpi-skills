@@ -350,19 +350,32 @@ def uploaded_take_live_pkg(arg, simulation_id, log):
     runs no uploaded package (catalog and local strategies resolve as before).
 
     The runtime's `senpi.packages.get` answer for the simulation names the uploaded package it runs
-    (`packageId`; null for any other). `arg` naming a stored upload (its strategy id, package id or dir)
-    finds it too, after a re-upload replaced the id or when that read did not answer. The store is not
+    (`packageId`; null for any other). That package, or a re-upload of the same strategy, is the only
+    stored package it may resolve to; when neither is stored, or the runtime does not find the simulation,
+    it refuses `E_PACKAGE_NOT_FOUND`. Only a runtime that could not answer that read falls back to `arg`
+    naming a stored upload (its strategy id, package id or dir). The store is not
     under the strategies root and is never copied there: given `fromSimulationId`, the runtime deploys
     the simulation's own copy and refuses when it has none."""
     r = _gw("senpi.packages.get", {"simulationId": simulation_id}, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+    if r["kind"] != "ok" and r.get("code") == "E_PACKAGE_NOT_FOUND":
+        print(f"{r.get('message') or '[E_PACKAGE_NOT_FOUND]'} Nothing was started, no wallet was created and no "
+              f"funds moved. Tell the user; never copy, fork or rebuild its files.", file=sys.stderr)
+        raise SystemExit(EXIT_CODES["refused"])
     answer = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
     package_id = (answer or {}).get("packageId") or None
     if answer is not None and package_id is None:
         return None
-    named = {arg, Path(arg).name, (answer or {}).get("strategyId")} - {None}
     stored = list(_stored_uploads())
-    found = (next((d for d, rec in stored if package_id and rec.get("packageId") == package_id), None)
-             or next((d for d, rec in stored if {rec.get("strategyId"), rec.get("packageId")} & named), None))
+    if answer is not None:
+        # The answer names the package the simulation runs. Only a re-upload of that same strategy may stand
+        # in for it (the simulation copy's id is `<strategy id>-<batch>-<n>`), never another upload the
+        # agent names: the runtime deploys the simulation's own copy whatever dir is sent.
+        source = re.sub(r"-[0-9a-f]{6}-\d+$", "", str(answer.get("strategyId") or ""))
+        found = (next((d for d, rec in stored if rec.get("packageId") == package_id), None)
+                 or next((d for d, rec in stored if source and rec.get("strategyId") == source), None))
+    else:
+        named = {arg, Path(arg).name} - {None}
+        found = next((d for d, rec in stored if {rec.get("strategyId"), rec.get("packageId")} & named), None)
     if found is None:
         if package_id is None:
             return None

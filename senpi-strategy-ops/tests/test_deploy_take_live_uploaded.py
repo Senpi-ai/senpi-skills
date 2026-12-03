@@ -210,6 +210,29 @@ class TakeLiveUploaded(_Rig):
         self.assertNotIn("Copy the package", text)
         self.assertEqual(self._starts(), [])
 
+    def test_a_gone_package_is_never_taken_live_under_another_uploads_name(self):
+        self.sim_answer = _gw("ok", {"packageId": "pkg-0000000000000001", "strategyId": "alpha-abc123-1",
+                                     "source": "simulation"})
+        code, text = self._create(STRATEGY_ID)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], text)
+        self.assertIn("[E_PACKAGE_NOT_FOUND]", text)
+        self.assertIn("pkg-0000000000000001", text)
+        self.assertNotIn(f"runs the uploaded package {STRATEGY_ID}", text)
+        self.assertEqual(self._starts(), [])
+
+    def test_a_simulation_the_runtime_does_not_find_is_refused_with_its_answer(self):
+        self.sim_answer = _gw("refused", message="[E_PACKAGE_NOT_FOUND] simulation " + SIMULATION_ID +
+                              " does not run on this box.", code="E_PACKAGE_NOT_FOUND")
+        code, text = self._create(STRATEGY_ID)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], text)
+        self.assertIn("does not run on this box", text)
+        self.assertEqual(self._starts(), [])
+
+    def test_a_runtime_too_old_to_read_by_simulation_still_finds_the_named_upload(self):
+        self.sim_answer = _gw("refused", message="[INVALID_REQUEST] send exactly one of packageId or strategyId.",
+                              code="INVALID_REQUEST")
+        self.assertTookLiveFromTheStoredPackage(STRATEGY_ID)
+
     def test_the_approval_refusals_reach_the_agent_verbatim(self):
         for refusal in (APPROVAL_PENDING, NOT_APPROVED):
             self.calls.clear()
