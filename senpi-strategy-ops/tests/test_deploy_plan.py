@@ -356,6 +356,41 @@ class Plan(unittest.TestCase):
                                     "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
         self.assertEqual(code, 0, err)
 
+    def _two_books_on_disk(self):
+        pkg = self.root / "two-books"
+        pkg.mkdir()
+        (pkg / "strategy.yaml").write_text("id: two-books\nname: two-books\ninstances:\n"
+                                           "  - name: swing\n    runtime: swing/runtime.yaml\n"
+                                           "  - name: scalp\n    runtime: scalp/runtime.yaml\n")
+        for book, stop in (("swing", 12.0), ("scalp", 3)):
+            (pkg / book / "scanners").mkdir(parents=True)
+            (pkg / book / "scanners" / "scan.py").write_text("")
+            (pkg / book / "runtime.yaml").write_text(RUNTIME_YAML.replace("max_loss_pct: 6", f"max_loss_pct: {stop}"))
+        return pkg
+
+    def test_one_stop_that_tightens_one_book_and_loosens_the_other_is_refused_naming_each_books_stop(self):
+        books = [str(self._two_books_on_disk())]
+        self.settings = _answer("ok", {"source": "catalog hawk", "legs": ["swing", "scalp"], "settings": [
+            {"key": "exit.dsl_preset.phase1.max_loss_pct", "label": "stop", "changesScanner": False,
+             "values": {"swing": 12, "scalp": 3}}]})
+        for source in books + [LISTED_ONLY]:
+            self.calls.clear()
+            code, out, err = self._run(source, "--design", "d", "--trades", "t",
+                                       "--variant", "tighter-stop|exit.dsl_preset.phase1.max_loss_pct=6|half the stop",
+                                       "--variant", "lev-3|strategy.default_leverage=2|lower leverage")
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], (source, err))
+            self.assertIn("each book has its own exit.dsl_preset.phase1.max_loss_pct (", err)
+            for moved in ("swing 12 to 6", "scalp 3 to 6", "up for one book and down for another"):
+                self.assertIn(moved, err)
+            self.assertEqual(out, "")
+            self.assertEqual([m for m, _p in self.calls if m != deploy.SETTINGS_METHOD], [], source)
+
+    def test_one_stop_below_every_books_own_is_quoted(self):
+        code, _out, err = self._run(str(self._two_books_on_disk()), "--design", "d", "--trades", "t",
+                                    "--variant", "tight|exit.dsl_preset.phase1.max_loss_pct=2|2% on both",
+                                    "--variant", "lev-2|strategy.default_leverage=2|lower leverage")
+        self.assertEqual(code, 0, err)
+
     def test_an_unreadable_settings_list_does_not_block_the_plan(self):
         for answer in (_answer("unknown_method", None, "unknown method"), _answer("transport", None, "down"),
                        _answer("ok", {"ok": False, "error": {"message": "nope"}}), _answer("ok", {"weird": 1})):
