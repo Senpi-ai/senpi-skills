@@ -1,18 +1,20 @@
 # Variations to simulate: picking them, wording them, reading them
 
-The test plan is how a strategy earns real money: the strategy as designed plus a few variations, run as
+The test plan is how a strategy earns real money: the strategy as designed (the control) plus three to ten variations, run as
 simulations on virtual money, then the best one taken live. Offer it unprompted once a design exists (built
 here, or a template the user picked). Skip it when they asked to go live, or to take a simulation live. It
 is a recommendation, never a gate: they can take it live as it is at any point.
 
 ## How many
 
-The strategy as designed plus two to four variations. When they ask for more ("test 10 versions") of a catalog
-strategy, every variation they asked for goes in ONE `plan`: it splits them into batches and quotes them all; relay
+The strategy as designed, which is the control, plus three to ten variations, by how much the design left open:
+about three when one or two settings are in question, up to ten when its scoring, its scanner thresholds, its
+entries and its exits each leave something open. When they name a number ("test 10 versions"), that is the number.
+Every variation of a catalog strategy goes in ONE `plan`: it splits them into batches and quotes them all; relay
 it; on the yes, ONE `start-plan` starts them all. Never quote or start a batch at a time, and never run `plan` again
-after the yes. A package of their own takes at most 4 in its plan: offer the rest after that plan's yes. Each
-simulation uses credits every hour it runs and room on their agent's box, so a small set that answers real
-questions beats a sweep.
+after the yes. A package of their own takes at most 19 in its plan: offer the rest after that plan's yes. Each
+simulation uses credits every hour it runs and room on their agent's box, so every variation has to answer a real
+question: never pad the list to reach a number.
 When their list names the design itself ("3x, standard and 10x"), that one is the design row, under their word
 (`--variant "Standard|-|the strategy as it is"`), never a fourth simulation and never a setting changed to make it
 differ: 3 asked = 3 quoted = 3 started.
@@ -55,6 +57,24 @@ to the design's own value is refused: it would test nothing.
 Example, for "crypto is entering a decade-long bull market" (BTC and ETH, long): the strategy as designed buys
 pullbacks in an uptrend and gives its exits room; then *deeper pullbacks only* (a scanner threshold), *a
 looser trailing stop* (exit management), *half the leverage* (entry management).
+
+## What a simulation is, when the user asks
+
+- **Their strategy's real code, on the real runtime.** A simulation runs the same code on the same runtime as a
+  live strategy, on their own agent. No AI model places a trade: the code does, the same way every time.
+- **Only the exchange is simulated.** Its orders go to Senpi's simulated exchange, not to Hyperliquid, from a
+  wallet with a virtual balance that can't send or receive funds.
+- **The market is real.** Hyperliquid's live mainnet prices, order book and funding: not the testnet, and not a
+  replay of the past.
+- **Fills are modeled.** Each order is priced against the top 20 levels of the live order book; a market order is
+  a limit 3% from the mid, with no random slippage added. Hyperliquid's base fees and hourly funding are charged,
+  and stops are checked every 3 seconds. Left out: queue position, market impact and latency, so live fills can
+  differ.
+- **Never guess past this.** Give the page that answers their question:
+  [how it works](https://senpi.ai/resources/learn/how-hypersim-works),
+  [how orders fill](https://senpi.ai/resources/learn/how-simulated-orders-fill-on-senpi),
+  [testing many versions](https://senpi.ai/resources/learn/test-strategy-versions-in-hypersim),
+  [taking one live](https://senpi.ai/resources/learn/take-a-hypersim-simulation-live).
 
 ## Reading the results
 
