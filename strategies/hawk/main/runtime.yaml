@@ -151,3 +151,5 @@ notifications:
   dsl_lifecycle: true
   dsl_notify_sl_updates: false
   action_lifecycle: true
+
+# cos1004b hash-mismatch probe: this byte is not in catalog.json
