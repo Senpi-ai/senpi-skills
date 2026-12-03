@@ -2100,6 +2100,19 @@ class StaleProofRepair(unittest.TestCase):
         self.assertEqual(fake.argv_for("validate")[0],
                          ["senpi", "validate", "/pkg/spider/swing", "--stage", "live"])
 
+    def test_a_take_live_re_proves_the_simulation_copy_the_job_deployed(self):
+        # A take-live of uploaded code loads the stored package here, but the runtime deploys the
+        # simulation's copy (`meta.packageDir`), and the copy holds the proof.
+        copy = "/data/runtime/state/simulation-batches/batch-0123456789abcdef/spider-012345-1"
+        refused = _proof_refused("runtime_version_changed")
+        refused["meta"]["packageDir"] = copy
+        responses = self._repaired()
+        responses[1] = _status(refused)
+        code, fake, _out, _err = self._run(responses)
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.argv_for("validate")[0],
+                         ["openclaw", "senpi", "validate", copy, "--stage", "live"])
+
     def test_an_instance_dir_that_escapes_the_package_is_never_validated(self):
         # The path is joined onto the package root, so an absolute or `..` value would send a live
         # validation at a directory outside the package. Unrecognised shape → relay, never act.
