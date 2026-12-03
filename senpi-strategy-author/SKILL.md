@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.23.1"
+  version: "3.23.2"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -401,7 +401,7 @@ warns on fee options the order type ignores.
 
 ## Handoff & the live gate — deploy is `senpi-strategy-ops` (NEVER raw MCP); "done" means verified LIVE
 
-A package an outside AI uploaded (`deploy.py call senpi.packages.list`) is not one you authored: it runs only as simulations and can't go live yet. Say so, and never copy it into the strategies root. Authoring produces the **package** only; going live is a **separate, gated loop**, and a strategy is live
+A package an outside AI uploaded (`deploy.py call senpi.packages.list`) is not one you authored: it can go live only from one of its simulations, after the user approves that exact code, where the runtime offers that (senpi-strategy-ops, taking a simulation live). Never copy it into the strategies root. Authoring produces the **package** only; going live is a **separate, gated loop**, and a strategy is live
 only once **`senpi-strategy-ops` deploys it AND that deploy's report says `overall: live`**. Walk the full
 loop every time:
 
