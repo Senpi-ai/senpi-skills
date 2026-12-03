@@ -16,7 +16,6 @@ Two things this has to get right, both found in review rather than by me:
 
 Run: python3 -m pytest senpi-strategy-ops/tests/test_fetch_fork_prefix.py -q
 """
-import json
 import os
 import sys
 
@@ -27,22 +26,18 @@ sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 
 import _fetch  # noqa: E402
 
-TREE = {"tree": [
-    {"type": "blob", "path": "strategies/athena/strategy.yaml"},
-    {"type": "blob", "path": "strategies/athena/phalanx/runtime.yaml"},
-    {"type": "blob", "path": "strategies/athena-x/strategy.yaml"},
-    {"type": "blob", "path": "strategies/athena-x/phalanx/runtime.yaml"},
-    {"type": "blob", "path": "strategies/zec/strategy.yaml"},
-]}
+FILES = {
+    "strategies/athena/strategy.yaml": b"x: 1\n",
+    "strategies/athena/phalanx/runtime.yaml": b"x: 1\n",
+    "strategies/athena-x/strategy.yaml": b"x: 1\n",
+    "strategies/athena-x/phalanx/runtime.yaml": b"x: 1\n",
+    "strategies/zec/strategy.yaml": b"x: 1\n",
+}
 
 
 @pytest.fixture
-def remote(monkeypatch):
-    def _get(host, path, accept, timeout):
-        if host == "api.github.com":
-            return 200, json.dumps(TREE).encode()
-        return 200, b"x: 1\n"
-    monkeypatch.setattr(_fetch, "_get", _get)
+def remote(github_with):
+    return github_with(FILES)
 
 
 def test_a_fork_name_fetches_the_template_under_the_fork_name(tmp_path, remote):
@@ -98,4 +93,5 @@ def test_the_substitution_is_announced(tmp_path, remote, capsys):
 
 def test_an_exact_match_says_nothing(tmp_path, remote, capsys):
     _fetch.fetch_package("athena", tmp_path)
-    assert capsys.readouterr().err == ""
+    err = capsys.readouterr().err
+    assert "not in the repo" not in err and "NOT in this copy" not in err

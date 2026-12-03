@@ -354,7 +354,7 @@ class MainDirectAddressing(unittest.TestCase):
         close.MCPClient = _FakeMCP
 
         def _fake_strategies_for(mcp, skill_name=None, strategy_id=None, wallet=None, timeout=15,
-                                 statuses=None, why=None):
+                                 statuses=None, why=None, simulation=False):
             return [s for s in outer.rows
                     if (strategy_id is None or _cli.strategy_id_of(s) == strategy_id)
                     and (wallet is None
@@ -457,6 +457,273 @@ class MainDirectAddressing(unittest.TestCase):
         self.assertEqual(self.closed, [])
 
 
+class MainUploadedLiveByName(unittest.TestCase):
+    """A strategy uploaded from an outside AI runs live from a frozen copy, attributed to its simulation
+    copy's id `<strategy id>-<batch>-<n>`. No `strategy.yaml` for it is in the strategies root or the
+    repo, so `close.py <name>` must find it by its attribution in `strategy_list` and close it."""
+
+    _LIVE = {"strategyId": "s1", "strategyWalletAddress": "0xabc", "status": "ACTIVE",
+             "strategyMetadata": {"skillName": "my-fader-b4513a-1"}}
+    _OTHER = {"strategyId": "s2", "strategyWalletAddress": "0xdef", "status": "ACTIVE",
+              "strategyMetadata": {"skillName": "my-fader-two-c0ffee-1"}}
+
+    def setUp(self):
+        self._orig = (close.MCPClient, _cli.list_strategies_or_none, _cli.list_runtimes_or_none,
+                      _cli.run_cli, close._pkg.load, close._fetch.fetch_package)
+        self.closed, self.rows, self.sims = [], [], []
+        outer = self
+
+        class _FakeMCP:
+            def mcp_call(self, name, timeout=None, **kw):
+                if name == "strategy_close":
+                    outer.closed.append(kw.get("strategyId"))
+                    for r in outer.rows:
+                        if r["strategyId"] == kw.get("strategyId"):
+                            r["status"] = "CLOSED"
+                    return {"success": True}
+                raise AssertionError(f"unexpected mcp_call {name!r}")
+        close.MCPClient = _FakeMCP
+
+        def _list(mcp, timeout=15, statuses=None, why=None, simulation=False):
+            rows = outer.sims if simulation else outer.rows
+            want = {str(x).upper() for x in statuses} if statuses else None
+            return [dict(r) for r in rows if want is None or r["status"] in want]
+        _cli.list_strategies_or_none = _list
+        _cli.list_runtimes_or_none = lambda *a, **k: []
+        _cli.run_cli = lambda args, timeout=60: (0, "", "")
+
+        def _no_pkg(p):
+            raise close._pkg.BadPackage(f"{p!r}: no strategy.yaml found")
+        close._pkg.load = _no_pkg
+
+        def _no_fetch(*a, **k):
+            raise close._fetch.FetchError("not in the repo")
+        close._fetch.fetch_package = _no_fetch
+
+    def tearDown(self):
+        (close.MCPClient, _cli.list_strategies_or_none, _cli.list_runtimes_or_none,
+         _cli.run_cli, close._pkg.load, close._fetch.fetch_package) = self._orig
+
+    def _run(self, *args):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as ctx:
+                close.main(["close.py", *args])
+        return buf.getvalue(), ctx.exception.code
+
+    def test_the_uploaded_strategy_name_closes_its_live_run(self):
+        self.rows = [dict(self._LIVE), dict(self._OTHER)]
+        out, code = self._run("my-fader")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.closed, ["s1"])
+        self.assertIn("close.py my-fader", out)
+
+    def test_the_live_copy_id_closes_it_too(self):
+        self.rows = [dict(self._LIVE)]
+        _out, code = self._run("my-fader-b4513a-1")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.closed, ["s1"])
+
+    def test_the_poll_after_the_close_reports_closed(self):
+        self.rows = [dict(self._LIVE, status="CLOSED")]
+        out, code = self._run("my-fader")
+        self.assertEqual(code, 0)
+        self.assertIn("closed", out)
+        self.assertEqual(self.closed, [])
+
+    def test_an_unknown_name_still_refuses_and_names_strategy_id(self):
+        self.rows = [dict(self._OTHER)]
+        with self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "my-fader"])
+        self.assertIn("--strategy-id", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+
+    def test_a_simulation_of_the_same_upload_refuses_a_plain_close(self):
+        self.rows = [dict(self._LIVE)]
+        self.sims = [{"strategyId": "simulation-1", "strategyWalletAddress": "0x1", "status": "ACTIVE",
+                      "strategyMetadata": {"skillName": "my-fader-b4513a-1"}}]
+        with self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "my-fader"])
+        self.assertIn("close.py my-fader --live", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+        _out, code = self._run("my-fader", "--live")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.closed, ["s1"])
+
+
+class MainUploadedNameEndsInATemplateId(unittest.TestCase):
+    """An upload named `btc-hawk` ends in the catalog id `hawk`, which the catalog fetch resolves by
+    suffix. `close.py btc-hawk` must close the upload's live run, never the catalog `hawk` strategy."""
+
+    _UPLOAD = {"strategyId": "upload", "strategyWalletAddress": "0xaaa", "status": "ACTIVE",
+               "strategyMetadata": {"skillName": "btc-hawk-b4513a-1"}}
+    _HAWK = {"strategyId": "catalog-hawk", "strategyWalletAddress": "0xbbb", "status": "ACTIVE",
+             "strategyMetadata": {"skillName": "hawk"}}
+    _LONG = {"strategyId": "long-upload", "strategyWalletAddress": "0xccc", "status": "ACTIVE",
+             "strategyMetadata": {"skillName": "funding-spike-f-b4513a-1"}}
+
+    def setUp(self):
+        self._orig = (close.MCPClient, _cli.list_strategies_or_none, _cli.list_runtimes_or_none,
+                      _cli.run_cli, close._fetch.fetch_package, os.environ.get("SENPI_STRATEGIES_DIR"))
+        self.root = Path(tempfile.mkdtemp())
+        os.environ["SENPI_STRATEGIES_DIR"] = str(self.root)
+        self.state = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.state, True)
+        for k, v in (("SENPI_STATE_DIR", self.state), ("OPENCLAW_STATE_DIR", self.state / "oc"),
+                     ("HOME", self.state / "home")):
+            old = os.environ.get(k)
+            os.environ[k] = str(v)
+            self.addCleanup(lambda k=k, old=old: os.environ.__setitem__(k, old) if old is not None
+                            else os.environ.pop(k, None))
+        self.closed, self.rows, self.sims, self.fetched = [], [], [], []
+        outer = self
+
+        class _FakeMCP:
+            def mcp_call(self, name, timeout=None, **kw):
+                if name == "strategy_close":
+                    outer.closed.append(kw.get("strategyId"))
+                    return {"success": True}
+                raise AssertionError(f"unexpected mcp_call {name!r}")
+        close.MCPClient = _FakeMCP
+
+        def _list(mcp, timeout=15, statuses=None, why=None, simulation=False):
+            want = {str(x).upper() for x in statuses} if statuses else None
+            return [dict(r) for r in (outer.sims if simulation else outer.rows) if want is None or r["status"] in want]
+        _cli.list_strategies_or_none = _list
+        _cli.list_runtimes_or_none = lambda *a, **k: []
+        _cli.run_cli = lambda args, timeout=60: (0, "", "")
+
+        def _fetch_by_suffix(sid, dest_root, ref=None, **k):
+            outer.fetched.append(sid)
+            template = Path(__file__).resolve().parents[2] / "strategies" / "hawk"
+            if not sid.endswith("-hawk") and sid != "hawk":
+                raise close._fetch.FetchError("not in the repo")
+            shutil.copytree(template, Path(dest_root) / sid)
+            return Path(dest_root) / sid
+        close._fetch.fetch_package = _fetch_by_suffix
+
+    def tearDown(self):
+        (close.MCPClient, _cli.list_strategies_or_none, _cli.list_runtimes_or_none,
+         _cli.run_cli, close._fetch.fetch_package, root) = self._orig
+        if root is None:
+            os.environ.pop("SENPI_STRATEGIES_DIR", None)
+        else:
+            os.environ["SENPI_STRATEGIES_DIR"] = root
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def _run(self, *args):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                close.main(["close.py", *args])
+        return buf.getvalue(), ctx.exception.code
+
+    def _store(self, *strategy_ids):
+        """The box's upload store, as the runtime keeps it: `uploaded-packages/<id>/.package.json`."""
+        for i, sid in enumerate(strategy_ids):
+            d = self.state / "uploaded-packages" / sid
+            d.mkdir(parents=True)
+            (d / ".package.json").write_text(json.dumps({"packageId": f"pkg-{i:016x}", "strategyId": sid}))
+
+    def test_the_upload_closes_and_nothing_is_fetched(self):
+        self.rows = [dict(self._UPLOAD)]
+        out, code = self._run("btc-hawk")
+        self.assertEqual((code, self.closed, self.fetched), (0, ["upload"], []), out)
+        self.assertFalse((self.root / "btc-hawk").exists())
+
+    def test_a_live_catalog_hawk_keeps_running(self):
+        self.rows = [dict(self._UPLOAD), dict(self._HAWK)]
+        out, code = self._run("btc-hawk")
+        self.assertEqual((code, self.closed), (0, ["upload"]), out)
+
+    def test_a_template_copy_left_under_the_upload_name_is_not_its_close_target(self):
+        shutil.copytree(Path(__file__).resolve().parents[2] / "strategies" / "hawk", self.root / "btc-hawk")
+        self.rows = [dict(self._UPLOAD), dict(self._HAWK)]
+        out, code = self._run("btc-hawk")
+        self.assertEqual((code, self.closed), (0, ["upload"]), out)
+
+    def test_the_catalog_hawk_still_closes_by_its_own_name(self):
+        self.rows = [dict(self._UPLOAD), dict(self._HAWK)]
+        out, code = self._run("hawk")
+        self.assertEqual((code, self.closed), (0, ["catalog-hawk"]), out)
+
+    def test_an_upload_id_the_runtime_cut_closes_by_its_full_name(self):
+        self._store("funding-spike-fader")
+        self.rows = [dict(self._LONG)]
+        out, code = self._run("funding-spike-fader")
+        self.assertEqual((code, self.closed), (0, ["long-upload"]), out)
+
+    _BTC = {"strategyId": "s-btc", "strategyWalletAddress": "0xb7c", "status": "ACTIVE",
+            "strategyMetadata": {"skillName": "momentum-breako-aaaaaa-1"}}
+    _ETH = {"strategyId": "s-eth", "strategyWalletAddress": "0xe7h", "status": "ACTIVE",
+            "strategyMetadata": {"skillName": "momentum-breako-bbbbbb-1"}}
+
+    def test_two_uploads_that_share_the_cut_refuse_and_name_both(self):
+        self._store("momentum-breakout-btc", "momentum-breakout-eth")
+        self.rows = [dict(self._BTC), dict(self._ETH)]
+        for args in (["momentum-breakout-btc"], ["momentum-breakout-btc", "--live"]):
+            with self.assertRaises(SystemExit) as ctx:
+                close.main(["close.py", *args])
+            msg = str(ctx.exception.code)
+            for want in ("--strategy-id", "s-btc", "s-eth", "momentum-breakout-eth"):
+                self.assertIn(want, msg)
+        self.assertEqual(self.closed, [])
+
+    def test_a_cut_the_store_cannot_place_refuses(self):
+        self.rows = [dict(self._LONG)]
+        with self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "funding-spike-fader"])
+        self.assertIn("--strategy-id", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+
+    def test_a_copy_id_closes_only_its_own_run(self):
+        self._store("momentum-breakout-btc", "momentum-breakout-eth")
+        self.rows = [dict(self._BTC), dict(self._ETH)]
+        out, code = self._run("momentum-breako-aaaaaa-1")
+        self.assertEqual((code, self.closed), (0, ["s-btc"]), out)
+
+    def test_an_upload_that_shares_no_cut_still_closes_beside_a_sharing_pair(self):
+        self._store("momentum-breakout-btc", "momentum-breakout-eth", "funding-spike-fader")
+        self.rows = [dict(self._BTC), dict(self._ETH), dict(self._LONG)]
+        out, code = self._run("funding-spike-fader")
+        self.assertEqual((code, self.closed), (0, ["long-upload"]), out)
+
+    def test_a_package_and_an_upload_of_the_same_name_refuse(self):
+        self.rows = [dict(self._UPLOAD), dict(self._HAWK, strategyId="fork", strategyWalletAddress="0xddd",
+                                              strategyMetadata={"skillName": "btc-hawk"})]
+        with self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "btc-hawk"])
+        self.assertIn("--strategy-id", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+
+    def test_an_upload_with_only_a_simulation_names_the_simulation_close_and_fetches_nothing(self):
+        self.sims = [dict(self._UPLOAD, strategyId="simulation-upload")]
+        for args in (["btc-hawk"], ["btc-hawk", "--live"]):
+            with self.assertRaises(SystemExit) as ctx:
+                close.main(["close.py", *args])
+            self.assertIn("close.py btc-hawk --simulation", str(ctx.exception.code))
+        self.assertEqual((self.closed, self.fetched), ([], []))
+        self.assertFalse((self.root / "btc-hawk").exists())
+
+
+class UploadedCopyIds(unittest.TestCase):
+    """The runtime's variantPackageId: the strategy id cut to `SIMULATION_BASE_MAX - instance - suffix`."""
+
+    def test_copy_ids_the_runtime_makes(self):
+        cases = [("my-fader-b4513a-1", "my-fader", True),
+                 ("funding-spike-f-b4513a-1", "funding-spike-fader", True),
+                 ("funding-spike-b4513a-12", "funding-spike-fader", True),
+                 ("my-b4513a-1", "my-fader", False),
+                 ("btc-hawk-b4513a-1", "hawk", False),
+                 ("hawk", "hawk", False)]
+        for copy_id, name, want in cases:
+            self.assertEqual(close._fork.is_copy_of(copy_id, name), want, (copy_id, name))
+
+    def test_a_long_instance_name_cuts_harder(self):
+        self.assertTrue(close._fork.is_copy_of("funding-s-b4513a-1", "funding-spike-fader", ["aggressive"]))
+        self.assertFalse(close._fork.is_copy_of("funding-s-b4513a-1", "funding-spike-fader"))
+
+
 class ReadOrRefuse(unittest.TestCase):
     """An unreadable `strategy_list` must not become "no OPEN strategies to close." + exit 0 — a
     positive all-clear on the one path where being wrong strands live, funded wallets."""
@@ -522,7 +789,9 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         close.MCPClient = _FakeMCP
 
         def _fake_strategies_for(mcp, skill_name=None, strategy_id=None, wallet=None, timeout=15,
-                                 statuses=None, why=None):
+                                 statuses=None, why=None, simulation=False):
+            if simulation:
+                return []                        # this package has no simulations
             # The point of the test: HONOUR `statuses`, the way the real server-side filter does.
             if statuses is None and outer.unreadable:
                 return None                      # unreadable second read -> must fail closed
@@ -896,7 +1165,8 @@ class StrandedRuntimeSweep(unittest.TestCase):
         _cli.list_runtimes_or_none = lambda *a, **k: list(outer.inventory)
         orig = _cli.list_strategies_or_none
         self.addCleanup(setattr, _cli, "list_strategies_or_none", orig)
-        _cli.list_strategies_or_none = lambda mcp, timeout=15, statuses=None, why=None: list(every)
+        _cli.list_strategies_or_none = (lambda mcp, timeout=15, statuses=None, why=None, simulation=False:
+                                         [] if simulation else list(every))
 
     def test_close_one_sweep_stops_the_runtime_of_a_closed_strategy_and_sends_nothing(self):
         self._box([{"name": "omega-main", "wallet": "0xabc"}], [])
