@@ -83,6 +83,7 @@ the verdict, never the invariant.
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
 import argparse
 import contextlib
+import decimal
 import hashlib
 import json
 import math
@@ -2858,7 +2859,15 @@ def cmd_batch_wait(a):
     if a.json:
         print(json.dumps({"requestId": a.request_id, "outcome": outcome, "rows": answer["rows"]}, indent=2))
         return code
-    for row in answer["rows"]:
+    rows = answer["rows"]
+    if len(rows) > PLAN_COMPACT_OVER:
+        # The report the agent relays as given: counts, then only the rows that are not running. Each
+        # running row's simulation id is in `--json`.
+        print(f"{states.count('started')} of {len(rows)} running, {states.count('not_started')} did not start, "
+              f"{states.count('starting')} still starting.")
+    for row, state in zip(rows, states):
+        if len(rows) > PLAN_COMPACT_OVER and state == "started":
+            continue
         where = (JOB_RECORD_LOST if row.get("jobRecordLost") else
                  row.get("phase") if row.get("status") == "started" else row.get("status"))
         sim = f" ({row['simulationId']})" if row.get("simulationId") else ""
@@ -3039,6 +3048,69 @@ def _plan_cost(b, each, n_variants):
     return f"{_plan_money(b)} each, {_plan_credits(each)}"
 
 
+PLAN_COMPACT_OVER = 5   # more simulations than this: one line per group of settings, not one per row
+
+
+def _plan_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _plan_exact(v):
+    """A value printed exactly as the runtime will read it (no rounding)."""
+    return v if isinstance(v, str) else json.dumps(v)
+
+
+def _plan_values_shown(values, distinct=False):
+    """Every value, in order, as written; a range ("4–13 in steps of 1") only when 3+ numbers repeat
+    nothing and each is exactly the start plus k steps. `distinct` first drops repeats (a cross-product)."""
+    vals = list(dict.fromkeys(values)) if distinct else list(values)
+    shown = [_plan_exact(v) for v in vals]
+    if len(vals) >= 3 and all(_plan_num(v) for v in vals) and len(set(shown)) == len(shown) \
+            and not any("e" in t.lower() for t in shown):
+        dec = sorted((decimal.Decimal(t), t) for t in shown)
+        step = dec[1][0] - dec[0][0]
+        if step > 0 and all(dec[i][0] == dec[0][0] + i * step for i in range(len(dec))):
+            return f"{dec[0][1]}–{dec[-1][1]} in steps of {format(step, 'f')}"
+    return ", ".join(shown)
+
+
+def _plan_what(keys, members):
+    """What one group of versions changes: per-key values when its versions are the full cross-product of
+    them (or one key), else each version's values in order as a tuple, so no pairing is lost."""
+    if len(keys) == 1:
+        return f"{keys[0]} {_plan_values_shown([v['settings'][keys[0]] for v, _, _ in members])}"
+    tuples = [tuple(_plan_exact(v["settings"][k]) for k in keys) for v, _, _ in members]
+    per_key = [{t[i] for t in tuples} for i in range(len(keys))]
+    size = 1
+    for d in per_key:
+        size *= len(d)
+    if len(tuples) > 1 and len(set(tuples)) == len(tuples) == size:
+        return "; ".join(f"{k} {_plan_values_shown([v['settings'][k] for v, _, _ in members], distinct=True)}"
+                         for k in keys) + " (every combination)"
+    return "/".join(keys) + ": " + ", ".join("/".join(t) for t in tuples)
+
+
+def _plan_group_lines(rows, money):
+    """One line per group of variations that change the same settings at the same pace. `rows` =
+    [(variant, credits an hour, pace)]; `money` is the budget each starts with, or None when the plan
+    offers choices."""
+    groups = {}
+    for v, credits, pace in rows:
+        groups.setdefault((tuple(sorted(v["settings"])), pace), []).append((v, credits, pace))
+    out = []
+    for (keys, pace), members in groups.items():
+        n = len(members)
+        bits = [_plan_what(keys, members), f"{n} version{'s' * (n != 1)}"]
+        if pace:
+            bits.append(f"trades {pace}")
+        if money:
+            cs = [c for _, c, _ in members]
+            bits += [f"{money} each", f"{min(cs):g} credits an hour each" if min(cs) == max(cs)
+                     else f"{min(cs):g}–{max(cs):g} credits an hour each"]
+        out.append("- " + " · ".join(bits))
+    return out
+
+
 def render_plan(name, design, trades, variants, quotes):
     """The plan the agent relays as given. Every fact sits on the line of the simulation it belongs to
     (what it is, how often it trades, its budget, its credits an hour), so no line can be dropped without
@@ -3061,11 +3133,19 @@ def render_plan(name, design, trades, variants, quotes):
         variants = []
         lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(what, v.get('trades') or trades, 0)}"]
     elif variants:
-        lines = [f"Test plan for {name}, on virtual money (nothing real moves):",
+        # The count says the design row is one of them, so a quote relayed without row 1 reads short.
+        lines = [f"Test plan for {name}, on virtual money (nothing real moves): {len(variants) + 1} versions: the "
+                 f"{len(variants)} you asked for plus the strategy as it is (1.).",
                  f"1. As designed: {facts(design, trades, 0)}"]
-        for i, v in enumerate(variants, start=2):
-            what = f"{v['tests']} ({_plan_settings_shown(v['settings'])})"
-            lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - 1)}")
+        if len(variants) + 1 > PLAN_COMPACT_OVER:
+            lines += _plan_group_lines(
+                [(v, quotes[one][0][i] if one is not None else None, v.get("trades") or trades)
+                 for i, v in enumerate(variants, start=1)],
+                _plan_money(one) if one is not None else None)
+        else:
+            for i, v in enumerate(variants, start=2):
+                what = f"{v['tests']} ({_plan_settings_shown(v['settings'])})"
+                lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - 1)}")
     else:
         lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(design, trades, 0)}"]
     if one is not None:

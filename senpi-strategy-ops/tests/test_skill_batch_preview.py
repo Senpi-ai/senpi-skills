@@ -103,3 +103,26 @@ class NoBudgetNamedStartsAt1000(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LargeBatchesAreQuotedAndReportedShort(unittest.TestCase):
+    """10 or 20 versions made the agent write a row per version twice. Over 5 the quote is a line per group
+    of settings and the report is counts plus what is not running."""
+
+    QUOTE = VARIATIONS[VARIATIONS.find("**Show the batch"):VARIATIONS.find("Then ask; create nothing")]
+
+    def test_over_five_the_quote_is_one_line_per_group_as_plan_prints_it(self):
+        # How a group line is written (ranges, tuples, budgets) is `plan`'s to print, pinned in
+        # test_deploy_plan.py; SKILL.md only says to relay it.
+        self.assertIn("(over 5: a line per group, as `plan` prints)", self.QUOTE)
+
+    def test_the_short_quote_still_carries_what_the_yes_needs(self):
+        self.assertIn("every variation of the count, each with its name, what it changes", self.QUOTE)
+        self.assertIn("its budget", self.QUOTE)
+        self.assertIn("the total budget", self.QUOTE)
+        self.assertIn("each runs on virtual money (never call a simulation real)", self.QUOTE)
+        self.assertIn("and the cost, from a dry run that starts nothing", self.QUOTE)
+        self.assertIn("create nothing until the user says yes", VARIATIONS)
+
+    def test_the_report_is_counts_plus_every_row_not_running(self):
+        self.assertIn("relay its report as given (over 5: a count line plus each non-running row with detail)", VARIATIONS)
