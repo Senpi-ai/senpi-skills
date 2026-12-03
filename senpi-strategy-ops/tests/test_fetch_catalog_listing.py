@@ -87,9 +87,10 @@ def test_an_unknown_head_reuses_the_listing_for_ten_minutes(tmp_path, gh):
 
 
 def test_an_old_tree_listing_is_reread_once_from_catalog_json(tmp_path, gh):
+    """A tree listing stands ten minutes (it may be one written while catalog.json had no file lists)."""
     os.makedirs(os.path.dirname(listing_file()), exist_ok=True)
     with open(listing_file(), "w") as f:
-        json.dump({"repo": "Senpi-ai/senpi-skills", "ref": "main", "fetchedAt": int(gh.now * 1000), "sha": A,
+        json.dump({"repo": "Senpi-ai/senpi-skills", "ref": "main", "fetchedAt": int((gh.now - 600) * 1000), "sha": A,
                    "paths": list(FILES), "dirs": {"strategies/hawk": "c" * 40}}, f)
     _fetch.fetch_package("hawk", tmp_path / "a")
     _fetch.fetch_package("hawk", tmp_path / "b")
@@ -265,3 +266,64 @@ def test_catalog_ids_come_from_the_installed_discover_catalog_with_raw_unreachab
     monkeypatch.setattr(_fetch, "_get", refused)
     ids = _CATALOG_IDS()
     assert {"hawk", "polar"} <= ids, sorted(ids)[:5]
+
+
+class TestCatalogJsonWithoutFiles:
+    """senpi-skills main before the generator wrote `files`: records carry no file lists, so the
+    listing is the repo tree, as the runtime's catalog fetch does, one api.github.com call every ten
+    minutes, and any cached listing when GitHub refuses."""
+
+    @pytest.fixture
+    def gh(self, github_with):
+        g = github_with({**FILES, "strategies/hawk/main/scan.py": b"print(1)\n"})
+        g.no_files = True
+        return g
+
+    def test_five_fetches_in_a_minute_make_one_api_call_and_a_sixth_while_refused_is_served_from_cache(self, tmp_path, gh):
+        for i in range(5):
+            dest = _fetch.fetch_package("hawk", tmp_path / f"q{i}")
+            assert (dest / "main" / "scan.py").read_bytes() == b"print(1)\n"
+            gh.now += 12
+        assert gh.api_calls() == [f"/repos/Senpi-ai/senpi-skills/git/trees/{A}?recursive=1"]
+        cached = json.load(open(listing_file()))
+        assert sorted(cached) == ["fetchedAt", "paths", "ref", "repo", "sha"] and cached["sha"] == A
+
+        gh.tree_status, gh.tree_headers = 403, {"x-ratelimit-reset": str(RESET)}
+        assert (_fetch.fetch_package("hawk", tmp_path / "sixth") / "main" / "scan.py").exists()
+        assert len(gh.api_calls()) == 1
+        gh.now += 11 * 60
+        assert (_fetch.fetch_package("hawk", tmp_path / "later") / "main" / "scan.py").exists()
+        assert len(gh.api_calls()) == 2
+
+    def test_a_fork_and_another_id_resolve_from_the_tree_listing_with_no_further_call(self, tmp_path, gh):
+        _fetch.fetch_package("hawk", tmp_path / "a")
+        assert (_fetch.fetch_package("john-doe-crane", tmp_path / "b") / "strategy.yaml").read_bytes() == b"id: crane\n"
+        with pytest.raises(_fetch.CatalogNotFound):
+            _fetch.fetch_package("falcon", tmp_path / "c")
+        assert len(gh.api_calls()) == 1
+
+    def test_a_refused_tree_with_no_listing_says_when_the_limit_resets(self, tmp_path, gh):
+        gh.tree_status, gh.tree_headers = 403, {"x-ratelimit-reset": str(RESET)}
+        gh.now = RESET - 42 * 60
+        with pytest.raises(_fetch.FetchError) as e:
+            _fetch.fetch_package("hawk", tmp_path)
+        assert "HTTP 403" in str(e.value) and "resets at 13:31 UTC, in 42 minutes" in str(e.value)
+
+    def test_file_lists_arriving_are_taken_once_the_head_moves(self, tmp_path, gh):
+        _fetch.fetch_package("hawk", tmp_path / "a")
+        gh.no_files = False
+        gh.move("main", B)
+        gh.now += 11 * 60
+        _fetch.fetch_package("hawk", tmp_path / "b")
+        assert len(gh.api_calls()) == 1
+        assert "hawk" in json.load(open(listing_file()))["catalog"]
+
+    def test_an_empty_cached_catalog_is_no_listing(self, tmp_path, github_with):
+        """3.43.47 cached `catalog: {}` at the head for a catalog.json without file lists."""
+        gh = github_with(FILES)
+        os.makedirs(os.path.dirname(listing_file()), exist_ok=True)
+        with open(listing_file(), "w") as f:
+            json.dump({"repo": "Senpi-ai/senpi-skills", "ref": "main", "fetchedAt": int(gh.now * 1000), "sha": A,
+                       "paths": [], "catalog": {}}, f)
+        assert (_fetch.fetch_package("hawk", tmp_path) / "strategy.yaml").exists()
+        assert len(gh.catalog_reads()) == 1 and gh.api_calls() == []
