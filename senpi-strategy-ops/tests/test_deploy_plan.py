@@ -99,6 +99,9 @@ class Plan(unittest.TestCase):
                 return self.start
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
+        orig_open = self._real_open_simulations = getattr(deploy, "_open_simulations", None)
+        deploy._open_simulations = lambda: []
+        self.addCleanup(lambda: setattr(deploy, "_open_simulations", orig_open))
 
     def tearDown(self):
         _cli.gateway_call = self._orig
@@ -351,6 +354,50 @@ class Plan(unittest.TestCase):
         self.assertIn("Test plan for dip-gift, on virtual money", out)
         self.assertIn("All 3: 30 credits an hour (720 a day).", out)
         self.assertEqual(out.strip().splitlines()[-1], QUESTION)
+
+    def _two_book_quote(self):
+        self.start = _answer("ok", {"dryRun": True, "budgetUsd": 1000, "creditsPerHour": 20, "creditsPerDay": 480,
+                                    "creditsPerHourAfter": 60,
+                                    "instances": [{"name": "long"}, {"name": "short"}]})
+
+    def _package(self, pkg_id, books):
+        pkg = self.root / pkg_id
+        pkg.mkdir()
+        (pkg / "strategy.yaml").write_text(
+            f"id: {pkg_id}\nversion: 1.0.0\ninstances:\n"
+            + "".join(f"  - name: {b}\n    runtime: {b}/runtime.yaml\n" for b in books))
+        return pkg
+
+    def _open(self, rows):
+        orig = deploy._open_simulations
+        deploy._open_simulations = lambda: rows
+        self.addCleanup(lambda: setattr(deploy, "_open_simulations", orig))
+
+    def test_a_running_design_is_matched_by_its_wallet_names_not_its_book_names(self):
+        pkg = self._package("duo", ["long", "short"])
+        self._two_book_quote()
+        self._open([{"strategyName": "long", "strategyId": "simulation-x", "status": "ACTIVE"},
+                    {"strategyName": "short", "strategyId": "simulation-y", "status": "ACTIVE"}])
+        code, out, err = self._run(str(pkg), "--design", "fades BTC and ETH moves", "--trades", "a few times a week",
+                                   *self.VARIANTS)
+        self.assertEqual(code, 0, err)
+        self.assertIn("1. As designed:", out)
+
+    def test_an_unreadable_list_of_simulations_plans_as_before(self):
+        pkg = self._package("duo", ["long", "short"])
+        self._two_book_quote()
+        self._open(None)
+        code, out, err = self._run(str(pkg), "--design", "fades BTC and ETH moves", "--trades", "a few times a week",
+                                   *self.VARIANTS)
+        self.assertIn("1. As designed:", out)
+
+    def test_only_active_simulations_count_as_a_running_design(self):
+        asked = {}
+        orig = _cli.list_strategies_or_none
+        _cli.list_strategies_or_none = lambda *a, **k: asked.update(k) or []
+        self.addCleanup(lambda: setattr(_cli, "list_strategies_or_none", orig))
+        self._real_open_simulations()
+        self.assertEqual(asked.get("statuses"), ["ACTIVE"])
 
     def test_an_unclear_reply_is_not_a_yes(self):
         _, _, err = self._catalog()

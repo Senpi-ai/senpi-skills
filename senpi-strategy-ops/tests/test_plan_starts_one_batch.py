@@ -240,7 +240,7 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("several wallets", err)
         self.assertIn("$200 · 20 credits an hour", out)
-        self.assertIn("All 3: 60 credits an hour", out)
+        self.assertIn("All 3, 6 simulations: 60 credits an hour", out)
         self._assert_the_start_is_the_quote(("start-plan", str(pkg), "--user-said-yes"))
 
     def test_a_row_with_a_leg_the_quote_would_refuse_is_named_and_nothing_starts(self):

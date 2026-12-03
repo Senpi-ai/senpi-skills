@@ -610,18 +610,27 @@ def _credits(v):
     return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def _quote_lines(payload):
-    """The runtime's simulation quote in words. A field the runtime did not send is left out."""
+def _quote_lines(payload, books=()):
+    """The runtime's simulation quote in words. A field the runtime did not send is left out.
+    Each book (instance) is its own simulation, so a package of several is quoted as that many."""
     per_hour, per_day = _credits(payload.get("creditsPerHour")), _credits(payload.get("creditsPerDay"))
     after, left = _credits(payload.get("creditsPerHourAfter")), _credits(payload.get("creditsLeft"))
     budget = payload.get("budgetUsd")
+    n = len(books)
     lines = []
+    if n > 1:
+        lines.append(f"  This package has {n} books ({', '.join(books)}), each its own simulation, so it starts "
+                     f"{n} simulations. Each variation of it starts {n} more: in the list, the cost and the reply, "
+                     f"give both counts, e.g. \"3 variations, {n} books each: {3 * n} simulations\", and the "
+                     f"rate below times the number of variations.")
     if isinstance(budget, (int, float)) and not isinstance(budget, bool):
-        lines.append(f"  Budget: {_usd(budget)} of virtual money.")
+        lines.append(f"  Budget: {_usd(budget)} of virtual money" + (f", split across the {n} books." if n > 1 else "."))
     if per_hour:
-        lines.append(f"  This simulation: {per_hour} credits an hour" + (f", {per_day} a day." if per_day else "."))
+        what = f"These {n} simulations" if n > 1 else "This simulation"
+        lines.append(f"  {what}: {per_hour} credits an hour" + (f" for all {n}" if n > 1 else "")
+                     + (f", {per_day} a day." if per_day else "."))
     elif per_day:
-        lines.append(f"  This simulation: {per_day} credits a day.")
+        lines.append(f"  {'These %d simulations' % n if n > 1 else 'This simulation'}: {per_day} credits a day.")
     if after:
         lines.append(f"  Everything you run, once it starts: {after} credits an hour.")
     if left:
@@ -647,7 +656,7 @@ def _simulation_dry_run(pkg, method, params, a):
     payload = r["payload"] if isinstance(r["payload"], dict) else {}
     if r["kind"] == "ok" and payload.get("dryRun") is True:
         print(f"Quote for {pkg.id} as a simulation (virtual money, nothing real moves):")
-        for line in _quote_lines(payload):
+        for line in _quote_lines(payload, [i.name for i in pkg.instances if i.name]):
             print(line)
         print("Nothing was started.")
         raise SystemExit(0)
@@ -2593,7 +2602,9 @@ def cmd_fork(pkg, a, log):
 # `batch-wait`: read a started batch until no row is still starting. Phases are the runtime's
 # (`VariantPhase`, src/deploy/batch/batch.ts); a row whose status is not `started` was refused at
 # admission and has no phase.
-BATCH_WAIT_BUDGET, BATCH_WAIT_EVERY = 240, 3
+# Short enough that START plus this wait ends well inside the exec limit an agent sets (one set 120 s or
+# less); a batch still starting is exit 6, read on with `batch-wait`.
+BATCH_WAIT_BUDGET, BATCH_WAIT_EVERY = 45, 3
 BATCH_STARTING = ("queued", "validating", "deploying")
 BATCH_NOT_STARTED = EXIT_CODES["failed"]
 
@@ -2650,7 +2661,7 @@ def cmd_batch_wait(a):
     print({"started": "Every simulation in the batch is running.",
            "not_started": "At least one did not start: report its detail above.",
            "still_starting": f"Still starting when this command stopped waiting {_budget_note()}: run "
-                             f"it again to keep waiting."}[outcome])
+                             f"`deploy.py batch-wait {a.request_id}` to keep waiting; never start it again."}[outcome])
     return code
 
 
@@ -2774,8 +2785,8 @@ def _several_wallets(local):
 
 def _plan_quote(params):
     """One quote of the batch `params`, the design and every variation. Returns (per_hour_each,
-    total_after, refusals, error, refused): per_hour_each is a list (one per simulation, design first) or
-    None; `refused` is whether the runtime refused the whole batch."""
+    total_after, refusals, error, books): per_hour_each is a list (one per simulation, design first) or
+    None; books names the strategy's books when the quote answered one row a book, else []."""
     if params.get("packageDir"):
         kind, caps = _deploy_capabilities(False)
         if not (isinstance(caps, dict) and caps.get("simulationBatchPackageDir") is True):
@@ -2786,14 +2797,14 @@ def _plan_quote(params):
     payload = r["payload"] if isinstance(r["payload"], dict) else {}
     rows = _rows_by_variant(payload.get("rows"), params["variants"]) if r["kind"] == "ok" and payload.get("dryRun") is True else None
     if not isinstance(rows, list) or len(rows) != len(params["variants"]):
-        return None, None, [], r["message"] or f"the quote answered {r['kind']}", r["kind"] == "refused"
+        return None, None, [], r["message"] or f"the quote answered {r['kind']}", []
     refusals = [f"{row.get('label')}: {row.get('detail') or row.get('reason')}"
                 for row in rows if row.get("status") == "would_refuse"]
     each = [row.get("creditsPerHour") for row in rows]
     if refusals or not all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in each):
-        return None, None, refusals, None if refusals else "the quote named no credits an hour", False
+        return None, None, refusals, None if refusals else "the quote named no credits an hour", _quoted_books(payload.get("rows"), params["variants"])
     after = payload.get("creditsPerHourAfter")
-    return each, after if isinstance(after, (int, float)) else None, [], None, False
+    return each, after if isinstance(after, (int, float)) else None, [], None, _quoted_books(payload.get("rows"), params["variants"])
 
 
 def _rows_by_variant(rows, variants):
@@ -2814,6 +2825,58 @@ def _rows_by_variant(rows, variants):
                     "detail": "; ".join(f"{r.get('leg')}: {r.get('detail') or r.get('reason')}" for r in refused) or None,
                     "creditsPerHour": sum(credits) if numeric else None})
     return out
+
+
+def _quoted_books(rows, batch):
+    """The books a quote answered one row each for (`row`, `leg`), in its order, or [] when it answered
+    one row a variant."""
+    if not isinstance(rows, list) or not batch:
+        return []
+    first = batch[0]["label"]
+    legs = [r.get("leg") for r in rows if isinstance(r, dict) and r.get("row") == first]
+    if not legs or not all(isinstance(leg, str) and leg for leg in legs):
+        return []
+    return list(dict.fromkeys(legs))
+
+
+def _open_simulations():
+    """The user's running (ACTIVE) simulations from `strategy_list`, or None when it could not be read.
+    A paused, starting or closing one is not a running design: the plan quotes the design for it."""
+    try:
+        return _cli.list_strategies_or_none(MCPClient(), timeout=STATUS_TIMEOUT, statuses=["ACTIVE"],
+                                            simulation=True)
+    except Exception:  # noqa: BLE001 — an unreadable list plans as if nothing ran
+        return None
+
+
+def _design_wallet_names(ref):
+    """This local package's id and the strategy names the deploy verb gives its books (`<id>-<book>`,
+    or the bare `<id>` for one book), or (None, []) when the package cannot be read."""
+    try:
+        pkg = _pkg.load(ref)
+    except (_pkg.BadPackage, OSError):
+        return None, []
+    return pkg.id, [_wallet_name(pkg, inst) for inst in pkg.instances]
+
+
+def _running_design(pkg_id, names):
+    """The simulation id of the design when every one of its books already runs as exactly one of this
+    package's simulations under its wallet name (`_design_wallet_names`), else None. `create <dir>
+    --simulation` adopts those instead of starting new ones."""
+    rows = _open_simulations() if names else None
+    if not rows:
+        return None
+    found = {}
+    for row in rows:
+        sid = _cli.strategy_id_of(row)
+        if not sid or _cli.strategy_skill_declared(row) not in (None, pkg_id):
+            continue  # another package's simulation; an unattributed one can still be ours
+        for n in names:
+            if _cli.strategy_name_match(_cli.strategy_name(row), n):
+                found.setdefault(n, set()).add(sid)
+    if len(found) != len(names) or any(len(ids) != 1 for ids in found.values()):
+        return None
+    return next(iter(found[names[0]]))
 
 
 def _plan_variants(variants):
@@ -2844,7 +2907,7 @@ def _plan_cost(b, each, n_variants):
     return f"{_plan_money(b)} each, {_plan_credits(each)}"
 
 
-def render_plan(name, design, trades, variants, quotes):
+def render_plan(name, design, trades, variants, quotes, books=(), running=False):
     """The plan the agent relays as given. Every fact sits on the line of the simulation it belongs to
     (what it is, how often it trades, its budget, its credits an hour), so no line can be dropped without
     dropping a simulation. `quotes` maps each budget to its quote (per_hour_each, after)."""
@@ -2866,20 +2929,28 @@ def render_plan(name, design, trades, variants, quotes):
         variants = []
         lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(what, v.get('trades') or trades, 0)}"]
     elif variants:
-        lines = [f"Test plan for {name}, on virtual money (nothing real moves):",
-                 f"1. As designed: {facts(design, trades, 0)}"]
-        for i, v in enumerate(variants, start=2):
+        head = (f"Test plan for {name}, on virtual money (nothing real moves): {len(variants)} variations of your "
+                f"running {name} simulation, which keeps running as it is." if running else
+                f"Test plan for {name}, on virtual money (nothing real moves):")
+        lines = [head + (f" It has {len(books)} books ({', '.join(books)}), so each line below starts "
+                         f"{len(books)} simulations." if books else "")]
+        if not running:
+            lines.append(f"1. As designed: {facts(design, trades, 0)}")
+        first = 1 if running else 2
+        for i, v in enumerate(variants, start=first):
             what = f"{v['tests']} ({_plan_settings_shown(v['settings'])})"
-            lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - 1)}")
+            lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + (0 if running else 1))}")
     else:
         lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(design, trades, 0)}"]
     if one is not None:
         each = quotes[one][0]
         if variants:
-            lines.append(f"All {len(each)}: {sum(each):g} credits an hour ({sum(each) * 24:g} a day). Nothing has started.")
+            sims = f", {len(each) * len(books)} simulations" if books else ""
+            lines.append(f"All {len(each)}{sims}: {sum(each):g} credits an hour ({sum(each) * 24:g} a day). Nothing has started.")
             lines.append(PLAN_QUESTION)
         else:
-            lines[0] += ". Nothing has started."
+            lines[0] += "." + (f" It has {len(books)} books ({', '.join(books)}), so it starts {len(books)} "
+                               f"simulations." if books else "") + " Nothing has started."
             lines.append("Start it?")
     else:
         choices = " · ".join(f"{_plan_money(b)} ({_plan_credits(quotes[b][0], flat=True)})" for b in budgets)
@@ -2888,7 +2959,7 @@ def render_plan(name, design, trades, variants, quotes):
     return "\n".join(lines)
 
 
-def _plan_after_yes(ref):
+def _plan_after_yes(ref, variants, local, books=(), running=None):
     yes = ("Show it and end your turn. Only an explicit yes in their NEXT message starts them: \"yes\", "
            "\"simulate\", \"go\", a budget they tapped or typed; the request that asked for this plan is not "
            "the yes. "
@@ -2958,20 +3029,21 @@ SEVERAL_WALLETS_HINT = ("A strategy with several wallets cannot be simulated yet
 
 def _plan_quote_and_print(a, variants, budgets, local, copy):
     name = a.name or Path(a.package.rstrip("/")).name
-    quotes, quoted = {}, []
+    quotes, quoted, running, names = {}, [], None, []
     for b in budgets:
         params = _plan_params(a.package, variants, b, local)
-        each, after, refusals, error, refused = _plan_quote(params)
+        each, after, refusals, error, quoted_books = _plan_quote(params)
+        names = quoted_books or names
         if refusals:
             print(f"The quote at {_plan_money(b)} would refuse: " + "; ".join(refusals)
                   + ". Fix those variations (or the budget) and run plan again. Nothing was started.", file=sys.stderr)
             return EXIT_CODES["refused"]
-        if refused and (error or "").startswith("[E_YES_CHECK_UNAVAILABLE]"):
+        if (error or "").startswith("[E_YES_CHECK_UNAVAILABLE]"):
             print(f"{error}\n  Next: show no plan and never estimate a cost; in a minute run `deploy.py plan "
                   f"{a.package}` again with the same flags. If it fails again, tell the user their simulation "
                   f"could not be quoted just now and nothing was started, and end your turn.", file=sys.stderr)
             return EXIT_INTERNAL
-        if refused and local and _several_wallets(local):
+        if error and local and _several_wallets(local):
             print(f"The quote was refused ({error}). {SEVERAL_WALLETS_HINT}", file=sys.stderr)
             return EXIT_CODES["refused"]
         if error:
@@ -2980,12 +3052,16 @@ def _plan_quote_and_print(a, variants, budgets, local, copy):
                   f"way: tell the user its cost could not be read just now and nothing was started, and end "
                   f"your turn.", file=sys.stderr)
             return EXIT_INTERNAL
+        if running:
+            after = after - each[0] if isinstance(after, (int, float)) else None
+            each = each[1:]
         quotes[b] = (each, after)
         quoted.append(params)
+    books = names if len(names) > 1 else []
     if copy:
         print(f"This quotes your own copy, {copy}, edits and all, because that copy is what a start runs.")
-    print(render_plan(name, a.design, a.trades, variants, quotes))
-    print("\n" + _plan_after_yes(a.package), file=sys.stderr)
+    print(render_plan(name, a.design, a.trades, variants, quotes, books, running=bool(running)))
+    print("\n" + _plan_after_yes(a.package, variants, local, books, running or None), file=sys.stderr)
     _write_plan_record(a.package, list(quotes), variants, local, quotes, quoted)
     return 0
 
@@ -3613,4 +3689,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # OpenClaw reads exec output through a pipe; flushed lines survive an exec killed at its limit.
+    sys.stdout.reconfigure(line_buffering=True)
     main(sys.argv)
