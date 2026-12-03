@@ -567,7 +567,7 @@ class MainUploadedNameEndsInATemplateId(unittest.TestCase):
                       _cli.run_cli, close._fetch.fetch_package, os.environ.get("SENPI_STRATEGIES_DIR"))
         self.root = Path(tempfile.mkdtemp())
         os.environ["SENPI_STRATEGIES_DIR"] = str(self.root)
-        self.closed, self.rows, self.fetched = [], [], []
+        self.closed, self.rows, self.sims, self.fetched = [], [], [], []
         outer = self
 
         class _FakeMCP:
@@ -580,7 +580,7 @@ class MainUploadedNameEndsInATemplateId(unittest.TestCase):
 
         def _list(mcp, timeout=15, statuses=None, why=None, simulation=False):
             want = {str(x).upper() for x in statuses} if statuses else None
-            return [dict(r) for r in ([] if simulation else outer.rows) if want is None or r["status"] in want]
+            return [dict(r) for r in (outer.sims if simulation else outer.rows) if want is None or r["status"] in want]
         _cli.list_strategies_or_none = _list
         _cli.list_runtimes_or_none = lambda *a, **k: []
         _cli.run_cli = lambda args, timeout=60: (0, "", "")
@@ -644,6 +644,15 @@ class MainUploadedNameEndsInATemplateId(unittest.TestCase):
             close.main(["close.py", "btc-hawk"])
         self.assertIn("--strategy-id", str(ctx.exception.code))
         self.assertEqual(self.closed, [])
+
+    def test_an_upload_with_only_a_simulation_names_the_simulation_close_and_fetches_nothing(self):
+        self.sims = [dict(self._UPLOAD, strategyId="simulation-upload")]
+        for args in (["btc-hawk"], ["btc-hawk", "--live"]):
+            with self.assertRaises(SystemExit) as ctx:
+                close.main(["close.py", *args])
+            self.assertIn("close.py btc-hawk --simulation", str(ctx.exception.code))
+        self.assertEqual((self.closed, self.fetched), ([], []))
+        self.assertFalse((self.root / "btc-hawk").exists())
 
 
 class UploadedCopyIds(unittest.TestCase):
