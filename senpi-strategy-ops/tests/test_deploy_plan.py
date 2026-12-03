@@ -745,24 +745,6 @@ class Plan(unittest.TestCase):
         deploy._open_simulations = lambda: rows
         self.addCleanup(lambda: setattr(deploy, "_open_simulations", orig))
 
-    def test_a_running_design_is_matched_by_its_wallet_names_not_its_book_names(self):
-        pkg = self._package("duo", ["long", "short"])
-        self._two_book_quote()
-        self._open([{"strategyName": "long", "strategyId": "simulation-x", "status": "ACTIVE"},
-                    {"strategyName": "short", "strategyId": "simulation-y", "status": "ACTIVE"}])
-        code, out, err = self._run(str(pkg), "--design", "fades BTC and ETH moves", "--trades", "a few times a week",
-                                   *self.VARIANTS)
-        self.assertEqual(code, 0, err)
-        self.assertIn("1. As designed:", out)
-
-    def test_an_unreadable_list_of_simulations_plans_as_before(self):
-        pkg = self._package("duo", ["long", "short"])
-        self._two_book_quote()
-        self._open(None)
-        code, out, err = self._run(str(pkg), "--design", "fades BTC and ETH moves", "--trades", "a few times a week",
-                                   *self.VARIANTS)
-        self.assertIn("1. As designed:", out)
-
     def test_a_hand_off_plan_quotes_its_batch_forked_from_the_source(self):
         code, _out, err = self._catalog("--forked-from", " 6f1c2b7e-3d4a-4b8e-9a10-0c5d7e2f1a99 ")
         self.assertEqual(code, 0, err)
@@ -1648,6 +1630,94 @@ def _leg_quote(params, legs, cap=20):
             for v in params["variants"] for leg in legs]
     return _answer("ok", {"requestId": params["requestId"], "dryRun": True, "budgetUsd": params["budgetUsd"],
                           "rows": rows, "creditsPerHourAfter": 10 * len(rows), "box": {}})
+
+
+class VariationsOfARunningDesignStartOnlyTheVariations(unittest.TestCase):
+    """On dev a user simulating their own two-book package asked for two variations of it: the plan quoted
+    the strategy as it is again, and the yes started a second billed copy beside the running one (60
+    credits an hour where 40 were asked). A design a plan of the package started, still running, is not
+    quoted or started again."""
+
+    BOOKS = ("swing", "scalp")
+    TWO = ("--variant", "lev3|scanner.inputs.maxLeverage=3|lower leverage",
+           "--variant", "slots2|strategy.slots=2|fewer slots")
+
+    def setUp(self):
+        ACatalogPlanStartsFromItsRecord.setUp(self)
+        self.open_ids = None
+        self.pkg = self.root / "my-spidey"
+        self.pkg.mkdir()
+        orig_open = deploy._open_simulations
+        self.addCleanup(lambda: setattr(deploy, "_open_simulations", orig_open))
+        deploy._open_simulations = lambda: (None if self.open_ids is None else
+                                            [{"strategyId": i, "status": "ACTIVE"} for i in self.open_ids])
+        self.sent = {}
+
+        def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            params = dict(params or {})
+            self.calls.append((method, params))
+            if method == HEALTH:
+                return _answer("ok", {"deploy": {"capabilities": CAPABILITIES}})
+            if method == BATCH:
+                legs = [{"label": f"{v['label']}:{b}", "row": v["label"], "leg": b} for v in params["variants"]
+                        for b in self.BOOKS]
+                if params.get("dryRun"):
+                    return _answer("ok", {"requestId": params["requestId"], "dryRun": True, "budgetUsd": 1000,
+                                          "creditsPerHourAfter": 10 * len(legs), "box": {},
+                                          "rows": [{**r, "status": "would_start", "creditsPerHour": 10}
+                                                   for r in legs]})
+                self.sent[params["requestId"]] = legs
+                return _answer("ok", {"requestId": params["requestId"], "dryRun": False,
+                                      "rows": [{**r, "status": "started", "phase": "queued"} for r in legs]})
+            if method == "senpi.simulations.batchStatus":
+                return _answer("ok", {"requestId": params["requestId"], "rows": [
+                    {**r, "status": "started", "phase": "live", "simulationId": f"simulation-{params['requestId']}-{n}"}
+                    for n, r in enumerate(self.sent[params["requestId"]], start=1)]})
+            if method == deploy.SETTINGS_METHOD:
+                return _answer("unknown_method", None, "unknown method")
+            raise AssertionError(f"unexpected gateway call {method}")
+        _cli.gateway_call = _gateway
+
+    _main = ACatalogPlanStartsFromItsRecord._main
+    _starts = ACatalogPlanStartsFromItsRecord._starts
+
+    def _plan_and_start(self, *variants):
+        code, out, err = self._main("plan", str(self.pkg), "--design", "d", "--trades", "t", *variants)
+        self.assertEqual(code, 0, err)
+        self.calls.clear()
+        code, _o, start_err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertEqual(code, 0, start_err)
+        [start] = self._starts()
+        return out, err, start
+
+    def _design_started(self):
+        _out, _err, start = self._plan_and_start()
+        self.assertEqual([v["label"] for v in start["variants"]], ["as-designed"])
+        return [f"simulation-{start['requestId']}-{n}" for n in (1, 2)]
+
+    def test_variations_of_a_running_design_quote_and_start_only_the_variations(self):
+        self.open_ids = self._design_started()
+        self.calls.clear()
+        out, err, start = self._plan_and_start(*self.TWO)
+        self.assertEqual([v["label"] for v in start["variants"]], ["lev3", "slots2"])
+        self.assertIn("2 variations of your running my-spidey simulation, which keeps running as it is.", out)
+        self.assertNotIn("As designed", out)
+        self.assertIn("All 2 versions × 2 books = 4 simulations: 40 credits an hour", out)
+        self.assertIn("already runs as a simulation", err)
+
+    def test_a_design_that_stopped_is_quoted_and_started_again(self):
+        self._design_started()
+        self.open_ids = ["simulation-someone-else"]
+        out, _err, start = self._plan_and_start(*self.TWO)
+        self.assertEqual([v["label"] for v in start["variants"]], ["as-designed", "lev3", "slots2"])
+        self.assertIn("1. As designed:", out)
+
+    def test_an_unreadable_list_of_simulations_quotes_the_design_as_before(self):
+        self._design_started()
+        self.open_ids = None
+        out, _err, start = self._plan_and_start(*self.TWO)
+        self.assertEqual([v["label"] for v in start["variants"]], ["as-designed", "lev3", "slots2"])
+        self.assertIn("1. As designed:", out)
 
 
 class APlanOfSeveralBooksCountsSimulations(unittest.TestCase):
