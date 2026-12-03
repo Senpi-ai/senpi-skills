@@ -3543,6 +3543,10 @@ def cmd_plan(a):
                     unread.append((v["label"], key, value))
                 elif _same_value(have, value):
                     raise PlanInputError(_design_value_refusal(v["label"], key, value))
+                else:
+                    split = _books_split_refusal(v["label"], key, value, _disk_book_values(a.package, key))
+                    if split:
+                        raise PlanInputError(split)
         budgets = [a.budget] if a.budget is not None else parse_budget_choices(a.budget_choices)
         if a.budget is not None and a.budget_choices is not None:
             raise PlanInputError("pass --budget (the user named one) or --budget-choices, not both")
@@ -3569,9 +3573,10 @@ def cmd_plan(a):
     listed = {}
     for label, key, value in unread:
         have = _listed_design_value(a.package, key, listed)
-        if have is not _MISSING and _same_value(have, value):
-            print(f"[INVALID_REQUEST] {_design_value_refusal(label, key, value)}. Nothing was quoted or started.",
-                  file=sys.stderr)
+        refusal = (_design_value_refusal(label, key, value) if have is not _MISSING and _same_value(have, value)
+                   else _books_split_refusal(label, key, value, _listed_book_values(a.package, key, listed)))
+        if refusal:
+            print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
             return EXIT_CODES["refused"]
     # + 2: the health read, and one more quote when the first names more books than the batches were split for
     begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label, local)) + 2))
@@ -4235,58 +4240,100 @@ def cmd_resume_batch(a):
         end_command_budget()
 
 
-def _design_value(ref, key):
-    """The value the design's runtime.yaml already has for a variation key, or _MISSING when the package
-    is not on disk or does not name it. `strategy.<k>`, `scanner.inputs.<name>` (or a bare input name),
-    `entry.<path>`, `exit.<path>`, `risk.<path>`."""
-    try:
-        pkg_dir = _pkg.resolve_pkg_dir(ref)
-    except Exception:  # noqa: BLE001 — no package on disk: nothing to compare with
-        return _MISSING
-    docs = []
-    for rt in sorted(Path(pkg_dir).glob("runtime.yaml")) + sorted(Path(pkg_dir).glob("*/runtime.yaml")):
-        try:
-            doc = _pkg.yaml.safe_load(rt.read_text())
-        except Exception:  # noqa: BLE001 — an unreadable runtime is validate's to report
-            continue
-        if isinstance(doc, dict):
-            docs.append(doc)
+def _doc_value(doc, key):
+    """The value one runtime.yaml has for a variation key, or _MISSING. `strategy.<k>`, `scanner.inputs.<name>`
+    (or a bare input name), `entry.<path>`, `exit.<path>`, `risk.<path>`."""
     parts = key.split(".")
     if parts[:2] == ["scanner", "inputs"]:
         parts = parts[2:]
-    for doc in docs:
-        if len(parts) == 1 or key.startswith("scanner.inputs."):
-            for sc in doc.get("scanners") or []:
-                inputs = sc.get("inputs") if isinstance(sc, dict) else None
-                if isinstance(inputs, dict) and len(parts) == 1 and parts[0] in inputs:
-                    return inputs[parts[0]]
-            continue
-        node = doc
-        for p in parts:
-            if not isinstance(node, dict) or p not in node:
-                node = _MISSING
-                break
-            node = node[p]
-        if node is not _MISSING:
-            return node
+    if len(parts) == 1 or key.startswith("scanner.inputs."):
+        for sc in doc.get("scanners") or []:
+            inputs = sc.get("inputs") if isinstance(sc, dict) else None
+            if isinstance(inputs, dict) and len(parts) == 1 and parts[0] in inputs:
+                return inputs[parts[0]]
+        return _MISSING
+    node = doc
+    for p in parts:
+        if not isinstance(node, dict) or p not in node:
+            return _MISSING
+        node = node[p]
+    return node
+
+
+def _design_value(ref, key):
+    """The value the design's runtime.yaml already has for a variation key, or _MISSING when the package
+    is not on disk or does not name it."""
+    for _book, doc in _runtime_books(ref):
+        have = _doc_value(doc, key)
+        if have is not _MISSING:
+            return have
     return _MISSING
 
 
-def _runtime_docs(ref):
-    """Every runtime.yaml of `ref` on disk, parsed, or [] when the package is not here."""
+def _runtime_books(ref):
+    """`(book, parsed runtime.yaml)` for every runtime of `ref` on disk (book = its instance dir), or []."""
     try:
-        pkg_dir = _pkg.resolve_pkg_dir(ref)
-    except Exception:  # noqa: BLE001 — no package on disk
+        pkg_dir = Path(_pkg.resolve_pkg_dir(ref))
+    except Exception:  # noqa: BLE001 — no package on disk: nothing to compare with
         return []
-    docs = []
-    for rt in sorted(Path(pkg_dir).glob("runtime.yaml")) + sorted(Path(pkg_dir).glob("*/runtime.yaml")):
+    books = []
+    for rt in sorted(pkg_dir.glob("runtime.yaml")) + sorted(pkg_dir.glob("*/runtime.yaml")):
         try:
             doc = _pkg.yaml.safe_load(rt.read_text())
         except Exception:  # noqa: BLE001 — an unreadable runtime is validate's to report
             continue
         if isinstance(doc, dict):
-            docs.append(doc)
-    return docs
+            books.append((rt.parent.name, doc))
+    return books
+
+
+def _disk_book_values(ref, key):
+    """Each book's own value for a variation key, from the files on disk: `{book: value}`."""
+    out = {}
+    for book, doc in _runtime_books(ref):
+        have = _doc_value(doc, key)
+        if have is not _MISSING:
+            out[book] = have
+    return out
+
+
+def _listed_book_values(ref, key, cache):
+    """Each book's own value for a variation key as `senpi.strategies.settings` lists it, or {}."""
+    answer = _settings_answer(ref, cache)
+    if answer is None:
+        return {}
+    wanted = {key} if key.startswith("scanner.inputs.") or "." in key else {key, f"scanner.inputs.{key}"}
+    hit = lambda st: isinstance(st, dict) and (st.get("key") in wanted or wanted & set(st.get("alsoSets") or []))
+    if isinstance(answer.get("settings"), list):
+        for st in answer["settings"]:
+            if hit(st) and isinstance(st.get("values"), dict):
+                return dict(st["values"])
+        return {}
+    out = {}
+    for inst in answer.get("instances") or []:
+        if isinstance(inst, dict):
+            for st in inst.get("settings") or []:
+                if hit(st) and "value" in st:
+                    out[str(inst.get("name") or "?")] = st["value"]
+    return out
+
+
+def _books_split_refusal(label, key, value, books):
+    """A refusal when one value for every book would raise one book's own value and lower another's (the
+    batch writes a row's settings to every book alike), else None. A value that moves every book the same
+    way, or a key every book shares, is quoted."""
+    nums = {b: v for b, v in books.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if len(nums) < 2 or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not min(nums.values()) < value < max(nums.values()):
+        return None
+    each = ", ".join(f"{b} {v:g}" for b, v in nums.items())
+    moves = ", ".join(f"{b} {v:g} to {value:g}" for b, v in nums.items())
+    return (f"--variant {label}: each book has its own {key} ({each}), and a variation sets one value on every "
+            f"book, so {key}={value:g} would move {moves}: up for one book and down for another. A "
+            f"variation cannot change each book's own value (half, double, etc.) yet. Tell the user that, with "
+            f"each book's value, and ask for one value for every book, below all of them or above all of them; "
+            f"never describe it as changing each book's own value")
 
 
 def _bare_key_paths(docs, name):
@@ -4316,7 +4363,7 @@ def _full_setting_keys(ref, variant):
     out = {}
     for key, value in variant["settings"].items():
         if "." not in key:
-            docs = _runtime_docs(ref) if docs is None else docs
+            docs = [doc for _b, doc in _runtime_books(ref)] if docs is None else docs
             paths = _bare_key_paths(docs, key)
             if len(paths) > 1:
                 raise PlanInputError(f"--variant {variant['label']}: {key} is in more than one place in this "
@@ -4341,17 +4388,7 @@ def _listed_design_value(ref, key, cache):
     _MISSING. One read per plan (`cache`). A key several books list with different values has no single design
     value, so it is _MISSING; so is any read that fails or a runtime without the method: the check then does
     not run, as it did not before."""
-    if "answer" not in cache:
-        cache["answer"] = None
-        params, _note, bad = _settings_params(ref)
-        if not bad:
-            r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
-            payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
-            if payload is not None and payload.get("ok") is not False:
-                answer = payload.get("answer", payload)
-                if _settings_readable(answer):
-                    cache["answer"] = answer
-    answer = cache["answer"]
+    answer = _settings_answer(ref, cache)
     if answer is None:
         return _MISSING
     wanted = {key} if key.startswith("scanner.inputs.") or "." in key else {key, f"scanner.inputs.{key}"}
@@ -4364,6 +4401,21 @@ def _listed_design_value(ref, key, cache):
     if not values or any(not _same_value(values[0], other) for other in values[1:]):
         return _MISSING
     return values[0]
+
+
+def _settings_answer(ref, cache):
+    """`senpi.strategies.settings` for `ref`, read once per plan (`cache`), or None when it cannot be read."""
+    if "answer" not in cache:
+        cache["answer"] = None
+        params, _note, bad = _settings_params(ref)
+        if not bad:
+            r = _gw(SETTINGS_METHOD, params, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+            payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
+            if payload is not None and payload.get("ok") is not False:
+                answer = payload.get("answer", payload)
+                if _settings_readable(answer):
+                    cache["answer"] = answer
+    return cache["answer"]
 
 
 def _same_value(a, b):
