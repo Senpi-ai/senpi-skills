@@ -15,7 +15,9 @@ ls-refs on github.com (not under that limit). The listing is kept in $SENPI_CATA
 (default ~/.cache/senpi), in the file the runtime's catalog fetch (src/deploy/batch/catalog-fetch.ts)
 reads and writes too, until the head moves; with the head unknown, for ten minutes; and served
 however old when catalog.json cannot be read. Only an id catalog.json lacks lists the repo tree
-through api.github.com, once per fetch.
+through api.github.com, once per fetch. While catalog.json carries no file lists at all, the listing
+is the repo tree from api.github.com instead (no `catalog` key), kept ten minutes and served however
+old when GitHub refuses: at most one API call every ten minutes.
 
   fetch_package("spider", _pkg.strategies_root())   # -> writes <root>/spider/... , returns the dir
 
@@ -147,6 +149,8 @@ def _read_listing(path, repo, ref):
     if (not isinstance(listing, dict) or listing.get("repo") != repo or listing.get("ref") != ref
             or not isinstance(listing.get("fetchedAt"), (int, float)) or not isinstance(listing.get("paths"), list)):
         return None
+    if "catalog" in listing and not (isinstance(listing["catalog"], dict) and listing["catalog"]):
+        return None  # an empty catalog (3.43.47 wrote one for catalog.json without files) is no listing, nor a tree listing
     return listing
 
 
@@ -201,17 +205,21 @@ def _catalog_from_json(raw):
 def _catalog_listing(repo, ref, timeout):
     """The listing: {repo, ref, fetchedAt, sha?, paths, catalog?} (the file the runtime's catalog
     fetch shares). Kept while the ref's head is the commit it was read at; with the head unknown,
-    for ten minutes. Else catalog.json is read from raw at the head."""
+    for ten minutes. Else catalog.json is read from raw at the head. A catalog.json with no file
+    lists gives the repo tree instead (no `catalog`), kept ten minutes."""
     now = _now()
     path = _listing_file(repo, ref)
     cached = _read_listing(path, repo, ref)
     head = _ref_head(repo, ref, timeout)
-    has_catalog = bool(cached) and isinstance(cached.get("catalog"), dict)
+    has_catalog = bool(cached) and "catalog" in cached
+    fresh = bool(cached) and 0 <= now * 1000 - cached["fetchedAt"] < LISTING_FRESH_S * 1000
     if has_catalog:
         if head and cached.get("sha") == head:
             return cached
-        if head is None and now * 1000 - cached["fetchedAt"] < LISTING_FRESH_S * 1000:
+        if head is None and fresh:
             return cached
+    elif fresh and (head is None or cached.get("sha") == head):
+        return cached
     at = head or ref
     status, raw, headers, err = None, b"", {}, None
     try:
@@ -220,6 +228,10 @@ def _catalog_listing(repo, ref, timeout):
     except Exception as e:  # noqa: BLE001
         err = e
     catalog = _catalog_from_json(raw) if status == 200 else None
+    if catalog == {}:
+        if cached and not has_catalog and fresh:
+            return cached  # the head moved within ten minutes: the tree listing still stands
+        return _tree_listing(repo, ref, at, head, cached, path, now, timeout)
     if catalog is None:
         if cached:
             return cached
@@ -241,6 +253,22 @@ def _catalog_listing(repo, ref, timeout):
     return listing
 
 
+def _tree_listing(repo, ref, at, head, cached, path, now, timeout):
+    """The listing while catalog.json carries no file lists: the repo tree from api.github.com (one
+    call), cached without `catalog`; when GitHub refuses or fails, any cached listing however old."""
+    try:
+        paths = _repo_tree(repo, ref, at, timeout, "catalog.json lists no files")
+    except FetchError:
+        if cached:
+            return cached
+        raise
+    listing = {"repo": repo, "ref": ref, "fetchedAt": int(now * 1000), "paths": paths}
+    if head:
+        listing["sha"] = head
+    _write_listing(path, listing)
+    return listing
+
+
 def _packages(paths):
     """{id: [(path under strategies/<id>/, None)]} from repo paths: no digest to check."""
     out = {}
@@ -251,12 +279,15 @@ def _packages(paths):
     return out
 
 
-def _tree_packages(repo, ref, at, timeout):
-    """Every strategies/<id>/ in the repo tree: one api.github.com call, for an id catalog.json lacks."""
-    status, raw, headers = _get("api.github.com", f"/repos/{repo}/git/trees/{at}?recursive=1",
-                                "application/vnd.github+json", timeout)
+def _repo_tree(repo, ref, at, timeout, why):
+    """Every file path in the repo tree at `at`: one api.github.com call."""
+    try:
+        status, raw, headers = _get("api.github.com", f"/repos/{repo}/git/trees/{at}?recursive=1",
+                                    "application/vnd.github+json", timeout)
+    except Exception as e:  # noqa: BLE001
+        raise FetchError(f"GitHub tree API unreachable for {repo}@{ref}: {e}")
     print(f"[senpi-strategy-ops] listed the repo tree at {at[:12]} through api.github.com "
-          f"(HTTP {status}): the id is not in catalog.json", file=sys.stderr)
+          f"(HTTP {status}): {why}", file=sys.stderr)
     if status in (403, 429):
         raise FetchError(_refusal(status, headers, "the repo tree listing", repo, ref, _now()))
     if status != 200:
@@ -265,7 +296,7 @@ def _tree_packages(repo, ref, at, timeout):
         tree = json.loads(raw).get("tree", [])
     except (ValueError, AttributeError) as e:
         raise FetchError(f"bad tree JSON from GitHub: {e}")
-    return _packages(t["path"] for t in tree if t.get("type") == "blob" and isinstance(t.get("path"), str))
+    return [t["path"] for t in tree if t.get("type") == "blob" and isinstance(t.get("path"), str)]
 
 
 def _resolve(strategy_id, packages):
@@ -351,7 +382,7 @@ def fetch_package(strategy_id, dest_root, ref=None, repo=None, timeout=30):
         packages = _packages(listing["paths"])
     base = _resolve(strategy_id, packages)
     if base is None and isinstance(catalog, dict):
-        packages = _tree_packages(repo, ref, at, timeout)
+        packages = _packages(_repo_tree(repo, ref, at, timeout, "the id is not in catalog.json"))
         base = _resolve(strategy_id, packages)
     if base is None:
         raise CatalogNotFound(
