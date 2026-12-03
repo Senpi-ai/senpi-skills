@@ -82,3 +82,27 @@ def test_the_listing_file_is_the_one_the_runtime_reads(tmp_path, remote):
     listing = json.load(open(f))
     assert listing == {"repo": "Senpi-ai/senpi-skills", "ref": "main", "fetchedAt": 1_000_000_000,
                        "paths": ["strategies/hawk/strategy.yaml", "strategies/hawk/main/runtime.yaml"]}
+
+
+_CATALOG_IDS = _fetch.catalog_ids  # conftest stubs it for every other test
+
+
+def test_catalog_ids_come_from_the_listing_however_old(tmp_path, remote):
+    _fetch.fetch_package("hawk", tmp_path / "a")
+    remote.now += 86_400
+    remote.tree_status = 403
+    assert _CATALOG_IDS() == {"hawk"}
+
+
+def test_catalog_ids_come_from_raw_catalog_json_without_a_listing(remote, monkeypatch):
+    monkeypatch.setattr(_fetch, "_get", lambda host, path, accept, timeout: (
+        (200, json.dumps({"skills": [{"id": "hawk"}, {"id": "polar"}]}).encode(), {})
+        if host == "raw.githubusercontent.com" and path.endswith("/strategies/catalog.json") else (403, b"", {})))
+    assert _CATALOG_IDS() == {"hawk", "polar"}
+
+
+def test_catalog_ids_are_unknown_when_raw_is_unreachable(remote, monkeypatch):
+    def refused(*a):
+        raise ConnectionRefusedError(111, "refused")
+    monkeypatch.setattr(_fetch, "_get", refused)
+    assert _CATALOG_IDS() is None

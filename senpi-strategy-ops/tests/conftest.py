@@ -17,6 +17,13 @@ def _own_catalog_cache(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _catalog_ids_unread(monkeypatch):
+    """No test reads the catalog's ids from raw: none is known unless a test names them."""
+    import _fetch
+    monkeypatch.setattr(_fetch, "catalog_ids", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _simulations_on(monkeypatch):
     """The account's Senpi MCP lists the simulation create unless a test says otherwise: no test reads the network."""
     monkeypatch.setattr(mcp_client.MCPClient, "list_tools", lambda self, *a, **k: list(SIMULATIONS_ON), raising=False)
