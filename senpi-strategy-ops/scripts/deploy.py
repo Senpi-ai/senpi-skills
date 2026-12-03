@@ -771,6 +771,29 @@ def _hours_left_line(left, per_hour):
             f"once these start.")
 
 
+def _credits_short(left, each, after):
+    """`(fits, planned)` when `left` credits do not cover the first hour of every planned row (`each`, credits an
+    hour per row in start order) next to what already runs (`after` less the rows), else None. `fits` is how
+    many rows from the first do fit: what simulation-service admits, one more hour of every open simulation
+    plus the new one, row by row. None also when a figure is missing."""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if not num(left) or not num(after) or not isinstance(each, list) or not each or not all(map(num, each)):
+        return None
+    if after <= left:
+        return None
+    hour, fits = after - sum(each), 0
+    for c in each:
+        hour += c
+        if hour > left:
+            break
+        fits += 1
+    return fits, len(each)
+
+
+def _fit_words(fits, planned):
+    return f"none of these {planned} simulations" if fits == 0 else f"{fits} of these {planned} simulations"
+
+
 def _quote_lines(payload, books=()):
     """The runtime's simulation quote in words. A field the runtime did not send is left out.
     Each book (instance) is its own simulation, so a package of several is quoted as that many."""
@@ -3669,11 +3692,14 @@ def cmd_plan(a):
     except (PlanInputError, _fork.ForkError) as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    local = _plan_source_is_local(a.package)
+    refusal = _open_plan_refusal(a.package, variants, design_label, budgets, getattr(a, "new_request", False))
+    if refusal is not None:
+        return refusal
     off = _simulations_off(a.package)
     if off is not None:
         print(off[1], file=sys.stderr)
         return off[0]
-    local = _plan_source_is_local(a.package)
     running = bool(variants) and _plan_has_design(variants, design_label, local) and _design_runs(a.package, a.package if local else None)
     refusal = _started_batch_guard(_plan_key(a.package), _batch_rows(
         _plan_batches(variants, design_label, local, baseline=False if running else None),
@@ -3857,10 +3883,20 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
                         design_label=design_label, with_design=with_design).split("\n")
     if replaces:
         lines.insert(-1, f"Replaces {_replaced_name(replaces)}: it stops only once this one is running.")
-    hours = _hours_left_line(_credits_balance(), quotes[budgets[0]][1]) if len(budgets) == 1 else None
+    left = _credits_balance() if len(budgets) == 1 else None
+    hours = _hours_left_line(left, quotes[budgets[0]][1]) if left is not None else None
     if hours:
         lines.insert(-1, hours)
+    short = _credits_short(left, *quotes[budgets[0]]) if left is not None else None
+    if short:
+        lines.insert(-1, f"These won't all start: your {left:,.0f} credits cover {_fit_words(*short)} for their "
+                         f"first hour next to what already runs, and a plan starts all of them or none.")
     print("\n".join(lines))
+    if short:
+        print(f"Tell the user the line about their credits before you ask. On a yes, start-plan refuses the whole "
+              f"plan and starts nothing unless their credits cover it then. They can top up credits at senpi.ai"
+              + (f", or pick {short[0]} of them: then run plan again with only those --variant lines and "
+                 f"--new-request." if short[0] else "."), file=sys.stderr)
     print("\n" + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from),
           file=sys.stderr)
     if running:
@@ -3908,6 +3944,7 @@ def _write_plan_record(ref, budgets, variants, quoted, quotes=None, forked_from=
              **({"forked_from": forked_from} if forked_from else {}),
              **({"design_label": design_label} if design_label else {}),
              **({"replaces": replaces} if replaces else {}),
+             **({"session": _chat_session()} if _chat_session() else {}),
              "at": time.time()}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -3924,6 +3961,54 @@ def _plan_record(ref):
     except (OSError, ValueError):
         return None
     return rec if isinstance(rec, dict) else None
+
+
+OPEN_PLAN_TTL_S = 3600   # how long a plan nobody started holds its package against a second plan
+
+
+def _chat_session():
+    return os.environ.get(_cli.CHAT_SESSION_ENV, "").strip() or None
+
+
+def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
+    """None to quote, else the exit code of a refusal: a plan of `ref` that did not start is on record from the
+    last hour in this chat (the runtime names the chat in every exec), and this one is not a larger plan holding
+    all of its rows. On dev an agent quoted 49 variations as three plans of 19, 20 and 10, each replacing the
+    last record, then planned all 49 again after the user's "go", which made the runtime refuse the start as a
+    quote the user had not answered."""
+    rec = _plan_record(ref)
+    if (new_request or not rec or rec.get("startedAs") or rec.get("startedBatches")
+            or not isinstance(rec.get("at"), (int, float)) or time.time() - rec["at"] > OPEN_PLAN_TTL_S
+            or not _chat_session() or rec.get("session") != _chat_session()):
+        return None
+    old = [r for b in rec.get("batches") or [] for r in b if isinstance(r, dict)]
+    have = {_row_hash(r) for r in rec.get("variants") or [] if isinstance(r, dict)} | (
+        {"design:" + rec["design_label"].lower()} if isinstance(rec.get("design_label"), str) else set())
+    want = {_row_hash(r) for r in variants} | ({"design:" + design_label.lower()} if design_label else set())
+    same_money = sorted(rec.get("budgets") or []) == sorted(budgets)
+    if want > have or (want == have and not same_money):
+        return None
+    key, n = _plan_key(ref), len(old)
+    labels = [str(r.get("label")) for r in old]
+    shown = ", ".join(labels[:5]) + (f" and {n - 5} more" if n > 5 else "")
+    ago = max(1, round((time.time() - rec["at"]) / 60))
+    head = (f"a plan of {key} with {n} simulation{'s' if n != 1 else ''} ({shown}), quoted {ago} minute"
+            f"{'s' if ago != 1 else ''} ago, is on record and has not started")
+    start = f"`deploy.py start-plan {ref} --user-said-yes`"
+    if want == have:
+        print(f"[E_PLAN_ON_RECORD] Nothing was quoted: this exact plan is on record. {head[0].upper()}{head[1:]}.\n"
+              f"  Next: if the user said yes to it in a message after it was shown, run {start} now. Never quote "
+              f"it again: a quote made after their yes is one they have not answered, and the start is then "
+              f"refused. If they have not seen it yet, relay that plan as it printed and end your turn.",
+              file=sys.stderr)
+    else:
+        print(f"[E_ONE_PLAN] Nothing was quoted: {head}. One plan holds every variation: run plan once with all "
+              f"--variant lines, the ones already quoted plus the new ones, however many. It splits them into "
+              f"batches of 20 itself, and one yes starts them all. Never quote a request in parts.\n"
+              f"  Next: if the user said yes to that plan in a message after it was shown, run {start}. Only if "
+              f"their latest message asked for a different set of versions than that plan, re-run this with "
+              f"--new-request.", file=sys.stderr)
+    return EXIT_CODES["refused"]
 
 
 def _note_started(ref, rec, request_ids, rows_by_rid=None):
@@ -4258,6 +4343,8 @@ def cmd_start_plan(a):
                                        getattr(a, "again", False))
         if refusal is not None:
             return refusal
+        if not earlier and _credits_refusal(a.package, rec, budget, budget_flag, plan_flag):
+            return EXIT_CODES["refused"]
         sent, refused, unconfirmed, ids, rows_by_rid = [], [], [], [], {}
         for n, batch in enumerate(batches, start=1):
             rid = _plan_request_id(key, rec, budget, n)
@@ -4320,6 +4407,35 @@ def cmd_start_plan(a):
                                        f"once: it waits for the started batches and stops it only when they run")
     finally:
         end_command_budget()
+
+
+def _credits_refusal(ref, rec, budget, budget_flag, plan_flag):
+    """True after printing `[E_CREDITS_SHORT]` when the credits left do not cover the first hour of every row
+    the plan quoted at `budget` next to what ran then. simulation-service admits one simulation at a time on a
+    balance that falls while the batches start, so a request that does not fit before batch 1 starts part of
+    itself and bills it. An unread balance or a plan recorded with no costs starts as before."""
+    cost = next((c[1:] for c in rec.get("costs") or [] if isinstance(c, list) and len(c) == 3
+                 and isinstance(c[0], (int, float)) and abs(c[0] - budget) < 0.005), None)
+    if cost is None:
+        return False
+    left = _credits_balance()
+    short = _credits_short(left, *cost)
+    if left is None:
+        print("note: the credits left could not be read, so whether they cover this plan was not checked.",
+              file=sys.stderr)
+    if not short:
+        return False
+    running = cost[1] - sum(cost[0])
+    print(f"[E_CREDITS_SHORT] Nothing was started: your {left:,.0f} credits cover the first hour of "
+          f"{_fit_words(*short)}, not all {short[1]}, next to what already runs ({running:g} credits an hour). "
+          f"A plan starts all of its simulations or none.\n"
+          f"  Next: tell the user that in your words: they can top up credits at senpi.ai and say go again"
+          + (f", or pick {short[0]} of them" if short[0] else "") + f". After a top-up and their go, re-run "
+          f"`deploy.py start-plan {ref}{budget_flag} --user-said-yes` unchanged"
+          + (f"; for the ones they pick, `deploy.py plan {ref}{plan_flag} --new-request` with only those "
+             f"--variant lines, relayed, and start-plan on their yes to it" if short[0] else "")
+          + ". Never start part of it another way.", file=sys.stderr)
+    return True
 
 
 NOT_DISPATCHED = ("budget_spent", "unknown_method", "cli_parse", "spawn_failed")
@@ -4790,6 +4906,9 @@ def _main(argv):
     pp.add_argument("--again", action="store_true",
                     help="Skip the check for a batch of these same versions already running. Only for when the user "
                             "explicitly asks to run the same versions again alongside the running ones.")
+    pp.add_argument("--new-request", dest="new_request", action="store_true",
+                    help="Replace a plan of this package that has not started. Only when the user's latest "
+                         "message asked for a different set of versions than that plan.")
     pp.add_argument("--forked-from", dest="forked_from", default=None, metavar="STRATEGY_ID",
                     help="The hand-off's `Source strategy id`: the batch's forkedFrom, so every variation records "
                          "that strategy as its parent. start-plan sends what the plan recorded.")
