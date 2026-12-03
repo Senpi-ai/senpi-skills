@@ -36,8 +36,10 @@ class BatchIsShownWithItsCostBeforeAnyCreate(unittest.TestCase):
         self.assertIn("except for what `plan` cannot quote (`parentId`, budgets that differ):", VARIATIONS)
 
     def test_every_variation_is_one_plan_and_one_yes_and_a_refusal_is_a_stop(self):
-        self.assertIn("**All variations asked go in ONE `plan`; ONE `start-plan` on the yes starts all**", VARIATIONS)
-        self.assertIn("never batch by batch, never `plan` after the yes", VARIATIONS)
+        self.assertIn("**All variations asked go in ONE `plan`, however many (50 is one plan: it splits them into "
+                      "batches of 20 itself); ONE `start-plan` on the yes starts all**", VARIATIONS)
+        self.assertIn("never one plan per batch, never `plan` after the yes", VARIATIONS)
+        self.assertIn("`start-plan` then starts all or nothing (`E_CREDITS_SHORT`: its `Next:`)", VARIATIONS)
         self.assertNotIn("second batch", VARIATIONS)
         self.assertIn("`E_BATCH_TOO_LARGE`, `E_NO_QUOTE` or `E_NO_PLAN` = stop: never start it another way", VARIATIONS)
 
