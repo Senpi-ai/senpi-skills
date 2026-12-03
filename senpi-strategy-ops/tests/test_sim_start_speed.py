@@ -4,7 +4,8 @@
 - The validate before a simulation start measures (`--measure`), so the deploy job does not run the
   scanner again to size it. A live deploy validates as before.
 - A package's instance directories are validated side by side, and their messages stay in dir order.
-- `deploy.py batch-wait <requestId>` reads the batch until no row is still starting, in one command.
+- `deploy.py batch-wait <requestId>` reads the batch until no row is still starting, or for 45 s, so
+  the call ends inside the exec limit the agent sets.
 
     python3 -m pytest senpi-strategy-ops/tests/test_sim_start_speed.py -q
 """
@@ -211,9 +212,9 @@ class BatchWait(_Patched):
         self.assertGreater(len(self.calls), 3)
         self.assertIn("deploying (install)", out)
 
-    def test_the_default_budget_is_about_four_minutes(self):
+    def test_the_default_budget_ends_inside_an_agents_exec_limit(self):
         self._run([_gw(payload=_answer(_row("base", "deploying")))])
-        self.assertTrue(200 <= self.clock - 1000.0 <= 260, self.clock - 1000.0)
+        self.assertTrue(30 <= self.clock - 1000.0 <= 60, self.clock - 1000.0)
 
     def test_json_is_one_document_with_the_rows(self):
         code, out, _err = self._run([_gw(payload=_answer(_row("base", "live", "running")))], "--json")
