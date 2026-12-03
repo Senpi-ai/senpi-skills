@@ -287,6 +287,20 @@ def gateway_argv(method, params=None, rpc_timeout_ms=READ_RPC_MS):
             "--params", json.dumps(params or {}, allow_nan=False)]
 
 
+# The chat the agent's exec runs in, set by the runtime's tool hook. A simulation quote carries it so
+# the user's yes is matched to the chat that showed the quote.
+CHAT_SESSION_ENV = "SENPI_CHAT_SESSION"
+
+
+def with_chat_session(method, params):
+    """`params` of a batch dry run with `chatSession` from the exec's env; anything else unchanged."""
+    session = os.environ.get(CHAT_SESSION_ENV, "").strip()
+    if (method != "senpi.simulations.startBatch" or not isinstance(params, dict)
+            or params.get("dryRun") is not True or not session or "chatSession" in params):
+        return params
+    return {**params, "chatSession": session}
+
+
 def gateway_call(method, params=None, rpc_timeout_ms=READ_RPC_MS, timeout_s=READ_WALL_S):
     """Call one gateway method directly. Returns a dict, never raises:
 
@@ -308,7 +322,7 @@ def gateway_call(method, params=None, rpc_timeout_ms=READ_RPC_MS, timeout_s=READ
     r = {"kind": None, "payload": None, "code": None, "message": None, "rc": None, "stderr": "",
          "argv": None, "elapsed": None, "transport": None}
     try:
-        argv = gateway_argv(method, params, rpc_timeout_ms)
+        argv = gateway_argv(method, with_chat_session(method, params), rpc_timeout_ms)
     except (TypeError, ValueError) as e:
         r.update(kind="cli_parse", message=f"params are not valid JSON: {e}")
         return r

@@ -530,5 +530,32 @@ class OutputAndExitCodesUnchanged(unittest.TestCase):
         self.assertFalse(any(c[:3] == ["openclaw", "senpi", "deploy"] for c in calls))
 
 
+class QuoteNamesItsChat(unittest.TestCase):
+    """A simulation quote names the chat the agent's exec runs in. The runtime's tool hook puts it in
+    SENPI_CHAT_SESSION; the gateway method cannot see it otherwise (on a daemon box, the quote is
+    made in another process), so the call carries it as `chatSession`."""
+
+    def setUp(self):
+        self._real, self.sent = _cli._spawn, []
+        _cli._spawn = lambda argv, timeout: self.sent.append(json.loads(argv[-1])) or (0, "{}", "", False, None)
+
+    def tearDown(self):
+        _cli._spawn = self._real
+
+    def test_a_dry_run_of_a_batch_carries_the_exec_chat(self):
+        with mock.patch.dict(os.environ, {"SENPI_CHAT_SESSION": "agent:main:dashboard:abc"}):
+            _cli.gateway_call("senpi.simulations.startBatch", {"requestId": "q1", "dryRun": True})
+        self.assertEqual(self.sent, [{"requestId": "q1", "dryRun": True, "chatSession": "agent:main:dashboard:abc"}])
+
+    def test_a_start_another_method_or_no_chat_in_the_env_is_sent_as_it_is(self):
+        with mock.patch.dict(os.environ, {"SENPI_CHAT_SESSION": "agent:main:dashboard:abc"}):
+            _cli.gateway_call("senpi.simulations.startBatch", {"requestId": "s1", "userSaidYes": True})
+            _cli.gateway_call("senpi.deploy.status", {"dryRun": True})
+        with mock.patch.dict(os.environ, {}, clear=True):
+            _cli.gateway_call("senpi.simulations.startBatch", {"requestId": "q2", "dryRun": True})
+        self.assertEqual(self.sent, [{"requestId": "s1", "userSaidYes": True}, {"dryRun": True},
+                                     {"requestId": "q2", "dryRun": True}])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1134,7 +1134,7 @@ class DeploySimulation(unittest.TestCase):
         self.assertIn("senpi.deploy.startSimulation", text)
         self.assertNotIn("senpi.deploy.start ", text)
 
-    def test_the_parser_takes_simulation_on_create_and_runtime(self):
+    def test_a_live_runtime_and_a_live_create_stay_on_the_deploy_verb(self):
         seen = []
         orig = deploy.run_deploy, deploy.ensure_pkg, deploy._fork_for_deploy, deploy.outside_durable_root, \
             deploy.full_validate, deploy.start_request_ids_supported
@@ -1145,27 +1145,15 @@ class DeploySimulation(unittest.TestCase):
         deploy.outside_durable_root = lambda p, cmd, simulation=False, **k: None
         deploy.full_validate = lambda p: []
         deploy.start_request_ids_supported = lambda log, as_json=False: True
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp, True)
-        old_root = os.environ.get("SENPI_STRATEGIES_DIR")
-        os.environ["SENPI_STRATEGIES_DIR"] = tmp
-        self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old_root) if old_root is not None
-                        else os.environ.pop("SENPI_STRATEGIES_DIR", None))
-        def _quoted():
-            deploy._write_plan_record("omega", [30.0], [], None)  # the user saw omega quoted at $30 by `plan`,
-            rec = deploy._plan_record_path("omega")            # in a turn before this one
-            rec.write_text(json.dumps({**json.loads(rec.read_text()), "at": time.time() - deploy.PLAN_MIN_GAP_S - 1}))
         try:
-            for argv in (["create", "omega", "--budget", "30", "--simulation", "--user-said-yes"],
-                         ["runtime", "omega", "--budget", "30", "--simulation", "--user-said-yes"],
+            for argv in (["runtime", "omega", "--budget", "30"],
                          ["create", "omega", "--budget", "30"]):
-                _quoted()
                 with self.assertRaises(SystemExit):
                     deploy.main(["deploy.py", *argv])
         finally:
             (deploy.run_deploy, deploy.ensure_pkg, deploy._fork_for_deploy, deploy.outside_durable_root,
              deploy.full_validate, deploy.start_request_ids_supported) = orig
-        self.assertEqual(seen, [("create", True), ("runtime", True), ("create", False)])
+        self.assertEqual(seen, [("runtime", False), ("create", False)])
 
 
 class VerifySeesSimulations(unittest.TestCase):

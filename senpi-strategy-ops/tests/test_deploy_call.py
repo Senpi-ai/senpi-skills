@@ -9,11 +9,8 @@ through `openclaw gateway call`, which answers on a plugin-mode box as well as a
 import contextlib
 import io
 import json
-import os
 import re
-import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,12 +30,6 @@ def _gw(kind, payload=None, message=None, rc=0):
 
 class Call(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp, True)
-        old = os.environ.get("SENPI_STRATEGIES_DIR")
-        os.environ["SENPI_STRATEGIES_DIR"] = tmp
-        self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old) if old is not None
-                        else os.environ.pop("SENPI_STRATEGIES_DIR", None))
         self._orig = _cli.gateway_call
         self.calls = []
         self.answer = _gw("ok", payload={"strategyId": "hawk", "settings": {"leverage": 3}})
@@ -71,16 +62,19 @@ class Call(unittest.TestCase):
     def test_every_method_the_skill_names_is_callable(self):
         for method in ("senpi.packages.list", "senpi.packages.get", "senpi.simulations.startBatch",
                        "senpi.simulations.batchStatus"):
-            params = '{"dryRun": true}' if method == "senpi.simulations.startBatch" else "{}"
-            code, _, err = self._main("call", method, "--params", params)
+            code, _, err = self._main("call", method, "--params", "{}")
             self.assertEqual(code, 0, (method, err))
         self.assertEqual([c[0] for c in self.calls], ["senpi.packages.list", "senpi.packages.get",
                                                       "senpi.simulations.startBatch",
                                                       "senpi.simulations.batchStatus"])
 
     def test_a_batch_start_gets_the_start_timeout_not_the_read_one(self):
-        self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1", "dryRun": true}')
+        self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1"}')
         self.assertEqual(self.calls[0][2], deploy.START_RPC_MS)
+
+    def test_a_batch_quote_waits_longer_than_a_start(self):
+        self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1", "dryRun": true}')
+        self.assertGreater(self.calls[0][2], deploy.START_RPC_MS)
 
     def test_a_deploy_start_is_refused_with_nothing_sent(self):
         for method in ("senpi.deploy.start", "senpi.deploy.startSimulation", "senpi.deleteRuntime"):
@@ -98,13 +92,13 @@ class Call(unittest.TestCase):
 
     def test_a_refusal_is_relayed_with_its_code(self):
         self.answer = _gw("refused", message="[E_NEEDS_USER_YES] Nothing was started.")
-        code, _, err = self._main("call", "senpi.simulations.startBatch", "--params", '{"dryRun": true}')
+        code, _, err = self._main("call", "senpi.simulations.startBatch", "--params", "{}")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_NEEDS_USER_YES]", err)
 
     def test_a_runtime_without_the_method_says_so(self):
         self.answer = _gw("unknown_method", message="unknown method: senpi.simulations.startBatch")
-        code, _, err = self._main("call", "senpi.simulations.startBatch", "--params", '{"dryRun": true}')
+        code, _, err = self._main("call", "senpi.simulations.startBatch", "--params", "{}")
         self.assertEqual(code, deploy.EXIT_INTERNAL)
         self.assertIn("does not have", err)
 

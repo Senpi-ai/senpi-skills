@@ -59,24 +59,18 @@ class BatchIsShownWithItsCostBeforeAnyCreate(unittest.TestCase):
         self.assertIn("Create nothing before the yes", rule)
         self.assertIn("A live deploy, a simulation going live and several simulations keep what they have.", rule)
 
-    def test_a_first_batch_starts_its_parent_from_the_list(self):
-        self.assertIn("the first variation of the list is the parent", VARIATIONS)
-        self.assertIn("Never start a base the list did not show; 5 asked = 5 simulations.", VARIATIONS)
+    def test_the_count_is_the_count(self):
+        self.assertIn("never start a base the list did not show; 5 asked = 5 simulations.", VARIATIONS)
 
     def test_a_package_of_several_books_counts_each_book_as_a_simulation(self):
         self.assertIn("Each book (`instances`) is its own simulation: 2 books × 2 variations = 4, so the list, the cost and the reply give both counts.", VARIATIONS)
 
     def test_a_refused_dry_run_starts_nothing(self):
         self.assertIn("nothing starts before the user says yes to the list, on every start path", VARIATIONS)
-        self.assertLess(VARIATIONS.find("on every start path"), VARIATIONS.find("takes the fork path"))
+        self.assertLess(VARIATIONS.find("on every start path"), VARIATIONS.find("is its own package"))
         refused = VARIATIONS[VARIATIONS.find("A refused or unreadable dry run"):]
         self.assertIn("starts nothing on any path", refused)
         self.assertNotIn("still show every variation", VARIATIONS)
-
-    def test_a_variation_that_changes_code_is_quoted_with_plan(self):
-        fork = VARIATIONS[VARIATIONS.find("takes the fork path"):VARIATIONS.find("**The count is the count:**")]
-        self.assertIn("quote every fork with `deploy.py plan <dir>` in the message that shows the list, then end "
-                      "your turn; on the one yes in their next message, `create <dir>` each fork", fork)
 
     def test_the_description_holds_the_rule_for_a_refused_dry_run(self):
         description = " ".join(SKILL[SKILL.find("description:"):SKILL.find("license:")].split())
@@ -88,7 +82,7 @@ class BatchIsShownWithItsCostBeforeAnyCreate(unittest.TestCase):
         self.assertIn("ONE SIMULATION OR SEVERAL", description)
         self.assertIn("budget choices only from its `--budget-choices`", description)
         self.assertIn("(\"your call\" is not one)", description)
-        self.assertIn("`create --simulation` needs `--user-said-yes`: only after that.", description)
+        self.assertIn("then one `deploy.py start-plan --user-said-yes` starts what it quoted.", description)
 
 
 class NoBudgetNamedStartsAt1000(unittest.TestCase):
@@ -106,8 +100,7 @@ class NoBudgetNamedStartsAt1000(unittest.TestCase):
         rule = STEP_075[STEP_075.find("A package of several wallets"):STEP_075.find("**A local package**")]
         self.assertIn("`wallet_count` above 1", rule)
         self.assertIn("`deploy.py validate <id>`", rule)
-        self.assertIn("`plan <id>`, relayed, end the turn; on the yes, `create <id> --simulation --user-said-yes`",
-                      rule)
+        self.assertIn("`plan <id>`, relayed, end the turn; on the yes, `start-plan <id> --user-said-yes`", rule)
         self.assertNotIn("with no number", rule)
         self.assertNotIn("takes no dry run", STEP_075)
 
