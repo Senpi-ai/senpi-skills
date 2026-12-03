@@ -14,8 +14,10 @@ still generates.
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import os
+import subprocess
 import sys
 from collections import defaultdict
 
@@ -180,6 +182,55 @@ def load_runtimes(instances, pkg_dir):
     return out
 
 
+# ---- package file list (what fetchers download from raw.githubusercontent.com, and check) ----
+
+def _skipped(path):
+    return "__pycache__" in path.split("/") or path.endswith(".pyc")
+
+
+def _git_blobs(root):
+    """{repo path: sha256} of the INDEX blob of every git-tracked file under strategies/ — the bytes
+    raw.githubusercontent.com serves once committed. None outside a git checkout."""
+    try:
+        listed = subprocess.run(["git", "-C", root, "ls-files", "-s", "-z", "--", "strategies/"],
+                                capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    entries = []
+    for rec in filter(None, listed.split(b"\0")):
+        meta, path = rec.split(b"\t", 1)
+        mode, obj, _stage = meta.split()
+        if mode != b"160000":
+            entries.append((path.decode(), obj.decode()))
+    out = subprocess.run(["git", "-C", root, "cat-file", "--batch"], capture_output=True, check=True,
+                         input=b"".join(f"{obj}\n".encode() for _, obj in entries)).stdout
+    blobs, pos = {}, 0
+    for path, _obj in entries:
+        header_end = out.index(b"\n", pos)
+        size = int(out[pos:header_end].split()[2])
+        start = header_end + 1
+        blobs[path] = hashlib.sha256(out[start:start + size]).hexdigest()
+        pos = start + size + 1
+    return blobs
+
+
+def package_files(sid, blobs, root=REPO_ROOT):
+    """[{path, sha256}] for strategies/<sid>/, paths relative to it and sorted. `blobs` is
+    _git_blobs(root); with None the working tree is read instead."""
+    prefix = f"strategies/{sid}/"
+    if blobs is not None:
+        files = {p[len(prefix):]: h for p, h in blobs.items() if p.startswith(prefix)}
+    else:
+        files = {}
+        base = os.path.join(root, "strategies", sid)
+        for dirpath, _dirs, names in os.walk(base):
+            for name in names:
+                full = os.path.join(dirpath, name)
+                with open(full, "rb") as f:
+                    files[os.path.relpath(full, base).replace(os.sep, "/")] = hashlib.sha256(f.read()).hexdigest()
+    return [{"path": p, "sha256": files[p]} for p in sorted(files) if not _skipped(p)]
+
+
 # ---- glossary label inlining + enum validation ----
 
 def label_for(glossary, kind, value, sid):
@@ -287,6 +338,11 @@ def build(updated, branch):
     for items in groups.values():
         for i, s in enumerate(sorted(items, key=lambda x: x["name"] or x["id"]), 1):
             s["sort_order"] = i
+    blobs = _git_blobs(REPO_ROOT)
+    for s in skills:
+        s["files"] = package_files(s["id"], blobs)
+        if not s["files"]:
+            warn(f"{s['id']}: no files under strategies/{s['id']}/ — fetchers cannot download it")
     skills.sort(key=lambda s: (s["group"] or "", s["sort_order"]))
     return {
         "_version": "2.1",
