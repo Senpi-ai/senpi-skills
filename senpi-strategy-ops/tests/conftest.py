@@ -48,13 +48,15 @@ class FakeGitHub:
     """github.com ls-refs, raw.githubusercontent.com and api.github.com for one repo.
 
     `commits` maps a commit sha to {repo path: bytes}; `heads` maps a ref to its commit. catalog.json
-    at a commit lists every strategies/<id>/ in it with real sha256s, except the ids in `uncataloged`.
+    at a commit lists every strategies/<id>/ in it with real sha256s, except the ids in `uncataloged`;
+    with `no_files`, its records carry no file lists (senpi-skills main before the generator wrote them).
     `served` overrides the bytes raw serves for a path. Every request lands in `calls`."""
 
     def __init__(self, files, sha="a" * 40):
         self.commits = {sha: dict(files)}
         self.heads = {"main": sha}
         self.uncataloged = set()
+        self.no_files = False
         self.served = {}
         self.head_fails = False
         self.catalog_status = 200
@@ -75,7 +77,8 @@ class FakeGitHub:
             _, sid, rel = path.split("/", 2)
             if sid not in self.uncataloged:
                 skills.setdefault(sid, []).append({"path": rel, "sha256": hashlib.sha256(body).hexdigest()})
-        return json.dumps({"skills": [{"id": s, "version": "1.0.0", "files": f} for s, f in skills.items()]}).encode()
+        return json.dumps({"skills": [{"id": s, "version": "1.0.0", **({} if self.no_files else {"files": f})}
+                                      for s, f in skills.items()]}).encode()
 
     def get(self, host, path, accept, timeout):
         self.calls.append((host, path))
