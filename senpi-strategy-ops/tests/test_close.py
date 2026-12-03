@@ -660,8 +660,8 @@ class UploadedCopyIds(unittest.TestCase):
             self.assertEqual(close._fork.is_copy_of(copy_id, name), want, (copy_id, name))
 
     def test_a_long_instance_name_cuts_harder(self):
-        self.assertTrue(close._fork.is_copy_of("funding-b4513a-1", "funding-spike-fader", ["aggressive"]))
-        self.assertFalse(close._fork.is_copy_of("funding-b4513a-1", "funding-spike-fader"))
+        self.assertTrue(close._fork.is_copy_of("funding-s-b4513a-1", "funding-spike-fader", ["aggressive"]))
+        self.assertFalse(close._fork.is_copy_of("funding-s-b4513a-1", "funding-spike-fader"))
 
 
 class ReadOrRefuse(unittest.TestCase):
