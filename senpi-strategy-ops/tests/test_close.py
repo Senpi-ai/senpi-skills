@@ -567,6 +567,14 @@ class MainUploadedNameEndsInATemplateId(unittest.TestCase):
                       _cli.run_cli, close._fetch.fetch_package, os.environ.get("SENPI_STRATEGIES_DIR"))
         self.root = Path(tempfile.mkdtemp())
         os.environ["SENPI_STRATEGIES_DIR"] = str(self.root)
+        self.state = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.state, True)
+        for k, v in (("SENPI_STATE_DIR", self.state), ("OPENCLAW_STATE_DIR", self.state / "oc"),
+                     ("HOME", self.state / "home")):
+            old = os.environ.get(k)
+            os.environ[k] = str(v)
+            self.addCleanup(lambda k=k, old=old: os.environ.__setitem__(k, old) if old is not None
+                            else os.environ.pop(k, None))
         self.closed, self.rows, self.sims, self.fetched = [], [], [], []
         outer = self
 
@@ -610,6 +618,13 @@ class MainUploadedNameEndsInATemplateId(unittest.TestCase):
                 close.main(["close.py", *args])
         return buf.getvalue(), ctx.exception.code
 
+    def _store(self, *strategy_ids):
+        """The box's upload store, as the runtime keeps it: `uploaded-packages/<id>/.package.json`."""
+        for i, sid in enumerate(strategy_ids):
+            d = self.state / "uploaded-packages" / sid
+            d.mkdir(parents=True)
+            (d / ".package.json").write_text(json.dumps({"packageId": f"pkg-{i:016x}", "strategyId": sid}))
+
     def test_the_upload_closes_and_nothing_is_fetched(self):
         self.rows = [dict(self._UPLOAD)]
         out, code = self._run("btc-hawk")
@@ -633,7 +648,43 @@ class MainUploadedNameEndsInATemplateId(unittest.TestCase):
         self.assertEqual((code, self.closed), (0, ["catalog-hawk"]), out)
 
     def test_an_upload_id_the_runtime_cut_closes_by_its_full_name(self):
+        self._store("funding-spike-fader")
         self.rows = [dict(self._LONG)]
+        out, code = self._run("funding-spike-fader")
+        self.assertEqual((code, self.closed), (0, ["long-upload"]), out)
+
+    _BTC = {"strategyId": "s-btc", "strategyWalletAddress": "0xb7c", "status": "ACTIVE",
+            "strategyMetadata": {"skillName": "momentum-breako-aaaaaa-1"}}
+    _ETH = {"strategyId": "s-eth", "strategyWalletAddress": "0xe7h", "status": "ACTIVE",
+            "strategyMetadata": {"skillName": "momentum-breako-bbbbbb-1"}}
+
+    def test_two_uploads_that_share_the_cut_refuse_and_name_both(self):
+        self._store("momentum-breakout-btc", "momentum-breakout-eth")
+        self.rows = [dict(self._BTC), dict(self._ETH)]
+        for args in (["momentum-breakout-btc"], ["momentum-breakout-btc", "--live"]):
+            with self.assertRaises(SystemExit) as ctx:
+                close.main(["close.py", *args])
+            msg = str(ctx.exception.code)
+            for want in ("--strategy-id", "s-btc", "s-eth", "momentum-breakout-eth"):
+                self.assertIn(want, msg)
+        self.assertEqual(self.closed, [])
+
+    def test_a_cut_the_store_cannot_place_refuses(self):
+        self.rows = [dict(self._LONG)]
+        with self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "funding-spike-fader"])
+        self.assertIn("--strategy-id", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+
+    def test_a_copy_id_closes_only_its_own_run(self):
+        self._store("momentum-breakout-btc", "momentum-breakout-eth")
+        self.rows = [dict(self._BTC), dict(self._ETH)]
+        out, code = self._run("momentum-breako-aaaaaa-1")
+        self.assertEqual((code, self.closed), (0, ["s-btc"]), out)
+
+    def test_an_upload_that_shares_no_cut_still_closes_beside_a_sharing_pair(self):
+        self._store("momentum-breakout-btc", "momentum-breakout-eth", "funding-spike-fader")
+        self.rows = [dict(self._BTC), dict(self._ETH), dict(self._LONG)]
         out, code = self._run("funding-spike-fader")
         self.assertEqual((code, self.closed), (0, ["long-upload"]), out)
 
