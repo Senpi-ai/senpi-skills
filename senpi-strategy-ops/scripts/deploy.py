@@ -3666,7 +3666,9 @@ def cmd_plan(a):
             print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
             return EXIT_CODES["refused"]
     refusal = _leverage_refusal({"packageDir" if local else "strategy": a.package},
-                                [(v["label"], v["settings"]) for v in variants],
+                                [(r["label"], r["settings"]) for batch in _plan_batches(
+                                    variants, design_label, local, baseline=False if running else None)
+                                 for r in batch],
                                 "Run plan again in a minute; if it fails again, tell the user the leverage could "
                                 "not be checked just now")
     if refusal:
@@ -4664,6 +4666,24 @@ def _leverage_cap(leverage_max, coins, venue):
     return venue[coin], venue_where
 
 
+def _own_leverage_rows(package_dir, rows):
+    """The leverage values a package's own files hold, as rows for `_leverage_refusal`: `(label, {key: value})`
+    for the `strategy:` block and each scanner's `inputs` of every book (runtime.yaml), keyed as a setting is
+    (`strategy.<key>`, `scanner.inputs.<key>`). A key every row of the batch sets is left out: no row runs the
+    package's own value for it."""
+    every = set.intersection(*(set(settings) for _label, settings in rows)) if rows else set()
+    out = []
+    for book, doc in _runtime_books(package_dir):
+        blocks = [("strategy", doc.get("strategy"))] + [
+            ("scanner.inputs", sc.get("inputs")) for sc in doc.get("scanners") or [] if isinstance(sc, dict)]
+        for prefix, block in blocks:
+            own = {f"{prefix}.{k}": v for k, v in block.items() if k in LEVERAGE_KEYS | LEVERAGE_FLOORS
+                   and f"{prefix}.{k}" not in every} if isinstance(block, dict) else {}
+            if own:
+                out.append((f"book {book} as the package sets it", own))
+    return out
+
+
 def _leverage_refusal(source, rows, again):
     """Why the leverage settings of a batch from `source` (its `strategy`, `packageDir` or `parentId`) cannot
     be quoted or started, or None. `rows` is `[(label, settings)]`. A leverage setting is a whole number of 1
@@ -4671,8 +4691,11 @@ def _leverage_refusal(source, rows, again):
     `strategy.leverage_multipliers` holds fractions of each coin's Hyperliquid max leverage (the runtime
     trades at that max times the fraction, rounded down, at least 1 and at most that max), so the most it
     trades at, on the strategy's highest-max coin, is checked against the strategy's own `leverage_max`.
-    The strategy's cap and Hyperliquid's instruments are read once, and only when a row sets leverage.
-    `again` is the next step after a read that failed."""
+    A package directory runs its own files, so its own leverage values are checked as rows too
+    (`_own_leverage_rows`). The strategy's cap and Hyperliquid's instruments are read once, and only when a
+    row or the package holds a leverage value. `again` is the next step after a read that failed."""
+    if source.get("packageDir"):
+        rows = list(rows) + _own_leverage_rows(source["packageDir"], rows)
     found = [(label, key, value) for label, settings in rows for key, value in settings.items()
              if _leverage_name(key) in LEVERAGE_KEYS | LEVERAGE_FLOORS]
     if not found:

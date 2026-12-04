@@ -476,7 +476,7 @@ class PlanLeverageCap(unittest.TestCase):
     # ----- a plan with no leverage setting is unchanged -----
 
     def test_a_plan_with_no_leverage_setting_reads_no_venue_and_prints_the_same_plan(self):
-        _catalog_package(self.root, "hawk", 5, ["BTC", "ETH", "SOL"], leverage=None)
+        self._hawk()
         code, out, err = self._run("hawk", "--design", "buys breakouts", "--trades", "a few times a week",
                                    "--variant", "pickier|scanner.inputs.minScore=7|pickier entries",
                                    "--variant", "wider-stop|exit.dsl_preset.phase1.max_loss_pct=9|a looser stop",
@@ -512,7 +512,7 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertIn("leverage_max", line)
 
     def test_settings_that_only_pick_coins_by_their_venue_max_are_quoted_with_no_venue_read(self):
-        _catalog_package(self.root, "hawk", 5, ["BTC", "ETH", "SOL"], leverage=None)
+        self._hawk()
         for key, value in (("scanner.inputs.minLeverageStrict", "true"), ("scanner.inputs.minMaxLeverage", "20"),
                            ("scanner.inputs.ipopMaxLeverageCap", "8")):
             with self.subTest(key=key):
@@ -780,12 +780,12 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual([v["settings"] for q in self._quotes() for v in q["variants"]], [{}])
 
-    def test_a_catalog_package_with_leverage_values_reads_the_venue_once(self):
-        # Its own values are held to the full cap, Hyperliquid's part included.
+    def test_a_catalog_package_with_leverage_values_planned_as_it_is_reads_no_venue(self):
+        # A catalog batch runs the catalog's package, not these files: its own values are not checked here.
         self._hawk()
         code, out, err = self._run("hawk")
         self.assertEqual(code, 0, err)
-        self.assertEqual(self._venue_reads(), [VENUE_READ])
+        self.assertEqual(self._venue_reads(), [])
 
     # ----- values too large for a float -----
 
