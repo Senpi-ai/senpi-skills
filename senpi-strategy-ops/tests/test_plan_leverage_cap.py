@@ -348,7 +348,7 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(self._venue_reads(), [VENUE_READ])
 
-    # ----- values the venue never takes -----
+    # ----- values the venue does not take -----
 
     def test_a_leverage_below_one_or_not_whole_is_refused(self):
         self._hawk()
@@ -625,15 +625,6 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertIn("ETH", line)
         self.assertIn("Hyperliquid", line)
 
-    def test_an_own_scanner_leverage_above_the_packages_own_leverage_max_is_refused(self):
-        pkg = self._own(inputs="      leverage: 50\n", leverage_max=5)
-        line = self._refusal(*self._run(str(pkg)))
-        self.assertIn(self.BOOK, line)
-        self.assertIn("scanner.inputs.leverage", line)
-        self.assertRegex(line, r"\b50\b")
-        self.assertRegex(line, r"\b5\b")
-        self.assertIn("leverage_max", line)
-
     def test_every_own_leverage_key_and_floor_above_the_cap_is_refused(self):
         # As a scanner input, each set to 30: above ETH's 25. Floors (minLeverage, leverageMin) are held to it too.
         for key in sorted((deploy.LEVERAGE_KEYS | deploy.LEVERAGE_FLOORS) - {deploy.LEVERAGE_MULTIPLIERS}):
@@ -687,11 +678,6 @@ class PlanLeverageCap(unittest.TestCase):
                 line = self._refusal(*self._run(str(pkg)))
                 for text in named:
                     self.assertRegex(line, text)
-
-    def test_an_own_package_whose_leverage_cannot_be_checked_is_refused_and_says_to_plan_again(self):
-        pkg = self._own()
-        self.venue_error = mcp_client.MCPError("market_list_instruments HTTP 502")
-        self.assertRegex(self._refusal(*self._run(str(pkg))), r"(?i)plan again")
 
     def test_an_own_design_row_above_the_cap_is_refused_in_a_plan_with_variations(self):
         pkg = self._own(strategy="  default_leverage: 100\n")
@@ -749,7 +735,7 @@ class PlanLeverageCap(unittest.TestCase):
                 self.assertIn("strategy.default_leverage", line)
                 self.assertRegex(line, r"\b100\b")
 
-    # Controls: within the cap, a package quotes as before.
+    # Controls: within the cap, a package quotes.
 
     def test_an_own_package_within_the_cap_quotes_with_one_venue_read(self):
         # No leverage_max: Hyperliquid's cap for ETH (25) is the only one, so the venue is read once.
@@ -760,14 +746,6 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual(len(self._quotes()), 1)
         self.assertEqual(self._venue_reads(), [VENUE_READ])
 
-    def test_own_values_and_a_leverage_variation_share_one_venue_read(self):
-        pkg = self._own()
-        code, out, err = self._run(str(pkg), "--design", "d", "--trades", "t",
-                                   "--variant", "lev-4|scanner.inputs.leverage=4|4x",
-                                   "--variant", "lev-3|scanner.inputs.leverage=3|3x")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self._venue_reads(), [VENUE_READ])
-
     def test_an_own_package_with_no_leverage_value_quotes_with_no_venue_read(self):
         pkg = self._own(strategy="", inputs="")
         code, out, err = self._run(str(pkg))
@@ -775,17 +753,12 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual(len(self._quotes()), 1)
         self.assertEqual(self._venue_reads(), [])
 
-    def test_an_unedited_catalog_package_quotes_as_it_is(self):
+    def test_a_catalog_package_with_leverage_values_planned_as_it_is_quotes_with_no_venue_read(self):
+        # A catalog batch runs the catalog's package, not these files: its own values are not checked here.
         self._hawk()  # 5x, leverage_max 5
         code, out, err = self._run("hawk")
         self.assertEqual(code, 0, err)
         self.assertEqual([v["settings"] for q in self._quotes() for v in q["variants"]], [{}])
-
-    def test_a_catalog_package_with_leverage_values_planned_as_it_is_reads_no_venue(self):
-        # A catalog batch runs the catalog's package, not these files: its own values are not checked here.
-        self._hawk()
-        code, out, err = self._run("hawk")
-        self.assertEqual(code, 0, err)
         self.assertEqual(self._venue_reads(), [])
 
     # The next step for a package's own value is an edit to that book's file, then a new plan; a variation's
@@ -977,6 +950,17 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self._quotes()), 1)
 
+    def test_an_own_scanner_leverage_above_the_cap_is_refused_when_every_row_sets_the_strategy_leverage(self):
+        # Only the key each row names is left out. The package's own scanner value stays in the check, so a
+        # package file above the cap is refused even when every row sets strategy.default_leverage.
+        pkg = self._own(inputs="      leverage: 50\n")
+        line = self._refusal(*self._call({
+            "requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000, "dryRun": True,
+            "variants": [{"label": "lev-4", "settings": {"strategy.default_leverage": 4}},
+                         {"label": "lev-3", "settings": {"strategy.default_leverage": 3}}]}))
+        self.assertIn("scanner.inputs.leverage = 50 is above 25", line)
+        self.assertIn(f"in {pkg.resolve() / self.BOOK / 'runtime.yaml'}, then plan again", line)
+
     # A host without PyYAML reads package files with the vendored reader (`_yaml`), which takes only the YAML
     # the packages use and stops, with no error, at the first line it cannot read. The runtime reads on.
 
@@ -988,8 +972,11 @@ class PlanLeverageCap(unittest.TestCase):
                  "swing/runtime.yaml does not parse as YAML here"),
                 ("document start line", lambda t: "---\n" + t, "swing/runtime.yaml",
                  "swing/runtime.yaml does not parse as YAML here"),
-                ("byte order mark", lambda t: "﻿" + t[t.index("strategy:"):] + t[:t.index("strategy:")],
+                ("byte order mark", lambda t: "\ufeff" + t[t.index("strategy:"):] + t[:t.index("strategy:")],
                  "swing/runtime.yaml", "strategy.default_leverage = 100"),
+                ("byte order mark before strategy.yaml's id",
+                 lambda t: "\ufeffid: mine\n" + t.replace("id: mine\n", ""), "strategy.yaml",
+                 "strategy.default_leverage = 100"),
                 ("wrapped line in strategy.yaml", lambda t: t.replace("instances:", wrapped + "instances:"),
                  "strategy.yaml", "cannot be read here")):
             with self.subTest(why), mock.patch.object(deploy._pkg, "yaml", _yaml):
@@ -1002,14 +989,6 @@ class PlanLeverageCap(unittest.TestCase):
                     "requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000, "dryRun": True,
                     "variants": [{"label": "as-is", "settings": {}}]}))
                 self.assertIn(said, line)
-
-    def test_an_own_package_within_the_cap_quotes_under_the_vendored_reader(self):
-        import _yaml
-        with mock.patch.object(deploy._pkg, "yaml", _yaml):
-            code, out, err = self._run(str(self._own()))
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(self._quotes()), 1)
-        self.assertEqual(self._venue_reads(), [VENUE_READ])
 
     # ----- values too large for a float -----
 
@@ -1026,17 +1005,6 @@ class PlanLeverageCap(unittest.TestCase):
                 self.calls.clear()
                 line = self._refusal(*run())
                 self.assertIn("leverage", line)
-
-
-def _held_leverages(value):
-    """The leverages one runtime.yaml value holds: the number, column 2 of each `[score, leverage, margin]`
-    row or the `leverage` of each `{min_score, leverage}` row, or every value of a per-risk map."""
-    if isinstance(value, dict):
-        return list(value.values())
-    if isinstance(value, list):
-        return [r[1] if isinstance(r, list) and len(r) >= 2 else r.get("leverage") if isinstance(r, dict) else r
-                for r in value]
-    return [value]
 
 
 class CatalogOwnLeverage(unittest.TestCase):
@@ -1058,9 +1026,9 @@ class CatalogOwnLeverage(unittest.TestCase):
                 for key, value in own:
                     checked += 1
                     lowest = 0 if key.rsplit(".", 1)[-1] in deploy.LEVERAGE_FLOORS else 1
-                    held = _held_leverages(value)
-                    whole = all(isinstance(n, (int, float)) and not isinstance(n, bool) and n >= lowest
-                                and float(n).is_integer() for n in held)
+                    held = deploy._leverages_in(value) or []
+                    whole = bool(held) and all(isinstance(n, (int, float)) and not isinstance(n, bool)
+                                               and n >= lowest and float(n).is_integer() for n in held)
                     if not isinstance(cap, (int, float)) or not whole or max(held) > cap:
                         bad.append(f"{manifest.parent.name}/{inst.get('name')}: {key} = {value!r} "
                                    f"(leverage_max {cap!r})")

@@ -4715,7 +4715,7 @@ def _own_leverage_rows(package_dir, rows):
     A string says why the files cannot be read here: a file that does not parse as YAML here may still parse
     for the runtime (it takes a tab after a colon), which would then start it unchecked. A package with no
     strategy.yaml, a strategy.yaml with no id or books, or a book whose runtime file is missing gives no rows:
-    the runtime refuses to load it, so nothing starts."""
+    the runtime refuses to load it."""
     try:
         manifest = _pkg.resolve_pkg_dir(package_dir).resolve() / "strategy.yaml"
         if manifest.is_file():
