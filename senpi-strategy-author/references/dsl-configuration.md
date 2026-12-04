@@ -59,7 +59,7 @@ The `dsl_preset` object contains time-based cuts (at preset level), Phase 1, and
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `hard_timeout` | object | No | Time-based cut: close after N minutes since open. Evaluates in **both phases** as an outer-bound protection. |
+| `hard_timeout` | object | No | Time-based cut: close after N minutes since open, in either phase, winner or not. |
 | `weak_peak_cut` | object | No | Time-based cut: close if peak ROE stayed weak. Evaluates in both phases, but practically only fires in Phase 1 when `min_value` < first tier `trigger_pct` (entering Phase 2 implies `peakROE ≥ trigger_pct`, so the `peakROE < min_value` guard becomes unsatisfiable). Set `min_value` above the first tier if you want it active in Phase 2. |
 | `dead_weight_cut` | object | No | Time-based cut: close after interval with `currentROE ≤ 0` since last tick with `currentROE > 0`. Evaluates in both phases. |
 | `phase1` | object | Yes | Phase 1 config (see below). |
@@ -79,7 +79,7 @@ Active from entry until the first tier is reached.
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `enabled` | boolean | No | `true` | `false` = turn off only the Phase 1 trailing retrace/breach logic (the parser then sets `retrace_threshold` and `consecutive_breaches_required` to 1: changing them does nothing); `max_loss_pct` still applies from entry as an exchange stop-loss, and the position starts in Phase 2 behavior. |
+| `enabled` | boolean | No | `true` | `false` = turn off only the Phase 1 trailing retrace/breach logic (`retrace_threshold` and `consecutive_breaches_required` then do nothing); `max_loss_pct` still applies from entry as an exchange stop-loss, and the position starts in Phase 2 behavior. |
 | `max_loss_pct` | number | Yes | — | Max loss as **ROE %** (margin), not price %. Range: (0, 100]. Converted to a price floor by dividing by leverage. `15` = cut at −15% of margin. Sets the absolute floor. |
 | `retrace_threshold` | number | Yes* | — | ROE % retrace from high-water mark. Must be > 0. *Required when phase1 enabled. |
 | `consecutive_breaches_required` | integer | Yes* | — | Consecutive ticks below floor before exit (>= 1). *Required when phase1 enabled. |

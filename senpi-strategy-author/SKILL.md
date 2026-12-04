@@ -208,8 +208,9 @@ For each: ask the question, offer the options as plain choices, then map the ans
    | `parabolic_runner` | an identified parabolic run | −18% · +30% | timeout 14d |
 
    Then set guard rails (`drawdown_halt_pct`, `daily_loss_limit_pct`) sized to the style, and cadence
-   (`interval_seconds`). **Never hand-roll stops — copy a preset from `senpi-strategy-author/references/dsl-presets.yaml`**
-   (full path — it lives in THIS skill, not the runtime package) and change one field at most.
+   (`interval_seconds`). **Never hand-roll stops — copy a preset from
+   `senpi-strategy-author/references/dsl-presets.yaml`** (full path — it lives in THIS skill, not the
+   runtime package).
    **Say what the exit DOES before you name a preset**, in plain words: *"Your Dynamic Stop Loss (DSL)
    moves your stop loss up as the price moves in your favor (up for long, down for short). As the trade
    gains it follows behind, locking more of the gain in. It never sells while the trade is still going
@@ -372,7 +373,8 @@ makes one new wallet per instance). Authoring just designs the package; **concur
 - **Pure thesis math in `scoring.py`** (no I/O, no MCP, no clock) so it unit-tests. Put the computed **score into the emitted `data`** — it is the signal's audit trail; the runtime's log line prints `score 0` for every emit fleet-wide, so never verify it from there. **`data{}` records, it never instructs**: a `stop_price` emitted there does NOT bind — the floor is the instance's `exit.dsl_preset`, so express the intended stop as a preset ([signal-data-does-not-bind.md](references/signal-data-does-not-bind.md)).
 - **Memory = `ctx.state`** (`.last()/.recent()/.append()`); set `state_history_max_count` > 0. Cohort
   rotation, dedup, and first-seen ledgers all live here. **Editing a LIVE scanner is an instant, unvalidated production change** (the scaffold re-reads it each tick) and **the universe must be bounded by the thesis**, never by a scoring condition: [creating-a-strategy.md](references/creating-a-strategy.md#bound-the-universe-to-the-thesis).
-- **Exits = a named DSL preset** (decision 7), one field changed at most; `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %**.
+- **Exits = a named DSL preset**, copied from `references/dsl-presets.yaml`, change ≤1 field.
+  `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %**.
 - **Catalog facets from the glossary** (`senpi-strategy-discover/references/glossary.yaml`):
   `archetype` is a closed set of 6; `asset_classes` is the one field the engine hard-filters on; the
   free-text **`thesis`** is the only worldview hook (how "run me a hedge fund" finds the strategy).
