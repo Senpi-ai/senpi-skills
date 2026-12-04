@@ -6,6 +6,7 @@
 3. The math reads CLOSED bars only: the forming bar is dropped, a gap or a split leaves no reading.
 4. The scanner decides once per 1h close, fades the stretch only while the gate is on, skips what it holds,
    what it signalled or saw closed in the last 2 hours, caps one side at 3, and keeps going when a read fails.
+   A read that fails, or comes back without the 1h bar that just closed, is read again inside the window.
    Without the account's current positions it sends nothing, and every tick ends inside its timeout.
    Every 4h bar the gate compares needs a reading from 90% of the universe, and a series without the bar
    that just closed counts as missing. Signals go out only inside the 20 minutes after the close, checked
@@ -441,6 +442,25 @@ def test_no_account_read_no_signals_and_the_next_tick_decides_the_bar():
     assert [s["asset"] for s in _run(ctx, NOW_CLOSE + 390)] == ["SOL"]
 
 
+def test_an_error_envelope_from_the_account_read_is_not_an_empty_book():
+    """Ignas, 4 Dec (#1248, a major in Petrel): {"success": false, "error": {...}} read as an empty book let a
+    fourth same-side position through. Snapback takes a book only from a main or xyz section, so that envelope
+    is no book: the tick sends nothing and records nothing, and the next tick decides on the real book."""
+    mk = {u: _market() for u in UNI}
+    mk["SOL"] = _market(stretch=-4.0)                                   # a fourth long if the book read empty
+    ctx = _Ctx(mk, held={"BTC": "LONG", "ETH": "LONG", "XRP": "LONG"})
+    orig = ctx.call_tool
+    env = {"success": False, "error": {"code": "UPSTREAM_ERROR", "message": "clearinghouse unavailable"}}
+    ctx.senpi_mcp = type("M", (), {"call_tool": staticmethod(
+        lambda n, a: env if n == "strategy_get_clearinghouse_state" else orig(n, a))})()
+    assert scan._account(ctx) is None
+    assert _run(ctx, NOW_CLOSE + 90) == [] and ctx.state.last() is None
+    assert ctx.summary.startswith("Account not read")
+    assert [c for c in ctx.calls if c[0] == "market_get_asset_data"] == []
+    ctx.senpi_mcp = ctx                                                 # the book reads: three longs, SOL waits
+    assert _run(ctx, NOW_CLOSE + 390) == [] and ctx.state.last()["held"] == {"BTC": "LONG", "ETH": "LONG", "XRP": "LONG"}
+
+
 def test_a_retry_pass_never_puts_a_fourth_position_on_one_side():
     """Ignas, 4 Dec (1243): three longs go out, a fourth long's read fails and is retried. On the retry the
     account read fails (the old fallback was the empty book from before those entries), or succeeds before the
@@ -818,6 +838,70 @@ def test_the_window_is_checked_again_after_the_reads():
     ctx.markets = {u: _market(now=NOW_CLOSE + H) for u in UNI}          # the next close, SOL still stretched:
     ctx.markets["SOL"] = _market(stretch=4.0, now=NOW_CLOSE + H)        # what was not sent never counted
     assert [s["asset"] for s in _run(ctx, NOW_CLOSE + H + 90)] == ["SOL"]
+
+
+def _late_1h(m):
+    """m as a feed that has not sent the newest hourly candle yet: the 1h bar that just closed is missing."""
+    return dict(m, **{"1h": m["1h"][:-2] + m["1h"][-1:]})
+
+
+def _next_close_with_sol_late(ctx):
+    """A cached ON gate from NOW_CLOSE's 1h close, then the next close (same 4h bar): SOL's newest 1h candle,
+    a 4% stretch, is not in its successful read at +37 s. Returns SOL's full markets for when it arrives."""
+    base4 = {u: _market()["4h"] for u in UNI}
+    assert _tick(ctx, NOW_CLOSE + 90) == [] and ctx.state.last()["gate"]["on"] is True
+    ctx.markets = {u: dict(_market(now=NOW_CLOSE + H), **{"4h": base4[u]}) for u in UNI}
+    sol = dict(_market(stretch=4.0, now=NOW_CLOSE + H), **{"4h": base4["SOL"]})
+    ctx.markets["SOL"] = _late_1h(sol)
+    assert _tick(ctx, NOW_CLOSE + H + 37) == []
+    return sol
+
+
+def test_a_read_without_the_newest_1h_close_is_read_again_inside_the_window():
+    """Ignas, 4 Dec (#1248): "Can Snapback retry a successful SOL read missing the newest hourly candle?" With a
+    cached ON gate, SOL's read at +37 s succeeds without the 1h close it would fade, and the candle arrives by
+    +337 s. The read stays on the hour's list, so the next tick reads SOL again and the setup goes out."""
+    ctx = _Ctx({u: _market() for u in UNI})
+    sol = _next_close_with_sol_late(ctx)
+    assert ctx.state.last()["retry"] == ["SOL"] and ctx.state.last()["done"] is False
+    ctx.markets["SOL"] = sol                                            # the candle arrives
+    n = len(ctx.calls)
+    out = _tick(ctx, NOW_CLOSE + H + 337)
+    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == ["SOL"]
+    assert [(s["asset"], s["direction"]) for s in out] == [("SOL", "SHORT")]
+    assert ctx.state.last()["done"] is True
+
+
+def test_a_newest_1h_close_that_never_arrives_ends_with_the_window():
+    """The same read, and the candle never arrives: SOL is read again on each tick inside the 20 minutes, nothing
+    is sent, and past them the hour is over (no more reads until the next close)."""
+    ctx = _Ctx({u: _market() for u in UNI})
+    _next_close_with_sol_late(ctx)
+    for at in (337, 637, 937):
+        n = len(ctx.calls)
+        assert _tick(ctx, NOW_CLOSE + H + at) == []
+        assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == ["SOL"], at
+    n = len(ctx.calls)
+    assert _tick(ctx, NOW_CLOSE + H + 1237) == [] and len(ctx.calls) == n
+    assert ctx.summary.startswith("Waiting for the next 1h close")
+
+
+def test_a_read_without_the_newest_1h_close_is_read_again_while_the_gate_is_read():
+    """The same on a cold gate read over two ticks (2.7 s a read): SOL's reading without the newest 1h close is
+    not kept for the decision, so the second tick reads it again after the 11 markets the first did not reach."""
+    uni = list(INPUTS["universe"])
+    mk = {u: _market() for u in uni}
+    sol = _market(stretch=4.0)
+    mk["SOL"] = _late_1h(sol)
+    ctx = _Ctx(mk)
+    ctx.call_s = 2.7
+    assert _tick(ctx, NOW_CLOSE + 37, dict(INPUTS)) == []
+    assert ctx.state.last()["gathering"] is True and ctx.state.last()["pending"]["SOL"]["has1"] is False
+    ctx.markets["SOL"] = sol
+    n = len(ctx.calls)
+    out = _tick(ctx, NOW_CLOSE + 337, dict(INPUTS))
+    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == uni[70:] + ["SOL"]
+    assert [(s["asset"], s["direction"]) for s in out] == [("SOL", "SHORT")]
 
 
 def test_an_answer_that_is_not_a_map_is_a_failed_read():

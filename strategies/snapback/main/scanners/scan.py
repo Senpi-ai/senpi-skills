@@ -6,7 +6,8 @@ closed 1h bar finished at least `zThreshold` 1h ATRs away from the volume-weight
 last `vwapBars` 1h bars: short above it, long below it.
 
 The scanner runs every 300 s but reads and decides once per closed 1h bar, on the first tick after the
-close (retrying a market whose read failed on the next ticks, up to 20 minutes after the close). Signals
+close; on the next ticks, up to 20 minutes after the close, it reads again a market whose read failed or
+came back without that 1h bar (a feed a few seconds behind), and decides it when the bar is in. Signals
 go out only inside those 20 minutes, checked again after the reads, and each one expires when they end.
 It skips a market it holds, one it signalled less than `dedupHours` ago, and one closed less than
 `dedupHours` ago (the runtime's per-asset cooldown, mirrored so a signal it would refuse is never
@@ -49,7 +50,7 @@ _CALL_S = 60                 # the longest one read can take, its retry included
 _AFTER_S = 20                # the rest of the tick after the last read, with room to spare
 _MAX_MISSING_SHARE = 0.10    # each 4h bar the gate compares needs a reading from 90% of the universe
 _KEEP_MS = 48 * 3600 * 1000  # how long signal and close times are remembered
-_PENDING_KEYS = ("z", "sigma", "close", "n1", "n4", "live_max_lev")
+_PENDING_KEYS = ("z", "sigma", "close", "n1", "n4", "live_max_lev", "has1")
 
 # The last record this scanner process wrote, per strategy wallet. The scaffold discards a tick's ctx.state when
 # an MCP read in it failed and it sent no signal (scan-contract.md); a record here is true as written (a read
@@ -230,6 +231,7 @@ def _market(ctx, asset, now, cfg, t1, need_4h):
     z = scoring.stretch_z(b1, t1, cfg["vwap_bars"], cfg["atr_bars"])
     sigma = scoring.daily_sigma(b1, t1, cfg["sigma_hours"]) if cfg["mode"] == "vol" and z is not None else None
     return {
+        "has1": bool(b1) and b1[-1]["t"] == t1,      # the 1h bar being decided is in the candles
         "z": z,
         "sigma": sigma,
         "close": b1[-1]["c"] if b1 else None,
@@ -317,7 +319,10 @@ def scan(inputs, ctx):
 
     # Progress so far: this 4h bar's gate totals (gatePart) and this 1h bar's readings (pending).
     part = _part_from(last if gate is None and not dry else {}, t4)
-    pend = dict(last["pending"]) if gathering and not gate_only and isinstance(last.get("pending"), dict) else {}
+    pend = {}
+    if gathering and not gate_only and isinstance(last.get("pending"), dict):
+        # a reading without this 1h bar is read again
+        pend = {u: r for u, r in last["pending"].items() if isinstance(r, dict) and r.get("has1", True)}
     gate_reads = []
     if retry_pass:
         targets = [u for u in uni if u in set(last.get("retry") or [])]
@@ -460,7 +465,9 @@ def scan(inputs, ctx):
         s["valid_for_seconds"] = _MAX_DELAY_S if dry else max(1, int(_MAX_DELAY_S - age))
         last_sig[s["asset"].upper()] = t1
 
-    retry = [u for u in failed if u not in readings] if (on and not dry and not late) else []
+    # Read again on the next tick inside the window: a failed read, and a read without this 1h bar.
+    retry = ([u for u in uni if (u in failed and u not in readings) or not readings.get(u, {}).get("has1", True)]
+             if (on and not dry and not late) else [])
     record = {
         "bar": t1,
         "done": not retry,

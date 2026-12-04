@@ -6184,7 +6184,7 @@
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "7ef243ee97f3cf1a7eb605c511a17b291df276a6e59dc21303ca7c417f4a8823"
+          "sha256": "93da9fabc0c4c8171faeff62c442c221b3151e060cbf0ae5de92d477adf70b28"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -6196,7 +6196,7 @@
         },
         {
           "path": "tests/test_snapback.py",
-          "sha256": "0f267b6e7953a98b05308114ac63eba5fedd1fc7bb34a42f541c1d1376aef271"
+          "sha256": "eff3682bd62aa61c599ae29eca2c54a1475e95c530c153c3732e76f48717032a"
         }
       ]
     },
