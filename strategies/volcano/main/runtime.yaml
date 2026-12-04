@@ -24,10 +24,10 @@ description: >
   cannot read in that time sits that candle out. A market is in a squeeze when its Bollinger band
   width (4 standard deviations of the last 20 four-hour closes, over their average) is within 5% of
   its lowest of the 42 bars (7 days) before, and its average true range over 14 bars is at most 0.8
-  times its median of the 150 bars (25 days) before. For three bars after a squeeze starts, a 4-hour
-  close above the highest high of the 6 bars (24 hours) before it opens a long, and a close below
-  their lowest low opens a short. A stock perp whose 4-hour close moved more than 40% in one bar (a
-  split) is skipped for the 28 days that bar stays in its window. Each trade uses 3x leverage and
+  times its median of the 150 bars (25 days) before. On a squeeze bar, or within three bars after the
+  last one, a 4-hour close above the highest high of the 6 bars (24 hours) before it opens a long, and
+  a close below their lowest low opens a short. A stock perp whose 4-hour close moved more than 40% in
+  one bar (a split) is skipped for the 28 days that bar stays in its window. Each trade uses 3x leverage and
   6.67% of the free balance, so the stop costs about 1% of the account. Four positions at most, at
   most three on one side, one per market, and no new entry on a market closed less than 2 hours ago.
   Exit: a stop 15% of margin from entry (5% of price at 3x), then profit locks that keep 25% of the
@@ -51,8 +51,8 @@ scanners:
     path: ./scanners
     entrypoint: scan.py
     interval_seconds: 300                  # the 4h close is the decision point; 5 min bounds the delay
-    timeout_seconds: 240                   # 61 candle reads + one positions read on a decision tick
-    default_signal_validity_seconds: 600
+    timeout_seconds: 240                   # the whole tick: a read starts only if it can end by 220 s (60 s with its retry)
+    default_signal_validity_seconds: 600   # fallback only: each signal expires when its bar's 15-minute window ends
     state_history_max_count: 20            # the bar being decided, markets done, signals sent, book held
     inputs:
       # The 61 markets with at least $10M of 24h volume on 4 Dec 2026 (main + xyz), exact names from
@@ -66,7 +66,7 @@ scanners:
       atrBars: 14
       atrBaselineBars: 150                 # ATR median window; 180 bars read - 14 ATR - 3 squeeze bars - 1
       atrCompression: 0.8                  # ATR at most this times its median
-      squeezeValidBars: 3                  # a breakout counts on the squeeze bar and the 3 after it
+      squeezeValidBars: 3                  # a breakout counts on a squeeze bar or the 3 after the last one
       rangeBars4h: 6                       # the breakout range: the 6 bars (24h) before the decision bar
       leverage: 3                          # whole number; capped per market at maxLev
       marginPct: 6.67                      # PERCENT of withdrawable; 6.67 x 15% ROE stop = 1% at risk

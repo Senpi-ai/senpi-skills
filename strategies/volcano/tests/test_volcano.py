@@ -8,8 +8,10 @@
    outside the 6 bars before it, LONG or SHORT; nothing without a squeeze or without a break; only
    CLOSED bars; a window with a gap or a stock-perp split is not read.
 4. The scanner decides each 4h bar once, reads HIP-3 markets on the xyz dex, never signals a market
-   it holds (under either spelling), keeps a side to three positions, retries a failed or stale read
-   on the next tick and gives up on a bar 15 minutes after its close, and a dry run reads everything.
+   it holds (under either spelling), keeps a side to three positions and sends nothing when it cannot
+   read the positions, retries a failed or stale read on the next tick, ends every tick inside its
+   timeout, sends nothing past 15 minutes after the close and lets each signal expire then, and a dry
+   run reads everything.
 5. The measured parameters are the shipped ones; see the last test's docstring.
 
 All candles are small synthetic series built here; no fixtures.
@@ -148,8 +150,9 @@ def _run(monkeypatch, mcp, at=CLOSE_S + 37, state=None, dry_run=False, inputs=No
 
 
 def _check_signal(s):
-    """The shape the runtime accepts: the sizing keys at the top, data matching the schema."""
-    assert set(s) == {"asset", "direction", "marginPct", "leverage", "data"}
+    """The shape the runtime accepts: the sizing keys and the relative TTL at the top, data matching the schema."""
+    assert set(s) == {"asset", "direction", "marginPct", "leverage", "valid_for_seconds", "data"}
+    assert isinstance(s["valid_for_seconds"], int) and 1 <= s["valid_for_seconds"] <= INPUTS["maxSignalAgeSeconds"]
     assert s["direction"] in ("LONG", "SHORT") and s["data"]["direction"] == s["direction"]
     assert 0 < s["marginPct"] <= 100 and isinstance(s["leverage"], int) and s["leverage"] >= 1
     types = {"number": (int, float), "string": str, "array": list}
@@ -197,7 +200,11 @@ def test_no_clock_closes_anything_and_the_shipped_exit():
 
 
 def test_the_tick_budget():
-    assert SIGNALS["timeout_seconds"] < SIGNALS["interval_seconds"]
+    """The runtime discards a tick that outlives timeout_seconds, state and signals alike. A read starts only if
+    it can finish, its retry included, with _AFTER_S to spare."""
+    assert scan._TICK_S == SIGNALS["timeout_seconds"] == 240 < SIGNALS["interval_seconds"]
+    assert "mcp_call_retries" not in SIGNALS                  # the scaffold default (1 retry) that _CALL_S assumes
+    assert scan._CALL_S >= (1 + 1) * 30 and scan._AFTER_S >= 10
     assert INPUTS["maxSignalAgeSeconds"] >= 2 * SIGNALS["interval_seconds"]   # room for two retries
     assert RUNTIME["risk"]["guard_rails"]["per_asset_cooldown_seconds"] == 7200
 
@@ -299,14 +306,73 @@ def test_a_bar_is_given_up_fifteen_minutes_after_its_close(monkeypatch):
     assert mcp.calls == [] and state.last()["note"].startswith("late")
 
 
-def test_positions_unreadable_means_try_again_then_use_the_last_book(monkeypatch):
+def test_unreadable_positions_never_fall_back_to_an_old_book(monkeypatch):
+    """Ignas, 4 Dec (1239): the last record's book was saved before its three longs filled. When the positions
+    could not be read on a bar's last tick, the old fallback used that empty book and sent a fourth long (the
+    runtime caps slots, not sides). Now no tick decides without the current book, and the bar is given up."""
     state = _State()
-    state.append({"bar": 0, "done": [], "sent": [], "held": {"AAA": "LONG"}})
-    mcp = _MCP(DATA, positions_down=True)
-    assert _run(monkeypatch, mcp, state=state) == []
-    assert [t for t, _ in mcp.calls] == ["strategy_get_clearinghouse_state"]   # no decision without a book
-    late = _run(monkeypatch, _MCP(DATA, positions_down=True), at=CLOSE_S + 637, state=state)
-    assert [s["asset"] for s in late] == ["xyz:BBB"]                          # last chance: the last book
+    state.append({"bar": int(CLOSE_S * 1000) - 2 * B, "done": ["AAA", "xyz:BBB"],
+                  "sent": [["C1", "LONG"], ["C2", "LONG"], ["C3", "LONG"]], "held": {}})
+    three_longs = {"C1": "LONG", "C2": "LONG", "C3": "LONG"}
+    for at in (CLOSE_S + 37, CLOSE_S + 337, CLOSE_S + 637):
+        mcp = _MCP(DATA, held=three_longs, positions_down=True)
+        assert _run(monkeypatch, mcp, at=at, state=state) == []
+        assert [t for t, _ in mcp.calls] == ["strategy_get_clearinghouse_state"]   # no decision without a book
+    assert _run(monkeypatch, _MCP(DATA, held=three_longs), at=CLOSE_S + 937, state=state) == []
+    assert state.last()["note"].startswith("late")
+    out = _run(monkeypatch, _MCP(DATA, held=three_longs), state=_State())          # with the book read
+    assert [(s["asset"], s["direction"]) for s in out] == [("xyz:BBB", "SHORT")]   # AAA's long waits
+
+
+class _Clock:
+    """A fake clock for slow reads: every MCP call takes `call_s` seconds of both clocks."""
+
+    def __init__(self, monkeypatch, at, call_s):
+        self.t, self.at, self.call_s, self.starts = 0.0, at, call_s, []
+        monkeypatch.setattr(scan.time, "time", lambda: self.at + self.t)
+        monkeypatch.setattr(scan.time, "monotonic", lambda: self.t)
+
+    def slow(self, mcp):
+        inner = mcp.call_tool
+
+        def call_tool(tool, args):
+            self.starts.append(self.t)
+            self.t += self.call_s
+            return inner(tool, args)
+        mcp.call_tool = call_tool
+        return mcp
+
+
+FOUR = dict(TWO, universe=["AAA", "xyz:BBB", "CCC", "DDD"], maxLev={"AAA": 10, "xyz:BBB": 3, "CCC": 10, "DDD": 10})
+DATA4 = dict(DATA, CCC=_rows(FLAT), DDD=_rows(FLAT))
+
+
+def test_every_read_at_its_worst_still_ends_inside_the_timeout(monkeypatch):
+    """Each call, the positions read first, takes the scaffold's worst case. Reads stop starting in time, the
+    tick ends with room to spare, and the markets it did not reach are saved for the next tick."""
+    clock, state = _Clock(monkeypatch, CLOSE_S + 37, float(scan._CALL_S)), _State()
+    out = scan.scan(dict(FOUR), _Ctx(clock.slow(_MCP(DATA4)), state))
+    assert clock.t <= scan._TICK_S - scan._AFTER_S
+    assert max(clock.starts) + scan._CALL_S + scan._AFTER_S <= scan._TICK_S
+    assert [s["asset"] for s in out] == ["AAA", "xyz:BBB"]
+    assert state.last()["pending"] == ["CCC", "DDD"] and state.last()["done"] == ["AAA", "xyz:BBB"]
+
+
+def test_the_window_is_checked_again_after_the_reads(monkeypatch):
+    """Ignas, 4 Dec (1239): a tick that starts inside the 15-minute window can finish its reads after it.
+    Nothing goes out past the window, and what goes out expires when the window does."""
+    clock, state = _Clock(monkeypatch, CLOSE_S + 885, 10.0), _State()
+    assert scan.scan(dict(TWO), _Ctx(clock.slow(_MCP(DATA)), state)) == []      # reads end at +905 and +915
+    assert state.last()["done"] == ["AAA", "xyz:BBB"]                           # this bar is over for both
+    out = _run(monkeypatch, _MCP(DATA), at=CLOSE_S + 37, state=_State())
+    assert [s["valid_for_seconds"] for s in out] == [863, 863]                 # expires at the close + 900 s
+
+
+def test_a_squeeze_that_lasts_keeps_the_window_open():
+    """Ignas, 4 Dec (1239): eligibility renews on every squeezed bar, as in the replay behind the numbers.
+    Here the quiet began 25 bars before the break, and the break still counts."""
+    res = _decide(UP)
+    assert res["status"] == "ok" and res["direction"] == "LONG" and res["squeeze_age"] <= P["valid"]
 
 
 def test_leverage_is_a_whole_number_capped_at_the_market_maximum(monkeypatch):

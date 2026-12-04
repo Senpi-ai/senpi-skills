@@ -6253,9 +6253,9 @@
       "emoji": "🌋",
       "varies": null,
       "tagline": "Waits for a market to go unusually quiet on the 4-hour chart, then trades the breakout that follows, long or short, across 61 of Hyperliquid's busiest markets: crypto, US stocks, commodities and indices. It decides once every four hours, holds up to four positions at 3x with a stop 5% of price away, and lets winners run behind profit locks that only ever tighten.",
-      "belief_plain": "Quiet stretches in a market tend to end in a big move. Every four hours Volcano asks each of its 61 markets two questions: are its price swings near their narrowest of the past week, and is its typical 4-hour range well below its usual size over the last 25 days? When both are true, it watches the next few candles for a 4-hour close above the previous day's high (it buys) or below the previous day's low (it sells short). Every trade risks about 1% of the account at its stop. Across all its markets that has usually meant a few new trades a week. It does nothing when no market has gone quiet, when four positions are already open, when three are already on the same side, and on a market it already holds.",
+      "belief_plain": "Quiet stretches in a market tend to end in a big move. Every four hours Volcano asks each of its 61 markets two questions: are its price swings near their narrowest of the past week, and is its typical 4-hour range well below its usual size over the last 25 days? While both are true, and for three 4-hour candles after they last were, it watches for a 4-hour close above the previous day's high (it buys) or below the previous day's low (it sells short). Every trade risks about 1% of the account at its stop. Across all its markets that has usually meant a few new trades a week. It does nothing when no market has gone quiet, when four positions are already open, when three are already on the same side, and on a market it already holds.",
       "version": "1.0.0",
-      "thesis": "Volatility comes in waves: a quiet spell is followed by a bigger move, and the first decisive close out of a tight range shows which way. Volcano measures the quiet against each market's own recent history with two separate tests (Bollinger band width within 5% of its 7-day low, and the 14-candle average true range at most 0.8 times its 25-day median), so a market that is merely drifting does not qualify, and it acts only on a breakout in the three 4-hour candles after the quiet spell begins. It runs the same rule on crypto, xyz stocks, commodities and indices at 3x, and the DSL decides every exit: a stop 5% of price from entry (15% of margin) and a let-winners-run ladder that first locks a gain at +20% of margin. No clock closes anything, so a trade that goes nowhere keeps its slot until the stop or a lock ends it. Know the limits before funding it: the 5% stop and 3x leverage were chosen by comparing a few settings on 2026 data, so they fit that history and may not fit what comes next; many trades end at the stop, so the result rests on the winners that run; the market list is fixed to the busiest names on 4 Dec 2026; and a stock perp is skipped for 28 days after a split.",
+      "thesis": "Volatility comes in waves: a quiet spell is followed by a bigger move, and the first decisive close out of a tight range shows which way. Volcano measures the quiet against each market's own recent history with two separate tests (Bollinger band width within 5% of its 7-day low, and the 14-candle average true range at most 0.8 times its 25-day median), so a market that is merely drifting does not qualify, and it acts only on a breakout while the market is still quiet or within three 4-hour candles after it last was, so a quiet spell that lasts keeps the window open. It runs the same rule on crypto, xyz stocks, commodities and indices at 3x, and the DSL decides every exit: a stop 5% of price from entry (15% of margin) and a let-winners-run ladder that first locks a gain at +20% of margin. No clock closes anything, so a trade that goes nowhere keeps its slot until the stop or a lock ends it. Know the limits before funding it: the 5% stop and 3x leverage were chosen by comparing a few settings on 2026 data, so they fit that history and may not fit what comes next; many trades end at the stop, so the result rests on the winners that run; the market list is fixed to the busiest names on 4 Dec 2026; and a stock perp is skipped for 28 days after a split.",
       "tags": [
         "volatility",
         "volatility-squeeze",
@@ -6380,23 +6380,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "967cf02ffe69cd00210c3b23fd5fd108708a2200debb2b5dac238cb9b8e810e4"
+          "sha256": "e7d52d384ed5904de68e2d632dcc5d9b468511fe5f1d3bb154d6deb9263e30b0"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "984fdd83ec86c16a28db8f275acc22cf7560bc47011623cbd1602fe5334cf729"
+          "sha256": "75e9189d3838eaf0fefe45905d64d9debec8b0384200cf6e8544cf3f67e2947c"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "7d4e1c9332da41a572a9feed3ac068c91f1aeb306c66cc1e18d1706e01a8b493"
+          "sha256": "c07fa7e8350f7d56cb8a83c410f01fdfbd84bfe806e85593fd69ea1d86413df3"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "ba585b57ff32966ed13f60e87a2467ff739d95c150ab4b5ff4f7084688fa6a11"
+          "sha256": "9c52dd224f62279b6aa7faed951a7cb7542928b759cb1111b788b5cc6536f57d"
         },
         {
           "path": "tests/test_volcano.py",
-          "sha256": "2822e74a648fa68d081979fa7a579abf70a6ca9baad7c090f851fead94d3d0f3"
+          "sha256": "f63485a8f540b1935e97bee4e5a434cc0912fcbc20a3616ad657413704ecba19"
         }
       ]
     },

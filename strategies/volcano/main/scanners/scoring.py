@@ -91,8 +91,8 @@ def decide(bars, p, split_guard=True):
     status "history": too few bars; "gap": the bars read are not one period apart; "split": a
     one-bar move beyond 40% in the bars read (checked when split_guard is on: stock perps, which
     split; a crypto perp can genuinely move that much); "ok": read. With "ok", direction is None,
-    "LONG" or "SHORT" and squeeze_age is how many bars ago the latest squeeze started (None: no
-    squeeze in the last squeezeValidBars + 1 bars).
+    "LONG" or "SHORT" and squeeze_age is how many bars ago the latest squeezed bar was (None: no
+    squeezed bar in the last squeezeValidBars + 1 bars). A squeeze that holds keeps the window open.
     """
     need = need_bars(p)
     if len(bars) < need:

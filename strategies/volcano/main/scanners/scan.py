@@ -7,8 +7,11 @@ fails, or whose newest closed candle is not the bar that just closed, is tried a
 tick, until `maxSignalAgeSeconds` after the close. The math is in scoring.py.
 
 It never signals a market this strategy already holds. With `maxSameSide` above 0 it sends no
-more signals on a side that already holds that many positions. Leverage is `leverage`, capped at
-the market's maximum (`maxLev`, and the venue's own figure) and at 20, as a whole number.
+more signals on a side that already holds that many positions; the runtime caps slots, not sides,
+so a tick that cannot read the strategy's positions sends nothing. A signal goes out only inside
+the `maxSignalAgeSeconds` window, rechecked after the reads, and expires when the window ends.
+Leverage is `leverage`, capped at the market's maximum (`maxLev`, and the venue's own figure) and
+at 20, as a whole number.
 """
 import sys
 import time
@@ -17,7 +20,12 @@ import scoring
 
 _BAR_S = 14400
 _CANDLE_LIMIT = 180
-_TICK_BUDGET_S = 200
+# The runtime discards a tick that outlives the scanner's timeout_seconds, its state and signals with it.
+# One read can take (1 + mcp_call_retries) x the scaffold's 30 s call bound (defaults: 1 retry = 60 s).
+# A read starts only if it can finish with _AFTER_S left; markets it does not reach retry next tick.
+_TICK_S = 240                # runtime.yaml timeout_seconds for this scanner (a test pins it)
+_CALL_S = 60                 # the longest one read can take, its retry included
+_AFTER_S = 20                # the rest of the tick after the last read, with room to spare
 _MAX_LEVERAGE = 20
 _TAG = "[volcano.scan]"
 
@@ -160,6 +168,7 @@ def _leverage(asset, lev_cfg, lev_map, venue_max):
 
 
 def scan(inputs, ctx):
+    t0 = time.monotonic()
     now = time.time()
     universe = _names(inputs.get("universe"))
     lev_map = inputs.get("maxLev") if isinstance(inputs.get("maxLev"), dict) else {}
@@ -209,12 +218,13 @@ def scan(inputs, ctx):
 
     held = _held(ctx)
     if held is None:
-        if not ctx.dry_run and now + tick_s - close_s <= max_age:
-            # Decide only against a fresh view of the book: try the whole bar again next tick.
+        if not ctx.dry_run:
+            # The side cap and the held check need the book as it is now. The last record's book was
+            # saved before its signals filled, so using it can put a fourth position on a side. Nothing
+            # is recorded: the next tick tries again, and maxSignalAgeSeconds ends the bar.
             _say(ctx, "%s: positions could not be read; trying again next tick." % label)
             return []
-        held = {str(k).upper(): v for k, v in book.items() if v in ("LONG", "SHORT")}
-        print(f"{_TAG} using the positions held at the last check: {held}", file=sys.stderr)
+        held = {str(k).upper(): v for k, v in book.items() if v in ("LONG", "SHORT")}   # dry run: nothing is sent
     count = {"LONG": 0, "SHORT": 0}
     for side in held.values():
         count[side] = count.get(side, 0) + 1
@@ -224,12 +234,11 @@ def scan(inputs, ctx):
 
     out, pending, skipped, squeezes = [], [], [], []
     read_ok, first = 0, None
-    started = time.time()
     for asset in universe:
         if asset in done:
             continue
-        if time.time() - started > _TICK_BUDGET_S:
-            pending.append(asset)
+        if time.monotonic() - t0 + _CALL_S + _AFTER_S > _TICK_S:
+            pending.append(asset)                     # no time left to finish this read: next tick
             continue
         bars, venue_max = _read_bars(ctx, asset, now)
         if bars is None:
@@ -265,6 +274,10 @@ def scan(inputs, ctx):
         if side_cap > 0 and count.get(d, 0) >= side_cap:
             skipped.append("%s %s: %d %s positions already" % (asset, d, side_cap, d.lower()))
             continue
+        age = time.time() - close_s                   # the reads take time: check the window again
+        if not ctx.dry_run and age > max_age:
+            skipped.append("%s %s: read %d s after the close, past the %d s window" % (asset, d, age, max_age))
+            continue
         why = scoring.reasons(res, p)
         why.append("%dx, %g%% of the free balance" % (lev, margin_pct))
         if rounded:
@@ -274,6 +287,8 @@ def scan(inputs, ctx):
             "direction": d,
             "marginPct": margin_pct,
             "leverage": lev,
+            # The signal expires when the bar's window does (relative, as the scan contract takes it).
+            "valid_for_seconds": int(max_age) if ctx.dry_run else max(1, int(max_age - age)),
             "data": {"score": float(res["score"]), "direction": d, "reasons": why},
         })
         count[d] = count.get(d, 0) + 1
@@ -288,6 +303,7 @@ def scan(inputs, ctx):
                 "direction": "LONG",
                 "marginPct": margin_pct,
                 "leverage": first[1],
+                "valid_for_seconds": int(max_age),
                 "data": {"score": 0.0, "direction": "LONG",
                          "reasons": ["dry-run shape check, never sent in a real run"]},
             }]
