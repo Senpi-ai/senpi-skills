@@ -44,7 +44,7 @@ class UndeclaredDataKeyIsRefusedByTheScaffold(unittest.TestCase):
 class ShippedPackagesStayClean(unittest.TestCase):
     def test_no_shipped_scanner_is_flagged(self):
         """A check that refuses a working strategy is worse than no check. Pairing is by ENTRYPOINT:
-        barracuda ships two external_scanners on one `path` (scan.py + close_all.py), and comparing a
+        a package can ship two external_scanners on one `path` (e.g. scan.py + close_all.py), and comparing a
         scanner against its sibling's schema invents offenders for every key it declares."""
         import yaml
         root = Path(__file__).resolve().parent.parent.parent / "strategies"

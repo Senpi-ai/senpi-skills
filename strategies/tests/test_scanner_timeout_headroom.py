@@ -13,14 +13,8 @@ budget it is expected to consume, with no room for one slow read.
 
 MEASURED, 24 h to 2026-09-08 (fleet telemetry, `max(duration_ms)` per run vs the configured timeout):
 
-    barracuda pump_signals      60/90    worst 95,046 ms = 105.6% of budget   <- exceeded, 2 users
-    barracuda close_all_scanner 30/30    worst 30,000 ms = 100.0% of budget   <- wedged; 4 users
     jackal    jackal_main_signals 60/120 worst 120,000 ms = 100.0% of budget  <- 4 users
     vulture   60/120  30.8%   swift 60/120  26.0%   orca 90/120  16.9%   roach 90/180  5.7%
-
-One live `close_all_scanner` ran 3,231 clean ticks over 17.4 h, then one tick hit **exactly 30,000 ms**
-and the next 9.5 h produced 2,284 `ClosedResourceError` with no recovery. The user closed the $180
-strategy 27 minutes after a restart had already fixed it.
 
 Run:
   python3 -m pytest strategies/tests/test_scanner_timeout_headroom.py -q
@@ -113,20 +107,6 @@ def test_known_untuned_list_has_no_stale_entries():
     actual = {(p, i, s) for p, i, s, ivl, tmo in _CADENCES if tmo >= ivl}
     stale = sorted(KNOWN_UNTUNED - actual)
     assert not stale, f"these now comply and must be removed from KNOWN_UNTUNED: {stale}"
-
-
-def test_barracuda_is_retuned_and_not_exempt():
-    """The two cadences this change fixes, pinned so a future edit cannot quietly regress them."""
-    got = {s: (ivl, tmo) for p, i, s, ivl, tmo in _CADENCES if p == "barracuda"}
-    assert "pump_signals" in got and "close_all_scanner" in got, got
-    for scanner in ("pump_signals", "close_all_scanner"):
-        assert ("barracuda", "main", scanner) not in KNOWN_UNTUNED
-        ivl, tmo = got[scanner]
-        assert tmo < ivl, f"barracuda {scanner}: timeout {tmo} must stay below interval {ivl}"
-    # pump_signals was killed at 90 s while genuinely needing up to 95 s; its budget must exceed that.
-    assert got["pump_signals"][1] >= 120, got["pump_signals"]
-    # close_all's p90 worst tick was 25.1 s; 30 s left no room at all.
-    assert got["close_all_scanner"][1] >= 45, got["close_all_scanner"]
 
 
 if __name__ == "__main__":
