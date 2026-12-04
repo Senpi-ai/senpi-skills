@@ -53,6 +53,7 @@ def test_the_universe_and_its_leverage_caps():
     assert set(INPUTS["maxLev"]) == set(u)
     assert all(isinstance(v, int) and v >= 1 for v in INPUTS["maxLev"].values())
     assert sum(1 for a in u if a.startswith("xyz:")) == 51                  # HIP-3 names carry the prefix
+    assert MANIFEST["catalog"]["assets"] == u           # the catalog names the markets, so a named ask finds it
     assert MANIFEST["catalog"]["leverage_max"] == scan._LEV_CEILING == 20
     assert MANIFEST["catalog"]["max_slots"] == RUNTIME["strategy"]["slots"] == 4
 

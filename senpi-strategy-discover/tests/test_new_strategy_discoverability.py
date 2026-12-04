@@ -121,6 +121,9 @@ _CASES = [
     ("petrel", _intent(), "a strategy that thrives on volatility"),
     ("petrel", _intent(), "fade failed breakouts when volatility spikes"),
     ("petrel", _intent(), "liquidity sweep stop hunt reversal"),
+    # its 81 markets are declared in catalog.assets, so a named market keeps it (it was filtered out with [])
+    ("petrel", _intent(assets=[("named", "BTC")]), "fade failed breakouts when volatility spikes"),
+    ("petrel", _intent(assets=[("named", "GOLD")]), "liquidity sweep stop hunt reversal"),
 ]
 
 
