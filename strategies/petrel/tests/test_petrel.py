@@ -10,7 +10,8 @@
 4. The scanner: one computation per closed hour (with no scanner memory, only the first tick after the
    close decides), a cold start sits out, a held market is never sent,
    never a fourth position on one side (signals sent earlier in the hour that the book does not show yet
-   count), no signal without a fresh account read, signals only in the
+   count), no signal without a fresh account read (an answer with success=false or no account section is
+   no book, never an empty one), signals only in the
    first 20 minutes after the close (checked again after the reads, and each expires with the window),
    the worst-case tick ends inside the timeout and the markets it did not reach are read by the next tick
    (81 markets at 3 s a read all trade), a failed or stale read never stops the others, a market the
@@ -273,10 +274,10 @@ class _Ctx:
 class _MCP:
     """held = xyz shorts, longs = xyz longs; every call takes call_s on the clock the scanner's budget reads."""
 
-    def __init__(self, series, held=(), fail=(), stale=(), longs=(), account_fails=False, call_s=0.0):
+    def __init__(self, series, held=(), fail=(), stale=(), longs=(), account_fails=False, call_s=0.0, account=None):
         self.series, self.held, self.fail, self.stale, self.calls, self.now_ms = series, held, fail, stale, [], 0
         self.longs, self.account_fails, self.call_s, self.clock = longs, account_fails, call_s, [0.0]
-        self.failed = 0
+        self.failed, self.account = 0, account          # account: the account tool's answer as given, if set
 
     def call_tool(self, tool, args):
         self.calls.append((tool, args))
@@ -284,6 +285,8 @@ class _MCP:
         if tool == "strategy_get_clearinghouse_state":
             if self.account_fails:
                 raise RuntimeError("upstream timeout")
+            if self.account is not None:
+                return copy.deepcopy(self.account)
             used = "50" if self.held or self.longs else "0"
             empty = {"marginSummary": {"accountValue": "1000", "totalMarginUsed": used, "totalNtlPos": "0"},
                      "withdrawable": "950", "assetPositions": []}
@@ -463,6 +466,37 @@ def test_no_account_read_no_signals_and_the_next_tick_decides_the_hour(monkeypat
     out = _run(monkeypatch, mcp, st, BAR + H + 360_000, switchEnabled=False)       # the next tick
     assert [(s["asset"], s["direction"]) for s in out] == [("xyz:GOLD", "LONG")]
     assert st.log[-1]["bar"] == BAR
+
+
+def test_a_failed_account_answer_is_no_book(monkeypatch):
+    """Ignas on #1248: a failed account call answers {"success": false, "error": {...}} with no account in it.
+    Read as an empty book, three shorts held looked like none, and with a slot free a fourth short went out
+    (the runtime's slot cap does not know maxSameSide). Such an answer is no book: nothing is read, sent or
+    recorded, and the next tick decides the hour with the book it reads."""
+    three = ("xyz:AAA", "xyz:BBB", "xyz:CCC")
+    series = {"xyz:GOLD": _storm_sweep(-1), "BTC": _series(BAR + H, seed=3)}
+    failed = {"success": False, "error": {"code": "UPSTREAM_ERROR", "message": "clearinghouse read timed out"}}
+    st, mcp = _State(), _MCP(series, held=three, account=failed)
+    assert _run(monkeypatch, mcp, st, BAR + H + 60_000, switchEnabled=False) == []     # a fresh short: not sent
+    assert [t for t, _ in mcp.calls] == ["strategy_get_clearinghouse_state"]          # no market read without the book
+    assert len(st.log) == 0                                                              # the hour is not decided
+    ctx = _Ctx(mcp, st)
+    for bad in ({"success": False}, {"success": False, "data": {"main": {}, "xyz": {}}},
+                {"error": {"message": "x"}}, {"success": True, "data": {}}, {"success": True, "data": None},
+                {"success": True, "data": {"error": "x"}}, "upstream error"):
+        mcp.account = bad
+        assert scan._held(ctx) is None, bad
+    mcp.account = None                                                                   # the next tick reads the book
+    assert _run(monkeypatch, mcp, st, BAR + H + 360_000, switchEnabled=False) == []     # three shorts: no fourth
+    assert st.log[-1]["bar"] == BAR and st.log[-1]["todo"] == []
+    # a valid empty account is an empty book, an occupied one reads as before, and one section is enough
+    assert scan._held(_Ctx(_MCP({}), None)) == {}
+    want = {("xyz", "AAA"): "SHORT", ("xyz", "BBB"): "SHORT", ("xyz", "CCC"): "SHORT"}
+    assert scan._held(_Ctx(_MCP({}, held=three), None)) == want
+    xyz_only = _MCP({}, held=three).call_tool("strategy_get_clearinghouse_state", {})
+    del xyz_only["data"]["main"]
+    mcp.account = xyz_only
+    assert scan._held(ctx) == want
 
 
 def test_never_a_fourth_position_on_one_side(monkeypatch):

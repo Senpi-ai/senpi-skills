@@ -13,8 +13,9 @@ the last switchSeenDays) must be above switchEdgeR over at least switchMinSample
 it emits this bar's signals (never on a market it already holds, and never past maxSameSide positions on
 one side, counting what it sent earlier in the hour that the book does not show yet) at marginPct of the
 free balance and the whole leverage, capped by the market, that puts the exit's maxLossRoe stop nearest
-the signal's stop distance. Both checks need the book as it is now: when the account cannot be read, the
-tick sends nothing and records nothing, so the next tick decides the hour. Signals go out only in the
+the signal's stop distance. Both checks need the book as it is now: when the account cannot be read (the
+call raises, or answers success=false or without an account section), the tick sends nothing and records
+nothing, so the next tick decides the hour. Signals go out only in the
 first 20 minutes after the close, checked again after the reads, and each one expires when that window
 ends.
 
@@ -167,23 +168,26 @@ def _read(ctx, asset):
 
 
 def _held(ctx):
-    """{_key() pair: "LONG" or "SHORT"} for every open position, or None when the account read fails."""
+    """{_key() pair: "LONG" or "SHORT"} for every open position, or None when the account is not known: the
+    call raised, answered success=false (a failed call carries an error and no account), or holds neither the
+    main nor the xyz section. Never an empty book in place of one that could not be read."""
     try:
         ch = ctx.senpi_mcp.call_tool("strategy_get_clearinghouse_state", {"strategy_wallet": ctx.wallet})
     except Exception as exc:  # noqa: BLE001
         print(f"[petrel.scan] clearinghouse read failed: {exc!r}", file=sys.stderr)
         return None
-    if not isinstance(ch, dict):
-        print(f"[petrel.scan] clearinghouse: non-dict answer {str(ch)[:120]!r}", file=sys.stderr)
+    if not isinstance(ch, dict) or ch.get("success") is False:
+        print(f"[petrel.scan] clearinghouse read gave no usable answer: {str(ch)[:160]!r}", file=sys.stderr)
         return None
     data = ch.get("data", ch)
     if not isinstance(data, dict):
         return None
-    held, used = {}, 0.0
+    held, used, sections = {}, 0.0, 0
     for section in ("main", "xyz"):
-        s = data.get(section, {})
+        s = data.get(section)
         if not isinstance(s, dict):
             continue
+        sections += 1
         ms = s.get("marginSummary", {}) if isinstance(s.get("marginSummary"), dict) else {}
         used = max(used, scoring._f(ms.get("totalMarginUsed", 0)), abs(scoring._f(ms.get("totalNtlPos", 0))))
         for ap in s.get("assetPositions", []) or []:
@@ -196,6 +200,9 @@ def _held(ctx):
             coin = str(pos.get("coin", "")).strip()
             if coin:
                 held[_key(coin, section)] = "LONG" if szi > 0 else "SHORT"
+    if sections == 0:
+        print(f"[petrel.scan] clearinghouse answer holds no account section: {str(ch)[:160]!r}", file=sys.stderr)
+        return None
     if used > 1.0 and not held:
         print("[petrel.scan] read-sanity guard: margin in use but no positions listed: account unknown",
               file=sys.stderr)

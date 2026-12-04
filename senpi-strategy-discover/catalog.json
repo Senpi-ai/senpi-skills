@@ -908,7 +908,7 @@
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "09181f792e1b9deee4e6de84f89a2fa1457ff26f051b52d23e032419e0546408"
+          "sha256": "01fa56a4abab976ff1dad5e21e68a73a3e688bb4bcd5d68540d39e85ee60c49c"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -920,7 +920,7 @@
         },
         {
           "path": "tests/test_petrel.py",
-          "sha256": "020e6931510765eadf08ac625b04aee098713f03d3c61ccee51c83f9d238c3ae"
+          "sha256": "65dfc034618dedb73013ed407f627c004cded9601aaad2c9e5fdfd42a106cd6c"
         }
       ]
     },
