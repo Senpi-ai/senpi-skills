@@ -99,7 +99,8 @@ class OnePlanFitsTheCredits(unittest.TestCase):
         self.assertIn("[E_ONE_PLAN] Nothing was quoted: a plan of hawk with 19 simulations (v1, v2, v3, v4, v5 and "
                       "14 more)", err)
         self.assertIn("One plan holds every variation: run plan once with all --variant lines, the ones already "
-                      "quoted plus the new ones, however many.", err)
+                      "quoted plus the new ones, however many, each replacement with its own --replaces in the same order.",
+                      err)
         self.assertEqual(len(self._quotes()), quoted)   # the refusal quotes nothing
         self.assertEqual(self._recorded(), [f"v{n}" for n in range(1, 20)])
 
