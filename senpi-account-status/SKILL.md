@@ -15,7 +15,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.11.13"
+  version: "1.11.14"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -94,7 +94,7 @@ reads it.
   unaffected; a top-up or an upgrade restarts AI chat now, otherwise it comes back at the renewal
   (`credits.cycle_end`). Without a plan (pay as you go), running out pauses the agent and its
   strategies too, the same as a lapsed plan (see "Plans & free credits"), until the user buys credits
-  or subscribes. Paused simulations stay paused until the user resumes them. Never promise that
+  or subscribes. Simulations resume by themselves once credits are added. Never promise that
   strategies keep trading from the balance alone: give both cases, and point at
   senpi.ai/settings/subscription for which one applies.
 - **When `credits.available` is false**, you cannot read the balance: point at the meter in the app
@@ -129,7 +129,7 @@ reads it.
 | "Credits aren't money: they can't be traded, withdrawn or put into a strategy — your funding wallet and strategy budgets are separate." | "credits" as a tradable or withdrawable balance |
 | "The meter going down is usage — it moves with messages and tool turns, not with your trades." | Blaming a shrinking meter on trading losses |
 | "Your strategy runs on its own without the AI, so running it doesn't use credits. Chat does, and so does any scheduled check-in I run for you." | "running the strategy costs nothing" while the agent runs a check-in cron on it; a wallet or strategy balance offered as proof about credits |
-| "At 100% AI chat and simulations stop. On an active plan your agent and strategies keep trading: top up or upgrade to restart AI chat now, or wait for renewal on <date>. Without a plan, your agent and strategies pause until you buy credits or subscribe. Your subscription page shows which applies to you." (the date is `credits.cycle_end`; leave the clause out when it is null) Paused simulations stay paused until you resume them. | "your strategies keep trading" with no plan condition / "your live strategies stop when the credits run out" to someone on a plan |
+| "At 100% AI chat and simulations stop. On an active plan your agent and strategies keep trading: top up or upgrade to restart AI chat now, or wait for renewal on <date>. Without a plan, your agent and strategies pause until you buy credits or subscribe. Your subscription page shows which applies to you." (the date is `credits.cycle_end`; leave the clause out when it is null) Simulations resume by themselves once credits are added. | "your strategies keep trading" with no plan condition / "your live strategies stop when the credits run out" to someone on a plan |
 | "Your strategy doesn't use credits, but it runs on your agent, and the agent needs an active plan or credits left. If the trial ends, a renewal fails or the plan is cancelled and ends with no credits left, the agent and your strategies pause until you subscribe or buy credits." | "no subscription is needed" / "your strategy keeps running without a plan" |
 
 **Routing.** "What is the bubble / meter in the header?", "why are my credits going down?", "how much
@@ -185,8 +185,8 @@ it and can upgrade, but cannot return to it after leaving.
   funds untouched.
 - **On an active plan, out of credits stops chat and simulations, not the agent.** At 100% AI chat
   and simulations stop. The agent and its strategies keep trading, and copy trading is unaffected. A
-  top-up or an upgrade restarts AI chat now, or it comes back at the renewal; paused simulations stay
-  paused until the user resumes them. Without a plan (pay as you go), running out of bought credits
+  top-up or an upgrade restarts AI chat now, or it comes back at the renewal; simulations resume by
+  themselves as far as credits cover. Without a plan (pay as you go), running out of bought credits
   is a lapse: the next point applies.
 - **A lapsed plan pauses everything, not just chat.** Strategies run on the agent. When a trial or
   plan ends (it expires, a renewal payment fails and the plan ends, or it is cancelled and ends) and
