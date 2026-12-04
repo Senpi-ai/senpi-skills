@@ -22,6 +22,9 @@ Returns `{book, totals, embedded_wallet, external_wallets, strategies, strategy_
   checks the per-wallet sum against the portfolio aggregate; if `false`, say the numbers don't tie out
   and lead with the per-wallet figures).
 - `embedded_wallet` — `address`, `idle_hl_usdc`, `evm_usdc[]` (per chain), `spot_usd`, `idle_total`.
+  `idle_hl_usdc` is the main wallet's Hyperliquid withdrawable: what the app's Withdraw dialog lets the user take
+  out now, and the answer to "how much can I withdraw". Never answer that with `total_withdrawable` (idle inside
+  strategies) or with `idle_total` (it adds spot and EVM USDC).
 - **`strategy_groups[]` — ONE entry per real strategy (a strategy is ALL its wallets). LEAD HERE.** The
   engine re-unites the per-wallet `strategies[]` rows into one group per strategy, keyed by
   `profile.group` (→ fallback `skill_name` → fallback the wallet). **This is the unit of analysis and
