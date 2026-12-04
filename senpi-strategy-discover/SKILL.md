@@ -17,7 +17,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "2.59.1"
+  version: "2.59.2"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -124,6 +124,12 @@ they want, rank the eligible set, and recommend in a natural voice. It must neve
 - **After a pick, ask how they want to start.** Simulate it first (recommended): the pick as it is, the control,
   next to three to ten variations of its settings, on the live market with virtual money, so real money goes to
   the one that did best. Or live as it is. Their call, unless they already asked for live (author's Start here).
+- **"Simulate first" is that test, and you build it.** `deploy.py plan <id>` with no `--variant` quotes one
+  simulation, with nothing to compare it to: that is for a user who asked for one ("simulate Hawk with $50").
+  For the test, read the pick's settings (senpi-strategy-ops: `deploy.py settings <id>`), choose three to ten
+  variations by how much it leaves open, one change each (author's `references/variations.md` says what to
+  vary and what never to), and quote them in one `deploy.py plan <id>` with `--design`, `--trades`, a
+  `--variant` each and `--variant "Control|-|the strategy as it is"`. Relay what it prints as given.
 
 ## How to run the engine
 
@@ -418,8 +424,8 @@ days.
 - **Deploy** → **senpi-strategy-ops** with the chosen **`id` + `version`** (ops creates the wallet(s)
   and runs the install; it re-reads `strategy.yaml` for budget/`funding_split`). **Ops owes the
   walkthrough first** (its Step 0.75: what it does, how it's set, two levers, the fork name) — hand over
-  before any budget question, not after it. One simulation gets ops' one-message confirm instead (what it does, budget,
-  credits an hour, "go?").
+  before any budget question, not after it. One simulation the user asked for gets ops' one-message confirm instead (what it does, budget,
+  credits an hour, "go?"); "simulate first" gets the test (Golden rules).
 - **Build-custom** → **senpi-strategy-author** with a **structured intent brief** (the `meta.intent_echo`
   + a one-line summary of what they wanted, including the worldview if they gave one).
 

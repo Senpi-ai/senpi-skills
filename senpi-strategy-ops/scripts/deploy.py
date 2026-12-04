@@ -3573,6 +3573,16 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
     return "\n".join(lines)
 
 
+# The last note when plan quotes a catalog strategy alone. A catalog pick reaches plan from discover
+# without the author skill, which is where the test is described.
+PLAN_ONE_NOTE = ("This plan is one simulation, with nothing beside it to compare: right when one simulation is "
+                 "what the user asked for. If they chose to simulate this strategy first, before live, and did "
+                 "not ask for just one, they get the test instead, the strategy as it is next to three to ten "
+                 "variations: do not show this plan. `deploy.py settings {ref}` lists its settings; pick the "
+                 "variations, one change each, and run plan again with --design, --trades, one --variant each "
+                 "and --variant 'Control|-|the strategy as it is'.")
+
+
 def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=None):
     yes = ("Show it and end your turn. Only an explicit yes in their NEXT message starts them: \"yes\", "
            "\"simulate\", \"go\", a budget they tapped or typed; the request that asked for this plan is not "
@@ -3800,6 +3810,8 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     if replaces:
         print(f"Never close {replaces['id']} yourself, before or after: that start stops it once the new one "
               f"runs.", file=sys.stderr)
+    if not (variants or design_label or local or replaces or a.forked_from):
+        print(PLAN_ONE_NOTE.format(ref=shlex.quote(a.package)), file=sys.stderr)
     _write_plan_record(a.package, list(quotes), variants, local, quotes, a.forked_from, design_label, replaces,
                        legs=len(books) or 1, baseline=with_design)
     return 0

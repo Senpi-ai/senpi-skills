@@ -267,6 +267,16 @@ class Plan(unittest.TestCase):
         self.assertEqual(out.strip().splitlines()[0], "Simulation of hawk, on virtual money (nothing real moves): "
                                                       "$1,000 · 10 credits an hour (240 a day). Nothing has started.")
 
+    def test_a_catalog_strategy_quoted_alone_says_what_the_test_is(self):
+        # A catalog pick reaches plan from discover, without the author skill that describes the test.
+        _, _, err = self._run("hawk")
+        self.assertIn("`deploy.py settings hawk` lists its settings", err)
+        self.assertIn("--variant 'Control|-|the strategy as it is'", err)
+        self.assertIn("do not show this plan", err[err.find("Show it and end your turn"):])
+        # Not when the plan already holds versions, or quotes a package of the user's own.
+        self.assertNotIn("three to ten variations", self._catalog()[2])
+        self.assertNotIn("three to ten variations", self._run(str(_write_pkg(self.root)))[2])
+
     def test_a_test_plan_needs_design_and_trades(self):
         code, _out, err = self._run("hawk", *self.VARIANTS)
         self.assertEqual(code, deploy.EXIT_CODES["refused"])

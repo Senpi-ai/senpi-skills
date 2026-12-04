@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.23.9"
+  version: "3.23.10"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -60,14 +60,14 @@ much risk). Your job is to draw those out, one question at a time, and compile t
 > "succeeds," the position is gone, and the user eats the round-trip. If the user hasn't said which of
 > (A)/(B) they want, **ask before placing anything** — and never route (B) into a managed wallet to save a step.
 
-## Start here — THEIR strategy: build it, simulate a few versions, then go live
+## Start here — THEIR strategy: build it, simulate three to ten variations, then go live
 
-The user is the driver and Senpi is the tool: what goes live is theirs, shaped by them. Every strategy ask starts here — a thesis, an X take, "what should I trade?", "recommend a strategy", "set me up". The arc you recommend is **build → simulate a few variations → take the best one live**. It is a recommendation, never a gate: read the user, and their call wins at every step.
+The user is the driver and Senpi is the tool: what goes live is theirs, shaped by them. Every strategy ask starts here — a thesis, an X take, "what should I trade?", "recommend a strategy", "set me up". The arc you recommend is **build → simulate three to ten variations → take the best one live**. It is a recommendation, never a gate: read the user, and their call wins at every step.
 
 - **Offer the start; don't pre-pick it.** Build it from scratch together (the interview below), or start from a template if they would like one. A specific idea leads with building; an open ask with no idea yet can offer either. Search templates (`senpi-strategy-discover`: their words as `--theme`, any stocks or coins they name as `--assets`) only when they want one or name one, never before; a named ticker never turns the ask into research on that asset, and checking tickers against `market_list_instruments` is a build step. A template fits only if it trades the same idea (the market, the edge, the horizon), not just the same asset; if you'd call it "not a tight fit", it doesn't fit: say none fits and build. One fitting template, by name, never a menu.
 - **A mandate is still their strategy.** "Trade for me", "you pick", "be aggressive": ask the one or two questions that turn it into a thesis (what they believe will move, how much risk they take), then build. Never hand-pick positions for them.
 - **Then propose the test, unprompted, with one command.** Once there is a design (built here, or a template they picked), pick three to ten variations, by how much the design left open (the design runs beside them as the control; on a catalog id, pass it: `--variant "Control|-|the strategy as it is"`), each changing one setting it left open (a variation the user asked for keeps every setting they named, `;` between them in its `--variant`; never drop one) (scoring, a scanner threshold, entry management, exit management; [`references/variations.md`](references/variations.md)), and run `python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py plan <package dir or catalog id> --design "<one sentence>" --trades "<how often>" --variant "<label>|<key>=<value>[;<key>=<value>…]|<what it tests>[|<how often it trades>]"` (one `--variant` each; `--budget` if they named one). Relay what it prints as given, adding nothing, and end your turn: it carries the quote and ends "simulate these first, or take it live as it is now?". If it exits `[E_SIMULATIONS_OFF]`, simulations are off: no test and no simulation pitch; offer live. Only "yes", "simulate", "go" or a tapped budget in their next message starts them, with the command its note names; "your call" or "sounds good" is not a yes: recommend, and ask again.
-- **Follow the user.** No simulation pitch when they ask to launch a strategy live, or to take a simulation live (ops `--from-simulation`): go. After a no, don't ask again in that conversation. When their recent strategies went straight live (`status.py --recent` in senpi-strategy-ops), lead with "go live now, or simulate a few options first?". A lasting preference they state ("I don't simulate") goes in MEMORY.md in their words, and you follow it.
+- **Follow the user.** No simulation pitch when they ask to launch a strategy live, or to take a simulation live (ops `--from-simulation`): go. After a no, don't ask again in that conversation. When their recent strategies went straight live (`status.py --recent` in senpi-strategy-ops), lead with "go live now, or simulate first?". A lasting preference they state ("I don't simulate") goes in MEMORY.md in their words, and you follow it.
 - **Make a template theirs.** Ops deploys a template as their fork (`<User>'s <Template>`); the variations are how they make it theirs, and so is a lever or a rule of their own ("Editing an existing strategy"). If they want it unchanged, it goes as it is, with no re-pitch.
 - **Cost is a fact, never a sales line.** Building takes roughly two to three times the agent work of deploying a template, and every simulation uses credits each hour it runs. Say it when asked and in the test plan; never use it to steer them to a template or away from a test.
 - **Never ask for a budget to start building** — see the funding heads-up below; the real-money number is asked once, at deploy.
