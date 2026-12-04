@@ -4707,7 +4707,7 @@ def _main(argv):
     pp.add_argument("--trades", default=None, help="How often it should trade, in plain words (required with --variant).")
     pp.add_argument("--variant", action="append", metavar="LABEL|KEY=VALUE[;KEY=VALUE]|WHAT IT TESTS",
                     help="One variation: a label, every setting it changes (';' between them), and what it "
-                         "tests. Two to four.")
+                         "tests. Three to ten, by how much the design left open.")
     pp.add_argument("--budget", type=float, default=None, help="The budget the user named, in USD.")
     pp.add_argument("--budget-choices", default=None,
                     help="Two to four budgets to offer as choices (e.g. 100,500,1000), each quoted.")
@@ -4947,7 +4947,7 @@ def _main(argv):
                       + (f" — proven: {proven}" if proven else ""))
                 print(f"next: unless they asked for live, propose the test plan: `deploy.py plan {a.package} "
                       f"--design \"<one sentence>\" --trades \"<how often>\" --variant \"<label>|<key>=<value>|"
-                      f"<what it tests>\"` (2-4, every setting each changes, ';' between them), relayed as given. No deposit is needed "
+                      f"<what it tests>\"` (3-10, by how much the design left open; every setting each changes, ';' between them), relayed as given. No deposit is needed "
                       f"to simulate.")
             # The proof gate is the runtime's, and it refuses PRE-MONEY. Naming it here is the whole
             # point: an unproven instance makes the NEXT command fail, not this one.
