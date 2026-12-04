@@ -4192,7 +4192,8 @@ def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
               file=sys.stderr)
     else:
         print(f"[E_ONE_PLAN] Nothing was quoted: {head}. One plan holds every variation: run plan once with all "
-              f"--variant lines, the ones already quoted plus the new ones, however many. It splits them into "
+              f"--variant lines, the ones already quoted plus the new ones, however many, each replacement with its "
+              f"own --replaces in the same order. It splits them into "
               f"batches of 20 itself, and one yes starts them all. Never quote a request in parts.\n"
               f"  Next: if the user said yes to that plan in a message after it was shown, run {start}. Only if "
               f"their latest message asked for a different set of versions than that plan, re-run this with "

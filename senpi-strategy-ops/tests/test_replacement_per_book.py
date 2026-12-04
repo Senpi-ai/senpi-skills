@@ -216,6 +216,19 @@ class BothBooksAreOneQuote(Rig):
         self.assertEqual([q["parentId"] for q in self._quotes()], [LONG])
 
 
+class TwoReplacementsInOneChat(Rig):
+    def test_a_second_replacement_is_told_to_join_the_first_and_then_both_are_one_plan(self):
+        self._main("plan", REF, "--replaces", LONG, *TO_4X_LONG)
+        code, _out, err = self._main("plan", REF, "--replaces", SHORT, *TO_4X_SHORT)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_ONE_PLAN]", err)
+        self.assertIn("each replacement with its own --replaces in the same order", err)
+        code, _out, err = self._main("plan", REF, *DESIGN, "--replaces", LONG, *TO_4X_LONG,
+                                     "--replaces", SHORT, *TO_4X_SHORT)
+        self.assertEqual(code, 0, err)
+        self.assertEqual([q["parentId"] for q in self._quotes()], [LONG, LONG, SHORT])
+
+
 class TheOldOneStopsOnceItsReplacementRuns(Rig):
     def _plan(self):
         code, _out, err = self._main("plan", REF, "--replaces", LONG, *TO_4X_LONG)
