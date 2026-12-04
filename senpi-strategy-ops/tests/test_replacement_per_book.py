@@ -27,6 +27,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import _cli      # noqa: E402
+import _fetch    # noqa: E402
 import close     # noqa: E402
 import deploy    # noqa: E402
 
@@ -47,9 +48,21 @@ def _answer(kind, payload=None, message=None):
             "argv": [], "elapsed": 0.1, "transport": None}
 
 
-def _sim(sid, label, budget, name="lion"):
-    return {"strategyId": sid, "strategyName": name, "status": "ACTIVE", "simulation": True,
-            "initialBudget": budget, "identity": {"group": {"name": name}, "variant": {"label": label}}}
+def _sim(sid, label, budget, name="lion", catalog=REF):
+    """A running simulation; `catalog` is the catalog id it runs unchanged, as the runtime records it at start."""
+    sim = {"strategyId": sid, "strategyName": name, "status": "ACTIVE", "simulation": True,
+           "initialBudget": budget, "identity": {"group": {"name": name}, "variant": {"label": label}}}
+    if catalog:
+        sim["strategyMetadata"] = {"source": {"catalogId": catalog, "catalogVersion": "1.0.0", "modified": False}}
+    return sim
+
+
+def _catalog_json(host, path, accept, timeout):
+    """strategies/catalog.json on raw lists REF: the leverage check reads its cap from there."""
+    if path.endswith("/strategies/catalog.json"):
+        return 200, json.dumps({"skills": [{"id": REF, "version": "1.0.0", "leverage_max": 7,
+                                            "assets": ["BTC", "ETH"]}]}).encode(), {}
+    raise OSError("no network in tests")
 
 
 class Rig(unittest.TestCase):
@@ -62,6 +75,7 @@ class Rig(unittest.TestCase):
                   mock.patch.object(deploy, "_open_simulations", lambda: []),
                   mock.patch.object(_cli, "gateway_call", self._gateway),
                   mock.patch.object(_cli, "run_cli", lambda args, timeout=60: (0, "openclaw 10.10", "")),
+                  mock.patch.object(_fetch, "_get", _catalog_json),
                   mock.patch.object(deploy, "MCPClient", self._mcp()),
                   mock.patch.object(close, "MCPClient", self._mcp())):
             p.start()
@@ -86,6 +100,9 @@ class Rig(unittest.TestCase):
                                      "simulation_routing": bool(kw.get("simulation"))}}
                 if name == "strategy_get":
                     return {"success": True, "data": {"strategy": {"strategyId": kw.get("strategy_id")}}}
+                if name == "market_list_instruments":
+                    return {"data": {"truncated": False, "instruments": [
+                        {"name": c, "max_leverage": 50} for c in ("BTC", "ETH")]}}
                 if name == "strategy_close":
                     outer.sims = [s for s in outer.sims if s["strategyId"] != kw.get("strategyId")]
                     return {"success": True}
@@ -172,6 +189,13 @@ class BothBooksAreOneQuote(Rig):
         self.assertEqual({s["parentId"]: s["variants"] for s in self._starts()}, quotes)
         self.assertEqual(sorted(self._closes()), sorted([LONG, SHORT]))
         self.assertEqual(self._running(), [])
+
+    def test_each_books_leverage_is_checked_by_the_simulation_it_starts_from(self):
+        self.sims[1]["strategyMetadata"]["source"]["modified"] = True
+        code, out, err = self._both()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], out)
+        self.assertIn(f"{SHORT} does not run a catalog strategy's code unchanged", err)
+        self.assertEqual(self._quotes(), [])
 
     def test_a_replaces_for_some_books_but_not_all_is_refused(self):
         code, _out, err = self._main("plan", REF, *DESIGN, "--replaces", LONG, "--replaces", SHORT,
@@ -300,7 +324,7 @@ exit:
 class AnEditedPackageIsQuotedAgain(Rig):
     def setUp(self):
         super().setUp()
-        self.sims = [_sim(OLD, "my-lion", 500, name="my-lion")]
+        self.sims = [_sim(OLD, "my-lion", 500, name="my-lion", catalog=None)]
         pkg = self.root / "my-lion"
         (pkg / "main" / "scanners").mkdir(parents=True)
         (pkg / "strategy.yaml").write_text(PACKAGE)

@@ -3879,15 +3879,22 @@ def _cmd_plan(a):
         print(f"[INVALID_REQUEST] {'' if isinstance(e, PlanInputError) else f'{a.package}: '}{e}. Nothing was "
               f"quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    refusal = _leverage_refusal({"packageDir": str(runs)} if local else {"strategy": a.package},
-                                [(r["label"], r["settings"]) for batch in _plan_batches(
-                                    variants, design_label, local, baseline=False if running else None)
-                                 for r in batch],
-                                "Run plan again in a minute; if it fails again, tell the user the leverage could "
-                                "not be checked just now")
-    if refusal:
-        print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
-        return EXIT_CODES["refused"]
+    # Each batch is checked as the source it is quoted from: a replacement of a catalog strategy starts from
+    # the simulation it replaces (`parentId`), each row from its own when each replaces its own.
+    parent = None if local or not isinstance(replaces, dict) else replaces["id"]
+    sources = {}
+    for n, batch in enumerate(_plan_batches(variants, design_label, local, baseline=False if running else None),
+                              start=1):
+        source = ({"packageDir": str(runs)} if local
+                  else _plan_batch_source(a.package, None, _batch_parent(variants, n, parent)))
+        sources.setdefault(json.dumps(source, sort_keys=True), (source, []))[1].extend(
+            (r["label"], r["settings"]) for r in batch)
+    for source, rows in sources.values():
+        refusal = _leverage_refusal(source, rows, "Run plan again in a minute; if it fails again, tell the user "
+                                                  "the leverage could not be checked just now")
+        if refusal:
+            print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
+            return EXIT_CODES["refused"]
     # + 2: the health read, and one more quote when the first names more books than the batches were split for
     begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label, local)) + 2))
     try:

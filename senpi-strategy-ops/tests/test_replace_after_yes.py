@@ -39,9 +39,12 @@ def _answer(kind, payload=None, message=None):
 
 
 def _sim(sid=OLD, status="ACTIVE", label="Aggressive-10x"):
+    """A simulation of the catalog's barracuda, its code unchanged, as the runtime records it at start."""
     return {"strategyId": sid, "strategyName": "barracuda", "status": status, "simulation": True,
             "strategyWalletAddress": OLD_WALLET, "identity": {"group": {"name": "barracuda"},
-                                                              "variant": {"label": label}}}
+                                                              "variant": {"label": label}},
+            "strategyMetadata": {"source": {"catalogId": "barracuda", "catalogVersion": "1.0.0",
+                                            "modified": False}}}
 
 
 class Rig(unittest.TestCase):
@@ -76,6 +79,8 @@ class Rig(unittest.TestCase):
                     return {"data": {"strategies": rows, "simulation_routing": bool(kw.get("simulation"))}}
                 if name == "strategy_get":
                     return {"success": True, "data": {"strategy": {"strategyId": kw.get("strategy_id")}}}
+                if name == "market_list_instruments":
+                    return {"data": {"truncated": False, "instruments": [{"name": "BTC", "max_leverage": 50}]}}
                 if name == "strategy_close":
                     if outer.close_fails:
                         raise close.MCPError("strategy_close: upstream timeout")

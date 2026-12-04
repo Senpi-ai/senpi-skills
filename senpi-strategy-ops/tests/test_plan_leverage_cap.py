@@ -972,7 +972,8 @@ class PlanLeverageCap(unittest.TestCase):
         self._duo(leverage=100)
         line = self._refusal(*self._run("duo"))
         self.assertIn("strategy.default_leverage = 100", line)
-        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["duo"], "a fork was made")
+        self.assertEqual(sorted(p.name for p in self.root.iterdir() if p.name != deploy.PLAN_RECORD_DIR), ["duo"],
+                         "a fork was made")
 
     def test_a_several_wallet_template_whose_owner_cannot_be_read_for_the_check_is_refused(self):
         # The user's name finds their fork. Read once for the check (fails) and once for the quote (answers),
