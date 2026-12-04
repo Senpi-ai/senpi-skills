@@ -199,7 +199,7 @@ For each: ask the question, offer the options as plain choices, then map the ans
    stop with a profit-lock ladder (the locks are the trailing stop: from the first one on, the stop keeps a
    share of the best gain and moves with it), plus clocks that close a position on time; pick by the hold first:
 
-   | preset | made for | stop · first rung (ROE) | clocks |
+   | preset | made for | stop · first rung (ROE, as written) | clocks |
    |---|---|---|---|
    | `let_winners_run` | trends and theses that run days to weeks | −8% · +20% | none |
    | `balanced` (the file's default) | a move that should start within hours and be done within three days | −8% · +10% | weak-peak 6h · timeout 72h |
