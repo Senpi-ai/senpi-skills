@@ -18,6 +18,9 @@ question: never pad the list to reach a number.
 When their list names the design itself ("3x, standard and 10x"), that one is the design row, under their word
 (`--variant "Standard|-|the strategy as it is"`), never a fourth simulation and never a setting changed to make it
 differ: 3 asked = 3 quoted = 3 started.
+A catalog strategy's plan has no control unless that row is passed. When the test is your proposal, pass it
+(`--variant "Control|-|the strategy as it is"`): the plan counts it and quotes it. When they named the count, the
+count is theirs, and the plan itself offers to add the control.
 
 ## What to vary: one thing per variation
 

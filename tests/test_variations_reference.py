@@ -29,3 +29,12 @@ def test_the_agent_can_find_what_a_simulation_is():
     assert "paper trading modernized for the AI era" in reference
     assert "Only the exchange is simulated" in reference
     assert "https://senpi.ai/resources/learn/how-simulated-orders-fill-on-senpi" in reference
+
+
+def test_a_proposed_test_of_a_catalog_strategy_passes_the_control():
+    # The plan adds the strategy as it is only for the user's own package: on a catalog id it is a row
+    # the agent passes, in the engine's own syntax.
+    assert re.search(r'^DESIGN_ROW_SETTING = "-"$', _read("senpi-strategy-ops/scripts/deploy.py"), re.M)
+    row = '--variant "Control|-|the strategy as it is"'
+    assert row in _read("senpi-strategy-author/SKILL.md")
+    assert row in _read("senpi-strategy-author/references/variations.md")
