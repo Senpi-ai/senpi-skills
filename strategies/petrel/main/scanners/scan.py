@@ -1,7 +1,7 @@
 """scan(inputs, ctx): Petrel, the storm-gated, self-calibrating failed-breakout fade.
 
-Once per closed hourly bar (the first tick after the close; other ticks return []), it reads the account,
-then every market in `universe` once (hourly and 4-hour candles in one call) and, per market:
+Once per closed hourly bar, it reads the account, then every market in `universe` once (hourly and 4-hour
+candles in one call) and, per market:
   - keeps only finished candles and checks the newest closed hour is there;
   - looks for the signal on that bar (scoring.candidate): a storm (VS >= vsMin) and a sweep of the 24-hour
     low (high) by pierceSigma daily sigmas that closes back inside -> LONG (SHORT);
@@ -11,11 +11,18 @@ then every market in `universe` once (hourly and 4-hour candles in one call) and
 Then the switch: the mean R of the hypothetical trades that closed in the last switchLookDays (opened in
 the last switchSeenDays) must be above switchEdgeR over at least switchMinSamples trades. While it is on,
 it emits this bar's signals (never on a market it already holds, and never past maxSameSide positions on
-one side) at marginPct of the free balance and the whole leverage, capped by the market, that puts the
-exit's maxLossRoe stop nearest the signal's stop distance. Both checks need the book as it is now: when
-the account cannot be read, the tick sends nothing and records nothing, so the next tick decides the
-hour. Signals go out only in the first 20 minutes after the close, checked again after the reads, and
-each one expires when that window ends.
+one side, counting what it sent earlier in the hour that the book does not show yet) at marginPct of the
+free balance and the whole leverage, capped by the market, that puts the exit's maxLossRoe stop nearest
+the signal's stop distance. Both checks need the book as it is now: when the account cannot be read, the
+tick sends nothing and records nothing, so the next tick decides the hour. Signals go out only in the
+first 20 minutes after the close, checked again after the reads, and each one expires when that window
+ends.
+
+An hour can take more than one tick. A read starts only if it can end inside the tick's timeout; the
+markets a tick does not reach (or whose read failed once) stay on the hour's list in ctx.state, and the
+next tick reads only those. The hour is done when the list is empty or its 20-minute window has closed;
+after that, ticks read nothing until the next close. A new hour reads the markets furthest behind first,
+so a market the window left unread is read first the hour after.
 
 The ledger is why the switch can be exact: each signal is judged on the bar it fired, with the full
 hourly read of that moment, and its outcome is stepped on every later closed bar. A cold start (a new
@@ -32,10 +39,10 @@ import time
 
 import scoring
 
-_STATE_VERSION = 2                # 2: the ledger replays the capped-leverage exit
+_STATE_VERSION = 2                # 2: the ledger replays the capped-leverage exit; an hour keeps its unread markets
 # The runtime discards a tick that outlives the scanner's timeout_seconds, its state and signals with it.
 # One read can take (1 + mcp_call_retries) x the scaffold's 30 s call bound (defaults: 1 retry = 60 s).
-# A read starts only if it can finish with _AFTER_S left; markets it does not reach catch up next hour.
+# A read starts only if it can finish with _AFTER_S left; the markets it does not reach wait for the next tick.
 _TICK_S = 240
 _CALL_S = 60
 _AFTER_S = 20
@@ -108,11 +115,20 @@ def _load(ctx):
         except Exception as exc:  # noqa: BLE001
             print(f"[petrel.scan] state read failed: {exc!r}", file=sys.stderr)
     if not isinstance(last, dict) or last.get("v") != _STATE_VERSION:
-        return {"v": _STATE_VERSION, "bar": None, "m": {}, "closed": []}
+        return {"v": _STATE_VERSION, "bar": None, "todo": [], "m": {}, "closed": [], "emitted": []}
     last = copy.deepcopy(last)                     # never step the stored record in place
     m = last.get("m") if isinstance(last.get("m"), dict) else {}
     closed = [r for r in (last.get("closed") or []) if isinstance(r, list) and len(r) >= 5]
-    return {"v": _STATE_VERSION, "bar": last.get("bar"), "m": dict(m), "closed": closed}
+    todo = [u for u in (last.get("todo") or []) if isinstance(u, str)]
+    sent = [r for r in (last.get("emitted") or []) if isinstance(r, list) and len(r) == 2]
+    return {"v": _STATE_VERSION, "bar": last.get("bar"), "todo": todo, "m": dict(m), "closed": closed,
+            "emitted": sent}
+
+
+def _behind(rec):
+    """The last bar a market's ledger was stepped to (-1 when it never was): a new hour reads the oldest first."""
+    t = rec.get("t") if isinstance(rec, dict) else None
+    return t if isinstance(t, (int, float)) and not isinstance(t, bool) else -1
 
 
 def _cap(asset, lev_map, d):
@@ -262,8 +278,9 @@ def scan(inputs, ctx):
     close_s = bar_t / 1000.0 + 3600
 
     ledger = _load(ctx)
-    if ledger.get("bar") == bar_t and not ctx.dry_run:
-        return []                                  # this hour is decided; the next close is the next decision
+    resume = ledger.get("bar") == bar_t            # an earlier tick started this hour
+    if resume and not ledger["todo"] and not ctx.dry_run:
+        return []                                  # this hour is done; the next close is the next decision
     tick_s = scoring._f(getattr(ctx, "interval_seconds", 300), 300.0)
     if ctx.state is None and not ctx.dry_run and now - close_s > tick_s:
         return []                                  # no memory between ticks: only the first tick decides
@@ -288,11 +305,17 @@ def scan(inputs, ctx):
 
     markets = {u: ledger["m"].get(u) for u in universe}
     closed = list(ledger["closed"])
-    signals, notes, failed_now = [], {}, []
+    sent = ledger["emitted"] if resume else []    # this hour's signals from earlier ticks
+    order = {u: k for k, u in enumerate(universe)}
+    if resume and not ctx.dry_run:
+        todo = [u for u in ledger["todo"] if u in order]              # only what earlier ticks left
+    else:
+        todo = sorted(universe, key=lambda u: (_behind(markets.get(u)), order[u]))
+    signals, notes, left, failed_now = [], {}, [], []
     read_ok = failed = stale = skipped = 0
-    for asset in universe:
+    for asset in todo:
         if time.monotonic() - t0 + _CALL_S + _AFTER_S > _TICK_S:
-            skipped += 1
+            left.append(asset)                     # the next tick reads it
             notes[asset] = "out of time"
             continue
         if _FAILED["n"].get(asset, 0) >= _MAX_FAILS_PER_BAR:
@@ -305,6 +328,7 @@ def scan(inputs, ctx):
                 failed += 1
                 failed_now.append(asset)
                 _FAILED["n"][asset] = _FAILED["n"].get(asset, 0) + 1
+                left.append(asset)                 # tried again next tick, until it has failed twice
             continue
         read_ok += 1
         try:
@@ -316,14 +340,14 @@ def scan(inputs, ctx):
             continue
         notes[asset] = note
         if note == "stale":
-            stale += 1
+            stale += 1                             # read, without the new hour: it catches up next hour
             continue
         markets[asset] = rec
         closed.extend(rows)
         if sig is not None:
             signals.append((asset, sig))
 
-    if read_ok == 0:
+    if read_ok == 0 and len(failed_now) > 1:
         for asset in failed_now:                   # an outage, not one bad market: keep retrying them all
             _FAILED["n"][asset] = max(0, _FAILED["n"].get(asset, 1) - 1)
     keep_from = bar_t - (max(p["switchLookDays"], p["switchSeenDays"]) + 1.0) * scoring.DAY_MS
@@ -347,13 +371,17 @@ def scan(inputs, ctx):
         side_count = {"LONG": 0, "SHORT": 0}
         for side in held.values():
             side_count[side] += 1
-        for asset, c in signals:
+        for asset, direction in sent:              # sent earlier this hour, not in the book yet: still coming
+            if _key(asset) not in held and direction in side_count:
+                side_count[direction] += 1
+        for asset, c in sorted(signals, key=lambda s: order[s[0]]):
             direction = "LONG" if c["d"] > 0 else "SHORT"
             if _key(asset) in held:
                 held_note += f" {asset} held: skipped"
                 continue
             if p["maxSameSide"] and side_count[direction] >= p["maxSameSide"]:
-                held_note += f" {asset} {direction}: {side_count[direction]} {direction.lower()}s open, skipped"
+                held_note += (f" {asset} {direction}: {side_count[direction]} {direction.lower()}s open or sent,"
+                              f" skipped")
                 continue
             risk, lev = c["risk"], c["lev"]
             side = "low" if c["d"] > 0 else "high"
@@ -378,27 +406,33 @@ def scan(inputs, ctx):
 
     took = time.monotonic() - t0
     cands = ", ".join(f"{a} {'LONG' if c['d'] > 0 else 'SHORT'}" for a, c in signals) or "none"
-    line = (f"bar {time.strftime('%Y-%m-%d %H:%M', time.gmtime(bar_t / 1000))} UTC | read {read_ok}/{len(universe)}"
-            f" (failed {failed}, stale {stale}, skipped {skipped}) in {took:.1f}s | signals {cands} | {sw_text}"
+    line = (f"bar {time.strftime('%Y-%m-%d %H:%M', time.gmtime(bar_t / 1000))} UTC | read {read_ok}/{len(todo)}"
+            f"{f' left by earlier ticks (of {len(universe)})' if resume else ''} (failed {failed}, stale {stale},"
+            f" skipped {skipped}, {len(left)} for the next tick) in {took:.1f}s | signals {cands} | {sw_text}"
             f" | emitted {len(out)}{held_note}")
     print(f"[petrel.scan] {line}", file=sys.stderr)
 
-    if read_ok == 0 or stale * 2 > read_ok:
-        # Nothing (or mostly nothing) of this hour was readable: leave the hour open, the next tick retries.
-        _say(ctx, f"Waiting: {read_ok} of {len(universe)} markets read, {stale} without the new hour yet.")
+    if not late and ((read_ok == 0 and left) or stale * 2 > read_ok):
+        # Nothing (or mostly nothing) of what this tick read was usable: leave the hour as it was, so the next
+        # tick reads these markets again. Past the window nothing can be sent, so the hour is recorded instead.
+        _say(ctx, f"Waiting: {read_ok} of {len(todo)} markets read, {stale} without the new hour yet.")
         return _dry(ctx, out, universe, p) if ctx.dry_run else []
 
-    record = {"v": _STATE_VERSION, "bar": bar_t, "m": {u: markets[u] for u in universe if markets.get(u)},
+    # The hour is done once every market has been read or its window has closed; until then the next tick
+    # reads what is left. A market the window left unread is the furthest behind, so the next hour reads it first.
+    record = {"v": _STATE_VERSION, "bar": bar_t, "todo": [] if late else left,
+              "m": {u: markets[u] for u in universe if markets.get(u)},
               "closed": closed, "sw": {"on": on, "n": n, "mean": round(mean, 4)},
-              "emitted": [[s["asset"], s["direction"]] for s in out]}
+              "emitted": sent + [[s["asset"], s["direction"]] for s in out]}
     if ctx.state is not None:
         try:
             ctx.state.append(record)
         except Exception as exc:  # noqa: BLE001
             print(f"[petrel.scan] WARNING: state append failed; the next tick redoes this hour: {exc!r}",
                   file=sys.stderr)
+    rest = f", {len(left)} for the next tick" if left and not late else ""
     _say(ctx, f"{'ON' if on else 'OFF'} n={n} mean {mean:+.2f}R | signals {cands} | emitted {len(out)} | "
-              f"read {read_ok}/{len(universe)} in {took:.0f}s")
+              f"read {read_ok}/{len(todo)}{rest} in {took:.0f}s")
     if ctx.dry_run:
         return _dry(ctx, out, universe, p)
     return out

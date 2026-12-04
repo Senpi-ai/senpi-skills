@@ -49,7 +49,7 @@ scanners:
     type: external_scanner
     path: ./scanners
     entrypoint: scan.py
-    interval_seconds: 300                  # decides once per closed hour; other ticks read nothing
+    interval_seconds: 300                  # one decision per closed hour; a tick that runs out of time leaves the rest of the markets to the next
     timeout_seconds: 240                   # the whole tick: a read starts only if it can end by 220 s (60 s with its retry)
     default_signal_validity_seconds: 600   # fallback only: each signal expires with its hour's 20-minute window
     state_history_max_count: 3             # the ledger of hypothetical trades + aged-out 4h closes

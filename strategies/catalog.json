@@ -822,11 +822,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "01f0f822836d770190299ad5c9e20f1603bb99624379d03ac3587d01029bdd75"
+          "sha256": "7b7c8e5d98b57a5cb7f91a534c50b0c123ae69c9c151cdbed282de3ca4813457"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "72f4ea3c9212e7ffe5fe63607b602c9ac998de8dfa6a7bf159d42cf5184d286e"
+          "sha256": "09181f792e1b9deee4e6de84f89a2fa1457ff26f051b52d23e032419e0546408"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -838,7 +838,7 @@
         },
         {
           "path": "tests/test_petrel.py",
-          "sha256": "a2a6d056b654d5db7fe5ac3eca96d883b04959da4bbbabc0f099f9bb0735dd44"
+          "sha256": "0a783fc7e148f0223538429e8f3eef1e9addb6f96c98f43b388e1d6eb4424486"
         }
       ]
     },
