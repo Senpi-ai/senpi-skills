@@ -85,7 +85,7 @@ def _hits(errs, needle):
     return [e for e in errs if needle in e]
 
 
-def test_barracuda_shaped_wiring_passes(tmp_path):
+def test_dedicated_close_scanner_wiring_passes(tmp_path):
     errs = vs.validate(_package(tmp_path))
     assert not _hits(errs, "feeds no action") and not _hits(errs, "emits `direction:"), errs
 
