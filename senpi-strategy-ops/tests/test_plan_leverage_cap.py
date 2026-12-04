@@ -440,5 +440,113 @@ class PlanLeverageCap(unittest.TestCase):
             "Simulate these first, or take it live as it is now?"])
 
 
+    # ----- settings named for leverage that are not a leverage a position opens at -----
+
+    def test_a_minimum_leverage_of_0_is_quoted(self):
+        self._hawk()
+        code, out, err = self._run("hawk", "--variant", "any|scanner.inputs.minLeverage=0|any coin")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([v["settings"] for q in self._quotes() for v in q["variants"]],
+                         [{"scanner.inputs.minLeverage": 0}])
+
+    def test_a_minimum_leverage_above_the_cap_is_refused(self):
+        # A floor under the leverage a position opens at: above the cap, a position would open above it.
+        self._hawk()
+        line = self._refusal(*self._run("hawk", "--variant", "floor|scanner.inputs.minLeverage=7|at least 7x"))
+        self.assertIn("scanner.inputs.minLeverage", line)
+        self.assertIn("leverage_max", line)
+
+    def test_settings_that_only_pick_coins_by_their_venue_max_are_quoted_with_no_venue_read(self):
+        self._hawk()
+        for key, value in (("scanner.inputs.minLeverageStrict", "true"), ("scanner.inputs.minMaxLeverage", "20"),
+                           ("scanner.inputs.ipopMaxLeverageCap", "8")):
+            with self.subTest(key=key):
+                self.calls.clear()
+                self.mcp_calls.clear()
+                code, out, err = self._run("hawk", "--variant", f"pick|{key}={value}|another pick of coins")
+                self.assertEqual(code, 0, err)
+                self.assertEqual(len(self._quotes()), 1)
+                self.assertEqual(self._venue_reads(), [])
+
+    def test_tier_rows_written_as_maps_are_read_by_their_leverage(self):
+        _catalog_package(self.root, "tiers", 5, ["BTC", "ETH"], extra_inputs=self.TIERS)
+        line = self._refusal(*self._run(
+            "tiers", "--variant", 'hot|scanner.inputs.leverageTiers=[{"min_score":11,"leverage":7}]|7x on apex'))
+        self.assertIn("scanner.inputs.leverageTiers", line)
+        self.assertIn("leverage_max", line)
+        self.calls.clear()
+        self.mcp_calls.clear()
+        code, out, err = self._run(
+            "tiers", "--variant", 'calm|scanner.inputs.leverageTiers=[{"min_score":11,"leverage":4}]|4x on apex')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    # ----- a catalog batch runs the catalog's package, not a copy on this box -----
+
+    def test_a_catalog_strategy_takes_its_cap_from_the_catalog_before_its_copy_on_disk(self):
+        _catalog_package(self.root, "zz-stale", 9, ["BTC", "ETH"], leverage=2)
+        self._catalog_lists({"id": "zz-stale", "version": "1.1.0", "leverage_max": 5, "assets": ["BTC", "ETH"]})
+        line = self._refusal(*self._run("zz-stale", "--variant", "lev-7|strategy.default_leverage=7|7x leverage"))
+        self.assertRegex(line, r"\b5\b")
+        self.assertIn("leverage_max", line)
+
+    # ----- a variation of a running simulation (`parentId`) -----
+
+    PARENT = "simulation-11111111-2222-4333-8444-555555555555"
+
+    def _parent_runs(self, source, listed=True):
+        """`strategy_list {simulation: true}` lists PARENT (when `listed`) with this `strategyMetadata.source`."""
+        sent = mcp_client.MCPClient.mcp_call
+
+        def _mcp_call(client, tool, timeout=12, **kw):
+            if tool == "strategy_list":
+                self.mcp_calls.append((tool, kw))
+                rows = [{"id": self.PARENT, "status": "ACTIVE", "simulation": True,
+                         "strategyMetadata": {"skillName": "hawk-a1b2c3-1", "source": source}}] if listed else []
+                return {"data": {"simulation_routing": True, "strategies": rows}}
+            return sent(client, tool, timeout, **kw)
+        mcp_client.MCPClient.mcp_call = _mcp_call
+        self.addCleanup(setattr, mcp_client.MCPClient, "mcp_call", sent)
+
+    def test_a_parent_batch_takes_the_cap_of_the_catalog_strategy_its_simulation_runs(self):
+        self._hawk()  # hawk 1.0.0 on disk; the catalog lists a later hawk, so the copy on disk holds 1.0.0
+        self._parent_runs({"catalogId": "hawk", "catalogVersion": "1.0.0", "instance": "main", "modified": False})
+        parent = {"parentId": self.PARENT}
+        line = self._refusal(*self._call(self._start_params(parent, {"scanner.inputs.leverage": 7})))
+        self.assertIn("scanner.inputs.leverage", line)
+        self.assertIn("leverage_max", line)
+        self.calls.clear()
+        self.mcp_calls.clear()
+        code, out, err = self._call(self._start_params(parent, {"scanner.inputs.leverage": 4}))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+        self.assertEqual([t for t, _kw in self.mcp_calls], ["strategy_list", VENUE_READ])
+
+    def test_a_parent_batch_reads_the_catalog_at_the_version_its_simulation_runs(self):
+        self._catalog_lists({"id": "zz-cat", "version": "2.0.0", "leverage_max": 3, "assets": ["BTC", "ETH"]})
+        self._parent_runs({"catalogId": "zz-cat", "catalogVersion": "2.0.0", "instance": "main", "modified": False})
+        line = self._refusal(*self._call(self._start_params({"parentId": self.PARENT},
+                                                            {"strategy.default_leverage": 4})))
+        self.assertRegex(line, r"\b3\b")
+        self.assertIn("leverage_max", line)
+
+    def test_a_parent_batch_whose_strategy_cannot_be_told_is_refused(self):
+        self._catalog_lists({"id": "zz-cat", "version": "2.0.0", "leverage_max": 3, "assets": ["BTC", "ETH"]})
+        for why, source, listed in (
+                ("code changed", {"catalogId": "zz-cat", "catalogVersion": "2.0.0", "modified": True}, True),
+                ("not a catalog strategy", {"modified": True}, True),
+                ("a version neither the catalog nor this box holds",
+                 {"catalogId": "zz-cat", "catalogVersion": "1.0.0", "modified": False}, True),
+                ("not one of the user's simulations", None, False)):
+            with self.subTest(why):
+                self.calls.clear()
+                self.mcp_calls.clear()
+                self._parent_runs(source, listed)
+                line = self._refusal(*self._call(self._start_params({"parentId": self.PARENT},
+                                                                    {"strategy.default_leverage": 2})))
+                self.assertIn("strategy.default_leverage", line)
+                self.assertEqual(self._venue_reads(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

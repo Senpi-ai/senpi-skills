@@ -26,6 +26,20 @@ def _catalog_ids_unread(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _catalog_json_unread(monkeypatch):
+    """No test reads strategies/catalog.json from raw: a catalog record comes from the catalog.json installed
+    with senpi-strategy-discover unless a test serves one. Every other raw read goes to _get as before."""
+    import _fetch
+    sent = _fetch._get
+
+    def get(host, path, *a, **k):
+        if path.endswith("/strategies/catalog.json"):
+            raise OSError("no network in tests")
+        return sent(host, path, *a, **k)
+    monkeypatch.setattr(_fetch, "_get", get)
+
+
+@pytest.fixture(autouse=True)
 def _simulations_on(monkeypatch):
     """The account's Senpi MCP lists the simulation create unless a test says otherwise: no test reads the network."""
     monkeypatch.setattr(mcp_client.MCPClient, "list_tools", lambda self, *a, **k: list(SIMULATIONS_ON), raising=False)

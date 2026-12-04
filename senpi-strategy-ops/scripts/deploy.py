@@ -956,9 +956,10 @@ def cmd_call(a):
               f"`deploy.py start-plan {params['strategy']} --budget {budget:g} --user-said-yes`.", file=sys.stderr)
         return EXIT_CODES["refused"]
     if a.method == "senpi.simulations.startBatch" and isinstance(params.get("variants"), list):
-        source = next((params[k] for k in ("strategy", "packageDir")
-                       if isinstance(params.get(k), str) and params[k].strip()), None)
-        leverage = _leverage_refusal(source, [(v.get("label"), v["settings"]) for v in params["variants"]
+        source = next(({k: params[k]} for k in ("strategy", "packageDir", "parentId")
+                       if isinstance(params.get(k), str) and params[k].strip()), {})
+        leverage = _leverage_refusal(source, [(v.get("label") or f"row {n}", v["settings"])
+                                              for n, v in enumerate(params["variants"], start=1)
                                               if isinstance(v, dict) and isinstance(v.get("settings"), dict)],
                                      "Send this call again in a minute; if it fails again, tell the user the "
                                      "leverage could not be checked just now")
@@ -3664,7 +3665,8 @@ def cmd_plan(a):
         if refusal:
             print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
             return EXIT_CODES["refused"]
-    refusal = _leverage_refusal(a.package, [(v["label"], v["settings"]) for v in variants],
+    refusal = _leverage_refusal({"packageDir" if local else "strategy": a.package},
+                                [(v["label"], v["settings"]) for v in variants],
                                 "Run plan again in a minute; if it fails again, tell the user the leverage could "
                                 "not be checked just now")
     if refusal:
@@ -4536,12 +4538,30 @@ def _same_value(a, b):
 
 VENUE_INSTRUMENTS_TOOL = "market_list_instruments"
 LEVERAGE_MULTIPLIERS = "leverage_multipliers"
+# The last part of the key of a setting that sets or caps the leverage a position opens at: the runtime's
+# `strategy.default_leverage` and `strategy.leverage_multipliers`, and the scanner inputs a scanner reads a
+# signal's leverage, its cap, or its per-tier, per-coin or per-risk values from. Inputs named for leverage
+# that only pick coins by their Hyperliquid max (`minMaxLeverage`, `ipopMaxLeverageCap`) or switch how a
+# floor picks (`minLeverageStrict`) are not leverage settings.
+LEVERAGE_KEYS = frozenset({
+    "default_leverage", LEVERAGE_MULTIPLIERS, "leverage", "leverageDefault", "defaultLeverage", "maxLeverage",
+    "max_leverage", "leverageMax", "leverageCap", "leverageTiers", "leverageByAsset", "leverageByRisk",
+    "stdLeverage", "baseLeverage", "basketLeverage", "legLeverage", "washoutLeverage", "weekendLeverageCap",
+    "xyz_max_leverage", "leverageTrend", "leverageRange"})
+# A floor under the leverage a position opens at, 0 for none. Where a scanner reads `minLeverage` instead as
+# the least leverage a coin must take at the strategy's own leverage, a value above the cap fits no coin, so
+# the cap holds for it too.
+LEVERAGE_FLOORS = frozenset({"minLeverage", "leverageMin"})
+
+
+def _leverage_name(key):
+    return str(key).rsplit(".", 1)[-1]
 
 
 def _is_leverage_key(key):
-    """A setting is a leverage setting when the last part of its key names leverage (`maxLeverage`,
-    `strategy.default_leverage`, `scanner.inputs.leverageTiers`)."""
-    return "leverage" in str(key).rsplit(".", 1)[-1].lower()
+    """A setting is a leverage setting when the last part of its key is in LEVERAGE_KEYS or LEVERAGE_FLOORS
+    (`scanner.inputs.maxLeverage`, `strategy.default_leverage`, a bare `leverage`)."""
+    return _leverage_name(key) in LEVERAGE_KEYS | LEVERAGE_FLOORS
 
 
 def _setting_json(value):
@@ -4553,29 +4573,67 @@ def _setting_json(value):
 
 
 def _leverages_in(value):
-    """The leverages a leverage setting holds: the number itself, the leverage column of each tier row
-    (`[score, leverage, margin]`), or every value of a per-risk map. A list or map arrives as text and is
-    read as JSON. None when the value holds none."""
+    """The leverages a leverage setting holds: the number itself, the leverage of each tier row (column 2 of
+    `[score, leverage, margin]`, or the `leverage` of `{min_score, leverage, ...}`), or every value of a
+    per-risk map. A list or map arrives as text and is read as JSON. None when the value holds none."""
     value = _setting_json(value)
     if isinstance(value, dict):
         out = list(value.values())
     elif isinstance(value, list):
-        out = [row[1] if isinstance(row, list) and len(row) >= 2 else row for row in value]
+        out = [row[1] if isinstance(row, list) and len(row) >= 2 else row.get("leverage")
+               if isinstance(row, dict) else row for row in value]
     else:
         out = [value]
     return out or None
 
 
-def _strategy_leverage_facts(ref):
-    """`(leverage_max, coins)` as the strategy states them in `catalog:` (`leverage_max`, None when it states
-    none; `assets`, None when it lists no coins), from its package on disk, else from the catalog. A string
-    says why they could not be read."""
+def _simulation_catalog_strategy(sid):
+    """`(catalog id, version)` of the catalog strategy the simulation `sid` runs with its code unchanged, as
+    its `strategy_list` record names it (`strategyMetadata.source`, which the runtime writes when it starts
+    a simulation), or a string saying why it names none."""
+    why = []
+    rows = _cli.strategies_for_or_none(MCPClient(), strategy_id=sid, why=why, simulation=True)
+    if rows is None:
+        return f"the user's simulations could not be read ({why[0] if why else 'no cause'})"
+    if not rows:
+        return f"{sid} is not one of the user's simulations"
+    source = (_cli._strategy_metadata(_cli.strategy_obj(rows[0])) or {}).get("source")
+    source = source if isinstance(source, dict) else {}
+    cid, version = source.get("catalogId"), source.get("catalogVersion")
+    if source.get("modified") is not False or not (isinstance(cid, str) and cid) or not (
+            isinstance(version, str) and version):
+        return f"{sid} does not run a catalog strategy's code unchanged, so the cap of what it runs is not known"
+    return cid, version
+
+
+def _strategy_leverage_facts(source):
+    """`(leverage_max, coins)` as the strategy a batch from `source` runs states them in `catalog:`
+    (`leverage_max`, None when it states none; `assets`, None when it lists no coins), or a string saying
+    why they could not be read. A catalog strategy (`strategy`) runs what the catalog publishes, so its
+    catalog record is read first and its package on disk only when no catalog lists it; a package directory
+    (`packageDir`) is read from disk; a running simulation (`parentId`) is read as the catalog strategy and
+    version its record names, from whichever of the two holds that version."""
+    ref, version = source.get("strategy"), None
+    if source.get("parentId"):
+        found = _simulation_catalog_strategy(source["parentId"])
+        if isinstance(found, str):
+            return found
+        ref, version = found
+    held = []
+    if ref:
+        record = _fetch.catalog_record(ref)
+        if record is not None:
+            held.append((record, record.get("version")))
+    ref = ref or source.get("packageDir")
     try:
-        catalog = _pkg.load(ref).catalog
-    except Exception:  # noqa: BLE001 — not on this box: the catalog lists it
-        catalog = None if "/" in ref else _fetch.catalog_record(ref)
-        if catalog is None:
-            return f"{ref} is not on this box, and the strategy catalog could not be read or does not list it"
+        pkg = _pkg.load(ref)
+        held.append((pkg.catalog, pkg.version))
+    except Exception:  # noqa: BLE001 — not on this box
+        pass
+    catalog = next((c for c, at in held if version is None or str(at) == version), None)
+    if not isinstance(catalog, dict):
+        return (f"it runs {ref} {version}, which neither the strategy catalog nor this box holds" if version else
+                f"{ref} is not on this box, and the strategy catalog could not be read or does not list it")
     cap, coins = catalog.get("leverage_max"), catalog.get("assets")
     if cap is not None and not (_plan_num(cap) and cap >= 1):
         return f"its catalog.leverage_max ({cap!r}) is not a leverage of 1 or more"
@@ -4613,9 +4671,10 @@ def _leverage_cap(leverage_max, coins, venue):
     return venue[coin], venue_where
 
 
-def _leverage_refusal(ref, rows, again):
-    """Why the leverage settings of a batch of `ref` cannot be quoted or started, or None. `rows` is
-    `[(label, settings)]`. A leverage setting is a whole number of 1 or more, at most `_leverage_cap`.
+def _leverage_refusal(source, rows, again):
+    """Why the leverage settings of a batch from `source` (its `strategy`, `packageDir` or `parentId`) cannot
+    be quoted or started, or None. `rows` is `[(label, settings)]`. A leverage setting is a whole number of 1
+    or more (0 or more for a floor, LEVERAGE_FLOORS), at most `_leverage_cap`.
     `strategy.leverage_multipliers` holds fractions of each coin's Hyperliquid max leverage (the runtime
     trades at that max times the fraction, rounded down, at least 1 and at most that max), so the most it
     trades at, on the strategy's highest-max coin, is checked against the strategy's own `leverage_max`.
@@ -4627,19 +4686,21 @@ def _leverage_refusal(ref, rows, again):
         return None
     for label, key, value in found:
         held = _leverages_in(value)
-        if key.rsplit(".", 1)[-1] == LEVERAGE_MULTIPLIERS:
+        lowest = 0 if _leverage_name(key) in LEVERAGE_FLOORS else 1
+        if _leverage_name(key) == LEVERAGE_MULTIPLIERS:
             if not isinstance(_setting_json(value), dict) or not held or not all(_plan_num(m) and math.isfinite(m) for m in held):
                 return (f"{label}: {key} = {_plan_exact(value)} is not a leverage setting it can take: it is a map "
                         f"of each trading risk to a number, e.g. {{\"moderate\": 0.25}}. Ask the user for one")
-        elif held is None or not all(_plan_num(n) and n >= 1 and float(n).is_integer() for n in held):
-            return (f"{label}: {key} = {_plan_exact(value)} is not a leverage the venue takes: a leverage is a "
-                    f"whole number of 1 or more. Ask the user for one")
+        elif held is None or not all(_plan_num(n) and n >= lowest and float(n).is_integer() for n in held):
+            return (f"{label}: {key} = {_plan_exact(value)} is not a leverage the venue takes: {key} is a "
+                    f"whole number of {lowest} or more. Ask the user for one")
     label, key, _value = found[0]
-    if not ref:
-        return (f"{label}: {key} cannot be checked: this batch names no catalog id or package directory, so "
-                f"the strategy's leverage cap cannot be read. A leverage setting starts only through "
-                f"`deploy.py plan <catalog id or package dir>`, or a batch that names its strategy or packageDir")
-    facts = _strategy_leverage_facts(ref)
+    if not any(source.get(k) for k in ("strategy", "packageDir", "parentId")):
+        return (f"{label}: {key} cannot be checked: this batch names no catalog id, package directory or running "
+                f"simulation, so the strategy's leverage cap cannot be read. A leverage setting starts only "
+                f"through `deploy.py plan <catalog id or package dir>`, or a batch that names its strategy, "
+                f"packageDir or parentId")
+    facts = _strategy_leverage_facts(source)
     if isinstance(facts, str):
         return f"{label}: {key} cannot be checked against this strategy's leverage cap: {facts}. {again}"
     venue, why = _venue_max_leverage()
@@ -4653,7 +4714,7 @@ def _leverage_refusal(ref, rows, again):
     cap, where = _leverage_cap(leverage_max, coins, venue)
     for label, key, value in found:
         held = _leverages_in(value)
-        if key.rsplit(".", 1)[-1] == LEVERAGE_MULTIPLIERS:
+        if _leverage_name(key) == LEVERAGE_MULTIPLIERS:
             if leverage_max is None:
                 continue
             coin = max(coins or venue, key=lambda c: venue[c])
