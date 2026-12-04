@@ -53,17 +53,19 @@ presets:
           - { trigger_pct: 100, lock_hw_pct: 85 }
 
   balanced:
-    use_for: General-purpose / unsure (the default)
+    use_for: A move that should start within hours and be done within three days (the file default; pick by the hold, not the default)
     character: >-
       Breathes early (no lock until +10%), locks gradually, runner tier to
       +100%, 8% margin floor. Smart auto-close: weak_peak_cut frees a
       position that is BOTH flat (never reached +3% ROE in 6h) AND fading — it
-      never touches a winner or a position still near its high — and a 72h
-      hard_timeout is a true outer bound that won't cap a multi-day trend.
+      never touches a winner or a position still near its high. The 72h
+      hard_timeout is a clock: it closes whatever is still open at 72h, winner
+      or not, so a thesis that needs longer takes let_winners_run
+      (time-cuts-by-horizon.md).
     dsl_preset:
       hard_timeout:
         enabled: true
-        interval_in_minutes: 4320       # 72h — outer bound only; long enough not to cut a multi-day winner
+        interval_in_minutes: 4320       # 72h — closes whatever is still open at 72h, winner or not
       weak_peak_cut:
         enabled: true
         interval_in_minutes: 360        # 6h — gives a slow developer real room; only fires if peak ROE never cleared +3% AND price is declining (Phase 1 only; never cuts a position past T0)

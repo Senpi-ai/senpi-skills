@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.23.9"
+  version: "3.24.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -165,9 +165,14 @@ For each: ask the question, offer the options as plain choices, then map the ans
 1. **Universe — "What should it watch and trade?"**
    A) one asset · B) a fixed basket you name · C) dynamic (scan everything, filter by volume) ·
    D) derived (trade what the best traders / a cohort hold). → sets how `scan()` builds its list.
-   **Verify every ticker the user names (A/B) against `market_list_instruments` before it enters the
-   package — a ticker that isn't a live instrument silently no-trades. The broad index is `xyz:XYZ100`,
-   not `xyz:NASDAQ`; check, don't assume.**
+   **Verify every ticker, theirs or yours, against `market_list_instruments` before it enters the
+   package: one that isn't a live instrument silently no-trades (`xyz:XYZ100`, not `xyz:NASDAQ`).**
+   **A thesis basket puts each asset long or short by what the thesis does to its business;** give each
+   one plain line in the plan on why it is on its side. If the honest line also fits the other side (for
+   "EVs replace oil", a carmaker selling both engines and EVs), its price answers to both halves and says
+   little about the thesis: leave it out, or name it to the user as a judgment call. Hold your read to
+   its own numbers: a comparison you write ("oil is falling harder than autos") must match the figures
+   you show; when they disagree, say what the figures show and let that change the play.
 2. **Data — "What does it read to decide?"**
    candles (`market_get_asset_data`) · funding/OI (`market_get_funding_*`) · 4h-board momentum
    (`leaderboard_*`) · smart-money (`discovery_*`) · cross-asset flow. → the `call_tool`s in `scan()`.
@@ -190,13 +195,20 @@ For each: ask the question, offer the options as plain choices, then map the ans
    rolling history · **pool/cohort cache with a refresh cadence** ← *this is where "rotate every N
    days" lives* — a cached cohort in `ctx.state`, rebuilt every N days. Always ask this if the idea
    involved a cohort, leaderboard, or "rotate/refresh."
-7. **Exit & Risk — "How should it exit, and what's the risk appetite?"** Offer the DSL presets:
-   `let_winners_run` (wide; rides to +100%, protect both sides) · `balanced` (default) ·
-   `mean_reversion` (tight, locks early — for faders) · `scalp` (HFT) · `parabolic_runner` (scalpel). Pick by horizon, not the default: `references/time-cuts-by-horizon.md`.
+7. **Exit & Risk — "How should it exit, and what's the risk appetite?"** Offer the DSL presets. Each is a
+   stop with a profit-lock ladder, plus clocks that close a position on time; pick by the hold first:
+
+   | preset | made for | stop · first rung (ROE) | clocks |
+   |---|---|---|---|
+   | `let_winners_run` | trends and theses that run days to weeks | −8% · +20% | none |
+   | `balanced` (the file's default) | a move that should start within hours and be done within three days | −8% · +10% | weak-peak 6h · timeout 72h |
+   | `mean_reversion` | a fade that should snap back within hours, done within two days | −6% · +5% | weak-peak 2h · timeout 48h |
+   | `scalp` | in and out within the hour | −5% · +5% | dead-weight 45m · timeout 90m |
+   | `parabolic_runner` | an identified parabolic run | −18% · +30% | timeout 14d |
+
    Then set guard rails (`drawdown_halt_pct`, `daily_loss_limit_pct`) sized to the style, and cadence
-   (`interval_seconds`). **Never hand-roll stops — copy a preset from
-   `senpi-strategy-author/references/dsl-presets.yaml`** (full path — it lives in THIS skill, not the
-   runtime package).
+   (`interval_seconds`). **Never hand-roll stops — copy a preset from `senpi-strategy-author/references/dsl-presets.yaml`**
+   (full path — it lives in THIS skill, not the runtime package) and change one field at most.
    **Say what the exit DOES before you name a preset**, in plain words: *"Your Dynamic Stop Loss (DSL)
    moves your stop loss up as the price moves in your favor (up for long, down for short). As the trade
    gains it follows behind, locking more of the gain in. It never sells while the trade is still going
@@ -208,18 +220,17 @@ For each: ask the question, offer the options as plain choices, then map the ans
    winners. So state every stop and every rung **in price terms at the chosen leverage**, keep the
    max-loss floor wide enough that ordinary gyrations don't hit it (about 3% of price or more for a swing
    book), let the first rung engage only on a real move, and **lower the leverage before you tighten the
-   stop**. Losers are the cost of the strategy; winners that run far enough pay for them.
-   `validate_strategy.py` warns on a stop that is too tight at the recipe's leverage — relay it.
+   stop**. A clock cuts winners too: it closes on time, never on the trade, and 72% of the fleet's
+   `hard_timeout` closes were in profit (15 Oct 2026). So a strategy meant to hold carries no clock (a 72h
+   one would close a weeks-long thesis's winners on day three); only a short-term sniper does
+   ([time cuts by horizon](references/time-cuts-by-horizon.md)). Losers are the cost of the strategy;
+   winners that run far enough pay for them.
 
 ## After the 7 — build it in STAGES, narrating as you go
 
-The build is the part that takes longest, and it's where the user is most likely to be left staring at a
-silent screen while you write four files and run three checks. **Don't do the assemble + validate as one
-silent block that only reports at the very end.** Work in visible stages: say what you're about to do, do
-it, report the result in a line, move to the next. The user should see a live build log —
-scaffold → each file → tests → validation → smoke — not a long silence followed by a wall of output.
-(Same "narrate as you go" discipline the data skills use for their steps, applied to authoring.) A stage
-is a *beat*, not a new turn — keep moving; you don't need the user to reply between them.
+The build is the slow part. **Don't do the assemble + validate as one silent block that only reports at the
+end:** work in visible stages (say what you're about to do, do it, report the result in a line, move on), so
+the user sees a live build log and can catch a wrong turn early. A stage is a *beat*, not a new turn: keep moving.
 
 **First, lay out the plan** in one short beat, so the user knows what's coming: *"Here's what I'll build
 for `<id>`, in order: the scoring math → the scanner → the runtime config (thesis + DSL + risk gates) →
@@ -229,17 +240,16 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
    theirs**: ask what they want to call it — suggest one, take theirs; `id` is its lowercase slug and
    `catalog.name` their words. The catalog's names are ours; the user's strategy carries the user's name. *("You said
    rotate the cohort every 3 days — that's in.")* Nothing is written before this yes.
-   **Part of that replay is an EXIT PREVIEW — the ladder as outcomes, never as YAML.** Nobody reads
-   `{trigger_pct: 50, lock_hw_pct: 60}`; everybody reads what it does to their money. Each rung is
+   **Part of that replay is an EXIT PREVIEW — the ladder as outcomes, never as YAML.** Each rung is
    **floor ROE = the best ROE the trade ever reached × `lock_hw_pct` ÷ 100**, at the highest tier whose
-   `trigger_pct` has been passed. Lead with the downside floor — where the trade is now — then climb,
-   and add the preset's own time cuts if it has any. Template + worked example + the wording for each mismatch:
-   [`references/explaining-the-exit.md`](references/explaining-the-exit.md).
-   **Sanity-check the ladder first and say so when it doesn't fit** — never silently build what the
-   user can't get, and always offer a concrete alternative rather than a warning: **first rung above
-   ~40% ROE** (most trades never reach it, so nothing is ever locked) · **`lock_hw_pct: 0`** (exits
-   flat, still pays fees) · **locks that shrink as triggers rise** (usually a typo) · **preset against
-   the thesis** (a fader on `let_winners_run`). If they keep their choice after you've explained it,
+   `trigger_pct` has been passed. Lead with the downside floor, climb, then give the preset's clocks, if
+   any, by what they do (a timeout closes whatever is still open when it runs out, winner or not).
+   Template, worked example and the wording for each mismatch: [`references/explaining-the-exit.md`](references/explaining-the-exit.md).
+   **Sanity-check the ladder first and say so when it doesn't fit** — never silently build what the user
+   can't get; offer a concrete alternative, not a warning: **first rung above ~40% ROE** (most trades never
+   reach it, so nothing is ever locked) · **`lock_hw_pct: 0`** (exits flat, still pays fees) · **locks that
+   shrink as triggers rise** (usually a typo) · **preset against the thesis** (a fader on `let_winners_run`,
+   a weeks-long thesis on a preset with a clock). If they keep their choice after you've explained it,
    build what they asked for.
 2. **Scaffold.** Match the idea to an archetype row in `references/creating-a-strategy.md`, create the
    package dirs **under the durable strategies root** — `/data/workspace/strategies/<id>/`
@@ -285,12 +295,10 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
    # `instances:` LISTED — one run per instance, each pointed at its own dir:
    senpi validate /data/workspace/strategies/<id>/<instance>
    ```
-   **Point it at the directory holding that instance's `runtime.yaml`.** It resolves ONE recipe, so
-   the target is whichever directory holds one: the package **root** for the flat layout you built at
-   stage 2 (the deployer synthesizes `main` there), the **instance subdir** once `strategy.yaml` lists
-   instances. Pointing at a root that lists instances and holds no recipe of its own refuses
-   `[E_VALIDATE_NO_RECIPE]` and lists the instances to pick from. Every package in the repo's
-   `strategies/` catalog is that second kind — the flat package stage 2 has you scaffold is not.
+   **Point it at the directory holding that instance's `runtime.yaml`**, as the two lines above show: it
+   resolves ONE recipe, and a root that lists instances with no recipe of its own refuses `[E_VALIDATE_NO_RECIPE]`,
+   naming the instances to pick from (every package in the repo's `strategies/` catalog lists instances; the
+   flat package you scaffold at stage 2 does not).
    **Do not narrow it.** `--stage` defaults to `live` and only `live` runs a tick, so leave it
    alone; `--scanner` and `--no-attest` both run the checks but deliberately record nothing.
 
@@ -328,9 +336,6 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
    tiny deploy to "smoke-test" is no longer the way to find out whether it runs — that spends that
    money to learn what this command tells you for free.
 
-Report each numbered stage as it lands — a short line is enough. The point is the user sees forward motion
-the whole way and can catch a wrong turn early, instead of after the entire package is already built.
-
 ## Wallets & concurrency — a new strategy NEVER blocks an existing one
 
 Every strategy (and every instance) runs on its **own isolated sub-wallet.** Deploying a new strategy
@@ -366,16 +371,14 @@ makes one new wallet per instance). Authoring just designs the package; **concur
 - **Pure thesis math in `scoring.py`** (no I/O, no MCP, no clock) so it unit-tests. Put the computed **score into the emitted `data`** — it is the signal's audit trail; the runtime's log line prints `score 0` for every emit fleet-wide, so never verify it from there. **`data{}` records, it never instructs**: a `stop_price` emitted there does NOT bind — the floor is the instance's `exit.dsl_preset`, so express the intended stop as a preset ([signal-data-does-not-bind.md](references/signal-data-does-not-bind.md)).
 - **Memory = `ctx.state`** (`.last()/.recent()/.append()`); set `state_history_max_count` > 0. Cohort
   rotation, dedup, and first-seen ledgers all live here. **Editing a LIVE scanner is an instant, unvalidated production change** (the scaffold re-reads it each tick) and **the universe must be bounded by the thesis**, never by a scoring condition: [creating-a-strategy.md](references/creating-a-strategy.md#bound-the-universe-to-the-thesis).
-- **Exits = a named DSL preset**, copied from `references/dsl-presets.yaml`, change ≤1 field.
-  `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %**.
+- **Exits = a named DSL preset** (decision 7), one field changed at most; `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %**.
 - **Catalog facets from the glossary** (`senpi-strategy-discover/references/glossary.yaml`):
   `archetype` is a closed set of 6; `asset_classes` is the one field the engine hard-filters on; the
   free-text **`thesis`** is the only worldview hook (how "run me a hedge fund" finds the strategy).
 - **Anchor every `call_tool` on the published MCP I/O reference** — a guessed tool name, interval
   string, or output field is a scanner that ticks clean and emits nothing.
-- **Never hardcode a ticker you didn't verify.** Every static `universe`/`asset`/`catalog.assets` entry you TRADE
-  must be a live HL instrument (`senpi-strategy-ops/scripts/validate_universe.py`; an **exclusion** list — `excludeAssets`, `deny*`, `skip*` —
-  is exempt: it names what you will *not* trade) — a fake ticker 500s on `market_get_asset_data` and the scan skips it: no error, no trade. `xyz:XYZ100`, not `xyz:NASDAQ`.
+- **Never hardcode a ticker you didn't verify** (decision 1). Every static `universe`/`asset`/`catalog.assets` entry you TRADE must be a live HL instrument
+  (`validate_universe.py`; an **exclusion** list — `excludeAssets`, `deny*`, `skip*` — is exempt): a fake ticker 500s on `market_get_asset_data` and the scan skips it, no error, no trade.
 
 ## Editing an existing strategy
 
