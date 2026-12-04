@@ -597,6 +597,13 @@ Per strategy:
 Close **always** closes the strategy (it never just stops the runtime). `--instance` scopes which instance(s)
 to close.
 
+### close.py refusals
+
+Each closes nothing and exits ≠ 0; none has an override.
+- **A plain `close.py <id>`** when the package also has a simulation, or its simulations cannot be read: re-run with `--live` or `--simulation`. A `--simulation` close refused: tell the user, re-run when it says.
+- **The runtime inventory (`senpi.listRuntimes`) could not be read**, so no runtime could be stopped first (a live runtime would re-enter the positions); or **nothing is live but a deploy START never got an answer** and its job may still be running. Tell the user why, never call `strategy_close` yourself, and re-run once the gateway answers / `deploy.py status` shows no job running.
+- **`NOT torn down yet`**: a close that triggers while that START's job may still be running. The live strategies are closing, but the job may still fund a wallet: follow the same wait before re-running, and never `deploy.py create` meanwhile.
+
 ## `status.py [<id>] [--fast] [--json]` — "what am I running?"
 
 The single source of truth for the running fleet. Reads **live** `strategy_list` ∪ `openclaw runtime
