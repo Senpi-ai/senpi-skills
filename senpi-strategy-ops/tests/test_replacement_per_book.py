@@ -181,6 +181,14 @@ class BothBooksAreOneQuote(Rig):
         self.assertIn("one --replaces per --variant", err)
         self.assertEqual(self._quotes(), [])
 
+    def test_both_books_with_one_books_replaces_is_refused(self):
+        code, out, err = self._main("plan", REF, "--new-request", *DESIGN, "--replaces", LONG,
+                                    *TO_4X_LONG, *TO_4X_SHORT)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(out, "")
+        self.assertIn("one --replaces per --variant", err)
+        self.assertEqual(self._quotes(), [])
+
     def test_a_re_quote_of_both_books_never_keeps_one_books_id_for_both(self):
         self._main("plan", REF, "--replaces", LONG, *TO_4X_LONG)
         code, out, err = self._main("plan", REF, *DESIGN, *TO_4X_LONG, *TO_4X_SHORT)
