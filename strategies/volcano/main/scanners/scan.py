@@ -9,9 +9,10 @@ tick, until `maxSignalAgeSeconds` after the close. The math is in scoring.py.
 It never signals a market this strategy already holds. With `maxSameSide` above 0 it sends no
 more signals on a side that already holds that many positions; the runtime caps slots, not sides,
 so a tick that cannot read the strategy's positions sends nothing. A signal goes out only inside
-the `maxSignalAgeSeconds` window, rechecked after the reads, and expires when the window ends.
-Leverage is `leverage`, capped at the market's maximum (`maxLev`, and the venue's own figure) and
-at 20, as a whole number.
+the `maxSignalAgeSeconds` window: once every read of the tick is done, one clock decides whether
+the window is still open and how long each signal has left, so every signal expires when the
+window ends. Leverage is `leverage`, capped at the market's maximum (`maxLev`, and the venue's own
+figure) and at 20, as a whole number.
 """
 import sys
 import time
@@ -232,7 +233,7 @@ def scan(inputs, ctx):
         if str(asset).upper() not in held and side in count:
             count[side] += 1
 
-    out, pending, skipped, squeezes = [], [], [], []
+    out, cands, pending, skipped, squeezes = [], [], [], [], []
     read_ok, first = 0, None
     for asset in universe:
         if asset in done:
@@ -274,25 +275,30 @@ def scan(inputs, ctx):
         if side_cap > 0 and count.get(d, 0) >= side_cap:
             skipped.append("%s %s: %d %s positions already" % (asset, d, side_cap, d.lower()))
             continue
-        age = time.time() - close_s                   # the reads take time: check the window again
-        if not ctx.dry_run and age > max_age:
-            skipped.append("%s %s: read %d s after the close, past the %d s window" % (asset, d, age, max_age))
-            continue
         why = scoring.reasons(res, p)
         why.append("%dx, %g%% of the free balance" % (lev, margin_pct))
         if rounded:
             why.append("leverage %g is not a whole number: sent %dx" % (lev_cfg, lev))
-        out.append({
+        cands.append({
             "asset": asset,
             "direction": d,
             "marginPct": margin_pct,
             "leverage": lev,
-            # The signal expires when the bar's window does (relative, as the scan contract takes it).
-            "valid_for_seconds": int(max_age) if ctx.dry_run else max(1, int(max_age - age)),
             "data": {"score": float(res["score"]), "direction": d, "reasons": why},
         })
         count[d] = count.get(d, 0) + 1
-        sent.append([asset, d])
+
+    # One clock for the whole batch, read after the last read: the runtime stamps every signal when
+    # scan() returns, so the window is checked, and each signal's time left measured, from here.
+    age = time.time() - close_s
+    left = int(max_age) if ctx.dry_run else int(max_age - age)
+    if left < 1:
+        skipped += ["%s %s: the reads ended %d s after the close, past the %d s window"
+                    % (c["asset"], c["direction"], age, max_age) for c in cands]
+    else:
+        # Each signal expires when the bar's window does (relative, as the scan contract takes it).
+        out = [dict(c, valid_for_seconds=left) for c in cands]
+        sent += [[c["asset"], c["direction"]] for c in cands]
 
     if ctx.dry_run:
         n_real = len(out)

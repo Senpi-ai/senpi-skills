@@ -10,8 +10,8 @@
 4. The scanner decides each 4h bar once, reads HIP-3 markets on the xyz dex, never signals a market
    it holds (under either spelling), keeps a side to three positions and sends nothing when it cannot
    read the positions, retries a failed or stale read on the next tick, ends every tick inside its
-   timeout, sends nothing past 15 minutes after the close and lets each signal expire then, and a dry
-   run reads everything.
+   timeout, sends nothing past 15 minutes after the close (judged on one clock after the last read)
+   and lets each signal expire then, and a dry run reads everything.
 5. The measured parameters are the shipped ones; see the last test's docstring.
 
 All candles are small synthetic series built here; no fixtures.
@@ -325,7 +325,8 @@ def test_unreadable_positions_never_fall_back_to_an_old_book(monkeypatch):
 
 
 class _Clock:
-    """A fake clock for slow reads: every MCP call takes `call_s` seconds of both clocks."""
+    """A fake clock for slow reads: every MCP call takes `call_s` seconds of both clocks (a list: one
+    figure per call, in order)."""
 
     def __init__(self, monkeypatch, at, call_s):
         self.t, self.at, self.call_s, self.starts = 0.0, at, call_s, []
@@ -337,7 +338,7 @@ class _Clock:
 
         def call_tool(tool, args):
             self.starts.append(self.t)
-            self.t += self.call_s
+            self.t += self.call_s.pop(0) if isinstance(self.call_s, list) else self.call_s
             return inner(tool, args)
         mcp.call_tool = call_tool
         return mcp
@@ -366,6 +367,24 @@ def test_the_window_is_checked_again_after_the_reads(monkeypatch):
     assert state.last()["done"] == ["AAA", "xyz:BBB"]                           # this bar is over for both
     out = _run(monkeypatch, _MCP(DATA), at=CLOSE_S + 37, state=_State())
     assert [s["valid_for_seconds"] for s in out] == [863, 863]                 # expires at the close + 900 s
+
+
+def test_one_clock_for_the_whole_batch(monkeypatch):
+    """Ignas, 4 Dec (1239): AAA's breakout is read at the close +870 s, 30 s before the window ends, and the
+    next read takes 60 s, so the batch returns at +930. The runtime stamps a signal when scan() returns, so 30 s
+    left, taken at AAA's own read, kept it open to +960. One clock after the last read decides now: past the
+    window nothing goes out and the bar is over for both markets; inside it, a signal gets the time left on
+    that clock and expires at +900, however long the reads after its own took."""
+    two = dict(TWO, universe=["AAA", "CCC"])
+    series = {"AAA": _rows(UP), "CCC": _rows(FLAT)}
+    for start, sent in ((850, []), (700, [("AAA", 120)])):
+        clock, state = _Clock(monkeypatch, CLOSE_S + start, [10.0, 10.0, 60.0]), _State()   # book, AAA, CCC
+        out = scan.scan(dict(two), _Ctx(clock.slow(_MCP(series)), state))
+        for s in out:
+            _check_signal(s)
+            assert clock.at + clock.t + s["valid_for_seconds"] <= CLOSE_S + 900          # stamped at return
+        assert [(s["asset"], s["valid_for_seconds"]) for s in out] == sent
+        assert state.last()["done"] == ["AAA", "CCC"] and state.last()["sent"] == [[a, "LONG"] for a, _ in sent]
 
 
 def test_a_squeeze_that_lasts_keeps_the_window_open():
