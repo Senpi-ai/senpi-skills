@@ -27,9 +27,10 @@ description: >
   sits out, sometimes for weeks, and a new deployment starts with an empty record. Each trade puts 5%
   of the free balance at the whole leverage (1x to 20x, never above the market's maximum) that puts
   the 20% ROE stop nearest a point just beyond the sweep and at least half a typical day's move away,
-  so a stop-out costs about 1% of the balance. The DSL is the only exit: the 20% ROE stop, then from +20% ROE a floor
+  so a stop-out costs about 1% of the free balance. The DSL is the only exit: the 20% ROE stop, then from +20% ROE a floor
   keeping 10% of the best gain, 50% from +40% and 85% from +60%. No clock closes anything. Up to 4
-  positions, one per market, and 2 hours before re-entering a market after a close.
+  positions, one per market and at most 3 on one side, and 2 hours before re-entering a market after a
+  close. It acts only in the first 20 minutes after an hour closes, and only with the account read then.
 
 strategy:
   wallet: "${PETREL_WALLET}"
@@ -49,7 +50,7 @@ scanners:
     path: ./scanners
     entrypoint: scan.py
     interval_seconds: 300                  # decides once per closed hour; other ticks read nothing
-    timeout_seconds: 240                   # one read per market per hour (81); new reads stop at 170 s
+    timeout_seconds: 240                   # the whole tick: a read starts only if it can end by 220 s (60 s with its retry)
     default_signal_validity_seconds: 600   # 2x tick
     state_history_max_count: 3             # the ledger of hypothetical trades + aged-out 4h closes
     inputs:
@@ -68,6 +69,7 @@ scanners:
       switchMinSamples: 5                  # ... over at least this many trades
       maxLossRoe: 20                       # MUST equal exit.dsl_preset.phase1.max_loss_pct (tests pin it)
       marginPct: 5                         # PERCENT of withdrawable; 5% x 20% ROE = 1% of the balance at the stop
+      maxSameSide: 3                       # at most this many positions on one side, as in the replay (0 = no limit)
     signal_data_schema:
       score: { type: number }
       direction: { type: string }

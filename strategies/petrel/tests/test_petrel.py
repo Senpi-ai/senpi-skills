@@ -7,7 +7,9 @@
 3. The math on small synthetic candles: finished bars only, the UTC 4h baseline 72 hours back, the sweep
    both ways, the stop, the hypothetical trade's stop/ladder/gap, the switch's windows, the leverage.
 4. The scanner: one computation per closed hour, a cold start sits out, a held market is never sent,
-   a failed or stale read never stops the others, the ledger reaches a real exit, the dry run reads.
+   never a fourth position on one side, no signal without a fresh account read, signals only in the
+   first 20 minutes after the close, the worst-case tick ends inside the timeout, a failed or stale read
+   never stops the others, the ledger reaches a real exit, the dry run reads.
 
 Run: python3 -B -m pytest strategies/petrel/tests -q
 """
@@ -81,7 +83,11 @@ def test_the_ladder_and_the_switch_model_the_same_exit():
 
 
 def test_the_tick_budget_and_the_gates():
-    assert SIGNALS["timeout_seconds"] <= 240 and scan._READ_BUDGET_SECONDS + 35 < SIGNALS["timeout_seconds"]
+    # The runtime discards a tick that outlives timeout_seconds; one read is at most 2 x 30 s with the
+    # scaffold's default single retry, which the recipe does not raise.
+    assert scan._TICK_S == SIGNALS["timeout_seconds"] == 240 < SIGNALS["interval_seconds"]
+    assert "mcp_call_retries" not in SIGNALS and scan._CALL_S >= 60 and scan._AFTER_S >= 10
+    assert INPUTS["maxSameSide"] == 3                                       # as in the replay's book
     rails = RUNTIME["risk"]["guard_rails"]
     assert rails == {"per_asset_cooldown_seconds": 7200}                    # no halt that latches
     assert SIGNALS["state_history_max_count"] >= 1                          # the ledger lives in ctx.state
@@ -235,17 +241,24 @@ class _Ctx:
 
 
 class _MCP:
-    def __init__(self, series, held=(), fail=(), stale=()):
+    """held = xyz shorts, longs = xyz longs; every call takes call_s on the clock the scanner's budget reads."""
+
+    def __init__(self, series, held=(), fail=(), stale=(), longs=(), account_fails=False, call_s=0.0):
         self.series, self.held, self.fail, self.stale, self.calls, self.now_ms = series, held, fail, stale, [], 0
+        self.longs, self.account_fails, self.call_s, self.clock = longs, account_fails, call_s, [0.0]
         self.failed = 0
 
     def call_tool(self, tool, args):
         self.calls.append((tool, args))
+        self.clock[0] += self.call_s
         if tool == "strategy_get_clearinghouse_state":
-            used = "50" if self.held else "0"
+            if self.account_fails:
+                raise RuntimeError("upstream timeout")
+            used = "50" if self.held or self.longs else "0"
             empty = {"marginSummary": {"accountValue": "1000", "totalMarginUsed": used, "totalNtlPos": "0"},
                      "withdrawable": "950", "assetPositions": []}
-            xyz = dict(empty, assetPositions=[{"position": {"coin": c, "szi": "-2"}} for c in self.held])
+            xyz = dict(empty, assetPositions=[{"position": {"coin": c, "szi": "-2"}} for c in self.held]
+                       + [{"position": {"coin": c, "szi": "2"}} for c in self.longs])
             return {"success": True, "data": {"main": empty, "xyz": xyz}}
         if tool == "market_get_asset_data":
             a = args["asset"]
@@ -262,11 +275,14 @@ class _MCP:
 
 
 def _inputs(**over):
-    return dict(INPUTS, universe=["xyz:GOLD", "BTC"], maxLev={"xyz:GOLD": 25, "BTC": 40}, **over)
+    d = dict(INPUTS, universe=["xyz:GOLD", "BTC"], maxLev={"xyz:GOLD": 25, "BTC": 40})
+    d.update(over)
+    return d
 
 
 def _run(monkeypatch, mcp, state, at_ms, dry_run=False, **over):
     monkeypatch.setattr(scan.time, "time", lambda: at_ms / 1000.0)
+    monkeypatch.setattr(scan.time, "monotonic", lambda: mcp.clock[0])
     mcp.now_ms = at_ms
     scan._FAILED["bar"], scan._FAILED["n"] = None, {}
     return scan.scan(_inputs(**over), _Ctx(mcp, state, dry_run))
@@ -363,6 +379,10 @@ def test_the_dry_run_reads_everything_and_shows_the_signal_shape(monkeypatch):
     assert sum(1 for t, _ in mcp.calls if t == "market_get_asset_data") == 4
     assert len(out) == 1 and out[0]["data"]["reasons"] == ["dry-run shape check"]
     assert set(out[0]["data"]) <= set(SIGNALS["signal_data_schema"])
+    # an unreadable account does not stop the live test: nothing is sent from a dry run
+    mcp = _MCP({"xyz:GOLD": _series(BAR + H), "BTC": _series(BAR + H, seed=3)}, account_fails=True)
+    out = _run(monkeypatch, mcp, _State(), BAR + H + 60_000, dry_run=True)
+    assert len(out) == 1 and out[0]["data"]["reasons"] == ["dry-run shape check"]
 
 
 def test_reads_ask_for_both_intervals_on_the_right_dex_with_the_full_window(monkeypatch):
@@ -373,3 +393,57 @@ def test_reads_ask_for_both_intervals_on_the_right_dex_with_the_full_window(monk
     for a in reads.values():
         assert a["candle_intervals"] == ["1h", "4h"] and "candle_limit" not in a
         assert a["include_funding"] is False and a["include_order_book"] is False
+
+
+def test_no_account_read_no_signals_and_the_next_tick_decides_the_hour(monkeypatch):
+    st = _State()
+    mcp = _MCP({"xyz:GOLD": _storm_sweep(1)}, account_fails=True)
+    assert _run(monkeypatch, mcp, st, BAR + H + 60_000, switchEnabled=False) == []
+    assert [t for t, _ in mcp.calls] == ["strategy_get_clearinghouse_state"]      # no market read without the book
+    assert len(st.log) == 0                                                          # the hour stays open
+    mcp.account_fails = False
+    out = _run(monkeypatch, mcp, st, BAR + H + 360_000, switchEnabled=False)       # the next tick
+    assert [(s["asset"], s["direction"]) for s in out] == [("xyz:GOLD", "LONG")]
+    assert st.log[-1]["bar"] == BAR
+
+
+def test_never_a_fourth_position_on_one_side(monkeypatch):
+    names = ["xyz:GOLD", "xyz:SILVER", "BTC"]
+    lev = {"xyz:GOLD": 25, "xyz:SILVER": 25, "BTC": 40}
+    shorts = {u: _storm_sweep(-1) for u in names}
+
+    def run(series, **kw):
+        over = {k: kw.pop(k) for k in list(kw) if k == "maxSameSide"}
+        return _run(monkeypatch, _MCP(series, **kw), _State(), BAR + H + 60_000, switchEnabled=False,
+                    universe=names, maxLev=lev, **over)
+
+    three = ("xyz:AAA", "xyz:BBB", "xyz:CCC")
+    assert run(shorts, held=three) == []                                         # three shorts open: no fourth
+    out = run(dict(shorts, BTC=_storm_sweep(1)), held=three)
+    assert [(s["asset"], s["direction"]) for s in out] == [("BTC", "LONG")]       # the other side still trades
+    out = run(shorts, held=("xyz:AAA",))                                         # one open, three in one tick
+    assert [s["asset"] for s in out] == ["xyz:GOLD", "xyz:SILVER"]
+    out = run({u: _storm_sweep(1) for u in names}, longs=three[:2])
+    assert [s["asset"] for s in out] == ["xyz:GOLD"]                              # longs count the same way
+    assert len(run(shorts, held=("xyz:AAA",), maxSameSide=0)) == 3               # 0 = no limit
+
+
+def test_signals_only_in_the_first_20_minutes_after_the_close(monkeypatch):
+    st, mcp = _State(), _MCP({"xyz:GOLD": _storm_sweep(1)})
+    assert _run(monkeypatch, mcp, st, BAR + H + 1_260_000, switchEnabled=False) == []     # 21 minutes in
+    assert "strategy_get_clearinghouse_state" not in [t for t, _ in mcp.calls]
+    rec = st.log[-1]
+    assert rec["bar"] == BAR and rec["m"]["xyz:GOLD"]["tr"]["t0"] == BAR                 # the ledger still steps
+    out = _run(monkeypatch, _MCP({"xyz:GOLD": _storm_sweep(1)}), _State(), BAR + H + 1_140_000, switchEnabled=False)
+    assert [s["asset"] for s in out] == ["xyz:GOLD"]                                       # 19 minutes in
+
+
+def test_every_read_at_its_worst_still_ends_inside_the_timeout(monkeypatch):
+    names = ["xyz:GOLD", "BTC", "ETH", "SOL", "xyz:SILVER", "HYPE"]
+    mcp = _MCP({u: _series(BAR + H, seed=k) for k, u in enumerate(names)}, call_s=60.0)
+    st = _State()
+    _run(monkeypatch, mcp, st, BAR + H + 60_000, universe=names, maxLev={u: 10 for u in names})
+    # account 0-60 s, two markets 60-180 s; a third read could end at 240 s with nothing left after it
+    assert [a["asset"] for t, a in mcp.calls if t == "market_get_asset_data"] == names[:2]
+    assert mcp.clock[0] + scan._AFTER_S <= SIGNALS["timeout_seconds"]
+    assert st.log[-1]["bar"] == BAR and set(st.log[-1]["m"]) == set(names[:2])          # the rest catch up next hour

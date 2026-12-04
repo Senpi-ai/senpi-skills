@@ -1,7 +1,7 @@
 """scan(inputs, ctx): Petrel, the storm-gated, self-calibrating failed-breakout fade.
 
-Once per closed hourly bar (the first tick after the close; other ticks return []), it reads every market
-in `universe` once (hourly and 4-hour candles in one call) and, per market:
+Once per closed hourly bar (the first tick after the close; other ticks return []), it reads the account,
+then every market in `universe` once (hourly and 4-hour candles in one call) and, per market:
   - keeps only finished candles and checks the newest closed hour is there;
   - looks for the signal on that bar (scoring.candidate): a storm (VS >= vsMin) and a sweep of the 24-hour
     low (high) by pierceSigma daily sigmas that closes back inside -> LONG (SHORT);
@@ -9,8 +9,10 @@ in `universe` once (hourly and 4-hour candles in one call) and, per market:
     stepped bar by bar with the exit's own ladder (the switch's evidence);
 Then the switch: the mean R of the hypothetical trades that closed in the last switchLookDays (opened in
 the last switchSeenDays) must be above switchEdgeR over at least switchMinSamples trades. While it is on,
-it emits this bar's signals (never on a market it already holds) at marginPct of the free balance and the
-leverage that puts the exit's maxLossRoe stop at the signal's stop distance.
+it emits this bar's signals (never on a market it already holds, and never past maxSameSide positions on
+one side) at marginPct of the free balance and the leverage that puts the exit's maxLossRoe stop at the
+signal's stop distance. Both checks need the book as it is now: when the account cannot be read, the tick
+sends nothing and records nothing, so the next tick decides the hour.
 
 The ledger is why the switch can be exact: each signal is judged on the bar it fired, with the full
 hourly read of that moment, and its outcome is stepped on every later closed bar. A cold start (a new
@@ -28,7 +30,13 @@ import time
 import scoring
 
 _STATE_VERSION = 1
-_READ_BUDGET_SECONDS = 170.0      # stop starting new reads past this; unread markets catch up next hour
+# The runtime discards a tick that outlives the scanner's timeout_seconds, its state and signals with it.
+# One read can take (1 + mcp_call_retries) x the scaffold's 30 s call bound (defaults: 1 retry = 60 s).
+# A read starts only if it can finish with _AFTER_S left; markets it does not reach catch up next hour.
+_TICK_S = 240
+_CALL_S = 60
+_AFTER_S = 20
+_MAX_DELAY_S = 1200               # signals only in the first 20 minutes after the close (4 ticks)
 _LEV_CEILING = 20
 _MAX_FAILS_PER_BAR = 2            # a market whose read failed twice for this bar is skipped until the next
 _KEEP_4H_FROM_H = 800             # 4h closes kept from earlier reads: closes 680-800 hours before the
@@ -85,6 +93,7 @@ def _params(inputs):
         "switchMinSamples": int(f(inputs.get("switchMinSamples"), 5)),
         "maxLossRoe": f(inputs.get("maxLossRoe"), 20.0),
         "marginPct": min(max(f(inputs.get("marginPct"), 5.0), 0.1), 100.0),
+        "maxSameSide": max(0, int(f(inputs.get("maxSameSide"), 3))),     # 0 = no limit
     }
 
 
@@ -133,7 +142,7 @@ def _read(ctx, asset):
 
 
 def _held(ctx):
-    """Markets with an open position, as _key() pairs, or None when the account read fails."""
+    """{_key() pair: "LONG" or "SHORT"} for every open position, or None when the account read fails."""
     try:
         ch = ctx.senpi_mcp.call_tool("strategy_get_clearinghouse_state", {"strategy_wallet": ctx.wallet})
     except Exception as exc:  # noqa: BLE001
@@ -145,7 +154,7 @@ def _held(ctx):
     data = ch.get("data", ch)
     if not isinstance(data, dict):
         return None
-    held, used = set(), 0.0
+    held, used = {}, 0.0
     for section in ("main", "xyz"):
         s = data.get(section, {})
         if not isinstance(s, dict):
@@ -156,11 +165,12 @@ def _held(ctx):
             if not isinstance(ap, dict):
                 continue
             pos = ap.get("position", ap)
-            if not isinstance(pos, dict) or scoring._f(pos.get("szi", 0)) == 0:
+            szi = scoring._f(pos.get("szi", 0)) if isinstance(pos, dict) else 0.0
+            if szi == 0:
                 continue
             coin = str(pos.get("coin", "")).strip()
             if coin:
-                held.add(_key(coin, section))
+                held[_key(coin, section)] = "LONG" if szi > 0 else "SHORT"
     if used > 1.0 and not held:
         print("[petrel.scan] read-sanity guard: margin in use but no positions listed: account unknown",
               file=sys.stderr)
@@ -224,8 +234,8 @@ def _process(asset, d, rec, bar_t, now, p, ladder):
 
 
 def scan(inputs, ctx):
-    started = time.time()
-    now = started
+    t0 = time.monotonic()
+    now = time.time()
     p = _params(inputs)
     universe = []
     for u in inputs.get("universe") or []:
@@ -242,12 +252,28 @@ def scan(inputs, ctx):
     if _FAILED["bar"] != bar_t:
         _FAILED["bar"], _FAILED["n"] = bar_t, {}
 
+    # Signals go out only in the first _MAX_DELAY_S after the close (the replay enters at the next open);
+    # a later tick still steps the ledger. Inside the window the account comes first: the held check and
+    # the side cap need the book as it is now, so without it nothing is sent or recorded and the next
+    # tick decides this hour again.
+    late = now - (bar_t / 1000.0 + 3600) > _MAX_DELAY_S
+    held = {}
+    if not late:
+        held = _held(ctx)
+        if held is None:
+            if not ctx.dry_run:
+                _say(ctx, "Account not read; the hour that closed at %s is decided on the next check."
+                     % time.strftime("%H:%M UTC", time.gmtime(bar_t / 1000 + 3600)))
+                print("[petrel.scan] account not read: no new signals until it is", file=sys.stderr)
+                return []
+            held = {}                                  # dry run: validation only, nothing is sent
+
     markets = {u: ledger["m"].get(u) for u in universe}
     closed = list(ledger["closed"])
     signals, notes, read_lev, failed_now = [], {}, {}, []
     read_ok = failed = stale = skipped = 0
     for asset in universe:
-        if time.time() - started > _READ_BUDGET_SECONDS:
+        if time.monotonic() - t0 + _CALL_S + _AFTER_S > _TICK_S:
             skipped += 1
             notes[asset] = "out of time"
             continue
@@ -295,16 +321,20 @@ def scan(inputs, ctx):
         sw_text += " (the switch is disabled in the settings: trades either way)"
 
     out, held_note = [], ""
-    if trade and signals:
-        held = _held(ctx)
-        if held is None:
-            held_note = " account unreadable: the runtime's own check stops a second open"
-            held = set()
+    if trade and signals and late:
+        held_note = f" past the {_MAX_DELAY_S // 60} minutes after the close: nothing sent"
+    elif trade and signals:
+        side_count = {"LONG": 0, "SHORT": 0}
+        for side in held.values():
+            side_count[side] += 1
         for asset, c in signals:
+            direction = "LONG" if c["d"] > 0 else "SHORT"
             if _key(asset) in held:
                 held_note += f" {asset} held: skipped"
                 continue
-            direction = "LONG" if c["d"] > 0 else "SHORT"
+            if p["maxSameSide"] and side_count[direction] >= p["maxSameSide"]:
+                held_note += f" {asset} {direction}: {side_count[direction]} {direction.lower()}s open, skipped"
+                continue
             risk = scoring.risk_of(c["close"], c["d"], c["ext"], c["dsig"], p["bufferSigma"], p["stopFloorSigma"])
             cap = min(_LEV_CEILING, scoring._f(lev_map.get(asset), _LEV_CEILING),
                       read_lev.get(asset) or _LEV_CEILING)
@@ -325,8 +355,9 @@ def scan(inputs, ctx):
                 "leverage": lev,
                 "data": {"score": round(float(c["score"]), 4), "direction": direction, "reasons": reasons},
             })
+            side_count[direction] += 1
 
-    took = time.time() - started
+    took = time.monotonic() - t0
     cands = ", ".join(f"{a} {'LONG' if c['d'] > 0 else 'SHORT'}" for a, c in signals) or "none"
     line = (f"bar {time.strftime('%Y-%m-%d %H:%M', time.gmtime(bar_t / 1000))} UTC | read {read_ok}/{len(universe)}"
             f" (failed {failed}, stale {stale}, skipped {skipped}) in {took:.1f}s | signals {cands} | {sw_text}"
