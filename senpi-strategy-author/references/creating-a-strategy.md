@@ -276,17 +276,19 @@ Multi-instance only (§2's exception): add `instances:` with one entry per leg �
 `- { name: <leg>, runtime: <leg>/runtime.yaml, wallet_env: <ID>_<LEG>_WALLET, funding_share: 0.5 }` —
 each a distinct `wallet_env`, `funding_share` summing to 1.0.
 
-## 7. Exits — name a DSL preset, don't hand-roll
+## 7. Exits — start from a DSL preset, fit its numbers
 
 Pick one of five validated presets from `senpi-strategy-author/references/dsl-presets.yaml`, **copy its `dsl_preset:` block** into `exit:` for the fields and structure, then fit its numbers to the strategy ([`fitting-the-exit.md`](fitting-the-exit.md)). `default: balanced`. Tiers are **uncapped** in 3.0.
 
-| Preset | Use for | Shape (max-loss · first lock · top tier · time-cuts) |
-|---|---|---|
-| **`let_winners_run`** | trend · breakout · momentum · follower · cohort · thesis | -20% · none until +10% · rides to **+100%** (lock 85%) · off |
-| **`balanced`** *(default)* | general / unsure | -15% · 6h weak-peak + 72h timeout · to +100% |
-| **`mean_reversion`** | faders · contrarian · range | -15% tight retrace · **lock 30% at +5%** · time-cuts on |
-| **`scalp`** | HFT · fee-sensitive | -8% · lock 50% at +5% · 90m timeout + dead-weight cut |
-| **`parabolic_runner`** | *identified* parabolic setups only | -25% · none until +15% · rides to **+250%** · 14d timeout — **bleeds in chop** |
+| Preset | Use for |
+|---|---|
+| **`let_winners_run`** | trend · breakout · momentum · follower · cohort · thesis |
+| **`balanced`** *(default)* | general / unsure |
+| **`mean_reversion`** | faders · contrarian · range |
+| **`scalp`** | HFT · fee-sensitive |
+| **`parabolic_runner`** | *identified* parabolic setups only — **bleeds in chop** |
+
+Each preset's numbers (stop, rungs, time cuts) are in `dsl-presets.yaml`: read them there, then fit them.
 
 `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %** (the engine divides by leverage). Unsure → `balanced`. `parabolic_runner` is a scalpel — only when you've *already* identified the setup.
 

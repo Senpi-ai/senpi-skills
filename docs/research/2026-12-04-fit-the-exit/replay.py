@@ -137,6 +137,8 @@ def squeeze_breakouts(coin, c, fund_rate, lev, ml):
     return out
 
 def portfolio(cands, slots=4, risk_pct=1.0, max_same_side=3):
+    # eq and mdd move only when a trade closes: mdd is closed-trade drawdown (open positions are not
+    # marked to market, so a loss that recovers before the close never shows in it).
     eq = peak = 100.0; mdd = 0.0; openp = []; taken = 0
     for x in sorted(cands, key=lambda x: x["t0"]):
         for p in sorted([p for p in openp if p["t1"] <= x["t0"]], key=lambda p: p["t1"]):
@@ -162,7 +164,7 @@ def main(argv):
             crypto = not coin.startswith("xyz:")
             markets[coin] = (c, st.fmean(f) if f else (0.0000125 if crypto else 0.0))
     print(f"{len(markets)} markets with at least 1,500 hourly bars")
-    print(f"{'stop':>6}  {'trades':>6}  {'result':>8}  {'worst drawdown':>15}  exit")
+    print(f"{'stop':>6}  {'trades':>6}  {'result':>8}  {'closed-trade DD':>15}  exit")
     for lev, ml, label in STOPS:
         cands = [t for coin, (c, fr) in markets.items() for t in squeeze_breakouts(coin, c, fr, lev, ml)]
         n, ret, dd = portfolio(cands)
