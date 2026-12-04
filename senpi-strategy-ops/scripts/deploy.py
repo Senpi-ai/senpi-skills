@@ -3745,13 +3745,15 @@ def _cmd_plan(a):
                                  "should trade)")
         if not a.replaces and not getattr(a, "new_request", False):
             _refuse_dropped_replaces(a.package)
-        if len(a.replaces) > 1 and (len(a.replaces) != len(variants) or design_label
-                                    or len(set(a.replaces)) != len(a.replaces)):
+        # A replacement is one simulation for one: on dev one --replaces (the long book's) with a --variant per
+        # book started both books from the long one.
+        if a.replaces and not _plan_source_is_local(a.package) and (
+                len(a.replaces) != max(len(variants), 1) or design_label or len(set(a.replaces)) != len(a.replaces)):
             raise PlanInputError(f"{len(a.replaces)} --replaces for {len(variants) + bool(design_label)} versions: "
-                                 f"give one --replaces per --variant, in the same order, each the running "
-                                 f"simulation that version replaces (a change to both books is two --variant "
-                                 f"lines, each with its own book's --replaces), or one --replaces when every "
-                                 f"version replaces that one simulation")
+                                 f"a replacement is one simulation for each one it replaces. Give one --replaces "
+                                 f"per --variant, in the same order, each the running simulation that version "
+                                 f"replaces (a change to both books is two --variant lines, each with its own "
+                                 f"book's --replaces)")
         if len(a.replaces) > 1 and a.budget_choices is not None:
             raise PlanInputError("each replacement keeps the budget of the simulation it replaces: pass --budget "
                                  "only when the user named one, never --budget-choices")
