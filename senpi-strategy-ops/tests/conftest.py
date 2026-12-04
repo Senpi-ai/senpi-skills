@@ -28,7 +28,7 @@ def _catalog_ids_unread(monkeypatch):
 @pytest.fixture(autouse=True)
 def _catalog_json_unread(monkeypatch):
     """No test reads strategies/catalog.json from raw: a catalog record comes from the catalog.json installed
-    with senpi-strategy-discover unless a test serves one. Every other raw read goes to _get as before."""
+    with senpi-strategy-discover unless a test serves one. Every other raw read goes to the real _get."""
     import _fetch
     sent = _fetch._get
 
@@ -51,7 +51,7 @@ VENUE_MAX_LEVERAGE = 50
 @pytest.fixture(autouse=True)
 def _venue_listed(monkeypatch):
     """Hyperliquid lists every coin the catalog names, each at 50x max leverage, unless a test says otherwise:
-    no test reads the network. Every other MCP tool goes to the client as before."""
+    no test reads the network. Every other MCP tool goes to the real client."""
     catalog = json.loads((Path(__file__).resolve().parents[2] / "strategies" / "catalog.json").read_text())
     coins = {c for s in catalog["skills"] for c in s.get("assets") or []} | {"BTC", "ETH", "SOL"}
     rows = [{"name": c, "max_leverage": VENUE_MAX_LEVERAGE, "is_delisted": False} for c in sorted(coins)]

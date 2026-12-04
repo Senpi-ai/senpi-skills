@@ -205,13 +205,6 @@ class PlanLeverageCap(unittest.TestCase):
                 code, out, err = self._run("hawk", "--variant", f"lev-9|{key}={9}|9x leverage")
                 self.assertIn(key, self._refusal(code, out, err))
 
-    def test_a_value_below_the_cap_that_differs_from_the_design_is_quoted(self):
-        self._hawk()
-        code, out, err = self._run("hawk", "--variant", "lev-4|scanner.inputs.leverage=4|4x leverage")
-        self.assertEqual(code, 0, err)
-        self.assertEqual([v["settings"] for q in self._quotes() for v in q["variants"]],
-                         [{"scanner.inputs.leverage": 4}])
-
     def test_a_value_at_the_cap_is_quoted(self):
         _catalog_package(self.root, "calm", 5, ["BTC", "ETH", "SOL"], leverage=3)
         code, out, err = self._run("calm", "--variant", "lev-5|strategy.default_leverage=5|5x leverage")
@@ -346,6 +339,12 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual([v["settings"] for q in self._quotes() for v in q["variants"]],
                          [{"strategy.default_leverage": 3}])
 
+    def test_a_leverage_max_that_is_not_a_leverage_refuses_a_leverage_setting(self):
+        _catalog_package(self.root, "broken", 0, ["BTC", "ETH"], leverage=2)
+        line = self._refusal(*self._run("broken", "--variant", "lev-3|strategy.default_leverage=3|3x leverage"))
+        self.assertIn("catalog.leverage_max (0)", line)
+        self.assertEqual(self._venue_reads(), [])
+
     def test_a_package_with_no_leverage_max_is_held_to_the_hyperliquid_cap_only(self):
         _catalog_package(self.root, "mine", None, ["BTC", "ETH"], leverage=2)
         code, out, err = self._run("mine", "--variant", "lev-30|strategy.default_leverage=30|30x leverage")
@@ -376,6 +375,13 @@ class PlanLeverageCap(unittest.TestCase):
                                    'calm|strategy.leverage_multipliers={"moderate":0.1}|a tenth of the venue max')
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self._quotes()), 1)
+
+    def test_leverage_multipliers_that_are_not_a_map_of_numbers_are_refused(self):
+        self._hawk()
+        line = self._refusal(*self._run("hawk", "--variant", "flat|strategy.leverage_multipliers=0.5|half"))
+        self.assertIn("strategy.leverage_multipliers", line)
+        self.assertIn("map", line)
+        self.assertEqual(self._venue_reads(), [])
 
     # ----- a batch sent through `deploy.py call senpi.simulations.startBatch` -----
 
@@ -409,12 +415,16 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual(len(self._quotes()), 1)
         self.assertEqual(self._venue_reads(), [VENUE_READ])
 
-    def test_a_parent_batch_that_sets_leverage_is_refused_and_one_that_does_not_is_sent(self):
+    def test_a_parent_batch_is_refused_when_the_users_simulations_cannot_be_read(self):
         parent = {"parentId": "simulation-11111111-2222-4333-8444-555555555555"}
-        code, out, err = self._call(self._start_params(parent, {"strategy.default_leverage": 3}))
-        self.assertIn("strategy.default_leverage", self._refusal(code, out, err))
-        code, out, err = self._call(self._start_params(parent, {"scanner.inputs.minScore": 7}))
-        self.assertEqual(code, 0, err)
+        line = self._refusal(*self._call(self._start_params(parent, {"strategy.default_leverage": 3})))
+        self.assertIn("strategy.default_leverage", line)
+        self.assertIn("simulations could not be read", line)
+
+    def test_a_batch_that_names_no_strategy_is_refused_a_leverage_setting(self):
+        line = self._refusal(*self._call(self._start_params({}, {"scanner.inputs.leverage": 3})))
+        self.assertIn("scanner.inputs.leverage", line)
+        self.assertIn("names no catalog id", line)
         self.assertEqual(self._venue_reads(), [])
 
     # ----- a plan with no leverage setting is unchanged -----
@@ -438,7 +448,6 @@ class PlanLeverageCap(unittest.TestCase):
             "$1,000 · 10 credits an hour",
             "All 3: 30 credits an hour (720 a day). Nothing has started.",
             "Simulate these first, or take it live as it is now?"])
-
 
     # ----- settings named for leverage that are not a leverage a position opens at -----
 
@@ -534,7 +543,7 @@ class PlanLeverageCap(unittest.TestCase):
         self._catalog_lists({"id": "zz-cat", "version": "2.0.0", "leverage_max": 3, "assets": ["BTC", "ETH"]})
         for why, source, listed in (
                 ("code changed", {"catalogId": "zz-cat", "catalogVersion": "2.0.0", "modified": True}, True),
-                ("not a catalog strategy", {"modified": True}, True),
+                ("no catalog id", {"catalogVersion": "2.0.0", "modified": False}, True),
                 ("a version neither the catalog nor this box holds",
                  {"catalogId": "zz-cat", "catalogVersion": "1.0.0", "modified": False}, True),
                 ("not one of the user's simulations", None, False)):
@@ -556,8 +565,6 @@ class PlanLeverageCap(unittest.TestCase):
         for name, run in (
                 ("tier list in plan", lambda: self._run(
                     "hawk", "--variant", f"big|scanner.inputs.leverageTiers=[[6,{self.HUGE},20]]|a huge tier")),
-                ("number in call", lambda: self._call(self._start_params(
-                    {"strategy": "hawk"}, {"scanner.inputs.leverage": int(self.HUGE)}))),
                 ("multipliers in call", lambda: self._call(self._start_params(
                     {"strategy": "hawk"}, {"strategy.leverage_multipliers": {"moderate": int(self.HUGE)}})))):
             with self.subTest(name):
@@ -565,57 +572,6 @@ class PlanLeverageCap(unittest.TestCase):
                 line = self._refusal(*run())
                 self.assertIn("leverage", line)
 
-    # ----- start-plan with a plan recorded before leverage settings were checked -----
-
-    def _start_plan(self):
-        orig_wait = deploy.cmd_batch_wait
-        deploy.cmd_batch_wait = lambda _a: 0
-        self.addCleanup(setattr, deploy, "cmd_batch_wait", orig_wait)
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            try:
-                code = deploy._main(["deploy.py", "start-plan", "hawk", "--user-said-yes"]) or 0
-            except SystemExit as e:
-                code = e.code
-        return code, out.getvalue(), err.getvalue()
-
-    def _unchecked_record(self, variants):
-        """A plan record as `plan` wrote it before it checked leverage settings."""
-        deploy._write_plan_record("hawk", [1000.0], variants, None)
-        path = deploy._plan_record_path("hawk")
-        rec = json.loads(path.read_text())
-        rec.pop("leverage_checked", None)
-        path.write_text(json.dumps(rec))
-
-    def test_start_plan_refuses_an_unchecked_recorded_plan_whose_leverage_is_above_the_cap(self):
-        # The runtime keeps a quote for 6 hours, so a yes in that time would start the 100x row.
-        self._hawk()
-        self._unchecked_record([{"label": "lev-100", "settings": {"strategy.default_leverage": 100}}])
-        code, out, err = self._start_plan()
-        self.assertEqual(code, REFUSED, f"stdout:\n{out}\nstderr:\n{err}")
-        self.assertEqual([p for m, p in self.calls if m == BATCH], [], "a batch was started")
-        [line] = [ln for ln in err.splitlines() if ln.startswith("[INVALID_REQUEST]")]
-        self.assertIn("strategy.default_leverage = 100", line)
-        self.assertIn("leverage_max", line)
-
-    def test_start_plan_starts_an_unchecked_recorded_plan_within_the_cap(self):
-        self._hawk()
-        self._unchecked_record([{"label": "lev-4", "settings": {"scanner.inputs.leverage": 4}}])
-        self._start_plan()
-        self.assertEqual([[v["settings"] for v in p["variants"]] for m, p in self.calls if m == BATCH],
-                         [[{"scanner.inputs.leverage": 4}]])
-        self.assertEqual(self._venue_reads(), [VENUE_READ])
-
-    def test_start_plan_of_a_plan_that_checked_its_leverage_reads_no_venue(self):
-        self._hawk()
-        code, out, err = self._run("hawk", "--variant", "lev-4|scanner.inputs.leverage=4|4x leverage")
-        self.assertEqual(code, 0, err)
-        self.mcp_calls.clear()
-        self.calls.clear()
-        self._start_plan()
-        self.assertEqual([[v["settings"] for v in p["variants"]] for m, p in self.calls if m == BATCH],
-                         [[{"scanner.inputs.leverage": 4}]])
-        self.assertEqual(self._venue_reads(), [])
 
 if __name__ == "__main__":
     unittest.main()

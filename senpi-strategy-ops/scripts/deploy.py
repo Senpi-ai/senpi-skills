@@ -3853,7 +3853,6 @@ def _write_plan_record(ref, budgets, variants, quoted, quotes=None, forked_from=
              **({"forked_from": forked_from} if forked_from else {}),
              **({"design_label": design_label} if design_label else {}),
              **({"replaces": replaces} if replaces else {}),
-             "leverage_checked": True,
              "at": time.time()}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -4199,16 +4198,6 @@ def cmd_start_plan(a):
     auto = baseline and not rec.get("design_label")
     begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
     try:
-        # `plan` checks leverage settings before it records a plan; a plan recorded without that check is
-        # checked here.
-        refusal = None if rec.get("leverage_checked") is True else _leverage_refusal(
-            source, [(v.get("label"), v["settings"]) for v in planned
-                     if isinstance(v, dict) and isinstance(v.get("settings"), dict)],
-            f"Run `deploy.py start-plan {a.package}{budget_flag} --user-said-yes` again in a minute; if it fails "
-            f"again, tell the user the leverage could not be checked just now")
-        if refusal:
-            print(f"[INVALID_REQUEST] {refusal}. Nothing was started.", file=sys.stderr)
-            return EXIT_CODES["refused"]
         refusal = _started_batch_guard(key, _batch_rows(batches, auto),
                                        [_plan_request_id(key, rec, budget, n) for n in range(1, k + 1)],
                                        getattr(a, "again", False))
@@ -4547,7 +4536,6 @@ def _same_value(a, b):
     return a == b
 
 
-VENUE_INSTRUMENTS_TOOL = "market_list_instruments"
 LEVERAGE_MULTIPLIERS = "leverage_multipliers"
 # The last part of the key of a setting that sets or caps the leverage a position opens at: the runtime's
 # `strategy.default_leverage` and `strategy.leverage_multipliers`, and the scanner inputs a scanner reads a
@@ -4567,12 +4555,6 @@ LEVERAGE_FLOORS = frozenset({"minLeverage", "leverageMin"})
 
 def _leverage_name(key):
     return str(key).rsplit(".", 1)[-1]
-
-
-def _is_leverage_key(key):
-    """A setting is a leverage setting when the last part of its key is in LEVERAGE_KEYS or LEVERAGE_FLOORS
-    (`scanner.inputs.maxLeverage`, `strategy.default_leverage`, a bare `leverage`)."""
-    return _leverage_name(key) in LEVERAGE_KEYS | LEVERAGE_FLOORS
 
 
 def _setting_json(value):
@@ -4656,7 +4638,7 @@ def _venue_max_leverage():
     """`({coin: max leverage}, None)` for every coin Hyperliquid lists and has not delisted, from one
     `market_list_instruments` read, or `(None, why)` when it cannot be read or lists none."""
     try:
-        resp = MCPClient().mcp_call(VENUE_INSTRUMENTS_TOOL, timeout=25)
+        resp = MCPClient().mcp_call("market_list_instruments", timeout=25)
     except Exception as e:  # noqa: BLE001 — any failure is an unread venue
         return None, str(e) or type(e).__name__
     data = resp.get("data", resp) if isinstance(resp, dict) else None
@@ -4692,7 +4674,7 @@ def _leverage_refusal(source, rows, again):
     The strategy's cap and Hyperliquid's instruments are read once, and only when a row sets leverage.
     `again` is the next step after a read that failed."""
     found = [(label, key, value) for label, settings in rows for key, value in settings.items()
-             if _is_leverage_key(key)]
+             if _leverage_name(key) in LEVERAGE_KEYS | LEVERAGE_FLOORS]
     if not found:
         return None
     for label, key, value in found:
