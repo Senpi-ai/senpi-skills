@@ -25,7 +25,15 @@ catalog:
   time_horizon: swing
   leverage_max: 20
   max_slots: 4
-  assets: []
+  assets: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA",
+           "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP",
+           "xyz:SKHY", "xyz:KORU", "xyz:SPCX", "xyz:GOOGL", "xyz:BRENTOIL", "xyz:NBIS", "xyz:SMSN", "xyz:CL",
+           "xyz:MSTR", "XMR", "xyz:CRCL", "xyz:AAPL", "xyz:EWY", "xyz:META", "xyz:KIOXIA", "xyz:TSLA",
+           "xyz:SNXX", "xyz:NET", "xyz:AMZN", "TRUMP", "xyz:MINIMAX", "xyz:NATGAS", "LIT", "xyz:INTC",
+           "xyz:CXMT", "xyz:AMD", "PUMP", "BNB", "xyz:CRWV", "xyz:SOXS", "DOGE", "xyz:ORCL", "xyz:UNITREE",
+           "ENA", "xyz:MSFT", "UNI", "xyz:ZHIPU", "ALGO", "xyz:CBRS", "VVV", "ADA", "xyz:IREN", "SUI",
+           "xyz:BE", "xyz:COIN", "kPEPE", "xyz:MRVL", "xyz:ARM", "xyz:STRC", "xyz:EUR", "AAVE", "AVAX",
+           "xyz:PURRDAT", "WLFI", "XPL", "LTC", "FARTCOIN", "xyz:TSM", "TAO", "LINK", "xyz:COPPER", "ASTER"]
   tags: [volatility, storm, liquidity-sweep, stop-run, failed-breakout, fade, reversal, regime-switch, self-calibrating, crypto, xyz, equities, commodities, indices, long-short]
 
 requires:
