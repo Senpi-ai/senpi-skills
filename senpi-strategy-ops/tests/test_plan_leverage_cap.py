@@ -787,6 +787,130 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(self._venue_reads(), [])
 
+    # The next step for a package's own value is an edit to that book's file, then a new plan; a variation's
+    # is to ask the user for another value.
+
+    def test_an_own_value_above_the_cap_says_to_set_it_in_its_book_and_plan_again(self):
+        pkg = self._own(strategy="  default_leverage: 100\n")
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn(f"Set it to 25 or less in {pkg.resolve() / 'swing' / 'runtime.yaml'}, then plan again", line)
+        self.assertNotIn("ask for a value", line)
+
+    def test_a_variation_above_the_cap_still_says_to_ask_the_user_for_a_value(self):
+        self._hawk()
+        line = self._refusal(*self._run("hawk", "--variant", "lev-9|scanner.inputs.leverage=9|9x"))
+        self.assertIn("Tell the user and ask for a value of 5 or less", line)
+
+    def test_a_call_row_with_no_settings_runs_the_packages_own_values(self):
+        # The runtime starts a row with no `settings` as the package is, so the own 50x runs beside lev-4.
+        pkg = self._own(inputs="      leverage: 50\n")
+        line = self._refusal(*self._call({
+            "requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000, "dryRun": True,
+            "variants": [{"label": "as-is"}, {"label": "lev-4", "settings": {"scanner.inputs.leverage": 4}}]}))
+        self.assertIn("scanner.inputs.leverage", line)
+        self.assertRegex(line, r"\b50\b")
+
+    # A catalog template of several wallets is planned by its id and runs as the user's fork of it: the fork
+    # already made, edits and all, else a copy of the template on disk made by the plan.
+
+    OWNER = "TopCharcoalVest"
+
+    def _duo(self, leverage=5):
+        """A catalog template (`catalog.tier`) of two books, `swing` and `scalp`, with `leverage` as each
+        book's `strategy.default_leverage`; the plan of it reads the user's name to name their fork."""
+        orig = deploy._username
+        deploy._username = lambda: self.OWNER
+        self.addCleanup(setattr, deploy, "_username", orig)
+        schema = "    signal_data_schema:\n      score:\n        type: float\n"
+        pkg = _own_package(self.root, "duo", {b: _own_runtime("duo", b, f"  default_leverage: {leverage}\n", schema)
+                                              for b in ("swing", "scalp")})
+        man = pkg / "strategy.yaml"
+        man.write_text(man.read_text().replace("catalog:\n", "catalog:\n  tier: starter\n"))
+        return pkg
+
+    def _duo_fork(self, template):
+        dest, _info = deploy._fork.fork(deploy._pkg.load(template), self.root, owner=self.OWNER, simulation=True)
+        return dest
+
+    def test_a_several_wallet_template_is_checked_by_the_users_fork_it_runs(self):
+        fork = self._duo_fork(self._duo())
+        swing = fork / "swing" / "runtime.yaml"
+        swing.write_text(swing.read_text().replace("default_leverage: 5", "default_leverage: 100"))
+        line = self._refusal(*self._run("duo"))
+        self.assertIn("strategy.default_leverage = 100", line)
+        self.assertIn(f"in {swing.resolve()}, then plan again", line)
+
+    def test_a_users_fork_within_the_cap_quotes_whatever_the_template_on_disk_holds(self):
+        template = self._duo()
+        fork = self._duo_fork(template)
+        for book in ("swing", "scalp"):
+            rt = template / book / "runtime.yaml"
+            rt.write_text(rt.read_text().replace("default_leverage: 5", "default_leverage: 100"))
+        code, out, err = self._run("duo")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([Path(q["packageDir"]).name for q in self._quotes()], [fork.name])
+
+    def test_a_several_wallet_template_with_no_fork_yet_is_checked_by_the_template_the_fork_copies(self):
+        self._duo(leverage=100)
+        line = self._refusal(*self._run("duo"))
+        self.assertIn("strategy.default_leverage = 100", line)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["duo"], "a fork was made")
+
+    # The files a start runs are the runtime files strategy.yaml names. One this script cannot parse may still
+    # parse for the runtime (its YAML reader takes a tab after a colon), so it is refused, not passed unchecked.
+
+    def test_a_runtime_file_that_does_not_parse_here_is_refused(self):
+        pkg = self._own(strategy="  default_leverage:\t100\n")
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn("swing/runtime.yaml does not parse as YAML here", line)
+        self.assertIn("then plan again", line)
+        self.assertEqual(self._venue_reads(), [])
+
+    def test_a_strategy_yaml_that_does_not_parse_here_is_refused_by_call_too(self):
+        pkg = self._own(strategy="", inputs="")
+        man = pkg / "strategy.yaml"
+        man.write_text(man.read_text().replace('version: "1.0.0"', 'version:\t"1.0.0"'))
+        line = self._refusal(*self._call({"requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000,
+                                          "dryRun": True, "variants": [{"label": "as-is", "settings": {}}]}))
+        self.assertIn("cannot be read here", line)
+        self.assertIn("then plan again", line)
+
+    def test_a_runtime_file_strategy_yaml_names_outside_book_dirs_is_checked(self):
+        pkg = self._own()
+        (pkg / "books").mkdir()
+        shutil.move(str(pkg / self.BOOK), str(pkg / "books" / self.BOOK))
+        rt = pkg / "books" / self.BOOK / "runtime.yaml"
+        rt.write_text(rt.read_text().replace("default_leverage: 5", "default_leverage: 100"))
+        man = pkg / "strategy.yaml"
+        man.write_text(man.read_text().replace(f"runtime: {self.BOOK}/", f"runtime: books/{self.BOOK}/"))
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn("strategy.default_leverage = 100", line)
+        self.assertIn(f"books/{self.BOOK}/runtime.yaml", line)
+
+    def test_a_runtime_file_strategy_yaml_does_not_name_is_not_read(self):
+        pkg = self._own()
+        (pkg / "old").mkdir()
+        (pkg / "old" / "runtime.yaml").write_text(_own_runtime("mine", "old", "  default_leverage: 100\n"))
+        code, out, err = self._run(str(pkg))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    def test_a_package_the_runtime_cannot_load_is_left_to_the_package_check(self):
+        # No strategy.yaml, or a book whose runtime file is missing: the runtime refuses to load either, and
+        # plan refuses it as an incomplete package, with no venue read.
+        for why in ("no strategy.yaml", "no runtime file"):
+            with self.subTest(why):
+                self.calls.clear()
+                self.mcp_calls.clear()
+                shutil.rmtree(self.root / "mine", ignore_errors=True)
+                pkg = self._own(strategy="  default_leverage: 100\n")
+                (pkg / ("strategy.yaml" if why == "no strategy.yaml" else f"{self.BOOK}/runtime.yaml")).unlink()
+                code, out, err = self._run(str(pkg))
+                self.assertEqual(code, REFUSED, err)
+                self.assertIn("[E_PACKAGE_INCOMPLETE]", err)
+                self.assertEqual(self._quotes(), [])
+                self.assertEqual(self._venue_reads(), [])
+
     # ----- values too large for a float -----
 
     HUGE = "1" + "0" * 400

@@ -958,9 +958,10 @@ def cmd_call(a):
     if a.method == "senpi.simulations.startBatch" and isinstance(params.get("variants"), list):
         source = next(({k: params[k]} for k in ("strategy", "packageDir", "parentId")
                        if isinstance(params.get(k), str) and params[k].strip()), {})
-        leverage = _leverage_refusal(source, [(v.get("label") or f"row {n}", v["settings"])
+        # A row with no settings runs the strategy as it is (the runtime reads it as `{}`).
+        leverage = _leverage_refusal(source, [(v.get("label") or f"row {n}", v.get("settings", {}))
                                               for n, v in enumerate(params["variants"], start=1)
-                                              if isinstance(v, dict) and isinstance(v.get("settings"), dict)],
+                                              if isinstance(v, dict) and isinstance(v.get("settings", {}), dict)],
                                      "Send this call again in a minute; if it fails again, tell the user the "
                                      "leverage could not be checked just now")
         if leverage:
@@ -3665,7 +3666,14 @@ def cmd_plan(a):
         if refusal:
             print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
             return EXIT_CODES["refused"]
-    refusal = _leverage_refusal({"packageDir" if local else "strategy": a.package},
+    # The files a start runs: a template of several wallets runs as the user's fork of it, the fork already
+    # made (edits and all) or else a copy of the template on disk.
+    try:
+        runs = (_plan_source_ref(a.package)[0] or a.package) if local else None
+    except _fork.ForkError as e:
+        print(f"[INVALID_REQUEST] {a.package}: {e}. Nothing was quoted or started.", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    refusal = _leverage_refusal({"packageDir": str(runs)} if local else {"strategy": a.package},
                                 [(r["label"], r["settings"]) for batch in _plan_batches(
                                     variants, design_label, local, baseline=False if running else None)
                                  for r in batch],
@@ -4667,20 +4675,35 @@ def _leverage_cap(leverage_max, coins, venue):
 
 
 def _own_leverage_rows(package_dir, rows):
-    """The leverage values a package's own files hold, as rows for `_leverage_refusal`: `(label, {key: value})`
-    for the `strategy:` block and each scanner's `inputs` of every book (runtime.yaml), keyed as a setting is
-    (`strategy.<key>`, `scanner.inputs.<key>`). A key every row of the batch sets is left out: no row runs the
-    package's own value for it."""
+    """The leverage values a package's own files hold, as `(label, {key: value}, runtime file path)` for
+    `_leverage_refusal`: the `strategy:` block and each scanner's `inputs` of the runtime file every book
+    (instance) of strategy.yaml names, keyed as a setting is (`strategy.<key>`, `scanner.inputs.<key>`). A key
+    every row of the batch sets is left out: no row runs the package's own value for it.
+    A string says why the files cannot be read here: a file that does not parse as YAML here may still parse
+    for the runtime (it takes a tab after a colon), which would then start it unchecked. A package with no
+    strategy.yaml, a strategy.yaml with no id or books, or a book whose runtime file is missing gives no rows:
+    the runtime refuses to load it, so nothing starts."""
+    try:
+        pkg = _pkg.load(package_dir)
+    except Exception as e:  # noqa: BLE001 — sorted below into what the runtime refuses and what it may start
+        if isinstance(e, _pkg.BadPackage) and not isinstance(e.__context__, _pkg.yaml.YAMLError):
+            return []
+        return f"the package cannot be read here ({'; '.join(str(e).splitlines()[:2])})"
     every = set.intersection(*(set(settings) for _label, settings in rows)) if rows else set()
     out = []
-    for book, doc in _runtime_books(package_dir):
+    for inst in pkg.instances:
+        if inst.runtime_text is None:
+            continue
+        if inst.runtime_doc is None:
+            return f"book {inst.name}'s {inst.runtime_path} does not parse as YAML here"
+        doc = inst.runtime_doc if isinstance(inst.runtime_doc, dict) else {}
         blocks = [("strategy", doc.get("strategy"))] + [
             ("scanner.inputs", sc.get("inputs")) for sc in doc.get("scanners") or [] if isinstance(sc, dict)]
         for prefix, block in blocks:
             own = {f"{prefix}.{k}": v for k, v in block.items() if k in LEVERAGE_KEYS | LEVERAGE_FLOORS
                    and f"{prefix}.{k}" not in every} if isinstance(block, dict) else {}
             if own:
-                out.append((f"book {book} as the package sets it", own))
+                out.append((f"book {inst.name} as the package sets it", own, inst.runtime_path))
     return out
 
 
@@ -4694,13 +4717,15 @@ def _leverage_refusal(source, rows, again):
     A package directory runs its own files, so its own leverage values are checked as rows too
     (`_own_leverage_rows`). The strategy's cap and Hyperliquid's instruments are read once, and only when a
     row or the package holds a leverage value. `again` is the next step after a read that failed."""
-    if source.get("packageDir"):
-        rows = list(rows) + _own_leverage_rows(source["packageDir"], rows)
-    found = [(label, key, value) for label, settings in rows for key, value in settings.items()
+    own = _own_leverage_rows(source["packageDir"], rows) if source.get("packageDir") else []
+    if isinstance(own, str):
+        return f"the package's own leverage values cannot be checked: {own}. Fix that file, then plan again"
+    found = [(label, key, value, None) for label, settings in rows for key, value in settings.items()
              if _leverage_name(key) in LEVERAGE_KEYS | LEVERAGE_FLOORS]
+    found += [(label, key, value, path) for label, settings, path in own for key, value in settings.items()]
     if not found:
         return None
-    for label, key, value in found:
+    for label, key, value, _path in found:
         held = _leverages_in(value)
         lowest = 0 if _leverage_name(key) in LEVERAGE_FLOORS else 1
         if _leverage_name(key) == LEVERAGE_MULTIPLIERS:
@@ -4712,7 +4737,7 @@ def _leverage_refusal(source, rows, again):
                                      for n in held):
             return (f"{label}: {key} = {_plan_exact(value)} is not a leverage the venue takes: {key} is a "
                     f"whole number of {lowest} or more. Ask the user for one")
-    label, key, _value = found[0]
+    label, key, _value, _path = found[0]
     if not any(source.get(k) for k in ("strategy", "packageDir", "parentId")):
         return (f"{label}: {key} cannot be checked: this batch names no catalog id, package directory or running "
                 f"simulation, so the strategy's leverage cap cannot be read. A leverage setting starts only "
@@ -4730,7 +4755,7 @@ def _leverage_refusal(source, rows, again):
         return (f"{label}: {key} cannot be checked: this strategy trades {', '.join(missing)}, which Hyperliquid does "
                 f"not list now, so there is no max leverage for it. Tell the user")
     cap, where = _leverage_cap(leverage_max, coins, venue)
-    for label, key, value in found:
+    for label, key, value, path in found:
         held = _leverages_in(value)
         if _leverage_name(key) == LEVERAGE_MULTIPLIERS:
             if leverage_max is None:
@@ -4744,8 +4769,9 @@ def _leverage_refusal(source, rows, again):
                         f"catalog.leverage_max). Tell the user and ask for multipliers that keep it at "
                         f"{leverage_max:g}x or less")
         elif max(held) > cap:
-            return (f"{label}: {key} = {_plan_exact(value)} is above {cap:g}, {where}. Tell the user and ask "
-                    f"for a value of {cap:g} or less")
+            return (f"{label}: {key} = {_plan_exact(value)} is above {cap:g}, {where}. " + (
+                f"Set it to {cap:g} or less in {path}, then plan again" if path else
+                f"Tell the user and ask for a value of {cap:g} or less"))
     return None
 
 
