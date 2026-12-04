@@ -15,7 +15,7 @@ description: >-
   search first). Then proposes 3 to 10 variations (scoring, thresholds, entry and exit
   management) to simulate before live (ops `--simulation`, after their yes), or live
   as-is if they choose; straight to live when they ask for live. "How does a simulation
-  work?": references/variations.md. Never a scanner
+  work?", "is it paper trading?": references/variations.md. Never a scanner
   re-run on a timer. Never asks for a budget to build (asked once, at
   deploy); exits default to letting winners run, stated in price at leverage; the
   user names what you build. NOT for installing (senpi-strategy-ops).

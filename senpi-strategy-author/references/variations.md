@@ -60,6 +60,9 @@ looser trailing stop* (exit management), *half the leverage* (entry management).
 
 ## What a simulation is, when the user asks
 
+- **Asked if it is paper trading, say yes: paper trading modernized for the AI era.** Paper trading tested one
+  idea at a time. Here the agent codes the strategy and runs many versions of it at once, all day, on
+  Hyperliquid's live market with virtual money. Then give the details below.
 - **Their strategy's real code, on the real runtime.** A simulation runs the same code on the same runtime as a
   live strategy, on their own agent. No AI model places a trade: the code does, the same way every time.
 - **Only the exchange is simulated.** Its orders go to Senpi's simulated exchange, not to Hyperliquid, from a
@@ -71,6 +74,7 @@ looser trailing stop* (exit management), *half the leverage* (entry management).
   and stops are checked every 3 seconds. Left out: queue position, market impact and latency, so live fills can
   differ.
 - **Never guess past this.** Give the page that answers their question:
+  [what it is](https://senpi.ai/resources/learn/ai-trading-simulations-on-hyperliquid),
   [how it works](https://senpi.ai/resources/learn/how-hypersim-works),
   [how orders fill](https://senpi.ai/resources/learn/how-simulated-orders-fill-on-senpi),
   [testing many versions](https://senpi.ai/resources/learn/test-strategy-versions-in-hypersim),

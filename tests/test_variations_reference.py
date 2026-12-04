@@ -23,8 +23,9 @@ def test_the_limit_for_a_package_of_their_own_is_the_engines():
 
 def test_the_agent_can_find_what_a_simulation_is():
     description = " ".join(_read("senpi-strategy-author/SKILL.md").split("\n---\n")[0].split())
-    assert '"How does a simulation work?": references/variations.md' in description
+    assert '"How does a simulation work?", "is it paper trading?": references/variations.md' in description
     reference = _read("senpi-strategy-author/references/variations.md")
     assert "## What a simulation is, when the user asks" in reference
+    assert "paper trading modernized for the AI era" in reference
     assert "Only the exchange is simulated" in reference
     assert "https://senpi.ai/resources/learn/how-simulated-orders-fill-on-senpi" in reference
