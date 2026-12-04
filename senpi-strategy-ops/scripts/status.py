@@ -85,7 +85,8 @@ def _name_cell(r):
     instance) is marked `*` and explained once below the table, instead of being presented as a name
     this wallet proved."""
     n = str(r.get("name") or "strategy")
-    return n if r.get("name_source") == "strategyName" else n + "*"
+    n = n if r.get("name_source") == "strategyName" else n + "*"
+    return f"{n} ({r['label']})" if r.get("label") else n
 
 
 def _funded(r):
@@ -273,7 +274,7 @@ def build(mcp, only_pkg=None, deep=True, simulation=False, rwhy=None, kills=None
         # "(not on runtime)" placeholder belongs at the render site, not in the row.
         name, name_source = _cli.strategy_name_and_source(s)
         rows.append({"package": skill or None, "is_pkg": bool(skill),
-                     "name": name, "name_source": name_source,
+                     "name": name, "name_source": name_source, "label": _cli.strategy_label(s),
                      "strategyId": _cli.strategy_id_of(s), "wallet": wallet,
                      "status": _cli.strategy_status(s), "funded": _cli.strategy_funded(s),
                      "positions": positions, "paused": paused, "config_drift": drift, "reason": reason,

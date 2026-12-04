@@ -32,6 +32,13 @@ def _simulations_on(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _credits_unread(monkeypatch):
+    """No test reads the account's credits: the balance is unknown unless a test names it."""
+    import deploy
+    monkeypatch.setattr(deploy, "_credits_balance", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_head_lookup(monkeypatch):
     """No test reaches github.com's git endpoint: the head stays unknown unless a test serves it."""
     import _fetch
