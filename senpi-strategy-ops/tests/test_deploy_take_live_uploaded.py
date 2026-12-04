@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """`deploy.py create <strategy> --from-simulation <id>` of a simulation that runs an uploaded package:
 it starts `senpi.deploy.start` from the stored package, whichever way the strategy is named, and never
-asks for a copy. Catalog and local strategies resolve as before.
+asks for a copy. A catalog or local simulation named by its copy id or simulation id resolves to the
+strategy it was made from; named any other way it resolves as before.
 
     python3 -m pytest senpi-strategy-ops/tests/test_deploy_take_live_uploaded.py
 """
@@ -329,6 +330,62 @@ class CatalogAndLocalUnchanged(_Rig):
         self.assertIn("outside the durable strategies root", text)
         self.assertEqual(self._starts(), [])
 
+
+
+class TakeLiveCatalogStartedElsewhere(_Rig):
+    """A catalog simulation the connector started: the agent reads only its copy id, never the template."""
+
+    def setUp(self):
+        super().setUp()
+        self.sim_answer = _gw("ok", {"packageId": None, "strategyId": "omega-0c65bf-1", "source": "simulation"})
+        self._ids = deploy._fetch.catalog_ids
+        deploy._fetch.catalog_ids = lambda *a, **k: {"omega", "omega-plus", "kestrel"}
+        self.addCleanup(setattr, deploy._fetch, "catalog_ids", self._ids)
+        self.fetched = []
+
+        def _fetch_fresh(sid, ref, log, dest_root):
+            self.fetched.append(sid)
+            if sid not in deploy._fetch.catalog_ids():
+                return None, None
+            return _write_package(Path(tempfile.mkdtemp(dir=dest_root)) / sid, sid), None
+        deploy._fetch_fresh = _fetch_fresh
+
+    def assertTookLiveFromTheTemplate(self, strategy, template="omega"):
+        code, text = self._create(strategy)
+        self.assertEqual(code, 0, text)
+        start, = self._starts()
+        self.assertEqual(Path(start["packageDir"]).name, template)
+        self.assertEqual(start["fromSimulationId"], SIMULATION_ID)
+        self.assertEqual(self.fetched, [template])
+        for wrong in ("not a package on disk", "Copy the package", "uploaded package", "E_UPLOADED"):
+            self.assertNotIn(wrong, text)
+
+    def test_by_the_copy_id_the_simulation_answer_names(self):
+        self.assertTookLiveFromTheTemplate("omega-0c65bf-1")
+
+    def test_by_the_simulation_id_alone(self):
+        self.assertTookLiveFromTheTemplate(SIMULATION_ID)
+
+    def test_by_the_template_id_as_before(self):
+        self.assertTookLiveFromTheTemplate("omega")
+
+    def test_a_template_whose_id_was_cut_to_fit(self):
+        self.sim_answer = _gw("ok", {"packageId": None, "strategyId": "kest-0c65bf-1", "source": "simulation"})
+        self.assertTookLiveFromTheTemplate("kest-0c65bf-1", "kestrel")
+
+    def test_a_local_strategy_in_the_root(self):
+        _write_package(self.root / "mine", "mine")
+        self.sim_answer = _gw("ok", {"packageId": None, "strategyId": "mine-0c65bf-1", "source": "simulation"})
+        code, text = self._create(SIMULATION_ID)
+        self.assertEqual(code, 0, text)
+        start, = self._starts()
+        self.assertEqual(start["packageDir"], str((self.root / "mine").resolve()))
+
+    def test_a_cut_two_templates_fit_resolves_nothing(self):
+        self.sim_answer = _gw("ok", {"packageId": None, "strategyId": "ome-0c65bf-1", "source": "simulation"})
+        code, text = self._create("ome-0c65bf-1")
+        self.assertNotEqual(code, 0, text)
+        self.assertEqual(self._starts(), [])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
