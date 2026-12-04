@@ -161,8 +161,8 @@ def null_signal_field_offenders(scan_src, scoring_src, schema):
 # The runtime routes a signal only to the actions whose `scanners:` name its scanner; a signal from a
 # scanner no action lists is dropped without a log line. And a close is not a direction: the open
 # action refuses anything but LONG/SHORT (`invalid_direction`), so a "force-flat" `direction: CLOSE`
-# is refused or, from an unlisted scanner, silently dropped. The shipped pattern (barracuda's
-# close_all) is a dedicated scanner emitting the position's asset + side, consumed by its own
+# is refused or, from an unlisted scanner, silently dropped. The working pattern is a dedicated
+# close scanner emitting the position's asset + side, consumed by its own
 # CLOSE_POSITION action. Both halves are decidable here, before a wallet exists.
 _DIRECTION_LITERAL = re.compile(r"""["']direction["']\s*(?::|\]\s*=)\s*["']([A-Za-z_]+)["']""")   # dict literal, or s["direction"] = "…"
 # Only the close-intent words: analysis dicts legitimately carry `direction: NEUTRAL` / `UP` and are
@@ -824,8 +824,8 @@ def validate(pkg: Path) -> list:
                         f"runtime drops the whole candidate silently). Build data as "
                         f"`{{k: v for k, v in {{...}}.items() if v is not None}}`.")
     # undeclared `data` keys — each scanner against ITS OWN file, resolved as the runtime does
-    # (runtime.yaml dir / path / entrypoint): barracuda ships two external_scanners on one `path`
-    # (scan.py + close_all.py), and spider's swing + scalp each ship a scanners/scan.py — pairing
+    # (runtime.yaml dir / path / entrypoint): a package can ship two external_scanners on one `path`
+    # (e.g. scan.py + close_all.py), and spider's swing + scalp each ship a scanners/scan.py — pairing
     # by filename alone checks one against the other's schema and invents offenders.
     for rt, rt_doc in _runtime_docs(pkg):
         for sc in (rt_doc.get("scanners") or []):
