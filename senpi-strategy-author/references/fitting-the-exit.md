@@ -39,7 +39,9 @@ their candles (`market_get_asset_data`) when you fit.
    means "twice what you risked".
    - Put the first lock where the edge's typical move has happened: a fade's snap back, a breakout's first leg.
    - Raise the locks after it.
-   - Keep every `lock_hw_pct` above zero and above the round trip's fees.
+   - Keep every rung's floor above the round trip's fees. The floor at a rung is `trigger_pct × lock_hw_pct ÷ 100`
+     in ROE (`lock_hw_pct` is a share of the best gain, not an ROE), and the fees in ROE are the round trip's
+     price cost × leverage. No `lock_hw_pct` is 0.
 5. **Test the fit before you call it fitted.** Replay the strategy's own entries with three to five stop
    sizes (offline, following [`shadow-testing.md`](shadow-testing.md)), or run them as simulation
    variations. Pick from the results, not from the preset.

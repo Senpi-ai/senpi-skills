@@ -20,6 +20,12 @@ def test_no_rule_tells_agents_to_keep_a_preset_unchanged():
     body = _flat(SKILL)
     assert "change ≤1 field" not in body
     assert "Never hand-roll stops — copy a preset" not in body
+    refs = os.path.join(HERE, "..", "references")
+    for name in ("creating-a-strategy.md", "dsl-configuration.md"):
+        text = _flat(os.path.join(refs, name))
+        assert "change at most one field" not in text, name
+        assert "block verbatim" not in text, name
+        assert "fitting-the-exit.md" in text, name
 
 
 def test_the_exit_decision_teaches_the_fit():
