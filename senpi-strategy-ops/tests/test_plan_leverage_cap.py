@@ -45,18 +45,20 @@ VENUE = [
 
 
 def _runtime(name, leverage, extra_inputs=""):
+    """main/runtime.yaml with `leverage` as both `strategy.default_leverage` and `scanner.inputs.leverage`, or
+    neither when it is None."""
+    default = "" if leverage is None else f"  default_leverage: {leverage}\n"
+    scanner = "" if leverage is None else f"      leverage: {leverage}\n"
     return f"""name: {name}-main
 strategy:
   wallet: "${{{name.upper().replace('-', '_')}_WALLET}}"
-  default_leverage: {leverage}
-scanners:
+{default}scanners:
   - name: breakouts
     type: external_scanner
     path: ./scanners
     entrypoint: scan.py
     inputs:
-      leverage: {leverage}
-      minScore: 5
+{scanner}      minScore: 5
 {extra_inputs}exit:
   dsl_preset:
     phase1:
@@ -81,6 +83,50 @@ def _catalog_package(root, name, leverage_max, assets=None, scope="basket", leve
     (pkg / "strategy.yaml").write_text("\n".join(lines) + "\n")
     (pkg / "main" / "runtime.yaml").write_text(_runtime(name, leverage, extra_inputs))
     (pkg / "main" / "scanners" / "scan.py").write_text("")
+    return pkg
+
+
+def _own_runtime(name, book, strategy="  default_leverage: 5\n", inputs="      leverage: 5\n"):
+    """One book's runtime.yaml of the user's own package: `strategy` and `inputs` are the lines under
+    `strategy:` (after its wallet) and the scanner's `inputs:` (beside `minScore: 5`)."""
+    return f"""name: {name}-{book}
+group: {name}
+strategy:
+  wallet: "${{{name.upper().replace('-', '_')}_{book.upper()}_WALLET}}"
+{strategy}scanners:
+  - name: breakouts
+    type: external_scanner
+    path: ./scanners
+    entrypoint: scan.py
+    inputs:
+      minScore: 5
+{inputs}exit:
+  dsl_preset:
+    phase1:
+      max_loss_pct: 8
+"""
+
+
+def _own_package(root, name, books, leverage_max=None, assets=("BTC", "ETH")):
+    """The user's own package (no `catalog.tier`), planned by its directory, so a simulation of it runs its
+    own files (`packageDir`). `books` maps each book (instance) to its runtime.yaml. With no `leverage_max`
+    the strategy states no cap of its own; with no `assets` it lists no coins."""
+    pkg = root / name
+    lines = ["schema_version: 1", f"id: {name}", 'version: "1.0.0"', "catalog:", f"  name: {name}",
+             f"  asset_scope: {'basket' if assets else 'universe'}"]
+    if leverage_max is not None:
+        lines.append(f"  leverage_max: {leverage_max}")
+    if assets:
+        lines.append(f"  assets: [{', '.join(assets)}]")
+    lines.append("instances:")
+    for book, text in books.items():
+        (pkg / book / "scanners").mkdir(parents=True)
+        (pkg / book / "runtime.yaml").write_text(text)
+        (pkg / book / "scanners" / "scan.py").write_text("")
+        lines += [f"  - name: {book}", f"    runtime: {book}/runtime.yaml",
+                  f"    wallet_env: {name.upper().replace('-', '_')}_{book.upper()}_WALLET",
+                  f"    funding_share: {1 / len(books)}"]
+    (pkg / "strategy.yaml").write_text("\n".join(lines) + "\n")
     return pkg
 
 
@@ -430,7 +476,7 @@ class PlanLeverageCap(unittest.TestCase):
     # ----- a plan with no leverage setting is unchanged -----
 
     def test_a_plan_with_no_leverage_setting_reads_no_venue_and_prints_the_same_plan(self):
-        self._hawk()
+        _catalog_package(self.root, "hawk", 5, ["BTC", "ETH", "SOL"], leverage=None)
         code, out, err = self._run("hawk", "--design", "buys breakouts", "--trades", "a few times a week",
                                    "--variant", "pickier|scanner.inputs.minScore=7|pickier entries",
                                    "--variant", "wider-stop|exit.dsl_preset.phase1.max_loss_pct=9|a looser stop",
@@ -466,7 +512,7 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertIn("leverage_max", line)
 
     def test_settings_that_only_pick_coins_by_their_venue_max_are_quoted_with_no_venue_read(self):
-        self._hawk()
+        _catalog_package(self.root, "hawk", 5, ["BTC", "ETH", "SOL"], leverage=None)
         for key, value in (("scanner.inputs.minLeverageStrict", "true"), ("scanner.inputs.minMaxLeverage", "20"),
                            ("scanner.inputs.ipopMaxLeverageCap", "8")):
             with self.subTest(key=key):
@@ -556,6 +602,191 @@ class PlanLeverageCap(unittest.TestCase):
                 self.assertIn("strategy.default_leverage", line)
                 self.assertEqual(self._venue_reads(), [])
 
+
+    # ----- a package's own leverage values: a simulation of the user's own package runs its files -----
+    # Every row of a plan of the user's own package starts its files: the design row as they are, and each
+    # variation with only its own settings changed. So the package's own leverage values, in every book, are
+    # held to the same cap as a variation's: its catalog.leverage_max when it states one, and Hyperliquid's
+    # max for its coins (the highest on the venue with no coin list).
+
+    BOOK = "swing"
+
+    def _own(self, strategy="  default_leverage: 5\n", inputs="      leverage: 5\n", **kw):
+        return _own_package(self.root, "mine", {self.BOOK: _own_runtime("mine", self.BOOK, strategy, inputs)}, **kw)
+
+    def test_an_own_package_edited_to_100x_is_refused_when_planned_as_it_is(self):
+        pkg = self._own(strategy="  default_leverage: 100\n")
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn(self.BOOK, line)
+        self.assertIn("strategy.default_leverage", line)
+        self.assertRegex(line, r"\b100\b")
+        self.assertRegex(line, r"\b25\b")  # ETH's Hyperliquid max, the lower of its two coins
+        self.assertIn("ETH", line)
+        self.assertIn("Hyperliquid", line)
+
+    def test_an_own_scanner_leverage_above_the_packages_own_leverage_max_is_refused(self):
+        pkg = self._own(inputs="      leverage: 50\n", leverage_max=5)
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn(self.BOOK, line)
+        self.assertIn("scanner.inputs.leverage", line)
+        self.assertRegex(line, r"\b50\b")
+        self.assertRegex(line, r"\b5\b")
+        self.assertIn("leverage_max", line)
+
+    def test_every_own_leverage_key_and_floor_above_the_cap_is_refused(self):
+        # As a scanner input, each set to 30: above ETH's 25. Floors (minLeverage, leverageMin) are held to it too.
+        for key in sorted((deploy.LEVERAGE_KEYS | deploy.LEVERAGE_FLOORS) - {deploy.LEVERAGE_MULTIPLIERS}):
+            with self.subTest(key=key):
+                self.calls.clear()
+                self.mcp_calls.clear()
+                shutil.rmtree(self.root / "mine", ignore_errors=True)
+                pkg = self._own(inputs=f"      {key}: 30\n")
+                line = self._refusal(*self._run(str(pkg)))
+                self.assertIn(f"scanner.inputs.{key}", line)
+                self.assertRegex(line, r"\b30\b")
+
+    def test_an_own_tier_list_with_a_leverage_above_the_cap_is_refused(self):
+        # Column 2 of [score, leverage, margin] is the leverage: 30 is above ETH's 25; 40 is a margin percent.
+        pkg = self._own(inputs="      leverageTiers: [[6, 3, 20], [8, 30, 40]]\n")
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn("scanner.inputs.leverageTiers", line)
+        self.assertRegex(line, r"\b30\b")
+
+    def test_own_leverage_multipliers_that_trade_above_the_packages_leverage_max_are_refused(self):
+        # 0.5 of BTC's 40x trades at 20x, above the package's own leverage_max of 5.
+        pkg = self._own(strategy="  default_leverage: 5\n  leverage_multipliers:\n    moderate: 0.5\n",
+                        leverage_max=5)
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn("strategy.leverage_multipliers", line)
+        self.assertRegex(line, r"\b20x\b")
+        self.assertIn("leverage_max", line)
+
+    def test_an_own_value_above_the_cap_in_a_second_book_is_refused_naming_that_book(self):
+        pkg = _own_package(self.root, "mine", {
+            "swing": _own_runtime("mine", "swing"),
+            "scalp": _own_runtime("mine", "scalp", inputs="      leverage: 50\n")})
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn("scalp", line)
+        self.assertIn("scanner.inputs.leverage", line)
+        self.assertRegex(line, r"\b50\b")
+
+    def test_an_own_value_takes_the_same_cap_as_a_variation(self):
+        # The strategy's leverage_max when below Hyperliquid's; else the lowest venue max among its coins; with
+        # no coin list the highest venue max (BTC's 40); a listed coin the venue does not list refuses.
+        for why, kw, value, named in (
+                ("leverage_max", {"leverage_max": 5}, 7, ("leverage_max", r"\b5\b")),
+                ("lowest coin", {}, 30, ("ETH", r"\b25\b", "Hyperliquid")),
+                ("no coin list", {"assets": None}, 45, (r"\b40\b", "Hyperliquid")),
+                ("coin not listed", {"assets": ("BTC", "NOTACOIN")}, 3, ("NOTACOIN",))):
+            with self.subTest(why):
+                self.calls.clear()
+                self.mcp_calls.clear()
+                shutil.rmtree(self.root / "mine", ignore_errors=True)
+                pkg = self._own(strategy=f"  default_leverage: {value}\n", inputs="", **kw)
+                line = self._refusal(*self._run(str(pkg)))
+                for text in named:
+                    self.assertRegex(line, text)
+
+    def test_an_own_package_whose_leverage_cannot_be_checked_is_refused_and_says_to_plan_again(self):
+        pkg = self._own()
+        self.venue_error = mcp_client.MCPError("market_list_instruments HTTP 502")
+        self.assertRegex(self._refusal(*self._run(str(pkg))), r"(?i)plan again")
+
+    def test_an_own_design_row_above_the_cap_is_refused_in_a_plan_with_variations(self):
+        pkg = self._own(strategy="  default_leverage: 100\n")
+        line = self._refusal(*self._run(str(pkg), "--design", "d", "--trades", "t",
+                                        "--variant", "pickier|scanner.inputs.minScore=7|pickier",
+                                        "--variant", "pickiest|scanner.inputs.minScore=8|pickiest"))
+        self.assertIn("strategy.default_leverage", line)
+        self.assertRegex(line, r"\b100\b")
+
+    def test_variations_within_the_cap_do_not_clear_an_own_value_above_it(self):
+        # The design row starts the package's own 50x beside the 4x and 3x variations.
+        pkg = self._own(inputs="      leverage: 50\n")
+        line = self._refusal(*self._run(str(pkg), "--design", "d", "--trades", "t",
+                                        "--variant", "lev-4|scanner.inputs.leverage=4|4x",
+                                        "--variant", "lev-3|scanner.inputs.leverage=3|3x"))
+        self.assertIn("scanner.inputs.leverage", line)
+        self.assertRegex(line, r"\b50\b")
+
+    def test_a_replacement_planned_from_an_own_package_above_the_cap_is_refused(self):
+        self._parent_runs({"catalogId": "mine", "catalogVersion": "1.0.0", "modified": True})
+        pkg = self._own(strategy="  default_leverage: 100\n")
+        line = self._refusal(*self._run(str(pkg), "--replaces", self.PARENT))
+        self.assertIn("strategy.default_leverage", line)
+        self.assertRegex(line, r"\b100\b")
+
+    def test_create_simulation_starts_nothing_for_an_own_package_above_the_cap(self):
+        # The start runs what the plan recorded; an own package above the cap leaves no plan to start.
+        pkg = self._own(strategy="  default_leverage: 100\n")
+        self._run(str(pkg))
+        starts, sent = [], _cli.gateway_call
+
+        def _gateway(method, params=None, *a, **k):
+            if method == BATCH and (params or {}).get("dryRun") is False:
+                starts.append(params)
+                return _answer("refused", None, "no start in this test")
+            return sent(method, params, *a, **k)
+        _cli.gateway_call = _gateway
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = deploy._main(["deploy.py", "create", str(pkg), "--simulation", "--user-said-yes"]) or 0
+            except SystemExit as e:
+                code = e.code
+        self.assertEqual(starts, [], f"a start was sent (exit {code}); stderr:\n{err.getvalue()}")
+        self.assertEqual(code, REFUSED, err.getvalue())
+
+    def test_a_call_batch_of_an_own_package_above_the_cap_is_refused(self):
+        pkg = self._own(strategy="  default_leverage: 100\n")
+        for dry in (True, False):
+            with self.subTest(dryRun=dry):
+                self.calls.clear()
+                params = {"requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000, "dryRun": dry,
+                          **({} if dry else {"userSaidYes": True}), "variants": [{"label": "as-is", "settings": {}}]}
+                line = self._refusal(*self._call(params))
+                self.assertIn("strategy.default_leverage", line)
+                self.assertRegex(line, r"\b100\b")
+
+    # Controls: within the cap, a package quotes as before.
+
+    def test_an_own_package_within_the_cap_quotes_with_one_venue_read(self):
+        # No leverage_max: Hyperliquid's cap for ETH (25) is the only one, so the venue is read once.
+        pkg = self._own(strategy="  default_leverage: 20\n", inputs="      leverage: 20\n      minLeverage: 0\n"
+                        "      minLeverageStrict: true\n      minMaxLeverage: 20\n      ipopMaxLeverageCap: 8\n")
+        code, out, err = self._run(str(pkg))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+        self.assertEqual(self._venue_reads(), [VENUE_READ])
+
+    def test_own_values_and_a_leverage_variation_share_one_venue_read(self):
+        pkg = self._own()
+        code, out, err = self._run(str(pkg), "--design", "d", "--trades", "t",
+                                   "--variant", "lev-4|scanner.inputs.leverage=4|4x",
+                                   "--variant", "lev-3|scanner.inputs.leverage=3|3x")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._venue_reads(), [VENUE_READ])
+
+    def test_an_own_package_with_no_leverage_value_quotes_with_no_venue_read(self):
+        pkg = self._own(strategy="", inputs="")
+        code, out, err = self._run(str(pkg))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+        self.assertEqual(self._venue_reads(), [])
+
+    def test_an_unedited_catalog_package_quotes_as_it_is(self):
+        self._hawk()  # 5x, leverage_max 5
+        code, out, err = self._run("hawk")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([v["settings"] for q in self._quotes() for v in q["variants"]], [{}])
+
+    def test_a_catalog_package_with_leverage_values_reads_the_venue_once(self):
+        # Its own values are held to the full cap, Hyperliquid's part included.
+        self._hawk()
+        code, out, err = self._run("hawk")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._venue_reads(), [VENUE_READ])
+
     # ----- values too large for a float -----
 
     HUGE = "1" + "0" * 400
@@ -571,6 +802,46 @@ class PlanLeverageCap(unittest.TestCase):
                 self.calls.clear()
                 line = self._refusal(*run())
                 self.assertIn("leverage", line)
+
+
+def _held_leverages(value):
+    """The leverages one runtime.yaml value holds: the number, column 2 of each `[score, leverage, margin]`
+    row or the `leverage` of each `{min_score, leverage}` row, or every value of a per-risk map."""
+    if isinstance(value, dict):
+        return list(value.values())
+    if isinstance(value, list):
+        return [r[1] if isinstance(r, list) and len(r) >= 2 else r.get("leverage") if isinstance(r, dict) else r
+                for r in value]
+    return [value]
+
+
+class CatalogOwnLeverage(unittest.TestCase):
+    """Every catalog strategy's own leverage values, read from its files in this repo, are whole numbers at or
+    under its catalog.leverage_max: a plan of it as it is would be refused otherwise."""
+
+    def test_every_catalog_strategys_own_leverage_is_within_its_leverage_max(self):
+        import _pkg
+        keys = (deploy.LEVERAGE_KEYS | deploy.LEVERAGE_FLOORS) - {deploy.LEVERAGE_MULTIPLIERS}
+        bad, checked = [], 0
+        for manifest in sorted((Path(__file__).resolve().parents[2] / "strategies").glob("*/strategy.yaml")):
+            doc = _pkg.yaml.safe_load(manifest.read_text()) or {}
+            cap = (doc.get("catalog") or {}).get("leverage_max")
+            for inst in doc.get("instances") or []:
+                runtime = _pkg.yaml.safe_load((manifest.parent / inst["runtime"]).read_text()) or {}
+                own = [(f"strategy.{k}", v) for k, v in (runtime.get("strategy") or {}).items() if k in keys]
+                own += [(f"scanner.inputs.{k}", v) for sc in runtime.get("scanners") or []
+                        for k, v in (sc.get("inputs") or {}).items() if k in keys]
+                for key, value in own:
+                    checked += 1
+                    lowest = 0 if key.rsplit(".", 1)[-1] in deploy.LEVERAGE_FLOORS else 1
+                    held = _held_leverages(value)
+                    whole = all(isinstance(n, (int, float)) and not isinstance(n, bool) and n >= lowest
+                                and float(n).is_integer() for n in held)
+                    if not isinstance(cap, (int, float)) or not whole or max(held) > cap:
+                        bad.append(f"{manifest.parent.name}/{inst.get('name')}: {key} = {value!r} "
+                                   f"(leverage_max {cap!r})")
+        self.assertGreater(checked, 0)
+        self.assertEqual(bad, [], f"{len(bad)} own leverage values a plan would refuse")
 
 
 if __name__ == "__main__":
