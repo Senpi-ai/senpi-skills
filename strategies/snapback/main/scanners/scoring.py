@@ -102,6 +102,36 @@ def market_gate(atr_maps, t4_ms, gate_bars=150, min_markets=10):
     return (now_avg > med, now_avg, med, n_now)
 
 
+def gate_sums_add(sums, atr_map, t4_ms, gate_bars=150):
+    """Fold one market's ATR/close at t4_ms and the gate_bars 4h bars before it into running totals.
+
+    sums is {"i": [sum, count]} for the 4h bar i bars before t4_ms, small enough to keep in ctx.state
+    while a cold gate is read over several ticks."""
+    for i in range(gate_bars + 1):
+        v = atr_map.get(t4_ms - i * H4_MS)
+        if v is not None:
+            s = sums.setdefault(str(i), [0.0, 0])
+            s[0] += v
+            s[1] += 1
+    return sums
+
+
+def gate_from_sums(sums, gate_bars=150, min_markets=10):
+    """market_gate's rule on running totals: each bar's average is sum / count."""
+    now = sums.get("0")
+    if not now or now[1] < min_markets:
+        return None
+    prior = []
+    for i in range(1, gate_bars + 1):
+        s = sums.get(str(i))
+        if not s or not s[1]:
+            return None
+        prior.append(s[0] / s[1])
+    med = statistics.median(prior)
+    now_avg = now[0] / now[1]
+    return (now_avg > med, now_avg, med, int(now[1]))
+
+
 def window_ok(bars, end_t, count, step_ms):
     """The last `count` bars end at end_t and open exactly one step apart, with no split between them."""
     if len(bars) < count or bars[-1]["t"] != end_t:
