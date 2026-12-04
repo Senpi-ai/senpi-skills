@@ -1,8 +1,8 @@
 """Agents fit the exit to the strategy instead of taking a preset's numbers at face value.
 
 4 Dec 2026: two agents each proposed a strategy on a preset as written. One put a 2% stop on markets
-that were moving 5-10% a day, because the skill said "copy a preset, change <=1 field". Replayed on 81
-markets, fitting that stop to the markets (5% instead of 2%) cut the worst drawdown from 23% to 6.7%.
+that were moving 5-10% a day, because the skill said "copy a preset, change <=1 field". Replayed on 59
+markets, fitting that stop to the markets (5% instead of 2%) cut the worst drawdown from 23% to 6%.
 The skill now teaches the fit (references/fitting-the-exit.md) where the agent picks the exit.
 """
 import os

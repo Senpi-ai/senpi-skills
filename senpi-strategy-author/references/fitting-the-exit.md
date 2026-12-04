@@ -65,9 +65,10 @@ their candles (`market_get_asset_data`) when you fit.
 
 ## Worked example
 
-Replay of a squeeze-breakout rule on 81 Hyperliquid markets, May to 4 Dec 2026, on hourly candles from the
-public info API. Costs: a round trip of 0.11% on crypto and 0.04% on stock perps (taker fees plus
-slippage), and each market's own average hourly funding over the last 60 days, charged for the hold.
+Replay of a squeeze-breakout rule on 59 Hyperliquid markets (every market that traded at least $10M on
+4 Dec 2026 and had enough history), May to 4 Dec 2026, on hourly candles from the public info API. Costs:
+a round trip of 0.11% on crypto and 0.04% on stock perps (taker fees plus slippage), and each market's own
+average hourly funding over the last 60 days, charged for the hold.
 Each trade risks 1% of the account; at most 4 positions, 3 on one side. The rule enters when a market breaks its
 24-hour range after its volatility has compressed.
 
