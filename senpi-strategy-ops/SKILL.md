@@ -38,7 +38,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.61"
+  version: "3.43.62"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -113,7 +113,7 @@ fresh `senpi validate` before the next `create`. **`UNPROVEN` (exit 2) is not a 
 package that has not returned `PASS`. The proof: [`references/lifecycle.md`](references/lifecycle.md).
 
 **Step 0.75 — the walkthrough (REQUIRED before a live deploy's budget question).**
-**Simulate first, unless asked for live:** a new start gets `deploy.py plan` (as is + 3–10 variations you pick, each a `--variant`), relayed as given. If it exits `[E_SIMULATIONS_OFF]`: no simulation pitch or question, live only. A live ask ("deploy spider live with $50") or taking a simulation live: no pitch. A bare "install spider": one line. `status.py --recent` mostly live: ask "go live now, or simulate first?". The package is on disk. Read their username first (`user_get_me` → `userName`; none → ask what to call it). Before you ask for a dollar, read `strategy.yaml` (`catalog:`)
+**Simulate first, unless asked for live:** a new start gets `deploy.py plan` (as is + 3–10 variations you pick, each a `--variant`), relayed as given. If it exits `[E_SIMULATIONS_OFF]`: no simulation pitch or question, live only. A live ask ("deploy spider live with $50") or taking a simulation live: no pitch. A bare "install spider": one line. `status.py --recent` mostly live: ask "go live now, or simulate first?". The package is on disk. Their Senpi username names the live strategy, so read it first (`user_get_me` → `userName`) without mentioning the lookup; none → ask what to call it. Before you ask for a dollar, read `strategy.yaml` (`catalog:`)
 and each instance's `runtime.yaml` and say it **all in bullets — plain words, no YAML, no config keys**:
 **what it does** (three bullets: the signal · when it enters · how it exits), **how it is set** (the
 post-live block's four lines), **two levers** worth a look (one for `tier: starter`) — each named by what
@@ -125,7 +125,7 @@ want to make yours — shift one of these, or add a rule of your own? Or say **g
 check ("did you finish?", "how's it going?") is not a yes. Never a gate, never re-asked; the budget question follows the answer. Cost class is a fact said when asked, never a reason to pick a template; named installs get it too. Below the design budget, a guardrail removed or a threshold lowered:
 the consequence in one line and an explicit yes, never "done". **The fork is the verb's job:**
 `deploy.py create <template> --budget <usd>` reads their username itself, copies the template to
-`<username>-<template>` under the durable root, rewrites its identity (`id`, `catalog.name`, runtime
+`<username>-<template>` under the durable root, rewrites its names (`id`, `catalog.name`, runtime
 name/group/description, `forked_from`), proves and deploys it; `--name "<their words>"` for a name of
 their own; `deploy.py fork <template>` copies first when levers move (the edit path on the fork,
 then `create <dir>`). Any `Source strategy id` hand-off: walkthrough.md. Never drop its `--fork-of`: a refusal asking for a name means ask the user for one. A user ID is never a name; with no username to read, a bare template id is **refused**. The
