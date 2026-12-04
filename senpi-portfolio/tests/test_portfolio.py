@@ -1235,6 +1235,42 @@ def test_embedded_idle_reads_nested_total_in_hyperliquid():
     assert res["totals"]["idle_in_embedded"] == 10446.0
 
 
+def _withdrawable_fixture(funding_wallet_withdrawable):
+    portfolio_payload = {
+        "total_balance_usd": 150.0, "total_allocated_in_strategy": 0, "total_withdrawable": 0.000001,
+        "total_in_hyperliquid": 120.0, "total_spot_usd_in_hyperliquid": 0,
+        "token_balances": [{"tokenSymbol": "USDC", "balanceInUSD": 30.0, "chainId": 8453}]}
+    if funding_wallet_withdrawable is not ...:
+        portfolio_payload["funding_wallet_withdrawable"] = funding_wallet_withdrawable
+    return {
+        "user_get_me": {"wallets": [
+            {"walletType": "embedded", "walletAddress": "0xembed00000000000000000000000000000000ed"}]},
+        "account_get_portfolio": {"portfolio": portfolio_payload},
+        "strategy_list": {"strategies": []},
+    }
+
+
+def test_main_wallet_withdrawable_is_hyperliquid_withdrawable_not_account_value_or_evm():
+    """With margin in an open position, the main wallet's perps account value ($120) is more than
+    Hyperliquid lets it withdraw ($80), and EVM USDC ($30) is not on Hyperliquid at all. What the user
+    can withdraw is the portfolio's funding_wallet_withdrawable, named on its own in the book line."""
+    res = portfolio.run(portfolio._FixtureClient(_withdrawable_fixture(80.0)), want_market=False)
+    emb = res["embedded_wallet"]
+    assert emb["hl_withdrawable"] == 80.0
+    assert emb["idle_hl_usdc"] == 120.0
+    assert res["totals"]["idle_in_embedded"] == 150.0
+    assert "$80.00 withdrawable from Hyperliquid" in res["book"]["totals"]["line"]
+
+
+def test_main_wallet_withdrawable_unknown_is_none_never_account_value():
+    """An MCP without the field, or a failed read of it (null), leaves the withdrawable unknown: None,
+    never $0 and never the account value, and the book line names no withdrawable figure."""
+    for missing in (..., None):
+        res = portfolio.run(portfolio._FixtureClient(_withdrawable_fixture(missing)), want_market=False)
+        assert res["embedded_wallet"]["hl_withdrawable"] is None
+        assert "withdrawable from Hyperliquid" not in res["book"]["totals"]["line"]
+
+
 def test_embedded_evm_usdc_reads_balanceInUSD():
     """Regression (the always-empty evm_usdc bug): live GetPortfolioV3 token_balances carry the USD
     amount as `balanceInUSD` (with `tokenSymbol`/`formattedBalance`), none of which were in the old
