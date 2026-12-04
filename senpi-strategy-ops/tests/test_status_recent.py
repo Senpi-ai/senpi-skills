@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hermetic tests for `status.py --recent` (no MCP, no openclaw).
 
-The agent asks "go live now, or simulate a few options first?" when a user's recent strategies went
+The agent asks "go live now, or simulate first?" when a user's recent strategies went
 straight live, so the count must hold only what says how they choose to start: package strategies
 started live since simulations existed, split by whether each was taken live from a simulation. Run:
     python3 senpi-strategy-ops/tests/test_status_recent.py
