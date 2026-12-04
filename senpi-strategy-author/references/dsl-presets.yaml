@@ -4,7 +4,8 @@
 #
 # Named DSL presets by strategy class. Copy the chosen preset's `dsl_preset`
 # block into your strategy's runtime.yaml `exit:` config, or hand-author your
-# own. `default: balanced`.
+# own. `default: balanced`. The numbers are a starting point: fit them to the
+# strategy's leverage and markets (fitting-the-exit.md).
 #
 # NOTE: `max_loss_pct` and `retrace_threshold` are ROE % (margin), NOT price %.
 # The engine converts to a price floor by dividing by leverage. See

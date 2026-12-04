@@ -12,7 +12,8 @@ sits, so anchor on this:
 grand_total
 ├── idle_in_embedded      ← truly free. HL USDC + EVM USDC in the MAIN wallet.
 │                            Only the HL legs fund strategies (EVM USDC does not
-│                            bridge in); any of it can be withdrawn to your bank.
+│                            bridge in); only the HL withdrawable (idle_hl_usdc) is
+│                            withdrawable in the app.
 ├── idle_in_strategies     ← free margin sitting INSIDE strategy wallets, between trades.
 │                            Withdrawable back to main, but currently committed to a strategy.
 └── deployed_in_positions  ← margin actively backing open trades.
@@ -32,7 +33,7 @@ SKILL.md's trap, in its own words:
 > summed across strategy wallets. **It is NOT idle cash in the embedded wallet.** If a user moved all
 > their funds into strategies, the embedded wallet is **$0** even when `total_withdrawable` is large.
 > The engine computes these as two separate fields precisely so you don't mix them. When you say "$X is
-> idle," **always say *where*** — "$X idle in the embedded wallet, ready to deploy or withdraw" vs. "$Y
+> idle," **always say *where*** — "$X idle in the embedded wallet, ready to deploy" vs. "$Y
 > sitting in strategy wallets waiting for signals." They are not the same money and not the same thing.
 
 **Always re-fetch.** Balances move every second. The engine forces a fresh pull (no 12h cache) and
