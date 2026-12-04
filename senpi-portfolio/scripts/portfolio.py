@@ -1069,7 +1069,7 @@ def fetch_embedded(client, meta, me=None):
     run's `user_get_me` payload (read here when not passed). Address and value come from the vendored
     main-wallet reader, the same one improve-trades and the quant desk value this wallet with."""
     out = {"address": None, "idle_hl_usdc": None, "evm_usdc": [], "spot_usd": None,
-           "idle_total": None, "hl_withdrawable": None}
+           "idle_total": None}
     if me is None:
         me = _read_me(client, meta)
     try:
@@ -1088,9 +1088,6 @@ def fetch_embedded(client, meta, me=None):
     out.update(_main_wallet_value(p))
     if isinstance(p.get("portfolio"), dict):
         p = p["portfolio"]
-    # What Hyperliquid lets the main wallet withdraw now. idle_hl_usdc is its perps account value, which
-    # includes margin in open positions; None (field absent or unreadable) is unknown, never $0.
-    out["hl_withdrawable"] = _usd(p.get("funding_wallet_withdrawable"))
     portfolio_totals = {
         "total_balance_usd": _f(p, "total_balance_usd", default=None),
         "total_allocated_in_strategy": _f(p, "total_allocated_in_strategy", default=None),
@@ -1379,10 +1376,6 @@ def build_book(embedded, strategies, saved, totals, groups=None, strategies_unre
                 f"(idle in your {EMBEDDED_LABEL} {_money_str(totals.get('idle_in_embedded') or 0.0)} · "
                 f"idle in strategies {_money_str(totals.get('idle_in_strategies') or 0.0)} · "
                 f"deployed in positions {_money_str(totals.get('deployed_in_positions') or 0.0)})")
-    hl_withdrawable = (embedded or {}).get("hl_withdrawable")
-    if hl_withdrawable is not None:
-        line += (f" · {_money_str(hl_withdrawable)} withdrawable from Hyperliquid in your {EMBEDDED_LABEL} "
-                 f"(not its perps account value, not its EVM USDC)")
     # the read-only clause: omitted when there are no saved wallets (nothing to say); "unknown" when none
     # loaded; "N of M" when only some did. An unavailable read is said in the excludes note instead.
     if saved_ok and ro_rows:

@@ -21,8 +21,7 @@ Returns `{book, totals, embedded_wallet, external_wallets, strategies, strategy_
 - `totals` — the MANAGED money map: the three buckets + `grand_total_usd`, `unrealized_pnl`, and a `reconciles` flag (cross-
   checks the per-wallet sum against the portfolio aggregate; if `false`, say the numbers don't tie out
   and lead with the per-wallet figures).
-- `embedded_wallet` — `address`, `idle_hl_usdc` (perps account value, includes margin in open positions), `evm_usdc[]` (per chain), `spot_usd`, `idle_total`, `hl_withdrawable` (what Hyperliquid lets this wallet withdraw now; `null` = unknown).
-  What the user can withdraw from the main wallet is `hl_withdrawable`, and only that. Call `idle_hl_usdc` account value, never "withdrawable". `evm_usdc` is on EVM chains, not Hyperliquid: name it separately, never add it into the withdrawable figure. A `null` `hl_withdrawable`: say it could not be read, never $0, never the account value.
+- `embedded_wallet` — `address`, `idle_hl_usdc`, `evm_usdc[]` (per chain), `spot_usd`, `idle_total`.
 - **`strategy_groups[]` — ONE entry per real strategy (a strategy is ALL its wallets). LEAD HERE.** The
   engine re-unites the per-wallet `strategies[]` rows into one group per strategy, keyed by
   `profile.group` (→ fallback `skill_name` → fallback the wallet). **This is the unit of analysis and
