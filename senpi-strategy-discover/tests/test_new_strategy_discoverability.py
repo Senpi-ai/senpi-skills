@@ -120,6 +120,10 @@ _CASES = [
     ("snapback", _intent(), "fade sharp hourly spikes when the market is volatile"),
     ("snapback", _intent(), "mean reversion that only trades when volatility is high"),
     ("snapback", _intent(), "fade overreactions when the whole market is jumpy"),
+    # ── the 4h squeeze breakout (2026-12-04): a quiet spell on 61 crypto / xyz markets, then the break ──
+    ("volcano", _intent(), "trade the breakout after a market goes quiet"),
+    ("volcano", _intent(), "bollinger band squeeze breakout"),
+    ("volcano", _intent(), "4 hour squeeze breakout across crypto stocks and commodities"),
 ]
 
 
