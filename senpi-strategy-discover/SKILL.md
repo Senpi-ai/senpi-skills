@@ -3,7 +3,7 @@ name: senpi-strategy-discover
 description: >-
   Find the Senpi template that best fits the user's idea, as the BASE of their own
   strategy: they fork it and make it theirs (a lever shifted, a rule of their own)
-  before it goes live, usually by simulating a few variations of it first. Use it when
+  before it goes live, usually by simulating 3 to 10 variations of it first. Use it when
   the user wants a template: they ask to browse ("show me your templates", "a
   ready-made fund"), name one, or choose a template start in senpi-strategy-author.
   Strategy asks ("what should I trade?", "recommend a strategy", "trade for me")
@@ -17,7 +17,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "2.59.0"
+  version: "2.59.1"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -121,8 +121,9 @@ they want, rank the eligible set, and recommend in a natural voice. It must neve
   author to build; never offer the best of a poor list.
 - **Every pick gets made theirs.** Ops' walkthrough ends on what they want to change (a lever, a rule of
   their own); unchanged only if they decline. Never dead-end: no fit → build it with them (author).
-- **After a pick, offer the test.** It as it is plus a few variations as simulations first (recommended), or
-  live as it is: their call, unless they already asked for live (author's Start here).
+- **After a pick, ask how they want to start.** Simulate it first (recommended): the pick as it is, the control,
+  next to three to ten variations of its settings, on the live market with virtual money, so real money goes to
+  the one that did best. Or live as it is. Their call, unless they already asked for live (author's Start here).
 
 ## How to run the engine
 
