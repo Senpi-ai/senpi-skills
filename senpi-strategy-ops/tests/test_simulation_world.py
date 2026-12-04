@@ -1262,3 +1262,18 @@ class VerifySeesSimulations(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class SimulationLabel(unittest.TestCase):
+    """A simulation's row names it as Your strategies does, so the user's words ("my aggressive sim") find it."""
+
+    def test_label_is_group_and_variation(self):
+        row = {"id": SIMULATION_ID, "strategyName": "hawk-c9a7fb-1", "simulation": True,
+               "identity": {"group": {"id": "g1", "name": "hawk"}, "variant": {"label": "aggressive"}}}
+        self.assertEqual(_cli.strategy_label(row), "hawk aggressive")
+        self.assertEqual(status._name_cell({"name": "hawk-c9a7fb-1", "name_source": "strategyName",
+                                            "label": "hawk aggressive"}), "hawk-c9a7fb-1 (hawk aggressive)")
+
+    def test_no_identity_no_label(self):
+        self.assertIsNone(_cli.strategy_label({"id": SIMULATION_ID, "strategyName": "hawk-c9a7fb-1"}))
+        self.assertIsNone(_cli.strategy_label({"identity": {"group": None, "variant": {"label": " "}}}))
