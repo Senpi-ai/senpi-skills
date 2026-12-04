@@ -6,16 +6,19 @@ closed 1h bar finished at least `zThreshold` 1h ATRs away from the volume-weight
 last `vwapBars` 1h bars: short above it, long below it.
 
 The scanner runs every 300 s but reads and decides once per closed 1h bar, on the first tick after the
-close (retrying a market whose read failed on the next ticks, up to 20 minutes after the close). It
-skips a market it holds, one it signalled less than `dedupHours` ago, and one closed less than
+close (retrying a market whose read failed on the next ticks, up to 20 minutes after the close). Signals
+go out only inside those 20 minutes, checked again after the reads, and each one expires when they end.
+It skips a market it holds, one it signalled less than `dedupHours` ago, and one closed less than
 `dedupHours` ago (the runtime's per-asset cooldown, mirrored so a signal it would refuse is never
 sent). `maxSameSide` (0 = off) caps how many positions it holds on one side; the runtime does not
 enforce it, so a tick that cannot read the account's positions sends nothing and the next tick
 decides that bar again.
 
-The gate needs at least 90% of the universe read for the 4h bar that just closed. When one tick cannot
-read that many inside its timeout (slow reads on a cold start), it keeps what it read: running totals
-for that 4h bar and this 1h bar's readings, so the next tick reads only what is still missing.
+Every 4h bar the gate compares, the one that just closed and the 150 before it, needs a reading from at
+least 90% of the universe. A market counts once its candles hold the bar that just closed; a stale
+series, one without it, counts as missing like a failed read. When one tick cannot get there inside its
+timeout (slow reads on a cold start, or stale candles), it keeps what it read: running totals for that
+4h bar and this 1h bar's readings, so the next tick reads only what is still missing.
 """
 import sys
 import time
@@ -30,7 +33,7 @@ _MAX_DELAY_S = 1200          # a closed 1h bar is acted on only within 20 minute
 _TICK_S = 270                # runtime.yaml timeout_seconds for this scanner (a test pins it)
 _CALL_S = 60                 # the longest one read can take, its retry included
 _AFTER_S = 20                # the rest of the tick after the last read, with room to spare
-_MAX_FAILED_SHARE = 0.10     # the gate needs at least 90% of the universe read
+_MAX_MISSING_SHARE = 0.10    # each 4h bar the gate compares needs a reading from 90% of the universe
 _KEEP_MS = 48 * 3600 * 1000  # how long signal and close times are remembered
 
 
@@ -43,6 +46,11 @@ def _say(ctx, text):
 
 def _hhmm(ms):
     return time.strftime("%d %b %H:%M UTC", time.gmtime(ms / 1000.0))
+
+
+def _need(n_uni):
+    """Markets each 4h bar the gate compares must be in: 90% of the universe, and never fewer than 10."""
+    return max(10, n_uni - int(n_uni * _MAX_MISSING_SHARE))
 
 
 def _config(inputs):
@@ -216,8 +224,8 @@ def scan(inputs, ctx):
     if not dry and scoring._f(gate_mem.get("t4"), -1) == t4 and isinstance(gate_mem.get("on"), bool):
         gate = (gate_mem["on"], scoring._f(gate_mem.get("avg")), scoring._f(gate_mem.get("med")),
                 int(scoring._f(gate_mem.get("n"))))
-    # A cold gate read over several ticks: this 4h bar's running totals and the markets already in them
-    # (gatePart), and this 1h bar's readings so far (pending).
+    # The gate's reads so far when they span ticks: this 4h bar's running totals and the markets already in
+    # them (gatePart), and this 1h bar's readings (pending).
     part = last.get("gatePart") if isinstance(last.get("gatePart"), dict) else {}
     if dry or gate is not None or scoring._f(part.get("t4"), -1) != t4:
         part = {}
@@ -250,44 +258,51 @@ def scan(inputs, ctx):
             readings[u] = dict(r, atr4=None)
 
     if need_4h:
-        n_uni = len(cfg["universe"])
-        if not seen and len(failed) <= _MAX_FAILED_SHARE * n_uni:
-            gate = scoring.market_gate([r["atr4"] for r in fresh.values() if r["atr4"]], t4, cfg["gate_bars"])
-        else:
-            # Over several ticks: a market counts once, when its reading holds the 4h bar that just closed.
-            for u, r in fresh.items():
-                if u not in seen and r["atr4"] and t4 in r["atr4"]:
-                    scoring.gate_sums_add(sums, r["atr4"], t4, cfg["gate_bars"])
-                    seen.add(u)
-            if n_uni - len(seen & set(cfg["universe"])) > _MAX_FAILED_SHARE * n_uni:
-                _say(ctx, "Gate not read yet: %d of %d markets read for the 4h bar closing %s; the next check "
-                     "reads the rest." % (len(seen), n_uni, _hhmm(t4 + 4 * 3600000)))
-                print(f"{_TAG} gate not read yet: {len(seen)} of {n_uni} markets, {len(failed)} not read "
-                      f"this tick", file=sys.stderr)
-                if not dry and ctx.state is not None:
-                    try:
-                        ctx.state.append({
-                            "bar": t1,
-                            "gathering": True,
-                            "done": False,
-                            "retry": [],
-                            "gate": gate_mem,
-                            "gatePart": {"t4": t4, "seen": sorted(seen), "sums": sums},
-                            "pending": {u: {k: r.get(k) for k in ("z", "sigma", "close", "n1", "n4", "live_max_lev")}
-                                        for u, r in readings.items()},
-                            "held": dict(held_prev),
-                            "lastSig": last_sig,
-                            "closed": closed,
-                            "signals": [],
-                        })
-                    except Exception as exc:
-                        print(f"{_TAG} WARNING: state append failed: {exc!r}", file=sys.stderr)
-                return []
-            gate = scoring.gate_from_sums(sums, cfg["gate_bars"])
+        # One rule whether the reads take one tick or several: a market counts once, when its reading holds
+        # the 4h bar that just closed. A stale series (one without it) counts as missing, like a failed read,
+        # and is read again; the markets that do hold it are compared with themselves across every bar.
+        n_uni, need = len(cfg["universe"]), _need(len(cfg["universe"]))
+        stale = 0
+        for u, r in fresh.items():
+            if u in seen:
+                continue
+            if r["atr4"] and t4 in r["atr4"]:
+                scoring.gate_sums_add(sums, r["atr4"], t4, cfg["gate_bars"])
+                seen.add(u)
+            else:
+                stale += 1
+        holding = len(seen & set(cfg["universe"]))
+        if holding < need:
+            _say(ctx, "Gate not read yet: %d of %d markets hold the 4h bar closing %s (%d needed); the next "
+                 "check reads the rest." % (holding, n_uni, _hhmm(t4 + 4 * 3600000), need))
+            print(f"{_TAG} gate not read yet: {holding} of {n_uni} markets hold the 4h bar, {need} needed; this "
+                  f"tick {len(failed)} not read, {stale} without the bar", file=sys.stderr)
+            if not dry and ctx.state is not None:
+                try:
+                    ctx.state.append({
+                        "bar": t1,
+                        "gathering": True,
+                        "done": False,
+                        "retry": [],
+                        "gate": gate_mem,
+                        "gatePart": {"t4": t4, "seen": sorted(seen), "sums": sums},
+                        "pending": {u: {k: r.get(k) for k in ("z", "sigma", "close", "n1", "n4", "live_max_lev")}
+                                    for u, r in readings.items()},
+                        "held": dict(held_prev),
+                        "lastSig": last_sig,
+                        "closed": closed,
+                        "signals": [],
+                    })
+                except Exception as exc:
+                    print(f"{_TAG} WARNING: state append failed: {exc!r}", file=sys.stderr)
+            return []
+        gate = scoring.gate_from_sums(sums, cfg["gate_bars"], need)
         if gate is None:
-            _say(ctx, "Gate not read: the 4h bar closing %s is not in enough markets yet; retrying."
-                 % _hhmm(t4 + 4 * 3600000))
-            print(f"{_TAG} gate not read for 4h bar {_hhmm(t4)}", file=sys.stderr)
+            # Every bar in the median needs the same share: thin history (new listings, gaps) leaves no reading.
+            _say(ctx, "Gate not read: a 4h bar of the %d before the one closing %s is in fewer than %d of %d "
+                 "markets; retrying." % (cfg["gate_bars"], _hhmm(t4 + 4 * 3600000), need, n_uni))
+            print(f"{_TAG} gate not read for 4h bar {_hhmm(t4)}: a bar in its median is in fewer than {need} "
+                  f"markets", file=sys.stderr)
             return []
         gate_mem = {"t4": t4, "on": gate[0], "avg": gate[1], "med": gate[2], "n": gate[3]}
     on, g_avg, g_med, g_n = gate
@@ -340,10 +355,23 @@ def scan(inputs, ctx):
             "leverage": lev,
             "data": {"score": round(abs(z), 4), "direction": direction, "reasons": reasons},
         })
-        last_sig[key] = t1
         side_count[direction] += 1
 
-    retry = [u for u in failed if u not in readings] if (on and not dry and now - close_s <= _MAX_DELAY_S) else []
+    # The reads take time, so the 20-minute window is checked again, once, after the whole batch. Past it
+    # nothing is sent and the bar is still decided. Inside it every signal expires when the window does:
+    # valid_for_seconds is the scan contract's relative TTL; default_signal_validity_seconds is only a fallback.
+    age = time.time() - close_s
+    late = not dry and age > _MAX_DELAY_S
+    unsent = len(out) if late else 0
+    if unsent:
+        notes.append("past the %d minutes after the close, not sent: %s" % (
+            _MAX_DELAY_S // 60, ", ".join("%s %s" % (s["asset"], s["direction"]) for s in out)))
+        out = []
+    for s in out:
+        s["valid_for_seconds"] = _MAX_DELAY_S if dry else max(1, int(_MAX_DELAY_S - age))
+        last_sig[s["asset"].upper()] = t1
+
+    retry = [u for u in failed if u not in readings] if (on and not dry and not late) else []
     record = {
         "bar": t1,
         "done": not retry,
@@ -382,13 +410,21 @@ def scan(inputs, ctx):
             "direction": side,
             "marginPct": round(cfg["margin_pct"], 2),
             "leverage": lev,
+            "valid_for_seconds": _MAX_DELAY_S,
             "data": {"score": round(abs(z or 0.0), 4), "direction": side,
                      "reasons": ["dry-run shape check", "z %s" % ("n/a" if z is None else "%.2f" % z)]},
         }]
         _say(ctx, head + "; no setup now, one labelled shape-check signal")
     else:
         sig_txt = ", ".join("%s %s z=%+.2f %dx" % (s["asset"], s["direction"], s["data"]["score"] if s["direction"] == "SHORT" else -s["data"]["score"], s["leverage"]) for s in out)
-        _say(ctx, head + ("; signals: " + sig_txt if out else "; no signal"))
+        if out:
+            tail = "; signals: " + sig_txt
+        elif unsent:
+            tail = "; %d signal%s past the %d minutes after the close: not sent" % (
+                unsent, "" if unsent == 1 else "s", _MAX_DELAY_S // 60)
+        else:
+            tail = "; no signal"
+        _say(ctx, head + tail)
 
     if ctx.state is not None:
         try:

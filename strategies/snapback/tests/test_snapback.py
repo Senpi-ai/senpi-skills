@@ -7,6 +7,9 @@
 4. The scanner decides once per 1h close, fades the stretch only while the gate is on, skips what it holds,
    what it signalled or saw closed in the last 2 hours, caps one side at 3, and keeps going when a read fails.
    Without the account's current positions it sends nothing, and every tick ends inside its timeout.
+   Every 4h bar the gate compares needs a reading from 90% of the universe, and a series without the bar
+   that just closed counts as missing. Signals go out only inside the 20 minutes after the close, checked
+   again after the reads, and each one expires when that window ends.
 
 Run: python3 -B -m pytest strategies/snapback/tests -q
 """
@@ -38,6 +41,7 @@ NOW_CLOSE = 1796385600          # 2026-12-04 12:00 UTC: a 1h AND a 4h close
 def test_the_inputs():
     uni = INPUTS["universe"]
     assert len(uni) == len(set(uni)) == 81
+    assert uni == MANIFEST["catalog"]["assets"]          # the catalog names every market, so a named ask finds it
     assert set(INPUTS["maxLev"]) == set(uni) and all(isinstance(v, int) and v >= 3 for v in INPUTS["maxLev"].values())
     assert all(":" not in u or u.startswith("xyz:") for u in uni)          # HIP-3 names carry the prefix
     assert (INPUTS["zThreshold"], INPUTS["vwapBars"], INPUTS["atrBars"], INPUTS["gateBars"]) == (2.5, 4, 14, 150)
@@ -146,6 +150,15 @@ def _bars4(n, rng_of, t_last=NOW_CLOSE - H4, c=100.0):
             for i in range(n)]
 
 
+def _gate(maps, t4, need=10):
+    """The gate on whole ATR maps, as the scanner folds them: a map counts only if it holds t4."""
+    sums = {}
+    for m in maps:
+        if t4 in m:
+            scoring.gate_sums_add(sums, m, t4, 150)
+    return scoring.gate_from_sums(sums, 150, need)
+
+
 def test_atr_pct_and_the_gate():
     calm = _bars4(179, lambda i: 1.0)
     hot = _bars4(179, lambda i: 3.0 if i >= 175 else 1.0)              # the last bars range wider
@@ -153,13 +166,29 @@ def test_atr_pct_and_the_gate():
     a_calm, a_hot = scoring.atr_pct_by_time(calm), scoring.atr_pct_by_time(hot)
     assert math.isclose(a_calm[t4], 0.01) and a_hot[t4] > 0.01
     assert len(a_calm) == 179 - 14                                     # 14 true ranges inside the series
-    on = scoring.market_gate([a_hot] * 6 + [a_calm] * 6, t4, 150)
+    on = _gate([a_hot] * 6 + [a_calm] * 6, t4)
     assert on[0] is True and on[3] == 12 and on[1] > on[2]
-    off = scoring.market_gate([a_calm] * 12, t4, 150)
+    off = _gate([a_calm] * 12, t4)
     assert off[0] is False                                             # equal to its median is not above it
-    assert scoring.market_gate([a_hot] * 9, t4, 150) is None           # fewer than 10 markets: no reading
+    assert _gate([a_hot] * 9, t4) is None                              # fewer than 10 markets: no reading
     short = {t: v for t, v in a_hot.items() if t >= t4 - 100 * H4 * 1000}
-    assert scoring.market_gate([short] * 12, t4, 150) is None          # not 150 bars of history
+    assert _gate([short] * 12, t4) is None                             # not 150 bars of history
+
+
+def test_every_bar_the_gate_compares_needs_its_share_of_the_markets():
+    """Ignas, 4 Dec (1243, scan.py:239): a series without the bar that just closed is stale and counts as
+    missing, and every bar compared, that one and the 150 before it, needs `need` markets (the scanner asks
+    90% of its universe). Before, the bar that just closed needed 10 markets and a bar before it one."""
+    calm = scoring.atr_pct_by_time(_bars4(179, lambda i: 1.0))
+    hot = scoring.atr_pct_by_time(_bars4(179, lambda i: 3.0 if i >= 175 else 1.0))
+    t4 = max(calm)
+    stale = {t: v for t, v in calm.items() if t < t4}                  # the candles end one 4h bar early
+    young = {t: v for t, v in calm.items() if t >= t4 - 100 * H4 * 1000}   # listed 100 4h bars ago
+    assert _gate([hot] * 10 + [stale] * 2, t4, need=11) is None        # 10 of 12 hold the bar, 11 needed
+    assert _gate([hot] * 11 + [stale], t4, need=11)[3] == 11
+    assert _gate([hot] * 10 + [young] * 2, t4, need=11) is None        # the oldest 50 bars are in 10 markets
+    on = _gate([hot] * 11 + [young], t4, need=11)
+    assert on[0] is True and on[3] == 12
 
 
 def test_a_split_leaves_its_true_ranges_out():
@@ -263,8 +292,23 @@ def _inputs(**kw):
     return d
 
 
+def _with_4h(m, ranges, now=NOW_CLOSE):
+    """m with its 179 closed 4h bars ranging ranges[i] around a flat 100 (the forming bar kept)."""
+    last4 = now - H4
+    rows4 = [_row(last4 - (178 - i) * H4, 100 + ranges[i] / 2, 100 - ranges[i] / 2, 100.0, 40.0, "4h") for i in range(179)]
+    return dict(m, **{"4h": rows4 + m["4h"][-1:]})
+
+
+def _stale(m):
+    """m as a stale feed sends it: the 4h candles end before the bar that just closed."""
+    return dict(m, **{"4h": m["4h"][:-2]})
+
+
 def _run(ctx, now, inputs=None):
-    with mock.patch("time.time", return_value=now), mock.patch("time.monotonic", side_effect=lambda: ctx.clock):
+    """One scan at `now`; the clocks move with the calls (ctx.call_s each)."""
+    c0 = ctx.clock
+    with mock.patch("time.time", side_effect=lambda: now + ctx.clock - c0), \
+            mock.patch("time.monotonic", side_effect=lambda: ctx.clock):
         return scan.scan(inputs or _inputs(), ctx)
 
 
@@ -287,9 +331,10 @@ def test_fades_a_stretch_while_the_gate_is_on():
     out = _run(ctx, NOW_CLOSE + 90)
     assert [(s["asset"], s["direction"]) for s in out] == [("SOL", "SHORT"), ("xyz:NVDA", "LONG")]
     for s in out:
-        assert set(s) == {"asset", "direction", "marginPct", "leverage", "data"}
+        assert set(s) == {"asset", "direction", "marginPct", "leverage", "data", "valid_for_seconds"}
         assert s["marginPct"] == 16.67 and s["leverage"] == 2 and isinstance(s["leverage"], int)
         assert set(s["data"]) == {"score", "direction", "reasons"} and s["data"]["score"] >= 2.5
+        assert s["valid_for_seconds"] == scan._MAX_DELAY_S - 90                 # the rest of the 20 minutes
     rec = ctx.state.last()
     assert rec["done"] is True and rec["gate"]["on"] is True and sorted(rec["lastSig"]) == ["SOL", "XYZ:NVDA"]
 
@@ -547,6 +592,99 @@ def test_gate_progress_carries_into_the_next_1h_close_of_the_same_4h_bar():
     assert rec["gate"]["n"] == 15 and rec["done"] is False and len(rec["retry"]) == 13 and "TRX" in rec["retry"]
 
 
+def test_a_stale_series_counts_as_missing_in_one_tick():
+    """Ignas, 4 Dec (1243, scan.py:239), with his numbers: all 81 reads succeed, but 71 markets send 4h candles
+    that end before the bar that just closed. The ten current ones read .02 against a .01 median, and counting
+    the stale 71 as read let those ten turn the gate ON for the whole 4h bar. With their current bars (.001) the
+    universe reads .00335: OFF. A stale series now counts as missing, so there is no gate until 90% of the
+    universe holds the bar; the next tick reads only the markets that did not."""
+    uni = list(INPUTS["universe"])
+    hot, calm = uni[:10], uni[10:]
+    mk = {u: _with_4h(_market(stretch=4.0 if u == "SOL" else 0.0), [1.0] * 178 + [15.0]) for u in hot}
+    full = {u: _with_4h(_market(), [1.0] * 165 + [0.1] * 14) for u in calm}
+    mk.update({u: _stale(full[u]) for u in calm})
+    ctx = _Ctx(mk)
+    assert _tick(ctx, NOW_CLOSE + 90, dict(INPUTS)) == []               # SOL's stretch is not faded on ten markets
+    rec = ctx.state.last()
+    assert rec["gathering"] is True and rec["gate"] == {} and sorted(rec["gatePart"]["seen"]) == sorted(hot)
+    assert ctx.summary.startswith("Gate not read yet: 10 of 81 markets hold the 4h bar")
+    ctx.markets.update(full)                                            # the 71 send the bar
+    n = len(ctx.calls)
+    assert _tick(ctx, NOW_CLOSE + 390, dict(INPUTS)) == []
+    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == calm
+    g = ctx.state.last()["gate"]
+    assert g["on"] is False and g["n"] == 81 and math.isclose(g["med"], .01, rel_tol=1e-9)
+    assert math.isclose(g["avg"], (10 * .02 + 71 * .001) / 81, rel_tol=1e-6)
+
+
+def test_a_stale_series_counts_as_missing_when_the_gate_is_read_over_ticks():
+    """The same rule when the gate's reads span ticks (a cold start at 2.7 s a read: 70 market reads a tick).
+    Nine markets keep sending 4h candles without the bar that just closed: they are read again and never
+    counted, so 72 of 81 hold the bar, 73 are needed, and nothing is sent although the current markets alone
+    read the gate ON. Once the nine send the bar, the next tick reads only them and decides."""
+    uni = list(INPUTS["universe"])
+    lag = uni[60:69]                                                    # read on the first tick
+    mk = {u: _market() for u in uni}
+    mk[uni[0]] = _market(stretch=4.0)
+    fixed = {u: mk[u] for u in lag}
+    mk.update({u: _stale(mk[u]) for u in lag})
+    ctx = _Ctx(mk)
+    ctx.call_s = 2.7
+    for k, at in enumerate((37, 337, 637)):
+        assert _tick(ctx, NOW_CLOSE + at, dict(INPUTS)) == []
+        rec = ctx.state.last()
+        assert rec["gathering"] is True and not set(lag) & set(rec["gatePart"]["seen"])
+        assert len(rec["gatePart"]["seen"]) == (61 if k == 0 else 72)
+    assert ctx.summary.startswith("Gate not read yet: 72 of 81 markets hold the 4h bar") and "73 needed" in ctx.summary
+    ctx.markets.update(fixed)
+    n = len(ctx.calls)
+    out = _tick(ctx, NOW_CLOSE + 937, dict(INPUTS))
+    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == lag
+    assert [(s["asset"], s["direction"]) for s in out] == [(uni[0], "SHORT")]
+    assert ctx.state.last()["gate"]["n"] == 81 and ctx.state.last()["done"] is True
+
+
+def test_a_bar_in_the_median_without_its_share_of_markets_leaves_the_gate_unread():
+    """The median uses only 4h bars that 90% of the universe holds. Two of twelve markets listed 100 4h bars
+    ago leave the oldest 50 of the 150 bars in ten markets (eleven needed): no gate, nothing sent, nothing
+    kept. With one of them, every bar is in eleven and the gate decides."""
+    mk = {u: _market() for u in UNI}
+    mk["SOL"] = _market(stretch=4.0)
+    for u in ("ETH", "XRP"):
+        mk[u] = dict(mk[u], **{"4h": mk[u]["4h"][-116:]})              # 115 closed 4h bars and the forming one
+    ctx = _Ctx(mk)
+    assert _tick(ctx, NOW_CLOSE + 90) == [] and ctx.state.last() is None
+    assert ctx.summary.startswith("Gate not read:")
+    ctx.markets["XRP"] = _market()
+    assert [s["asset"] for s in _tick(ctx, NOW_CLOSE + 390)] == ["SOL"]
+
+
+def test_the_window_is_checked_again_after_the_reads():
+    """Ignas, 4 Dec (1243, scan.py:289): a tick that starts inside the 20 minutes after the close can finish its
+    reads after them, and the runtime then gave each signal another 600 s (default_signal_validity_seconds).
+    The clock is read again once the whole batch is built: past the window nothing is sent and the bar is still
+    decided; inside it every signal carries valid_for_seconds, the time left, so it expires with the window."""
+    mk = {u: _market() for u in UNI}
+    mk["SOL"] = _market(stretch=4.0)
+    mk["xyz:NVDA"] = _market(stretch=-4.0)
+    ctx = _Ctx(mk)
+    ctx.call_s = 2.0                                                    # 13 calls: the reads take 26 s
+    assert _run(ctx, NOW_CLOSE + 1185) == []                            # starts 19:45 after the close, ends 20:11
+    rec = ctx.state.last()
+    assert rec["done"] is True and rec["signals"] == [] and rec["lastSig"] == {} and rec["gate"]["on"] is True
+    assert "not sent" in ctx.summary
+    n = len(ctx.calls)
+    assert _run(ctx, NOW_CLOSE + 1190) == [] and len(ctx.calls) == n    # the bar is decided: no reads again
+    early = _Ctx(mk)
+    early.call_s = 2.0
+    out = _run(early, NOW_CLOSE + 1160)                                 # ends 19:46 after the close
+    assert [(s["asset"], s["valid_for_seconds"]) for s in out] == [("SOL", 14), ("xyz:NVDA", 14)]
+    assert all(type(s["valid_for_seconds"]) is int for s in out)       # the scaffold rejects anything but an int
+    ctx.markets = {u: _market(now=NOW_CLOSE + H) for u in UNI}          # the next close, SOL still stretched:
+    ctx.markets["SOL"] = _market(stretch=4.0, now=NOW_CLOSE + H)        # what was not sent never counted
+    assert [s["asset"] for s in _run(ctx, NOW_CLOSE + H + 90)] == ["SOL"]
+
+
 def test_an_answer_that_is_not_a_map_is_a_failed_read():
     mk = {u: _market() for u in UNI}
     ctx = _Ctx(mk)
@@ -565,6 +703,7 @@ def test_dry_run_reads_everything_and_checks_the_signal_shape():
         assert len([c for c in ctx.calls if c[0] == "market_get_asset_data"]) == len(UNI)
         assert len(out) == 1 and out[0]["data"]["reasons"][0] == "dry-run shape check"
         assert out[0]["marginPct"] == 16.67 and out[0]["leverage"] == 2
+        assert out[0]["valid_for_seconds"] == scan._MAX_DELAY_S
 
 
 def test_vol_mode_sizes_leverage_from_one_days_sigma():

@@ -78,35 +78,12 @@ def atr_pct_by_time(bars4, atr_bars=14):
     return out
 
 
-def market_gate(atr_maps, t4_ms, gate_bars=150, min_markets=10):
-    """The market-wide volatility gate at the 4h bar opening at t4_ms.
-
-    avg(T) = mean over markets of ATR/close at T. On when avg(t4) > the median of avg over the
-    `gate_bars` 4h bars before it. Returns (on, avg, median, markets at t4), or None when there is no
-    reading: fewer than `min_markets` markets at t4, or a prior bar with no market at all.
-    """
-    def avg_at(t):
-        xs = [m[t] for m in atr_maps if t in m]
-        return (statistics.fmean(xs), len(xs)) if xs else (None, 0)
-
-    now_avg, n_now = avg_at(t4_ms)
-    if now_avg is None or n_now < min_markets:
-        return None
-    prior = []
-    for i in range(1, gate_bars + 1):
-        a, _ = avg_at(t4_ms - i * H4_MS)
-        if a is None:
-            return None
-        prior.append(a)
-    med = statistics.median(prior)
-    return (now_avg > med, now_avg, med, n_now)
-
-
 def gate_sums_add(sums, atr_map, t4_ms, gate_bars=150):
     """Fold one market's ATR/close at t4_ms and the gate_bars 4h bars before it into running totals.
 
     sums is {"i": [sum, count]} for the 4h bar i bars before t4_ms, small enough to keep in ctx.state
-    while a cold gate is read over several ticks."""
+    while the gate is read over several ticks. The scanner folds a market only when its map holds
+    t4_ms: a series without the bar that just closed is stale and counts as missing."""
     for i in range(gate_bars + 1):
         v = atr_map.get(t4_ms - i * H4_MS)
         if v is not None:
@@ -116,15 +93,20 @@ def gate_sums_add(sums, atr_map, t4_ms, gate_bars=150):
     return sums
 
 
-def gate_from_sums(sums, gate_bars=150, min_markets=10):
-    """market_gate's rule on running totals: each bar's average is sum / count."""
+def gate_from_sums(sums, gate_bars=150, need=10):
+    """The market-wide volatility gate from gate_sums_add's running totals.
+
+    avg(i) = sum / count, the mean ATR/close of the markets holding the 4h bar i bars before the one
+    that just closed. On when avg(0) > the median of avg(1..gate_bars). Returns (on, avg, median,
+    markets), or None when any bar compared, the one that just closed or one in the median, is held
+    by fewer than `need` markets."""
     now = sums.get("0")
-    if not now or now[1] < min_markets:
+    if not now or now[1] < need:
         return None
     prior = []
     for i in range(1, gate_bars + 1):
         s = sums.get(str(i))
-        if not s or not s[1]:
+        if not s or s[1] < need:
             return None
         prior.append(s[0] / s[1])
     med = statistics.median(prior)
