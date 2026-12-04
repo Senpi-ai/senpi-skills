@@ -38,7 +38,8 @@ def test_the_exit_decision_teaches_the_fit():
 
 def test_the_reference_carries_the_method_and_the_numbers():
     ref = _flat(REF)
-    for needle in ("leverage = max_loss_pct ÷ stop distance", "emit `leverage` on each signal",
-                   "Loss at the stop = `marginPct × max_loss_pct`", "Test the fit before you call it fitted",
-                   "Never invent a field"):
+    for needle in ("leverage = max_loss_pct ÷ stop distance", "emit a whole-number `leverage` on each signal",
+                   "round DOWN to a whole number inside that range", "runtime raises anything under 1× to 1×",
+                   "Never let the runtime move the stop inside the idea", "WITHDRAWABLE balance at that moment",
+                   "Test the fit before you call it fitted", "Never invent a field"):
         assert needle in ref, needle

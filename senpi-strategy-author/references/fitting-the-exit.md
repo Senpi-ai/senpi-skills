@@ -27,14 +27,28 @@ their candles (`market_get_asset_data`) when you fit.
    extreme of the sweep you are fading, the far side of the range, or back inside the level that broke.
    Then check it against the market's normal swing. A stop inside an ordinary day's range gets taken by
    noise before the idea has played out.
-2. **Choose the leverage from the stop, not the stop from the leverage.** `leverage = max_loss_pct ÷ stop
-   distance`, both in percent: a 15% ROE stop 5% from entry is 3×.
-   - **One market:** set it as `strategy.default_leverage`.
-   - **Markets that move differently:** emit `leverage` on each signal (top level, see the scan contract), so
-     the same `max_loss_pct` lands at each market's own distance. Cap it at the market's maximum leverage.
-3. **Size so a stop costs what the user accepts.** Loss at the stop = `marginPct × max_loss_pct`. For
-   example, 5% margin with a 20% ROE stop risks 1% of the account on every trade and every market,
-   whatever the leverage.
+2. **Choose the leverage from the stop, then make it a leverage that can trade.** Start from
+   `leverage = max_loss_pct ÷ stop distance`, both in percent: a 15% ROE stop 5% from entry is 3×.
+   - **Bound it.** Leverage trades only as a whole number from 1× up to the market's maximum, and the
+     runtime raises anything under 1× to 1×. A raised or rounded leverage moves the stop: 8% ROE at 1×
+     is 8% from entry, not the 20% you chose. So round DOWN to a whole number inside that range, then
+     recompute what it means: the stop now sits `max_loss_pct ÷ leverage` from entry, at or beyond the
+     level you chose. To keep the stop exactly there instead, keep the whole-number leverage and set
+     `max_loss_pct = leverage × stop distance`, then size from that new figure (step 3).
+     Example: a 5% stop with an 8% ROE `max_loss_pct` asks for 1.6×. Use 2× with `max_loss_pct: 10`
+     (still 5% from entry) and size from 10%.
+   - **No whole number fits** (the stop is wider than `max_loss_pct` allows even at 1×): widen
+     `max_loss_pct`, or skip the trade. Never let the runtime move the stop inside the idea.
+   - **One market:** set the result as `strategy.default_leverage`.
+   - **Markets that move differently:** emit a whole-number `leverage` on each signal (top level, see the
+     scan contract), worked out this way for each market and capped at its maximum, so the same
+     `max_loss_pct` lands at or beyond each market's own invalidation.
+3. **Size so a stop costs what the user accepts.** The gross loss at the stop is about `marginPct ×
+   max_loss_pct` of the balance the runtime sizes from: the WITHDRAWABLE balance at that moment, not
+   total equity. For example, 5% margin with a 20% ROE stop risks about 1% of that balance on every trade
+   and every market, whatever the leverage. With other positions open the withdrawable balance is smaller,
+   so later trades risk less of the account, and fees, funding and slippage come on top of the gross
+   figure.
 4. **Set the rungs in multiples of the stop.** With the stop at `max_loss_pct`, a rung at twice that ROE
    means "twice what you risked".
    - Put the first lock where the edge's typical move has happened: a fade's snap back, a breakout's first leg.
