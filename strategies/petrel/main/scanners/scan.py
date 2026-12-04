@@ -12,7 +12,8 @@ the last switchSeenDays) must be above switchEdgeR over at least switchMinSample
 it emits this bar's signals (never on a market it already holds, and never past maxSameSide positions on
 one side) at marginPct of the free balance and the leverage that puts the exit's maxLossRoe stop at the
 signal's stop distance. Both checks need the book as it is now: when the account cannot be read, the tick
-sends nothing and records nothing, so the next tick decides the hour.
+sends nothing and records nothing, so the next tick decides the hour. Signals go out only in the first
+20 minutes after the close, checked again after the reads, and each one expires when that window ends.
 
 The ledger is why the switch can be exact: each signal is judged on the bar it fired, with the full
 hourly read of that moment, and its outcome is stepped on every later closed bar. A cold start (a new
@@ -245,10 +246,14 @@ def scan(inputs, ctx):
     lev_map = inputs.get("maxLev") if isinstance(inputs.get("maxLev"), dict) else {}
     ladder = scoring.ladder_r(p["maxLossRoe"])
     bar_t = (int(now) // 3600) * scoring.H_MS - scoring.H_MS     # open time of the hour that last closed
+    close_s = bar_t / 1000.0 + 3600
 
     ledger = _load(ctx)
     if ledger.get("bar") == bar_t and not ctx.dry_run:
         return []                                  # this hour is decided; the next close is the next decision
+    tick_s = scoring._f(getattr(ctx, "interval_seconds", 300), 300.0)
+    if ctx.state is None and not ctx.dry_run and now - close_s > tick_s:
+        return []                                  # no memory between ticks: only the first tick decides
     if _FAILED["bar"] != bar_t:
         _FAILED["bar"], _FAILED["n"] = bar_t, {}
 
@@ -256,7 +261,7 @@ def scan(inputs, ctx):
     # a later tick still steps the ledger. Inside the window the account comes first: the held check and
     # the side cap need the book as it is now, so without it nothing is sent or recorded and the next
     # tick decides this hour again.
-    late = now - (bar_t / 1000.0 + 3600) > _MAX_DELAY_S
+    late = now - close_s > _MAX_DELAY_S
     held = {}
     if not late:
         held = _held(ctx)
@@ -320,6 +325,8 @@ def scan(inputs, ctx):
     if not p["switchEnabled"]:
         sw_text += " (the switch is disabled in the settings: trades either way)"
 
+    age = time.time() - close_s                    # the reads take time: check the window again
+    late = late or age > _MAX_DELAY_S
     out, held_note = [], ""
     if trade and signals and late:
         held_note = f" past the {_MAX_DELAY_S // 60} minutes after the close: nothing sent"
@@ -353,6 +360,8 @@ def scan(inputs, ctx):
                 "direction": direction,
                 "marginPct": p["marginPct"],
                 "leverage": lev,
+                # The signal expires when the hour's window does (relative, as the scan contract takes it).
+                "valid_for_seconds": _MAX_DELAY_S if ctx.dry_run else max(1, int(_MAX_DELAY_S - age)),
                 "data": {"score": round(float(c["score"]), 4), "direction": direction, "reasons": reasons},
             })
             side_count[direction] += 1
@@ -394,5 +403,6 @@ def _dry(ctx, out, universe, p):
         "direction": "LONG",
         "marginPct": p["marginPct"],
         "leverage": 1,
+        "valid_for_seconds": _MAX_DELAY_S,
         "data": {"score": 0.0, "direction": "LONG", "reasons": ["dry-run shape check"]},
     }]

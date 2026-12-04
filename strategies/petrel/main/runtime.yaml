@@ -51,7 +51,7 @@ scanners:
     entrypoint: scan.py
     interval_seconds: 300                  # decides once per closed hour; other ticks read nothing
     timeout_seconds: 240                   # the whole tick: a read starts only if it can end by 220 s (60 s with its retry)
-    default_signal_validity_seconds: 600   # 2x tick
+    default_signal_validity_seconds: 600   # fallback only: each signal expires with its hour's 20-minute window
     state_history_max_count: 3             # the ledger of hypothetical trades + aged-out 4h closes
     inputs:
       universe: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA", "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP", "xyz:SKHY", "xyz:KORU", "xyz:SPCX", "xyz:GOOGL", "xyz:BRENTOIL", "xyz:NBIS", "xyz:SMSN", "xyz:CL", "xyz:MSTR", "XMR", "xyz:CRCL", "xyz:AAPL", "xyz:EWY", "xyz:META", "xyz:KIOXIA", "xyz:TSLA", "xyz:SNXX", "xyz:NET", "xyz:AMZN", "TRUMP", "xyz:MINIMAX", "xyz:NATGAS", "LIT", "xyz:INTC", "xyz:CXMT", "xyz:AMD", "PUMP", "BNB", "xyz:CRWV", "xyz:SOXS", "DOGE", "xyz:ORCL", "xyz:UNITREE", "ENA", "xyz:MSFT", "UNI", "xyz:ZHIPU", "ALGO", "xyz:CBRS", "VVV", "ADA", "xyz:IREN", "SUI", "xyz:BE", "xyz:COIN", "kPEPE", "xyz:MRVL", "xyz:ARM", "xyz:STRC", "xyz:EUR", "AAVE", "AVAX", "xyz:PURRDAT", "WLFI", "XPL", "LTC", "FARTCOIN", "xyz:TSM", "TAO", "LINK", "xyz:COPPER", "ASTER"]

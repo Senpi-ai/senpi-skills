@@ -6,9 +6,11 @@
 2. The DSL decides every exit: no clock cut is enabled; the ladder only ever locks a gain.
 3. The math on small synthetic candles: finished bars only, the UTC 4h baseline 72 hours back, the sweep
    both ways, the stop, the hypothetical trade's stop/ladder/gap, the switch's windows, the leverage.
-4. The scanner: one computation per closed hour, a cold start sits out, a held market is never sent,
+4. The scanner: one computation per closed hour (with no scanner memory, only the first tick after the
+   close decides), a cold start sits out, a held market is never sent,
    never a fourth position on one side, no signal without a fresh account read, signals only in the
-   first 20 minutes after the close, the worst-case tick ends inside the timeout, a failed or stale read
+   first 20 minutes after the close (checked again after the reads, and each expires with the window),
+   the worst-case tick ends inside the timeout, a failed or stale read
    never stops the others, the ledger reaches a real exit, the dry run reads.
 
 Run: python3 -B -m pytest strategies/petrel/tests -q
@@ -323,6 +325,16 @@ def test_one_computation_per_closed_hour(monkeypatch):
     assert len(st.log) == 1
 
 
+def test_without_scanner_memory_only_the_first_tick_decides(monkeypatch):
+    """With no ctx.state the scanner cannot know an hour was decided, so only the first tick after the
+    close decides it: an hour's signals never go out twice."""
+    mcp = _MCP({"xyz:GOLD": _storm_sweep(1)})
+    assert len(_run(monkeypatch, mcp, None, BAR + H + 60_000, switchEnabled=False)) == 1
+    n = len(mcp.calls)
+    assert _run(monkeypatch, mcp, None, BAR + H + 360_000, switchEnabled=False) == []
+    assert len(mcp.calls) == n                                                  # read nothing
+
+
 def test_the_bar_still_forming_is_never_read_as_closed(monkeypatch):
     rows = _storm_sweep(1)
     forming = dict(rows[-1], l=rows[-1]["l"] * 0.5)          # a wild forming bar must change nothing
@@ -436,6 +448,23 @@ def test_signals_only_in_the_first_20_minutes_after_the_close(monkeypatch):
     assert rec["bar"] == BAR and rec["m"]["xyz:GOLD"]["tr"]["t0"] == BAR                 # the ledger still steps
     out = _run(monkeypatch, _MCP({"xyz:GOLD": _storm_sweep(1)}), _State(), BAR + H + 1_140_000, switchEnabled=False)
     assert [s["asset"] for s in out] == ["xyz:GOLD"]                                       # 19 minutes in
+
+
+def test_the_window_is_checked_again_after_the_reads(monkeypatch):
+    """The point Ignas raised on Volcano (#1239): a tick that starts inside the window can finish its reads
+    after it. Nothing goes out past the window, the hour is still decided, and what goes out expires when
+    the window does."""
+    series = {"xyz:GOLD": _storm_sweep(1), "BTC": _series(BAR + H, seed=3)}
+    at, mcp, st = BAR + H + 1_185_000, _MCP(series, call_s=10.0), _State()      # 19:45 in, 10 s a call
+    monkeypatch.setattr(scan.time, "time", lambda: at / 1000.0 + mcp.clock[0])
+    monkeypatch.setattr(scan.time, "monotonic", lambda: mcp.clock[0])
+    mcp.now_ms = at
+    scan._FAILED["bar"], scan._FAILED["n"] = None, {}
+    assert scan.scan(_inputs(switchEnabled=False), _Ctx(mcp, st)) == []          # the reads end at 20:15
+    assert mcp.calls[0][0] == "strategy_get_clearinghouse_state"                  # it started inside
+    assert st.log[-1]["bar"] == BAR and st.log[-1]["m"]["xyz:GOLD"]["tr"]["t0"] == BAR   # the hour is decided
+    out = _run(monkeypatch, _MCP(series), _State(), BAR + H + 37_000, switchEnabled=False)
+    assert [s["valid_for_seconds"] for s in out] == [1163]                        # expires 20 minutes after the close
 
 
 def test_every_read_at_its_worst_still_ends_inside_the_timeout(monkeypatch):
