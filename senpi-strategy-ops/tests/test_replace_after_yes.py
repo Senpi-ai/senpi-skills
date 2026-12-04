@@ -16,6 +16,7 @@ import tempfile
 import time
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -274,3 +275,79 @@ class SkillText(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheReplacementIsTheSimulationWithOneChange(Rig):
+    """On dev "change my aggressive sim to 3x leverage" quoted $1,000 for a $15 simulation, built from the
+    catalog design plus leverage (margin 30→20, entries 4→2, cooldowns doubled), still labelled aggressive."""
+
+    def setUp(self):
+        super().setUp()
+        self.sims = [{**_sim(), "initialBudget": 15}]
+
+    def _quotes(self):
+        return [p for m, p in self.events if m == BATCH and p.get("dryRun")]
+
+    def _starts(self):
+        return [p for m, p in self.events if m == BATCH and not p.get("dryRun")]
+
+    def _replan(self, *extra):
+        return self._main("plan", "barracuda", "--variant", "3x leverage|strategy.default_leverage=3|3x", *extra)
+
+    def test_it_is_quoted_and_started_from_the_simulation_at_its_own_budget_and_label(self):
+        code, out, err = self._replan("--replaces", OLD)
+        self.assertEqual(code, 0, err)
+        [quote] = self._quotes()
+        self.assertEqual(quote["parentId"], OLD)
+        self.assertNotIn("strategy", quote)
+        self.assertEqual(quote["budgetUsd"], 15)
+        self.assertEqual(quote["variants"], [{"label": "Aggressive-10x", "settings": {"strategy.default_leverage": 3}}])
+        code, _out, err = self._main("start-plan", "barracuda", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        [start] = self._starts()
+        self.assertEqual((start["parentId"], start["budgetUsd"], start["variants"]),
+                         (OLD, 15, quote["variants"]))
+
+    def test_a_budget_the_user_names_wins(self):
+        code, _out, err = self._replan("--replaces", OLD, "--budget", "200")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._quotes()[0]["budgetUsd"], 200)
+
+    def test_a_value_equal_to_the_catalog_design_is_still_a_change_from_the_simulation(self):
+        with unittest.mock.patch.object(deploy, "_design_value", lambda pkg, key: 3):
+            code, _out, err = self._replan("--replaces", OLD)
+        self.assertEqual(code, 0, err)
+
+    def test_a_later_plan_never_inherits_the_replacement_and_says_both_ways_out(self):
+        with unittest.mock.patch.dict(os.environ, {_cli.CHAT_SESSION_ENV: "agent:main:chat-1"}):
+            self._replan("--replaces", OLD)
+            code, out, err = self._main("plan", "barracuda", "--variant", "2x|strategy.default_leverage=2|2x")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(out, "")
+        self.assertIn(f"re-run it with --replaces {OLD}", err)
+        self.assertIn("If the user dropped the replacement and keeps them running, re-run it with --new-request", err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    def test_a_new_request_after_a_replacement_replaces_nothing_and_its_yes_closes_nothing(self):
+        with unittest.mock.patch.dict(os.environ, {_cli.CHAT_SESSION_ENV: "agent:main:chat-1"}):
+            self._replan("--replaces", OLD)
+            code, out, err = self._main("plan", "barracuda", "--new-request", "--design", "d", "--trades", "t",
+                                        "--variant", "v1|strategy.default_leverage=2|2x",
+                                        "--variant", "v2|strategy.default_leverage=4|4x")
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("Replaces", out)
+            self.assertNotIn("parentId", self._quotes()[-1])
+            self.assertEqual(self._quotes()[-1]["strategy"], "barracuda")
+            rec = json.loads((self.root / deploy.PLAN_RECORD_DIR / "barracuda.json").read_text())
+            self.assertNotIn("replaces", rec)
+            code, _out, err = self._main("start-plan", "barracuda", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._closes(), [])
+
+    def test_a_plan_with_no_chat_name_is_never_held_by_a_replacement(self):
+        with unittest.mock.patch.dict(os.environ, {_cli.CHAT_SESSION_ENV: ""}):
+            self._replan("--replaces", OLD)
+            code, out, err = self._main("plan", "barracuda", "--variant", "2x|strategy.default_leverage=2|2x")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Replaces", out)
+        self.assertNotIn("parentId", self._quotes()[-1])
