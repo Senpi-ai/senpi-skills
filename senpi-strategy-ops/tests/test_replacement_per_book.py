@@ -183,10 +183,15 @@ class BothBooksAreOneQuote(Rig):
 
     def test_a_re_quote_of_both_books_never_keeps_one_books_id_for_both(self):
         self._main("plan", REF, "--replaces", LONG, *TO_4X_LONG)
-        code, _out, err = self._main("plan", REF, "--new-request", *DESIGN, *TO_4X_LONG, *TO_4X_SHORT)
+        code, out, err = self._main("plan", REF, *DESIGN, *TO_4X_LONG, *TO_4X_SHORT)
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(out, "")
+        self.assertIn(f"re-run it with --replaces {LONG}", err)
         self.assertIn("one --replaces per --variant", err)
-        self.assertEqual([q["parentId"] for q in self._quotes()], [LONG])
+        code, out, err = self._main("plan", REF, "--new-request", *DESIGN, *TO_4X_LONG, *TO_4X_SHORT)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Replaces", out)
+        self.assertEqual([q.get("parentId") for q in self._quotes()], [LONG, None])
 
     def test_a_second_plan_of_the_same_strategy_while_one_is_being_quoted_is_refused(self):
         second = {}
@@ -300,7 +305,7 @@ class AnEditedPackageIsQuotedAgain(Rig):
         code, _out, err = self._plan()
         self.assertEqual(code, 0, err)
         (self.pkg / "main" / "runtime.yaml").write_text(RUNTIME.format(lev=2))
-        code, out, err = self._main("plan", str(self.pkg))
+        code, out, err = self._plan()
         self.assertEqual(code, 0, err)
         self.assertNotIn("[E_PLAN_ON_RECORD]", err)
         self.assertIn("Replaces my-lion (my-lion)", out)

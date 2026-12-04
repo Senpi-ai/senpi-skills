@@ -318,13 +318,36 @@ class TheReplacementIsTheSimulationWithOneChange(Rig):
             code, _out, err = self._replan("--replaces", OLD)
         self.assertEqual(code, 0, err)
 
-    def test_a_re_plan_without_replaces_keeps_the_replacement_on_record(self):
+    def test_a_later_plan_never_inherits_the_replacement_and_says_both_ways_out(self):
         with unittest.mock.patch.dict(os.environ, {_cli.CHAT_SESSION_ENV: "agent:main:chat-1"}):
             self._replan("--replaces", OLD)
-            code, _out, err = self._main("plan", "barracuda", "--new-request", "--variant",
-                                         "2x|strategy.default_leverage=2|2x")
+            code, out, err = self._main("plan", "barracuda", "--variant", "2x|strategy.default_leverage=2|2x")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(out, "")
+        self.assertIn(f"re-run it with --replaces {OLD}", err)
+        self.assertIn("If the user dropped the replacement and keeps them running, re-run it with --new-request", err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    def test_a_new_request_after_a_replacement_replaces_nothing_and_its_yes_closes_nothing(self):
+        with unittest.mock.patch.dict(os.environ, {_cli.CHAT_SESSION_ENV: "agent:main:chat-1"}):
+            self._replan("--replaces", OLD)
+            code, out, err = self._main("plan", "barracuda", "--new-request", "--design", "d", "--trades", "t",
+                                        "--variant", "v1|strategy.default_leverage=2|2x",
+                                        "--variant", "v2|strategy.default_leverage=4|4x")
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("Replaces", out)
+            self.assertNotIn("parentId", self._quotes()[-1])
+            self.assertEqual(self._quotes()[-1]["strategy"], "barracuda")
+            rec = json.loads((self.root / deploy.PLAN_RECORD_DIR / "barracuda.json").read_text())
+            self.assertNotIn("replaces", rec)
+            code, _out, err = self._main("start-plan", "barracuda", "--user-said-yes")
         self.assertEqual(code, 0, err)
-        self.assertIn(f"--replaces {OLD} is kept", err)
-        rec = json.loads((self.root / deploy.PLAN_RECORD_DIR / "barracuda.json").read_text())
-        self.assertEqual(rec["replaces"]["id"], OLD)
-        self.assertEqual(self._quotes()[-1]["parentId"], OLD)
+        self.assertEqual(self._closes(), [])
+
+    def test_a_plan_with_no_chat_name_is_never_held_by_a_replacement(self):
+        with unittest.mock.patch.dict(os.environ, {_cli.CHAT_SESSION_ENV: ""}):
+            self._replan("--replaces", OLD)
+            code, out, err = self._main("plan", "barracuda", "--variant", "2x|strategy.default_leverage=2|2x")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Replaces", out)
+        self.assertNotIn("parentId", self._quotes()[-1])
