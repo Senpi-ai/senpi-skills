@@ -36,15 +36,25 @@ what they said yes to.
 | Scoring | the entry score a signal needs | fewer, stronger entries against more, weaker ones |
 | Scanner thresholds | a lookback, the move or volume a signal needs, a trend filter on or off | what counts as a setup |
 | Entry management | cooldown, max entries a day, slots, size per position (margin %), leverage | how hard it presses a setup |
-| Exit management | the DSL: a tighter or looser stop, a faster or slower profit lock (a preset from `dsl-presets.yaml`, one field changed) | how long it lets a trade run |
+| Exit management | the stop, tighter or looser, inside the design's own preset (`exit.dsl_preset.phase1.max_loss_pct`); a clock's length, on a short-term design only | how much room a trade gets |
 
 - **Keys come from the package, never memory.** A setting is a value its `runtime.yaml` already has, keyed
   `strategy.<key>`, `scanner.inputs.<name>`, `entry.<param>`, `exit.<path>` or `risk.<path>` (ops
   **Running variations**). A change to code (a scanner's logic, a new rule) is a fork, not a setting.
 - **Far enough apart to show.** Leverage 2 against 2.1 tells nothing in a few weeks; 2 against 4 does. Stay
   inside the strategy's own limits and each asset's maximum leverage.
-- **Time cuts follow the horizon** ([`time-cuts-by-horizon.md`](time-cuts-by-horizon.md)): a variation never
-  adds a timed close to a strategy meant to hold.
+- **An exit variation changes one field of the design's preset, never the preset.** A preset bundles a stop, a
+  profit-lock ladder and clocks (SKILL.md decision 7), so a swap changes several things and the result can't be
+  traced. `balanced` for `let_winners_run` is not a tighter stop: the stop stays −8%, the first lock drops from
+  +20% to +10%, and it adds a 6h weak-peak cut and a 72h timeout. On a thesis that needs weeks, that timeout
+  decides the simulation: it closes whatever is open on day three, winner or not (72% of the fleet's
+  `hard_timeout` closes were in profit, 15 Oct 2026). To test a tighter exit on a long hold, tighten the stop
+  with every clock still off, and keep it outside noise, about 3% of price or more: at 2x,
+  `exit.dsl_preset.phase1.max_loss_pct=6` against the design's 8 is a 3% move against 4%. An earlier lock moves
+  the ladder's rungs, a list in the package rather than a setting, so it is its own fork, plan and yes, like a
+  code change (senpi-strategy-ops, **Running variations**). `retrace_threshold` and `consecutive_breaches_required`
+  do nothing while `phase1.enabled` is false, as in every preset, so a variation that changes only them runs the
+  control. A clock is a variation only on a short-term design ([`time-cuts-by-horizon.md`](time-cuts-by-horizon.md)).
 - **Fees count.** A variation that trades more pays more fees, and simulations charge them: it has to beat
   them, not just win more often.
 
@@ -52,10 +62,8 @@ what they said yes to.
 
 Name it by what it changes and what it tests, never by its key: *"Pickier entries: score 7 instead of 5, so
 fewer trades but stronger ones."* Those words go in each `--variant` of ops' `deploy.py plan`, which quotes the
-list and prints it with the rest: how often the strategy should trade (so how long until a comparison means
-anything), the virtual budget each runs with ($1,000 unless they name one), the credits an hour, and one
-question: simulate these first, or take it live as it is now? Relay what it prints as given. A setting set
-to the design's own value is refused: it would test nothing.
+list with how often it should trade, the virtual budget ($1,000 unless they name one) and the credits an hour;
+relay it as given. A setting set to the design's own value is refused: it would test nothing.
 
 Example, for "crypto is entering a decade-long bull market" (BTC and ETH, long): the strategy as designed buys
 pullbacks in an uptrend and gives its exits room; then *deeper pullbacks only* (a scanner threshold), *a

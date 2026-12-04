@@ -280,15 +280,9 @@ each a distinct `wallet_env`, `funding_share` summing to 1.0.
 
 Pick one of five validated presets from `senpi-strategy-author/references/dsl-presets.yaml`, **copy its `dsl_preset:` block** into `exit:` for the fields and structure, then fit its numbers to the strategy ([`fitting-the-exit.md`](fitting-the-exit.md)). `default: balanced`. Tiers are **uncapped** in 3.0.
 
-| Preset | Use for | Shape (max-loss · first lock · top tier · time-cuts) |
-|---|---|---|
-| **`let_winners_run`** | trend · breakout · momentum · follower · cohort · thesis | -20% · none until +10% · rides to **+100%** (lock 85%) · off |
-| **`balanced`** *(default)* | general / unsure | -15% · 6h weak-peak + 72h timeout · to +100% |
-| **`mean_reversion`** | faders · contrarian · range | -15% tight retrace · **lock 30% at +5%** · time-cuts on |
-| **`scalp`** | HFT · fee-sensitive | -8% · lock 50% at +5% · 90m timeout + dead-weight cut |
-| **`parabolic_runner`** | *identified* parabolic setups only | -25% · none until +15% · rides to **+250%** · 14d timeout — **bleeds in chop** |
+Pick by how long the thesis needs to hold, from the table in SKILL.md decision 7 (each preset's stop, first lock and clocks), never by the file's `default: balanced`: a clock closes a position on time, not on the trade, so a strategy meant to hold carries none ([`time-cuts-by-horizon.md`](time-cuts-by-horizon.md)).
 
-`max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %** (the engine divides by leverage). Unsure → `balanced`. `parabolic_runner` is a scalpel — only when you've *already* identified the setup.
+`max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %** (the engine divides by leverage). `parabolic_runner` is a scalpel — only when you've *already* identified the setup.
 
 ## 8. Catalog — how users find you (a controlled vocabulary)
 
