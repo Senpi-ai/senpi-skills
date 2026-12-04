@@ -6561,7 +6561,7 @@
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "75e9189d3838eaf0fefe45905d64d9debec8b0384200cf6e8544cf3f67e2947c"
+          "sha256": "9b9b92a6523316345db58b56192db7b2c81c57fedf8f7820be49c45443d9d06c"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -6573,7 +6573,7 @@
         },
         {
           "path": "tests/test_volcano.py",
-          "sha256": "f63485a8f540b1935e97bee4e5a434cc0912fcbc20a3616ad657413704ecba19"
+          "sha256": "3f70d71db693ff2235e3a1307ae9c0f2fa0312d675dc515311736566371a8b9a"
         }
       ]
     },
