@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.40.4"
+  version: "1.40.5"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -326,7 +326,7 @@ question needs before you answer. These hold always:
 - No signals, scanner healthy: **Nothing qualified.** The entry bar has not been met — name it, never
   "being selective": the binding gate, its threshold and the universe count from its `runtime.yaml`
   (`senpi-strategy-ops` `references/liveness-verification.md`, "Healthy, live — and it has never traded").
-  **Always say when it last looked and what it saw:** `python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py call senpi.getScanners --params '{"runtimeId":"<runtime>","limit":3}'`, then state the signal scanner's `lastCheckAt` in UTC with how long ago, and quote the newest `scanner.empty_scan` `summary` ("last checked 22:19 UTC, 3 min ago: Scan found no signals"). A summary that says only "Scan found no signals" carries no values: say the strategy does not record what it compared, never present its rulebook as what it saw.
+  **Always say when it last looked and what it saw:** `deploy.py call senpi.getScanners` (the call: `references/why-not-trading.md`), then the signal scanner's `lastCheckAt` in UTC with how long ago, and the newest `summary` quoted. A bare "Scan found no signals" carries no values: say so, never present its rulebook as what it saw.
 - **Do not offer "close and relaunch" for `withdrawable_unavailable`.** Wait, then support. Do not send
   anyone to redeploy over a row marked "no". ("do they act?" in `references/why-not-trading.md`.)
 - `position_open_failed` (the exchange rejected the order): Give the exchange's own message, which rides
@@ -367,7 +367,7 @@ compute Sharpe or drawdown from the history or `today_snapshot` (today only). A 
 have it yet and give the reason in `not_available` (e.g. too few closed trades). **How many simulations**
 (running, paused, stopped, in total): call `simulation_counts` and quote its `counts`; never count rows
 from `strategy_list`, which holds only some of them.
-**A simulation the user names** ("my aggressive sim", "the hawk tight one"): match their words against each simulation's `label` ("hawk aggressive", as Your strategies shows it), never only its `name` (`hawk-c9a7fb-1`), and answer about that one.
+**A simulation the user names** ("my aggressive sim"): match their words against each simulation's `label` ("hawk aggressive"), never only its `name` (`hawk-c9a7fb-1`).
 
 ## Judge each strategy against its OWN mandate — not a momentum benchmark
 
@@ -498,14 +498,11 @@ directly.)
 - **A flat strategy that still holds idle margin (`account_value > 0`, no positions) is NOT empty** — it's
   funded and waiting for a signal (or the flat sleeve of a multi-wallet pair); report it as **live**. Only
   `empty: true` (a genuinely $0 wallet) means closed/drained. Don't conflate "flat but funded" with "closed."
-- **Present active strategies as known state, not a fresh discovery.** Pull the data quietly and state
-  what's running as established fact ("Your two active strategies are…"). Don't narrate the lookup
-  ("let me check… oh, I see you have…") — that reads like you didn't already know your own book.
-- **Deployed strategies are already risk-managed — don't prescribe a stop-loss they already have.** Never tell a user to "add a 10–15% SL via `strategy_update`" on a deployed
-  strategy — it already has one. To *verify* protection, read `profile.dsl` (the ladder) + each
-  `positions[].dsl` (the live tier) — see "DSL — how it works per strategy, and which position is in
-  which tier"; never infer "no stop" from the absence of a resting stop order (DSL exits are
-  runtime-managed, not resting orders) or from a missing or tier -1 ratchet record.
+- **Present active strategies as known state** ("Your two active strategies are…"), never as a
+  discovery ("let me check… oh, I see you have…").
+- **Deployed strategies are already risk-managed — don't prescribe a stop-loss they already have.** To
+  verify protection read `profile.dsl` and each `positions[].dsl` (the DSL section below); never infer
+  "no stop" from no resting stop order or a missing or tier -1 ratchet record.
 - **Always end with the closing** (below), verbatim — the deep-dive question when offered, then the two
   CTAs.
 
@@ -605,7 +602,7 @@ wallet, its cash legs (`embedded_wallet`).
 
 ## Run it in steps — narrate as you go
 
-**Asked to run this on a schedule? Say the cost first.** An `openclaw cron` job is an agent turn — every firing is a full model call over the whole conversation, so "every hour" is 24 model calls a day and "every 5 minutes" is 288. Offer at most once or twice a day, state the cost, and get a yes before creating it. Never a cron to watch a strategy: the runtime supervises it at zero model cost, and this skill reads it on demand.
+**Asked to run this on a schedule? Say the cost first.** Each `openclaw cron` firing is a full model call ("every hour" is 24 a day): offer at most once or twice a day, state the cost, get a yes first. Never a cron to watch a strategy: the runtime supervises it for free.
 
 Run the read as **fast, resumable STEPS** (`money` → `strategies` → `positions`; what each returns:
 `references/output-contract.md`) and **narrate each slice the moment it returns** — each step a
