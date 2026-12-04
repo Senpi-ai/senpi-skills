@@ -65,19 +65,21 @@ their candles (`market_get_asset_data`) when you fit.
 
 ## Worked example
 
-Replay of a squeeze-breakout rule on 81 Hyperliquid markets, May to 4 Dec 2026. It includes fees and an
-estimate of funding, at 1% of the account at risk per trade. The rule enters when a market breaks its
+Replay of a squeeze-breakout rule on 81 Hyperliquid markets, May to 4 Dec 2026, on hourly candles from the
+public info API. Costs: a round trip of 0.11% on crypto and 0.04% on stock perps (taker fees plus
+slippage), and each market's own average hourly funding over the last 60 days, charged for the hold.
+Each trade risks 1% of the account; at most 4 positions, 3 on one side. The rule enters when a market breaks its
 24-hour range after its volatility has compressed.
 
 | Exit (same `let_winners_run` rungs) | Stop in price | Result | Worst drawdown |
 |---|---|---|---|
-| The preset as written, 4× | 2% | +34% | −23% |
-| Stop fitted to the markets, 3× at 15% ROE | 5% | +36% | −6.7% |
-| Tighter | 3% | +11% | −17% |
+| The preset as written, 4× | 2% | +35% | −23% |
+| Stop fitted to the markets, 3× at 15% ROE | 5% | +36% | −6% |
+| Tighter | 3% | +12% | −16% |
 | Looser | 7.5% | −6% | −12% |
 
 The entries and the rung shape were the same in every row. Fitting the stop to how far these markets
-move cut the worst drawdown by about two-thirds, and both a tighter and a looser stop did worse. The
+move cut the worst drawdown from 23% to 6%, and both a tighter and a looser stop did worse. The
 preset's number was a starting point; the right one came from testing.
 
 ## What stays fixed
