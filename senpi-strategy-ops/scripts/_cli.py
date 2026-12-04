@@ -1139,6 +1139,15 @@ def strategy_name(s):
     return _first_written(strategy_obj(s), "strategyName", "tradingStrategyName", "name")
 
 
+def strategy_label(s):
+    """The name the user knows a simulation by, as Your strategies shows it: "hawk aggressive" from its
+    `identity` (group name, variation label), or None when it carries neither."""
+    ident = dig(strategy_obj(s), "identity")
+    group = dig(dig(ident, "group"), "name")
+    label = dig(dig(ident, "variant"), "label")
+    return " ".join(p.strip() for p in (group, label) if isinstance(p, str) and p.strip()) or None
+
+
 def strategy_name_and_source(s):
     """What to CALL a strategy, and WHICH FIELD said so — `(name, name_source)`.
 
