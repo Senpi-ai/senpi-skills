@@ -278,7 +278,7 @@ each a distinct `wallet_env`, `funding_share` summing to 1.0.
 
 ## 7. Exits — name a DSL preset, don't hand-roll
 
-Pick one of five validated presets from `senpi-strategy-author/references/dsl-presets.yaml`, **copy its `dsl_preset:` block** into `exit:`, and change at most one field. `default: balanced`. Tiers are **uncapped** in 3.0.
+Pick one of five validated presets from `senpi-strategy-author/references/dsl-presets.yaml`, **copy its `dsl_preset:` block** into `exit:` for the fields and structure, then fit its numbers to the strategy ([`fitting-the-exit.md`](fitting-the-exit.md)). `default: balanced`. Tiers are **uncapped** in 3.0.
 
 | Preset | Use for | Shape (max-loss · first lock · top tier · time-cuts) |
 |---|---|---|
