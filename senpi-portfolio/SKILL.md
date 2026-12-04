@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.40.2"
+  version: "1.40.6"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -193,8 +193,8 @@ positions.** Each strategy is an isolated sub-wallet; **no strategy trades from 
 
 `total_withdrawable` from the portfolio API is **idle-in-strategies** (bucket 2) — the unused margin
 summed across strategy wallets. **It is NOT idle cash in the embedded wallet.** When you say "$X is
-idle," **always say *where*** — "$X idle in the embedded wallet, ready to deploy or withdraw" vs. "$Y
-sitting in strategy wallets waiting for signals."
+idle," **always say *where*** — "$X idle in the embedded wallet" vs. "$Y in strategy
+wallets." Withdrawable: `embedded_wallet.hl_withdrawable` only.
 
 ### Cross-DEX: main and xyz are ONE wallet, not two
 
