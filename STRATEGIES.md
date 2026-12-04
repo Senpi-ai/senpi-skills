@@ -1,15 +1,15 @@
 # Senpi strategy templates for Hyperliquid
 
-Every strategy template in senpi-skills, the open-source library every Senpi agent runs: 145 templates for trading Hyperliquid perps across crypto, stocks, commodities and indices. Each one is a package you can read here, and each has a page on [senpi.ai/strategies](https://senpi.ai/strategies) where your Senpi agent can run it 24/7 on its own strategy wallet, with a stop on every position.
+Every strategy template in senpi-skills, the open-source library every Senpi agent runs: 146 templates for trading Hyperliquid perps across crypto, stocks, commodities and indices. Each one is a package you can read here, and each has a page on [senpi.ai/strategies](https://senpi.ai/strategies) where your Senpi agent can run it 24/7 on its own strategy wallet, with a stop on every position.
 
-Catalog as of 2026-12-03. Generated from [`strategies/catalog.json`](strategies/catalog.json) by `scripts/gen_strategies_md.py`: don't edit this file by hand.
+Catalog as of 2026-12-04. Generated from [`strategies/catalog.json`](strategies/catalog.json) by `scripts/gen_strategies_md.py`: don't edit this file by hand.
 
 | Style | Templates |
 |---|---|
 | [Breakout / Momentum](#breakout--momentum) | 41 |
 | [Trend-Follower](#trend-follower) | 33 |
 | [Single-Market Specialist](#single-market-specialist) | 20 |
-| [Contrarian / Fade](#contrarian--fade) | 17 |
+| [Contrarian / Fade](#contrarian--fade) | 18 |
 | [Copy-Trader](#copy-trader) | 14 |
 | [Structural / Neutral](#structural--neutral) | 10 |
 | [Macro Thesis](#macro-thesis) | 4 |
@@ -145,6 +145,7 @@ Catalog as of 2026-12-03. Generated from [`strategies/catalog.json`](strategies/
 | [Owl](strategies/owl/) ([page](https://senpi.ai/strategies/owl)) | The crowd is wrong at the extremes. When everyone piles onto one side of a coin, paying punishing funding, the last four hours' winners all leaning the same way, open interest stacking up, and the price then stops following through, the unwind is violent and predictable. | any crypto perp | Long and short | Moderate |
 | [Pangolin](strategies/pangolin/) ([page](https://senpi.ai/strategies/pangolin)) | When everyone crowds the same side of a trade and keeps paying a steep funding fee to stay there for hours, that crowd usually unwinds. | any crypto perp | Long and short | Conservative |
 | [Salmon](strategies/salmon/) ([page](https://senpi.ai/strategies/salmon)) | Trades the big liquid coins by their RSI. When one gets oversold it waits for it to actually turn back up before buying, not while it's still dropping, and when one gets overbought and starts rolling over it shorts the fade. | BTC and ETH, major alts | Long and short | Moderate |
+| [Snapback](strategies/snapback/) ([page](https://senpi.ai/strategies/snapback)) | The bet: when markets are nervous, a sudden one-hour spike gives part of it back. Snapback checks once an hour and acts only while volatility across its 81 markets runs above its own recent norm: then it can take several trades a week, and in calm stretches it goes days without one. | BTC and ETH, major alts, stocks, commodities, FX, indices, pre-IPO | Long and short | Moderate |
 | [Squirrel](strategies/squirrel/) ([page](https://senpi.ai/strategies/squirrel)) | Once a day, after the daily close, it checks how far BTC and ETH have closed under their highest close of the previous 60 days. | BTC, ETH | Long | Aggressive |
 | [Weaver](strategies/weaver/) ([page](https://senpi.ai/strategies/weaver)) | Plenty of the time a market isn't going anywhere, it just swings between a floor and a ceiling. | BTC and ETH, major alts, any crypto perp | Long and short | Moderate |
 

@@ -116,6 +116,10 @@ _CASES = [
     # ── the same ladder buying only above the 40-week average; roughly half the budget or more in USDC (2026-11-16) ──
     ("chipmunk", _intent(), "conservative dip buyer keep cash"),
     ("chipmunk", _intent(), "buy dips but keep half in usdc"),
+    # ── the volatility-regime fade (2026-12-04): fade 1h stretches from the 4h VWAP while market-wide vol runs hot ──
+    ("snapback", _intent(), "fade sharp hourly spikes when the market is volatile"),
+    ("snapback", _intent(), "mean reversion that only trades when volatility is high"),
+    ("snapback", _intent(), "fade overreactions when the whole market is jumpy"),
 ]
 
 

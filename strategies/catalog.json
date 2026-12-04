@@ -1,6 +1,6 @@
 {
   "_version": "2.1",
-  "_updated": "2026-12-03",
+  "_updated": "2026-12-04",
   "_generated": true,
   "_instructions": "GENERATED from each strategy package's strategy.yaml — do not hand-edit; run senpi-trading-runtime/scripts/gen_catalog.py. Agents read this via senpi-strategy-discover (scripts/discover.py). DECLARED fields (archetype, sub_style, asset_classes, asset_scope, risk_level, tier, belief_plain, direction) are author-set in strategy.yaml `catalog:`; DERIVED fields (assets, leverage_max, funding_split, instance_count, cadence_seconds, time_horizon, max_slots) are computed from instances/params. Labels/glosses come from senpi-strategy-discover/references/glossary.yaml. 'min_budget' is the machine-COMPUTED minimum total budget at which the design functions (min_budget.py) — the smallest budget where every wallet funds and its smallest slot clears the $12 bumped notional; 'wallet_count' + 'min_budget_binding_wallet' explain it. It is NOT authored — deleting an authored min_budget is a no-op; use min_budget_floor to RAISE it. Positions scale with budget above the min. A strategy is a deployable package; install via senpi-strategy-ops.",
   "skills": [
@@ -6022,6 +6022,103 @@
       ]
     },
     {
+      "id": "snapback",
+      "name": "Snapback — Volatility-Regime Fade",
+      "emoji": "🪃",
+      "varies": null,
+      "tagline": "Fades sharp one-hour stretches across 81 liquid crypto and stock perps, but only while the whole market is more volatile than usual: when a market's hourly close lands far from its four-hour average price, it bets on the snap back, short above it, long below it. Up to four positions at 2x, a stop 3% of price away, profit locks from +2.5%. It lost money in our replay, so treat it as an experiment.",
+      "belief_plain": "The bet: when markets are nervous, a sudden one-hour spike gives part of it back. Snapback checks once an hour and acts only while volatility across its 81 markets runs above its own recent norm: then it can take several trades a week, and in calm stretches it goes days without one. When it acts, it takes the other side of any market that just stretched far from its recent average price, holds up to four trades at once and never more than three in one direction, and lets a fixed stop or a profit lock close each one. Nothing closes a trade on a clock, so a position in a quiet market can sit for days or weeks.",
+      "version": "1.0.0",
+      "thesis": "You want to fade overreactions with rules, and only when the whole market is jumpy, which is when one-hour spikes are most often noise rather than news. Know its limits before you fund it: it lost money when replayed on June to December 2026 data, so it is offered as an experiment to simulate, not a proven edge. In a strong trend the stretch keeps stretching and the 3% stop takes the loss, sometimes on several markets at once. Each trade uses 16.67% of the free balance, so later trades are smaller while earlier ones are open. Some of its markets are thin stock and pre-IPO perps where fills can slip.",
+      "tags": [
+        "volatility",
+        "high-volatility",
+        "volatility-regime",
+        "vol-gate",
+        "mean-reversion",
+        "fade",
+        "fade-the-spike",
+        "snap-back",
+        "snapback",
+        "overextended",
+        "overreaction",
+        "stretch",
+        "vwap",
+        "atr",
+        "reversal",
+        "contrarian",
+        "hourly",
+        "long-short",
+        "crypto",
+        "xyz",
+        "equities",
+        "stocks",
+        "commodities",
+        "indices",
+        "fx",
+        "pre-ipo",
+        "universe",
+        "four-positions",
+        "dsl-only",
+        "no-time-cut",
+        "experimental"
+      ],
+      "group": "multi-asset-universe",
+      "archetype": "contrarian_fade",
+      "archetype_label": "Contrarian / Fade",
+      "sub_style": "mean_reversion",
+      "sub_style_label": "Buys oversold / sells overbought, betting price reverts to its mean (works in chop, not just trends).",
+      "asset_classes": [
+        "btc_eth",
+        "major_alts",
+        "xyz_equities",
+        "commodities",
+        "fx",
+        "indices",
+        "pre_ipo"
+      ],
+      "asset_scope": "universe",
+      "assets": [],
+      "direction": "long_short",
+      "risk_level": "moderate",
+      "tier": "advanced",
+      "leverage_max": 2,
+      "time_horizon": "swing",
+      "cadence_seconds": 300,
+      "min_budget": 75,
+      "wallet_count": 1,
+      "min_budget_binding_wallet": "main",
+      "instance_count": 1,
+      "funding_split": [
+        1.0
+      ],
+      "max_slots": 4,
+      "branch": "main",
+      "sort_order": 16,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "17cd346ec5787a75bcc17c52f2fd9446adaf909e315f84859604461c025806bd"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "73c3d3a977a3780bcaf69a03607c13f1b8d15eee8e4c5856c08c77e29561158c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "7199bf85bfc13511a8e8fcc388c8d82d8e0eb54ee7f7240a148b6aecba983239"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "91939760dedbf3d59ac32d0c803471bf25eb77d5553422298cef8cb09e8547cf"
+        },
+        {
+          "path": "tests/test_snapback.py",
+          "sha256": "38d0719685b674aae36b6028a2ea10ef2cfe90bb604a1936cf9f698472b6a49a"
+        }
+      ]
+    },
+    {
       "id": "starling",
       "name": "Starling — Smart-Money Rotation Follower",
       "emoji": "🐦",
@@ -6070,7 +6167,7 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 16,
+      "sort_order": 17,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -6152,7 +6249,7 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 17,
+      "sort_order": 18,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -6223,7 +6320,7 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 18,
+      "sort_order": 19,
       "files": [
         {
           "path": "main/runtime.yaml",
@@ -6298,7 +6395,7 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 19,
+      "sort_order": 20,
       "files": [
         {
           "path": "main/runtime.yaml",
