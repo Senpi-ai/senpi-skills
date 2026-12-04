@@ -9,7 +9,9 @@ The scanner runs every 300 s but reads and decides once per closed 1h bar, on th
 close (retrying a market whose read failed on the next ticks, up to 20 minutes after the close). It
 skips a market it holds, one it signalled less than `dedupHours` ago, and one closed less than
 `dedupHours` ago (the runtime's per-asset cooldown, mirrored so a signal it would refuse is never
-sent). `maxSameSide` (0 = off) caps how many positions it holds on one side.
+sent). `maxSameSide` (0 = off) caps how many positions it holds on one side; the runtime does not
+enforce it, so a tick that cannot read the account's positions sends nothing and the next tick
+decides that bar again.
 """
 import sys
 import time
@@ -18,7 +20,12 @@ import scoring
 
 _TAG = "[snapback]"
 _MAX_DELAY_S = 1200          # a closed 1h bar is acted on only within 20 minutes of its close
-_READ_BUDGET_S = 200         # stop starting new reads after this long; the rest retry next tick
+# The runtime discards a tick that outlives the scanner's timeout_seconds, its state and signals with it.
+# One read can take (1 + mcp_call_retries) x the scaffold's 30 s call bound (defaults: 1 retry = 60 s).
+# A read starts only if it can finish with _AFTER_S left; markets it does not reach retry next tick.
+_TICK_S = 270                # runtime.yaml timeout_seconds for this scanner (a test pins it)
+_CALL_S = 60                 # the longest one read can take, its retry included
+_AFTER_S = 20                # the rest of the tick after the last read, with room to spare
 _MAX_FAILED_SHARE = 0.10     # the gate needs at least 90% of the universe read
 _KEEP_MS = 48 * 3600 * 1000  # how long signal and close times are remembered
 
@@ -149,6 +156,7 @@ def _cap(cfg, asset, reading):
 
 
 def scan(inputs, ctx):
+    t0 = time.monotonic()
     now = time.time()
     cfg = _config(inputs)
     dry = bool(ctx.dry_run)
@@ -181,9 +189,13 @@ def scan(inputs, ctx):
     held = _account(ctx)
     held_ok = held is not None
     if not held_ok:
-        held = dict(held_prev)
-        print(f"{_TAG} account not read; using the positions held at the last decision: {sorted(held)}",
-              file=sys.stderr)
+        if not dry:
+            # The side cap and the held check need the book as it is now; an older one can let a fourth
+            # position onto a side. Nothing is recorded, so the next tick decides this bar again.
+            _say(ctx, "Account not read; the 1h close %s is decided on the next check." % _hhmm(t1 + 3600000))
+            print(f"{_TAG} account not read: no new signals until it is", file=sys.stderr)
+            return []
+        held = dict(held_prev)                        # dry run: validation only, nothing is sent
 
     # Closes since the last decision mirror the runtime's per-asset cooldown (dedupHours after a close).
     if held_ok and not retry_pass:
@@ -207,11 +219,10 @@ def scan(inputs, ctx):
         targets = list(cfg["universe"])
     need_4h = gate is None
 
-    started = time.monotonic()
     readings, failed = {}, []
     for u in targets:
-        if time.monotonic() - started > _READ_BUDGET_S:
-            failed.append(u)
+        if time.monotonic() - t0 + _CALL_S + _AFTER_S > _TICK_S:
+            failed.append(u)                          # no time left to finish this read: next tick
             continue
         r = _market(ctx, u, now, cfg, t1, need_4h)
         if r is None:
@@ -234,11 +245,17 @@ def scan(inputs, ctx):
         gate_mem = {"t4": t4, "on": gate[0], "avg": gate[1], "med": gate[2], "n": gate[3]}
     on, g_avg, g_med, g_n = gate
 
+    # On a retry pass, this bar's earlier signals may not show in the book yet: count them as held.
+    book = {k.upper(): v for k, v in held.items()}
+    if retry_pass:
+        for pair in last.get("signals") or []:
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                book.setdefault(str(pair[0]).upper(), pair[1])
     side_count = {"LONG": 0, "SHORT": 0}
-    for side in held.values():
+    for side in book.values():
         if side in side_count:
             side_count[side] += 1
-    held_up = {k.upper() for k in held}
+    held_up = set(book)
 
     out, notes = [], []
     for u in cfg["universe"]:
@@ -298,7 +315,7 @@ def scan(inputs, ctx):
     sizes4 = [r["n4"] for r in readings.values()]
     read_txt = "%d/%d read" % (len(readings), len(targets)) if targets else "no market reads"
     bars_txt = (" (1h bars %d-%d, 4h bars %d-%d, %.0fs)" % (min(sizes), max(sizes), min(sizes4), max(sizes4),
-                                                         time.monotonic() - started)) if sizes else ""
+                                                         time.monotonic() - t0)) if sizes else ""
     head = "%s 1h close %s: gate %s, 4h ATR %.3f%% vs median %.3f%% (%d mkts); %s%s; held %d" % (
         "Dry run," if dry else "Decided", _hhmm(t1 + 3600000), "ON" if on else "off", g_avg * 100, g_med * 100,
         g_n, read_txt, bars_txt, len(held))

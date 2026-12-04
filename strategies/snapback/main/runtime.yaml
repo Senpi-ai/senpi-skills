@@ -42,7 +42,7 @@ scanners:
     path: ./scanners
     entrypoint: scan.py
     interval_seconds: 300                  # decides on the first tick after each 1h close
-    timeout_seconds: 270                   # 81 candle reads + 1 account read; reads stop at 200 s, the rest retry
+    timeout_seconds: 270                   # the whole tick: a read starts only if it can end by 250 s (60 s with its retry)
     default_signal_validity_seconds: 600
     state_history_max_count: 50            # only the last record is read: bar, gate, held, signal and close times
     inputs:

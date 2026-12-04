@@ -6,6 +6,7 @@
 3. The math reads CLOSED bars only: the forming bar is dropped, a gap or a split leaves no reading.
 4. The scanner decides once per 1h close, fades the stretch only while the gate is on, skips what it holds,
    what it signalled or saw closed in the last 2 hours, caps one side at 3, and keeps going when a read fails.
+   Without the account's current positions it sends nothing, and every tick ends inside its timeout.
 
 Run: python3 -B -m pytest strategies/snapback/tests -q
 """
@@ -70,8 +71,13 @@ def test_the_minimum_budget_opens_all_four_slots():
 
 
 def test_the_tick_budget():
+    """The runtime discards a tick that outlives timeout_seconds, state and signals alike. A read starts only if
+    it can finish, its retry included, with _AFTER_S to spare, so the worst tick ends by _TICK_S - _AFTER_S."""
     assert SIGNALS["interval_seconds"] == 300
-    assert scan._READ_BUDGET_S < SIGNALS["timeout_seconds"] < SIGNALS["interval_seconds"]
+    assert scan._TICK_S == SIGNALS["timeout_seconds"] == 270 < SIGNALS["interval_seconds"]
+    assert "mcp_call_retries" not in SIGNALS                  # the scaffold default (1 retry) that _CALL_S assumes
+    assert scan._CALL_S >= (1 + 1) * 30                       # (1 + retries) x the scaffold's 30 s call bound
+    assert scan._AFTER_S >= 10
     assert SIGNALS["default_signal_validity_seconds"] >= SIGNALS["interval_seconds"]
 
 
@@ -202,6 +208,7 @@ class _State:
 class _Ctx:
     def __init__(self, markets, held=None, fail=(), dry=False, state=None):
         self.markets, self.held, self.fail = markets, held or {}, set(fail)
+        self.account_fails, self.clock, self.call_s, self.starts = False, 0.0, 0.0, []
         self.state = state if state is not None else _State()
         self.wallet = "0x" + "1" * 40
         self.scanner_name, self.interval_seconds, self.dry_run = "snapback_signals", 300, dry
@@ -213,7 +220,11 @@ class _Ctx:
 
     def call_tool(self, name, args):
         self.calls.append((name, args.get("asset")))
+        self.starts.append(self.clock)
+        self.clock += self.call_s                                        # how long this call takes
         if name == "strategy_get_clearinghouse_state":
+            if self.account_fails:
+                raise RuntimeError("account read failed")
             aps = [{"type": "oneWay", "position": {"coin": c, "szi": "1" if s == "LONG" else "-1"}}
                    for c, s in self.held.items()]
             return {"success": True, "data": {"main": {"assetPositions": aps, "marginSummary": {}}, "xyz": {}}}
@@ -251,7 +262,7 @@ def _inputs(**kw):
 
 
 def _run(ctx, now, inputs=None):
-    with mock.patch("time.time", return_value=now):
+    with mock.patch("time.time", return_value=now), mock.patch("time.monotonic", side_effect=lambda: ctx.clock):
         return scan.scan(inputs or _inputs(), ctx)
 
 
@@ -339,6 +350,80 @@ def test_side_cap():
     assert len(_run(ctx2, NOW_CLOSE + 90, _inputs(maxSameSide=0))) == 1
 
 
+def test_no_account_read_no_signals_and_the_next_tick_decides_the_bar():
+    """maxSameSide lives in the scanner only (the runtime caps slots, not sides): without the current book it
+    sends nothing and records nothing, so the next tick decides the same bar."""
+    mk = {u: _market() for u in UNI}
+    mk["SOL"] = _market(stretch=4.0)
+    ctx = _Ctx(mk)
+    ctx.account_fails = True
+    assert _run(ctx, NOW_CLOSE + 90) == [] and ctx.state.last() is None
+    assert [c for c in ctx.calls if c[0] == "market_get_asset_data"] == []
+    ctx.account_fails = False
+    assert [s["asset"] for s in _run(ctx, NOW_CLOSE + 390)] == ["SOL"]
+
+
+def test_a_retry_pass_never_puts_a_fourth_position_on_one_side():
+    """Ignas, 4 Dec (1243): three longs go out, a fourth long's read fails and is retried. On the retry the
+    account read fails (the old fallback was the empty book from before those entries), or succeeds before the
+    fills show. Either way the fourth long must not go out."""
+    def first_pass():
+        mk = {u: _market() for u in UNI}
+        for u in ("SOL", "ETH", "XRP", "DOGE"):
+            mk[u] = _market(stretch=-4.0)
+        ctx = _Ctx(mk, fail={"DOGE"})
+        assert [(s["asset"], s["direction"]) for s in _run(ctx, NOW_CLOSE + 90)] == [
+            ("ETH", "LONG"), ("SOL", "LONG"), ("XRP", "LONG")]
+        assert ctx.state.last()["retry"] == ["DOGE"]
+        ctx.fail = set()
+        return ctx
+
+    ctx = first_pass()                                                  # the fills show; the account read fails
+    ctx.held, ctx.account_fails = {"SOL": "LONG", "ETH": "LONG", "XRP": "LONG"}, True
+    assert _run(ctx, NOW_CLOSE + 390) == [] and ctx.state.last()["retry"] == ["DOGE"]
+    ctx.account_fails = False
+    assert _run(ctx, NOW_CLOSE + 690) == []                             # the book is read: 3 longs, DOGE waits
+
+    ctx = first_pass()                                                  # the account is read before the fills show
+    assert _run(ctx, NOW_CLOSE + 390) == []
+    assert ctx.state.last()["done"] is True
+
+
+def test_every_read_at_its_worst_still_ends_inside_the_timeout():
+    """Each call, the account read first, takes the scaffold's worst case. Reads stop starting in time, the tick
+    ends with room to spare, and the markets it did not reach are saved for the next tick."""
+    mk = {u: _market() for u in UNI}
+    ctx = _Ctx(mk)
+    assert _run(ctx, NOW_CLOSE + 90) == [] and ctx.state.last()["gate"]["on"] is True   # learns this 4h bar's gate
+    ctx.markets = {u: _market(now=NOW_CLOSE + H) for u in UNI}
+    ctx.call_s, ctx.starts, start = float(scan._CALL_S), [], ctx.clock
+    assert _run(ctx, NOW_CLOSE + H + 90) == []
+    assert ctx.clock - start <= scan._TICK_S - scan._AFTER_S
+    assert max(ctx.starts) - start + scan._CALL_S + scan._AFTER_S <= scan._TICK_S
+    read = [c[1] for c in ctx.calls if c[0] == "market_get_asset_data"][-3:]
+    rec = ctx.state.last()
+    assert len(ctx.starts) == 4 and rec["done"] is False and rec["retry"] == [u for u in UNI if u not in read]
+
+
+def test_one_tick_with_three_signals_opens_each_on_what_is_left():
+    """Ignas, 4 Dec: does the entry path size a tick's signals as one batch? No. On senpi-trading-runtime
+    feat/hypersims-prod (01837b32) each accepted signal is its own single-signal ingest, serialized per scanner
+    (runtime-api/intake/intake-mount.ts, ingestDispatchMutex); the one consumer runs one at a time
+    (runtime/runtime.ts, runSignalConsumer); each open sizes from withdrawable minus the margin of earlier opens
+    still pending (actions/open-position/open-position.action.ts, availableWithdrawable). So signal k takes
+    marginPct of what signals 1..k-1 left, and every later same-tick trade is smaller, as the card says."""
+    mk = {u: _market() for u in UNI}
+    for u in ("SOL", "ETH", "XRP"):
+        mk[u] = _market(stretch=-4.0)
+    out = _run(_Ctx(mk), NOW_CLOSE + 90)
+    assert [s["marginPct"] for s in out] == [16.67] * 3
+    free, margins = 1000.0, []
+    for s in out:                                                       # the runtime, one open at a time
+        margins.append(free * s["marginPct"] / 100.0)
+        free -= margins[-1]
+    assert [round(m, 2) for m in margins] == [166.70, 138.91, 115.75]
+
+
 def test_a_failed_read_does_not_stop_the_others_and_is_retried():
     mk = {u: _market() for u in UNI}
     mk["SOL"] = _market(stretch=4.0)
@@ -373,11 +458,13 @@ def test_an_answer_that_is_not_a_map_is_a_failed_read():
 
 
 def test_dry_run_reads_everything_and_checks_the_signal_shape():
-    ctx = _Ctx({u: _market() for u in UNI}, dry=True)
-    out = _run(ctx, NOW_CLOSE + 2000)                                   # late: still reads in a dry run
-    assert len([c for c in ctx.calls if c[0] == "market_get_asset_data"]) == len(UNI)
-    assert len(out) == 1 and out[0]["data"]["reasons"][0] == "dry-run shape check"
-    assert out[0]["marginPct"] == 16.67 and out[0]["leverage"] == 2
+    for account_fails in (False, True):                                 # validation sends nothing either way
+        ctx = _Ctx({u: _market() for u in UNI}, dry=True)
+        ctx.account_fails = account_fails
+        out = _run(ctx, NOW_CLOSE + 2000)                               # late: still reads in a dry run
+        assert len([c for c in ctx.calls if c[0] == "market_get_asset_data"]) == len(UNI)
+        assert len(out) == 1 and out[0]["data"]["reasons"][0] == "dry-run shape check"
+        assert out[0]["marginPct"] == 16.67 and out[0]["leverage"] == 2
 
 
 def test_vol_mode_sizes_leverage_from_one_days_sigma():
