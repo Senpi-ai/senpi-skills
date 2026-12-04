@@ -547,6 +547,75 @@ class PlanLeverageCap(unittest.TestCase):
                 self.assertIn("strategy.default_leverage", line)
                 self.assertEqual(self._venue_reads(), [])
 
+    # ----- values too large for a float -----
+
+    HUGE = "1" + "0" * 400
+
+    def test_a_leverage_too_large_for_a_float_is_refused_not_a_crash(self):
+        self._hawk()
+        for name, run in (
+                ("tier list in plan", lambda: self._run(
+                    "hawk", "--variant", f"big|scanner.inputs.leverageTiers=[[6,{self.HUGE},20]]|a huge tier")),
+                ("number in call", lambda: self._call(self._start_params(
+                    {"strategy": "hawk"}, {"scanner.inputs.leverage": int(self.HUGE)}))),
+                ("multipliers in call", lambda: self._call(self._start_params(
+                    {"strategy": "hawk"}, {"strategy.leverage_multipliers": {"moderate": int(self.HUGE)}})))):
+            with self.subTest(name):
+                self.calls.clear()
+                line = self._refusal(*run())
+                self.assertIn("leverage", line)
+
+    # ----- start-plan with a plan recorded before leverage settings were checked -----
+
+    def _start_plan(self):
+        orig_wait = deploy.cmd_batch_wait
+        deploy.cmd_batch_wait = lambda _a: 0
+        self.addCleanup(setattr, deploy, "cmd_batch_wait", orig_wait)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = deploy._main(["deploy.py", "start-plan", "hawk", "--user-said-yes"]) or 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def _unchecked_record(self, variants):
+        """A plan record as `plan` wrote it before it checked leverage settings."""
+        deploy._write_plan_record("hawk", [1000.0], variants, None)
+        path = deploy._plan_record_path("hawk")
+        rec = json.loads(path.read_text())
+        rec.pop("leverage_checked", None)
+        path.write_text(json.dumps(rec))
+
+    def test_start_plan_refuses_an_unchecked_recorded_plan_whose_leverage_is_above_the_cap(self):
+        # The runtime keeps a quote for 6 hours, so a yes in that time would start the 100x row.
+        self._hawk()
+        self._unchecked_record([{"label": "lev-100", "settings": {"strategy.default_leverage": 100}}])
+        code, out, err = self._start_plan()
+        self.assertEqual(code, REFUSED, f"stdout:\n{out}\nstderr:\n{err}")
+        self.assertEqual([p for m, p in self.calls if m == BATCH], [], "a batch was started")
+        [line] = [ln for ln in err.splitlines() if ln.startswith("[INVALID_REQUEST]")]
+        self.assertIn("strategy.default_leverage = 100", line)
+        self.assertIn("leverage_max", line)
+
+    def test_start_plan_starts_an_unchecked_recorded_plan_within_the_cap(self):
+        self._hawk()
+        self._unchecked_record([{"label": "lev-4", "settings": {"scanner.inputs.leverage": 4}}])
+        self._start_plan()
+        self.assertEqual([[v["settings"] for v in p["variants"]] for m, p in self.calls if m == BATCH],
+                         [[{"scanner.inputs.leverage": 4}]])
+        self.assertEqual(self._venue_reads(), [VENUE_READ])
+
+    def test_start_plan_of_a_plan_that_checked_its_leverage_reads_no_venue(self):
+        self._hawk()
+        code, out, err = self._run("hawk", "--variant", "lev-4|scanner.inputs.leverage=4|4x leverage")
+        self.assertEqual(code, 0, err)
+        self.mcp_calls.clear()
+        self.calls.clear()
+        self._start_plan()
+        self.assertEqual([[v["settings"] for v in p["variants"]] for m, p in self.calls if m == BATCH],
+                         [[{"scanner.inputs.leverage": 4}]])
+        self.assertEqual(self._venue_reads(), [])
 
 if __name__ == "__main__":
     unittest.main()
