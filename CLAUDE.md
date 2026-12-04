@@ -107,7 +107,7 @@ Deep references (edge cases; the guide links them):
 - **`senpi-trading-runtime/references/runtime-cli.md`** + **`runtime-concepts.md`** +
   **`dsl-protection-check.md`** — the `openclaw senpi …` CLI, the engine mental model, and the
   DSL-coverage verdict procedure.
-- **`senpi-strategy-author/references/dsl-presets.yaml`** — copy a preset, change ≤1 field.
+- **`senpi-strategy-author/references/dsl-presets.yaml`** — copy a preset's fields; fit its numbers to the strategy (`references/fitting-the-exit.md`).
 
 Hard-won invariants (each failed silently in production once):
 
