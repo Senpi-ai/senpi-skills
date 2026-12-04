@@ -6184,11 +6184,11 @@
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "39c6983502fa15b22ea8a8528cc7cb0d222d35ce81e4b8d727e1eea8208d1267"
+          "sha256": "7ef243ee97f3cf1a7eb605c511a17b291df276a6e59dc21303ca7c417f4a8823"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "c2809bdc54269a6799a7e07e5029d7de0c71ec7c5557b68a590fd126a6e03364"
+          "sha256": "60af648c721ebe7335324a0a2f649f571de17725b548f08f864305e6e0300778"
         },
         {
           "path": "strategy.yaml",
@@ -6196,7 +6196,7 @@
         },
         {
           "path": "tests/test_snapback.py",
-          "sha256": "e206b11e069442213b1c3078e2fef08146c93b8d13eeec4205d77ebfef204e54"
+          "sha256": "0f267b6e7953a98b05308114ac63eba5fedd1fc7bb34a42f541c1d1376aef271"
         }
       ]
     },

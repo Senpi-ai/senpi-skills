@@ -9,10 +9,13 @@
    Without the account's current positions it sends nothing, and every tick ends inside its timeout.
    Every 4h bar the gate compares needs a reading from 90% of the universe, and a series without the bar
    that just closed counts as missing. Signals go out only inside the 20 minutes after the close, checked
-   again after the reads, and each one expires when that window ends.
+   again after the reads, and each one expires when that window ends. The gate's reads span the 4h bar's
+   ticks (past the window: gate reads only), go round the universe, re-read only what is missing, and
+   survive the ticks the runtime discards.
 
 Run: python3 -B -m pytest strategies/snapback/tests -q
 """
+import itertools
 import math
 import os
 import sys
@@ -155,7 +158,7 @@ def _gate(maps, t4, need=10):
     sums = {}
     for m in maps:
         if t4 in m:
-            scoring.gate_sums_add(sums, m, t4, 150)
+            scoring.gate_fold(sums, m, t4, range(151))
     return scoring.gate_from_sums(sums, 150, need)
 
 
@@ -234,12 +237,16 @@ class _State:
         return len(self.rows)
 
 
+_WALLETS = itertools.count(1)
+
+
 class _Ctx:
+    """One strategy's scanner: its own wallet, so its own entry in the process memory (scan._MEM)."""
     def __init__(self, markets, held=None, fail=(), dry=False, state=None):
         self.markets, self.held, self.fail = markets, held or {}, set(fail)
         self.account_fails, self.clock, self.call_s, self.starts = False, 0.0, 0.0, []
         self.state = state if state is not None else _State()
-        self.wallet = "0x" + "1" * 40
+        self.wallet = "0x%040x" % next(_WALLETS)
         self.scanner_name, self.interval_seconds, self.dry_run = "snapback_signals", 300, dry
         self.calls, self.summary, self.failures = [], None, 0
         self.senpi_mcp = self
@@ -365,9 +372,22 @@ def test_once_per_bar_then_quiet():
     assert _run(ctx, NOW_CLOSE + 390) == [] and len(ctx.calls) == n   # same bar: no reads, no repeat
 
 
-def test_late_ticks_wait_for_the_next_close():
+def test_past_the_window_a_tick_reads_for_the_gate_only():
+    """Ignas, 4 Dec (1243, 1b): a 4h bar's gate reads span its ticks, not only the 20 minutes after each 1h
+    close. Past them nothing is sent, so a tick reads no account and, while this 4h bar's gate is unknown, reads
+    for the gate only. Once it is known the ticks wait, and the next 1h close of that 4h bar decides with it."""
     ctx = _Ctx({u: _market(stretch=4.0) for u in UNI})
-    assert _run(ctx, NOW_CLOSE + 1300) == [] and ctx.calls == []
+    assert _tick(ctx, NOW_CLOSE + 1300) == []
+    assert ctx.calls == [("market_get_asset_data", u) for u in UNI]   # no account read, nothing sent
+    assert ctx.summary.startswith("Gate read for the 4h bar closing 04 Dec 12:00 UTC: ON")
+    g = ctx.state.last()["gate"]
+    n = len(ctx.calls)
+    assert _tick(ctx, NOW_CLOSE + 1600) == [] and len(ctx.calls) == n   # known: wait for the next close
+    base4 = {u: _market()["4h"] for u in UNI}                           # the same 4h bars, an hour later
+    ctx.markets = {u: dict(_market(stretch=4.0, now=NOW_CLOSE + H), **{"4h": base4[u]}) for u in UNI}
+    out = _tick(ctx, NOW_CLOSE + H + 90)
+    assert [(s["asset"], s["direction"]) for s in out] == [("BTC", "SHORT"), ("ETH", "SHORT"), ("SOL", "SHORT")]
+    assert ctx.state.last()["gate"] == g
 
 
 def test_skips_held_recent_and_closed_markets():
@@ -504,8 +524,96 @@ def test_too_many_failed_reads_leave_the_gate_unread():
     ctx = _Ctx(mk, fail={"BTC", "ETH"})                                # 2 of 12 > 10%
     assert _tick(ctx, NOW_CLOSE + 90) == [] and ctx.state.last() is None   # the runtime discards the tick
     ctx.fail = set()
-    out = _tick(ctx, NOW_CLOSE + 390)                                   # the next tick reads them all
+    n = len(ctx.calls)
+    out = _tick(ctx, NOW_CLOSE + 390)                                   # this process kept the other ten
+    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == ["BTC", "ETH"]
     assert [(s["asset"], s["direction"]) for s in out] == [("BTC", "SHORT"), ("ETH", "SHORT"), ("SOL", "SHORT")]
+
+
+def test_progress_survives_the_ticks_the_runtime_discards():
+    """Ignas, 4 Dec (1243, 1a): the runtime discards a tick, its state with it, when an MCP read in it failed and
+    it sent no signal (scan-contract.md). With one market that always fails, every tick still reading for the
+    gate fails a read and sends nothing, so progress kept only in ctx.state is never kept. The scanner keeps it
+    in its process too (scan.py stays loaded between ticks): at 2.7 s a read the second tick reads only the 11
+    markets the first did not reach and the failing one, and reads the gate; the next ticks read only the
+    failing market; the next close decides with that gate, and its signal commits the tick."""
+    uni = list(INPUTS["universe"])
+    bad = uni[3]
+    ctx = _Ctx({u: _market() for u in uni}, fail={bad})
+    ctx.call_s = 2.7
+    assert _tick(ctx, NOW_CLOSE + 37, dict(INPUTS)) == [] and ctx.state.last() is None     # discarded
+    n = len(ctx.calls)
+    assert _tick(ctx, NOW_CLOSE + 337, dict(INPUTS)) == [] and ctx.state.last() is None    # discarded too ...
+    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == uni[70:] + [bad]
+    assert ctx.summary.startswith("Decided 1h close 04 Dec 12:00 UTC: gate ON") and "(80 mkts)" in ctx.summary
+    for at in (637, 937):                                               # ... but the gate and readings are kept
+        n = len(ctx.calls)
+        assert _tick(ctx, NOW_CLOSE + at, dict(INPUTS)) == []
+        assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == [bad]
+    n = len(ctx.calls)
+    assert _tick(ctx, NOW_CLOSE + 1237, dict(INPUTS)) == [] and len(ctx.calls) == n     # past the window: waits
+    base4 = {u: _market()["4h"] for u in uni}                           # the next close, same 4h bar
+    ctx.markets = {u: dict(_market(now=NOW_CLOSE + H), **{"4h": base4[u]}) for u in uni}
+    ctx.markets[uni[0]] = dict(_market(stretch=4.0, now=NOW_CLOSE + H), **{"4h": base4[uni[0]]})
+    n = len(ctx.calls)
+    out = _tick(ctx, NOW_CLOSE + H + 37, dict(INPUTS))
+    reads = [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"]
+    assert ctx.calls[n][0] == "strategy_get_clearinghouse_state"       # the account first, no gate reads
+    assert reads == uni[:70] and [(s["asset"], s["direction"]) for s in out] == [(uni[0], "SHORT")]
+    rec = ctx.state.last()
+    assert rec["gate"]["n"] == 80 and rec["retry"] == [bad] + uni[70:] and rec["lastSig"] == {uni[0].upper(): (NOW_CLOSE) * 1000}
+
+
+def test_a_close_seen_only_on_discarded_ticks_still_counts():
+    """The fake box's stuck run (one market always failing): every decided tick without a signal was discarded,
+    so the book holding SOL never reached ctx.state, its close went unseen, and SOL went out again inside the
+    2 hours the runtime refuses it. The scanner starts from its own last record, so the close counts."""
+    base4 = {u: _market()["4h"] for u in UNI}
+
+    def hour(k):
+        m = {u: dict(_market(now=NOW_CLOSE + k * H), **{"4h": base4[u]}) for u in UNI}
+        m["SOL"] = dict(_market(stretch=4.0, now=NOW_CLOSE + k * H), **{"4h": base4["SOL"]})
+        return m
+
+    ctx = _Ctx(hour(0), held={"SOL": "SHORT"}, fail={"DOGE"})
+    assert _tick(ctx, NOW_CLOSE + 90) == [] and ctx.state.last() is None    # SOL held; DOGE failed: discarded
+    ctx.held = {}                                                       # SOL closes in the next hour
+    for k in (1, 2):
+        ctx.markets = hour(k)
+        assert _tick(ctx, NOW_CLOSE + k * H + 90) == [] and ctx.state.last() is None, k
+    ctx.markets = hour(3)
+    assert [s["asset"] for s in _tick(ctx, NOW_CLOSE + 3 * H + 90)] == ["SOL"]   # 2 hours after the close
+    assert ctx.state.last()["closed"] == {"SOL": NOW_CLOSE * 1000}
+
+
+def test_at_58_s_a_read_the_gate_is_read_within_two_hours_of_the_4h_close():
+    """Ignas, 4 Dec (1243, 1b): at 58 s a read a tick starts 3 market reads after its account read, so the four
+    ticks inside the window read 12 of the 73 markets the gate needs (of 81), and before this fix the gate was
+    never read. Gate reads now go on past the window, 4 a tick with no account read and nothing sent: the gate
+    is read 1 h 40 min after the 4h close, and the bar's third 1h close decides with it. Every tick ends inside
+    its timeout."""
+    uni = list(INPUTS["universe"])
+    ctx = _Ctx({u: _market() for u in uni})
+    ctx.call_s = 58.0
+    t4, known = (NOW_CLOSE - H4) * 1000, None
+    for at in range(37, 2 * H, 300):
+        n, start, ctx.starts = len(ctx.calls), ctx.clock, []
+        assert _tick(ctx, NOW_CLOSE + at, dict(INPUTS)) == []
+        assert not ctx.starts or max(ctx.starts) - start + scan._CALL_S + scan._AFTER_S <= scan._TICK_S
+        if known is None:
+            kinds = [c[0] for c in ctx.calls[n:]]
+            inside = at % H <= scan._MAX_DELAY_S
+            assert kinds == (["strategy_get_clearinghouse_state"] + ["market_get_asset_data"] * 3 if inside
+                             else ["market_get_asset_data"] * 4), at
+            if (ctx.state.last() or {}).get("gate", {}).get("t4") == t4:
+                known = at
+    assert known == H + 2437                                            # 1 h 40 min 37 s after the 4h close
+    base4 = {u: _market()["4h"] for u in uni}
+    ctx.markets = {u: dict(_market(now=NOW_CLOSE + 2 * H), **{"4h": base4[u]}) for u in uni}
+    ctx.markets[uni[0]] = dict(_market(stretch=4.0, now=NOW_CLOSE + 2 * H), **{"4h": base4[uni[0]]})
+    out = _tick(ctx, NOW_CLOSE + 2 * H + 37, dict(INPUTS))
+    assert [(s["asset"], s["direction"]) for s in out] == [(uni[0], "SHORT")]
+    assert ctx.state.last()["gate"]["n"] == 76 and ctx.state.last()["gate"]["t4"] == t4
 
 
 def test_a_cold_gate_on_slow_reads_keeps_its_progress():
@@ -553,43 +661,56 @@ def test_at_the_worst_read_time_the_gate_fills_in_over_the_window():
     assert ctx.state.last()["done"] is True and ctx.state.last()["gate"]["n"] == 12
 
 
-def test_a_market_without_the_new_4h_bar_is_read_again():
-    """The gate takes a market once its reading holds the 4h bar that just closed; one that lags is read again."""
+def test_a_market_without_the_new_4h_bar_is_read_again_after_the_rest():
+    """The gate takes a market once its reading holds the 4h bar that just closed. One that lags is read again,
+    after every market not tried yet: at 60 s a read (3 reads a tick inside the window, 4 past it) the window
+    reads each market once, 10 of 12 hold the bar, 11 are needed, and the first tick past it reads the two."""
     mk = {u: _market() for u in UNI}
-    lag = _market()
-    lag["4h"] = lag["4h"][:-2] + lag["4h"][-1:]                         # the newest closed 4h bar is missing
-    mk["ETH"] = lag
+    mk["ETH"], mk["XRP"] = _stale(mk["ETH"]), _stale(mk["XRP"])
     ctx = _Ctx(mk)
-    ctx.call_s = float(scan._CALL_S)                                    # 3 market reads a tick
-    assert _tick(ctx, NOW_CLOSE + 37) == []
-    assert ctx.state.last()["gatePart"]["seen"] == ["BTC", "SOL"] and "ETH" in ctx.state.last()["pending"]
-    ctx.markets["ETH"] = _market()                                      # the bar has arrived
-    n, ctx.starts = len(ctx.calls), []
-    assert _tick(ctx, NOW_CLOSE + 337) == []
-    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == ["ETH", "HYPE", "xyz:NVDA"]
-    assert ctx.state.last()["gatePart"]["seen"] == sorted(["BTC", "SOL", "ETH", "HYPE", "xyz:NVDA"])
+    ctx.call_s = float(scan._CALL_S)
+    read = []
+    for at in (37, 337, 637, 937):
+        n = len(ctx.calls)
+        assert _tick(ctx, NOW_CLOSE + at) == []
+        read += [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"]
+        if at == 37:
+            assert ctx.state.last()["gatePart"]["seen"] == ["BTC", "SOL"] and "ETH" in ctx.state.last()["pending"]
+            ctx.markets["ETH"] = _market()                              # its bar arrives; read again after the rest
+    assert read == UNI and len(ctx.state.last()["gatePart"]["seen"]) == 10
+    ctx.markets["XRP"] = _market()
+    n = len(ctx.calls)
+    assert _tick(ctx, NOW_CLOSE + 1237) == []
+    assert ctx.calls[n:] == [("market_get_asset_data", "ETH"), ("market_get_asset_data", "XRP")]
+    assert ctx.state.last()["gate"]["n"] == 12
 
 
-def test_gate_progress_carries_into_the_next_1h_close_of_the_same_4h_bar():
-    """16 markets at 60 s a read: the window's four ticks read 12, short of the 15 the gate needs. The next
-    1h close falls in the same 4h bar, so its first tick reads the missing ones first, completes the gate and
-    decides what it read; the rest of that bar is read on the next ticks."""
+def test_gate_progress_carries_past_the_window_into_the_next_1h_close():
+    """16 markets at 60 s a read: the window's four ticks read 3 each after the account read, 12, short of the
+    15 the gate needs. The first tick past the window reads the other 4 with no account read and reads the gate;
+    the next 1h close of the same 4h bar decides with it from its first tick."""
     uni = UNI + ["ADA", "BNB", "LTC", "TRX"]
     inputs = _inputs(universe=uni, maxLev={u: 10 for u in uni})
     ctx = _Ctx({u: _market() for u in uni})
     ctx.call_s = float(scan._CALL_S)
-    for at in (37, 337, 637, 937, 1237):
+    for at in (37, 337, 637, 937):
         assert _tick(ctx, NOW_CLOSE + at, inputs) == []
     assert len(ctx.state.last()["gatePart"]["seen"]) == 12
+    n, start, ctx.starts = len(ctx.calls), ctx.clock, []
+    assert _tick(ctx, NOW_CLOSE + 1237, inputs) == []
+    assert ctx.calls[n:] == [("market_get_asset_data", u) for u in ("ADA", "BNB", "LTC", "TRX")]
+    assert max(ctx.starts) - start + scan._CALL_S + scan._AFTER_S <= scan._TICK_S
+    g = ctx.state.last()["gate"]
+    assert g["on"] is True and g["n"] == 16
     base4 = {u: _market()["4h"] for u in uni}                           # the same 4h bars, an hour later
     ctx.markets = {u: dict(_market(now=NOW_CLOSE + H), **{"4h": base4[u]}) for u in uni}
-    ctx.markets["LTC"] = dict(_market(stretch=-4.0, now=NOW_CLOSE + H), **{"4h": base4["LTC"]})
+    ctx.markets["SOL"] = dict(_market(stretch=-4.0, now=NOW_CLOSE + H), **{"4h": base4["SOL"]})
     n = len(ctx.calls)
     out = _tick(ctx, NOW_CLOSE + H + 37, inputs)
-    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == ["ADA", "BNB", "LTC"]
-    assert [(s["asset"], s["direction"]) for s in out] == [("LTC", "LONG")]
+    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == ["BTC", "ETH", "SOL"]
+    assert [(s["asset"], s["direction"]) for s in out] == [("SOL", "LONG")]
     rec = ctx.state.last()
-    assert rec["gate"]["n"] == 15 and rec["done"] is False and len(rec["retry"]) == 13 and "TRX" in rec["retry"]
+    assert rec["gate"] == g and rec["done"] is False and len(rec["retry"]) == 13
 
 
 def test_a_stale_series_counts_as_missing_in_one_tick():
@@ -644,19 +765,33 @@ def test_a_stale_series_counts_as_missing_when_the_gate_is_read_over_ticks():
     assert ctx.state.last()["gate"]["n"] == 81 and ctx.state.last()["done"] is True
 
 
-def test_a_bar_in_the_median_without_its_share_of_markets_leaves_the_gate_unread():
-    """The median uses only 4h bars that 90% of the universe holds. Two of twelve markets listed 100 4h bars
-    ago leave the oldest 50 of the 150 bars in ten markets (eleven needed): no gate, nothing sent, nothing
-    kept. With one of them, every bar is in eleven and the gate decides."""
+def test_a_market_missing_older_bars_is_read_again_for_those_bars_only():
+    """Ignas, 4 Dec (1243, scan.py:259): a market already in the gate's totals was never read again, so a hole
+    in its older 4h bars could not fill. The median uses only 4h bars that 90% of the universe holds: two of
+    twelve markets sending 115 4h bars leave the oldest 50 of the 150 in ten markets (eleven needed), so there
+    is no gate. The scanner keeps which bars each market lacks and reads only those markets again, adding the
+    bars they lacked and nothing twice: the gate equals one read of the final candles."""
     mk = {u: _market() for u in UNI}
     mk["SOL"] = _market(stretch=4.0)
     for u in ("ETH", "XRP"):
         mk[u] = dict(mk[u], **{"4h": mk[u]["4h"][-116:]})              # 115 closed 4h bars and the forming one
     ctx = _Ctx(mk)
-    assert _tick(ctx, NOW_CLOSE + 90) == [] and ctx.state.last() is None
-    assert ctx.summary.startswith("Gate not read:")
-    ctx.markets["XRP"] = _market()
+    assert _tick(ctx, NOW_CLOSE + 90) == []
+    rec = ctx.state.last()
+    assert rec["gathering"] is True and len(rec["gatePart"]["seen"]) == 12
+    assert {u: (min(v), max(v), len(v)) for u, v in rec["gatePart"]["gaps"].items()} == {
+        "ETH": (101, 150, 50), "XRP": (101, 150, 50)}
+    assert ctx.summary.startswith("Gate not read yet: 50 of the 150 4h bars before the one closing")
+    ctx.markets["XRP"] = _market()                                      # XRP's full history arrives
+    n = len(ctx.calls)
     assert [s["asset"] for s in _tick(ctx, NOW_CLOSE + 390)] == ["SOL"]
+    assert [c[1] for c in ctx.calls[n:] if c[0] == "market_get_asset_data"] == ["ETH", "XRP"]
+    g = ctx.state.last()["gate"]
+    once = _Ctx(dict(ctx.markets))                                      # one read of the same candles
+    _tick(once, NOW_CLOSE + 90)
+    g1 = once.state.last()["gate"]
+    assert g["n"] == g1["n"] == 12 and g["on"] is g1["on"] is True
+    assert math.isclose(g["avg"], g1["avg"], rel_tol=1e-12) and math.isclose(g["med"], g1["med"], rel_tol=1e-12)
 
 
 def test_the_window_is_checked_again_after_the_reads():

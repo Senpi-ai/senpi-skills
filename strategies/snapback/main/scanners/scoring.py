@@ -78,23 +78,27 @@ def atr_pct_by_time(bars4, atr_bars=14):
     return out
 
 
-def gate_sums_add(sums, atr_map, t4_ms, gate_bars=150):
-    """Fold one market's ATR/close at t4_ms and the gate_bars 4h bars before it into running totals.
+def gate_fold(sums, atr_map, t4_ms, offsets):
+    """Add one market's ATR/close at the 4h bars `offsets` bars before t4_ms to the running totals and
+    return the offsets its map does not hold, so a later read of that market adds those and only those.
 
     sums is {"i": [sum, count]} for the 4h bar i bars before t4_ms, small enough to keep in ctx.state
-    while the gate is read over several ticks. The scanner folds a market only when its map holds
+    while the gate is read over several ticks. The scanner folds a market in only when its map holds
     t4_ms: a series without the bar that just closed is stale and counts as missing."""
-    for i in range(gate_bars + 1):
+    missing = []
+    for i in offsets:
         v = atr_map.get(t4_ms - i * H4_MS)
-        if v is not None:
-            s = sums.setdefault(str(i), [0.0, 0])
-            s[0] += v
-            s[1] += 1
-    return sums
+        if v is None:
+            missing.append(i)
+            continue
+        s = sums.setdefault(str(i), [0.0, 0])
+        s[0] += v
+        s[1] += 1
+    return missing
 
 
 def gate_from_sums(sums, gate_bars=150, need=10):
-    """The market-wide volatility gate from gate_sums_add's running totals.
+    """The market-wide volatility gate from gate_fold's running totals.
 
     avg(i) = sum / count, the mean ATR/close of the markets holding the 4h bar i bars before the one
     that just closed. On when avg(0) > the median of avg(1..gate_bars). Returns (on, avg, median,

@@ -16,10 +16,24 @@ decides that bar again.
 
 Every 4h bar the gate compares, the one that just closed and the 150 before it, needs a reading from at
 least 90% of the universe. A market counts once its candles hold the bar that just closed; a stale
-series, one without it, counts as missing like a failed read. When one tick cannot get there inside its
-timeout (slow reads on a cold start, or stale candles), it keeps what it read: running totals for that
-4h bar and this 1h bar's readings, so the next tick reads only what is still missing.
+series, one without it, counts as missing like a failed read. A market whose older 4h history has holes
+is read again until they fill, and each bar it adds is counted once. One 4h bar's gate reads can span
+ticks: the 20 minutes after each 1h close (after the account read) and, while that gate is unknown, every
+other tick of the 4h bar too (gate reads only: no account read, no signals). The progress, running totals
+for that 4h bar and this 1h bar's readings, is in each tick's record. The scaffold discards a tick's
+ctx.state when a read in it failed and it sent no signal, so the scanner also keeps the last record it
+wrote (scan.py stays loaded between ticks) and starts from it: what a discarded tick read or decided still
+counts, the book it saw included. A restarted scanner starts from ctx.state.
+
+The bound: a read starts only if it can end, its retry included, 250 s into the tick, so at c seconds a
+read (60 s at most) a tick starts floor(190 / c) + 1 market reads, one fewer after an account read. The
+gate's reads go round the universe from where the last tick stopped, so every market is tried once before
+one that failed or lagged is tried again. At 60 s a read that is 44 reads an hour (3 in each of the four
+ticks inside the window, 4 in each of the other eight): all 81 markets are tried within 2 hours of the 4h
+close, so even the slowest reads, with up to 8 markets failing, leave the gate for the bar's last two 1h
+closes. At 2.7 s a read it takes two ticks.
 """
+import json
 import sys
 import time
 
@@ -35,6 +49,12 @@ _CALL_S = 60                 # the longest one read can take, its retry included
 _AFTER_S = 20                # the rest of the tick after the last read, with room to spare
 _MAX_MISSING_SHARE = 0.10    # each 4h bar the gate compares needs a reading from 90% of the universe
 _KEEP_MS = 48 * 3600 * 1000  # how long signal and close times are remembered
+_PENDING_KEYS = ("z", "sigma", "close", "n1", "n4", "live_max_lev")
+
+# The last record this scanner process wrote, per strategy wallet. The scaffold discards a tick's ctx.state when
+# an MCP read in it failed and it sent no signal (scan-contract.md); a record here is true as written (a read
+# that failed is listed to retry), so the next tick starts from it. Empty after a restart. Not in a dry run.
+_MEM = {}
 
 
 def _say(ctx, text):
@@ -51,6 +71,70 @@ def _hhmm(ms):
 def _need(n_uni):
     """Markets each 4h bar the gate compares must be in: 90% of the universe, and never fewer than 10."""
     return max(10, n_uni - int(n_uni * _MAX_MISSING_SHARE))
+
+
+def _gate_of(mem, t4):
+    """(on, avg, median, markets) from a stored gate, or None when it is not this 4h bar's."""
+    if not isinstance(mem, dict) or scoring._f(mem.get("t4"), -1) != t4 or not isinstance(mem.get("on"), bool):
+        return None
+    return mem["on"], scoring._f(mem.get("avg")), scoring._f(mem.get("med")), int(scoring._f(mem.get("n")))
+
+
+def _part_from(rec, t4):
+    """The gate progress a record holds for the 4h bar t4: the markets in the totals (seen), the totals,
+    the older bars each of those markets did not have yet (gaps), and where the next gate read starts in
+    the universe (next). Empty for any other 4h bar."""
+    p = rec.get("gatePart") if isinstance(rec, dict) and isinstance(rec.get("gatePart"), dict) else {}
+    if scoring._f(p.get("t4"), -1) != t4:
+        return {"seen": set(), "sums": {}, "gaps": {}, "next": 0}
+    return {
+        "seen": set(str(u) for u in (p.get("seen") or [])),
+        "sums": {str(k): [scoring._f(v[0]), int(scoring._f(v[1]))] for k, v in (p.get("sums") or {}).items()
+                 if isinstance(v, (list, tuple)) and len(v) == 2},
+        "gaps": {str(u): [int(scoring._f(i)) for i in v] for u, v in (p.get("gaps") or {}).items()
+                 if isinstance(v, list) and v},
+        "next": max(0, int(scoring._f(p.get("next"), 0))),
+    }
+
+
+def _save(ctx, rec, dry):
+    """Append rec to ctx.state and, outside a dry run, keep it as this process's last record."""
+    if not dry:
+        _MEM[str(getattr(ctx, "wallet", ""))] = json.loads(json.dumps(rec))
+    if ctx.state is not None:
+        try:
+            ctx.state.append(rec)
+        except Exception as exc:
+            print(f"{_TAG} WARNING: state append failed: {exc!r}", file=sys.stderr)
+
+
+def _part_json(part, t4):
+    return {"t4": t4, "seen": sorted(part["seen"]), "sums": {k: list(v) for k, v in part["sums"].items()},
+            "gaps": {u: list(v) for u, v in part["gaps"].items()}, "next": part["next"]}
+
+
+def _fold(part, fresh, t4, gate_bars):
+    """Fold this tick's 4h readings into the gate's totals. A market counts once its candles hold the 4h bar
+    that just closed; the older bars it lacks stay in gaps, so a later read adds those and only those.
+    Returns how many readings lacked the bar that just closed (stale)."""
+    stale = 0
+    for u, r in fresh.items():
+        atr = r.get("atr4") or {}
+        if u in part["gaps"]:
+            left = scoring.gate_fold(part["sums"], atr, t4, part["gaps"][u])
+            if left:
+                part["gaps"][u] = left
+            else:
+                del part["gaps"][u]
+        elif u not in part["seen"]:
+            if t4 not in atr:
+                stale += 1
+                continue
+            left = scoring.gate_fold(part["sums"], atr, t4, range(gate_bars + 1))
+            part["seen"].add(u)
+            if left:
+                part["gaps"][u] = left
+    return stale
 
 
 def _config(inputs):
@@ -175,21 +259,31 @@ def scan(inputs, ctx):
     t1 = scoring.last_closed_open_ms(now, 3600)        # the 1h bar being decided
     t4 = scoring.last_closed_open_ms(now, 14400)       # the last closed 4h bar
     close_s = t1 / 1000.0 + 3600
+    uni = cfg["universe"]
 
-    last = ctx.state.last() if ctx.state is not None else None
+    last = None if dry else _MEM.get(str(getattr(ctx, "wallet", "")))   # this process's last record first
+    if not isinstance(last, dict):
+        last = ctx.state.last() if ctx.state is not None else None
     last = last if isinstance(last, dict) else {}
     same_bar = scoring._f(last.get("bar"), -1) == t1
     gathering = same_bar and bool(last.get("gathering")) and not dry   # this bar waits for its gate's reads
     retry_pass = same_bar and not gathering and not last.get("done", True) and not dry
 
+    # The gate is fixed for a 4h bar: reuse it when this 4h bar's reading is known.
+    gate_mem = last.get("gate") if isinstance(last.get("gate"), dict) else {}
+    gate = None if dry else _gate_of(gate_mem, t4)
+
+    gate_only = False
     if not dry:
         if same_bar and not retry_pass and not gathering:
             _say(ctx, "Already decided the 1h close %s." % _hhmm(t1 + 3600000))
             return []
         if now - close_s > _MAX_DELAY_S:
-            _say(ctx, "Waiting for the next 1h close (the last one closed %d minutes ago)." % ((now - close_s) // 60))
-            return []
-    if not cfg["universe"]:
+            if gate is not None or not uni:
+                _say(ctx, "Waiting for the next 1h close (the last one closed %d minutes ago)." % ((now - close_s) // 60))
+                return []
+            gate_only = True        # past the 20 minutes with this 4h bar's gate unknown: read for the gate only
+    if not uni:
         _say(ctx, "No markets in the universe setting.")
         return []
 
@@ -197,18 +291,20 @@ def scan(inputs, ctx):
     held_prev = last.get("held") if isinstance(last.get("held"), dict) else {}
     last_sig = {k: int(v) for k, v in (last.get("lastSig") or {}).items() if t1 - scoring._f(v) < _KEEP_MS}
     closed = {k: int(v) for k, v in (last.get("closed") or {}).items() if t1 - scoring._f(v) < _KEEP_MS}
-    gate_mem = last.get("gate") if isinstance(last.get("gate"), dict) else {}
 
-    held = _account(ctx)
-    held_ok = held is not None
-    if not held_ok:
-        if not dry:
-            # The side cap and the held check need the book as it is now; an older one can let a fourth
-            # position onto a side. Nothing is recorded, so the next tick decides this bar again.
-            _say(ctx, "Account not read; the 1h close %s is decided on the next check." % _hhmm(t1 + 3600000))
-            print(f"{_TAG} account not read: no new signals until it is", file=sys.stderr)
-            return []
-        held = dict(held_prev)                        # dry run: validation only, nothing is sent
+    if gate_only:
+        held, held_ok = dict(held_prev), False        # nothing is sent past the window: no account read
+    else:
+        held = _account(ctx)
+        held_ok = held is not None
+        if not held_ok:
+            if not dry:
+                # The side cap and the held check need the book as it is now; an older one can let a fourth
+                # position onto a side. Nothing is recorded, so the next tick decides this bar again.
+                _say(ctx, "Account not read; the 1h close %s is decided on the next check." % _hhmm(t1 + 3600000))
+                print(f"{_TAG} account not read: no new signals until it is", file=sys.stderr)
+                return []
+            held = dict(held_prev)                    # dry run: validation only, nothing is sent
 
     # Closes since the last decision mirror the runtime's per-asset cooldown (dedupHours after a close).
     if held_ok and not retry_pass:
@@ -219,92 +315,85 @@ def scan(inputs, ctx):
             if ts == t1 - scoring.H_MS and u.upper() not in held:
                 closed[u.upper()] = t1        # signalled last bar, not held now: opened and closed, or never opened
 
-    # The gate is fixed for a 4h bar: reuse it when this 4h bar's reading is already known.
-    gate = None
-    if not dry and scoring._f(gate_mem.get("t4"), -1) == t4 and isinstance(gate_mem.get("on"), bool):
-        gate = (gate_mem["on"], scoring._f(gate_mem.get("avg")), scoring._f(gate_mem.get("med")),
-                int(scoring._f(gate_mem.get("n"))))
-    # The gate's reads so far when they span ticks: this 4h bar's running totals and the markets already in
-    # them (gatePart), and this 1h bar's readings (pending).
-    part = last.get("gatePart") if isinstance(last.get("gatePart"), dict) else {}
-    if dry or gate is not None or scoring._f(part.get("t4"), -1) != t4:
-        part = {}
-    seen = set(part.get("seen") or [])
-    sums = {str(k): [scoring._f(v[0]), int(scoring._f(v[1]))] for k, v in (part.get("sums") or {}).items()
-            if isinstance(v, (list, tuple)) and len(v) == 2}
-    pend = last.get("pending") if gathering and isinstance(last.get("pending"), dict) else {}
+    # Progress so far: this 4h bar's gate totals (gatePart) and this 1h bar's readings (pending).
+    part = _part_from(last if gate is None and not dry else {}, t4)
+    pend = dict(last["pending"]) if gathering and not gate_only and isinstance(last.get("pending"), dict) else {}
+    gate_reads = []
     if retry_pass:
-        targets = [u for u in cfg["universe"] if u in set(last.get("retry") or [])]
-    elif gate is not None and not gate[0]:
-        targets = []                                  # gate off for this whole 4h bar: no market reads needed
+        targets = [u for u in uni if u in set(last.get("retry") or [])]
+    elif gate is not None:
+        targets = [u for u in uni if u not in pend] if gate[0] else []   # gate off for this 4h bar: no reads
     else:
-        todo = [u for u in cfg["universe"] if u not in pend or u not in seen]
-        targets = [u for u in todo if u not in seen] + [u for u in todo if u in seen]   # the gate's gaps first
+        # The gate's reads first: markets not in its totals yet or still missing older bars, going round the
+        # universe from where the last tick stopped, so one that fails or lags is tried again only after the
+        # rest; then (inside the window) this 1h bar's readings.
+        k = part["next"] % len(uni)
+        gate_reads = [u for u in uni[k:] + uni[:k] if u not in part["seen"] or u in part["gaps"]]
+        targets = gate_reads + ([] if gate_only else [u for u in uni if u in part["seen"] and u not in part["gaps"]
+                                                      and u not in pend])
     need_4h = gate is None
 
-    readings, failed = {}, []
+    readings, failed, in_round = {}, [], set(gate_reads)
     for u in targets:
         if time.monotonic() - t0 + _CALL_S + _AFTER_S > _TICK_S:
             failed.append(u)                          # no time left to finish this read: next tick
             continue
+        if u in in_round:
+            part["next"] = uni.index(u) + 1           # the next tick's gate reads start after this one
         r = _market(ctx, u, now, cfg, t1, need_4h)
         if r is None:
             failed.append(u)
         else:
             readings[u] = r
     fresh = dict(readings)                            # this tick's reads
-    for u, r in pend.items():                         # earlier ticks of this bar, while the gate was read
+    for u, r in pend.items():                         # earlier ticks of this bar
         if u not in readings and isinstance(r, dict):
             readings[u] = dict(r, atr4=None)
 
+    n_uni, need = len(uni), _need(len(uni))
+    holding = stale = 0
     if need_4h:
-        # One rule whether the reads take one tick or several: a market counts once, when its reading holds
-        # the 4h bar that just closed. A stale series (one without it) counts as missing, like a failed read,
-        # and is read again; the markets that do hold it are compared with themselves across every bar.
-        n_uni, need = len(cfg["universe"]), _need(len(cfg["universe"]))
-        stale = 0
-        for u, r in fresh.items():
-            if u in seen:
-                continue
-            if r["atr4"] and t4 in r["atr4"]:
-                scoring.gate_sums_add(sums, r["atr4"], t4, cfg["gate_bars"])
-                seen.add(u)
-            else:
-                stale += 1
-        holding = len(seen & set(cfg["universe"]))
+        # One rule whether the reads take one tick or several: see _fold. Every bar compared needs `need`.
+        stale = _fold(part, fresh, t4, cfg["gate_bars"])
+        holding = len(part["seen"] & set(uni))
+        gate = scoring.gate_from_sums(part["sums"], cfg["gate_bars"], need) if holding >= need else None
+        if gate is not None:
+            gate_mem = {"t4": t4, "on": gate[0], "avg": gate[1], "med": gate[2], "n": gate[3]}
+
+    if gate is None:
+        thin = sum(1 for i in range(1, cfg["gate_bars"] + 1) if part["sums"].get(str(i), [0.0, 0])[1] < need)
         if holding < need:
-            _say(ctx, "Gate not read yet: %d of %d markets hold the 4h bar closing %s (%d needed); the next "
-                 "check reads the rest." % (holding, n_uni, _hhmm(t4 + 4 * 3600000), need))
-            print(f"{_TAG} gate not read yet: {holding} of {n_uni} markets hold the 4h bar, {need} needed; this "
-                  f"tick {len(failed)} not read, {stale} without the bar", file=sys.stderr)
-            if not dry and ctx.state is not None:
-                try:
-                    ctx.state.append({
-                        "bar": t1,
-                        "gathering": True,
-                        "done": False,
-                        "retry": [],
-                        "gate": gate_mem,
-                        "gatePart": {"t4": t4, "seen": sorted(seen), "sums": sums},
-                        "pending": {u: {k: r.get(k) for k in ("z", "sigma", "close", "n1", "n4", "live_max_lev")}
-                                    for u, r in readings.items()},
-                        "held": dict(held_prev),
-                        "lastSig": last_sig,
-                        "closed": closed,
-                        "signals": [],
-                    })
-                except Exception as exc:
-                    print(f"{_TAG} WARNING: state append failed: {exc!r}", file=sys.stderr)
-            return []
-        gate = scoring.gate_from_sums(sums, cfg["gate_bars"], need)
-        if gate is None:
-            # Every bar in the median needs the same share: thin history (new listings, gaps) leaves no reading.
-            _say(ctx, "Gate not read: a 4h bar of the %d before the one closing %s is in fewer than %d of %d "
-                 "markets; retrying." % (cfg["gate_bars"], _hhmm(t4 + 4 * 3600000), need, n_uni))
-            print(f"{_TAG} gate not read for 4h bar {_hhmm(t4)}: a bar in its median is in fewer than {need} "
-                  f"markets", file=sys.stderr)
-            return []
-        gate_mem = {"t4": t4, "on": gate[0], "avg": gate[1], "med": gate[2], "n": gate[3]}
+            why = "%d of %d markets hold the 4h bar closing %s (%d needed)" % (
+                holding, n_uni, _hhmm(t4 + 4 * 3600000), need)
+        else:
+            why = "%d of the %d 4h bars before the one closing %s are in fewer than %d of %d markets" % (
+                thin, cfg["gate_bars"], _hhmm(t4 + 4 * 3600000), need, n_uni)
+        _say(ctx, "Gate not read yet: %s; the next check reads the rest%s." % (
+            why, ", no signal past the 20 minutes after the close" if gate_only else ""))
+        print(f"{_TAG} gate not read yet: {holding} of {n_uni} markets hold the 4h bar, {need} needed, {thin} older "
+              f"bars short; this tick {len(fresh)} read, {len(failed)} not, {stale} without the bar, "
+              f"{len(part['gaps'])} with older bars missing", file=sys.stderr)
+        if not dry:
+            if gate_only:                             # past the window: the bar's own record, with the progress
+                rec = {k: v for k, v in last.items() if k != "recorded_at"}
+            else:
+                rec = {"bar": t1, "gathering": True, "done": False, "retry": [], "held": dict(held_prev),
+                       "lastSig": last_sig, "closed": closed, "signals": [],
+                       "pending": {u: {k: r.get(k) for k in _PENDING_KEYS} for u, r in readings.items()}}
+            rec["gate"] = gate_mem
+            rec["gatePart"] = _part_json(part, t4)
+            _save(ctx, rec, dry)
+        return []
+    if gate_only:
+        _say(ctx, "Gate read for the 4h bar closing %s: %s, 4h ATR %.3f%% vs median %.3f%% (%d mkts); the next "
+             "1h close uses it." % (_hhmm(t4 + 4 * 3600000), "ON" if gate[0] else "off", gate[1] * 100,
+                                    gate[2] * 100, gate[3]))
+        print(f"{_TAG} gate read past the window for 4h bar {_hhmm(t4)}: {'ON' if gate[0] else 'off'} "
+              f"({len(fresh)} read this tick)", file=sys.stderr)
+        rec = {k: v for k, v in last.items() if k not in ("recorded_at", "gatePart")}
+        rec["gate"] = gate_mem
+        _save(ctx, rec, dry)
+        return []
     on, g_avg, g_med, g_n = gate
 
     # On a retry pass, this bar's earlier signals may not show in the book yet: count them as held.
@@ -426,9 +515,5 @@ def scan(inputs, ctx):
             tail = "; no signal"
         _say(ctx, head + tail)
 
-    if ctx.state is not None:
-        try:
-            ctx.state.append(record)
-        except Exception as exc:
-            print(f"{_TAG} WARNING: state append failed: {exc!r}", file=sys.stderr)
+    _save(ctx, record, dry)
     return out
