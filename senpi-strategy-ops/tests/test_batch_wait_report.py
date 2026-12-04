@@ -66,3 +66,31 @@ class QuoteHead(unittest.TestCase):
                                   {1000.0: ([10.0] * 7, 70.0)}, design_label="standard")
         self.assertIn("7 versions: 6 variations plus standard, the strategy as it is.", text.splitlines()[0])
         self.assertIn("All 7", text)
+
+
+class NoRoom(unittest.TestCase):
+    UPGRADE = ("[BOX_UPGRADE] This simulation needs more memory than your box has room for. The box holds 960 MB "
+               "of scanner reserves and this one needs 64 MB more, which does not fit its 4 GB. Nothing was created.")
+
+    def test_a_row_the_box_had_no_room_for_reads_as_plain_words(self):
+        rows = [_row("a", sid="simulation-1"), _row("b", status="BOX_UPGRADE", phase=None, detail=self.UPGRADE)]
+        code, out = _run(rows)
+        self.assertEqual(code, deploy.BATCH_NOT_STARTED)
+        self.assertNotIn("BOX_UPGRADE", out)
+        self.assertNotIn("MB", out)
+        self.assertIn("  b: did not start — no room on the box (below)", out)
+        self.assertIn("Your box has room for 1 of these 2 simulations, not all of them, next to what already runs. "
+                      "To make room, stop a running simulation or start fewer at once. Paying accounts get a bigger "
+                      "box: top up credits or subscribe at senpi.ai. Those did not start.", out)
+
+    def test_a_row_refused_while_the_box_is_raised_keeps_the_reason_and_the_wait(self):
+        raising = ("[BOX_MEMORY] The box holds 960 MB of scanner reserves and this one needs 64 MB more, which does "
+                   "not fit its 4 GB. Your box is being raised to 16 GB because you bought credits. That usually "
+                   "takes a minute or two; if it still does not fit after 10 minutes, it can take up to an hour. Try "
+                   "again in 2 minutes. Nothing was created.")
+        _code, out = _run([_row("a", sid="simulation-1"), _row("b", status="BOX_MEMORY", phase=None, detail=raising)])
+        self.assertNotIn("MB", out)
+        self.assertIn("Your box has room for 1 of these 2 simulations, not all of them, next to what already runs. "
+                      "Your box is being raised to 16 GB because you bought credits. That usually takes a minute or "
+                      "two; if it still does not fit after 10 minutes, it can take up to an hour. Try again in 2 "
+                      "minutes, or start fewer at once. Those did not start.", out)

@@ -69,6 +69,12 @@ class Call(unittest.TestCase):
                                                       "senpi.simulations.startBatch",
                                                       "senpi.simulations.batchStatus"])
 
+    def test_a_scanners_read_goes_through_the_gateway(self):
+        params = {"runtimeId": "hawk-0ad6ed-1-main-simulation", "limit": 3}
+        code, _, err = self._main("call", "senpi.getScanners", "--params", json.dumps(params))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.calls[0][:2], ("senpi.getScanners", params))
+
     def test_a_batch_start_gets_the_start_timeout_not_the_read_one(self):
         self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1", "userSaidYes": true}')
         self.assertEqual(self.calls[0][2], deploy.START_RPC_MS)
