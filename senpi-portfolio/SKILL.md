@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.40.5"
+  version: "1.40.6"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -193,8 +193,8 @@ positions.** Each strategy is an isolated sub-wallet; **no strategy trades from 
 
 `total_withdrawable` from the portfolio API is **idle-in-strategies** (bucket 2) — the unused margin
 summed across strategy wallets. **It is NOT idle cash in the embedded wallet.** When you say "$X is
-idle," **always say *where*** — "$X idle in the embedded wallet, ready to deploy or withdraw" vs. "$Y
-sitting in strategy wallets waiting for signals."
+idle," **always say *where*** — "$X idle in the embedded wallet" vs. "$Y in strategy wallets."
+Withdrawable: `embedded_wallet.idle_hl_usdc`.
 
 ### Cross-DEX: main and xyz are ONE wallet, not two
 
@@ -210,7 +210,7 @@ Every dollar is in exactly one of **three buckets** — and the #1 mistake is co
 
 | Bucket | What it is | Engine field |
 |---|---|---|
-| **Idle in embedded** | Truly free cash in the main wallet — HL perps USDC + HL spot USDC + EVM USDC (all three legs). Only the Hyperliquid legs can fund strategies — EVM USDC does not bridge in (deposit via the funding card lands on Hyperliquid). Withdraw any of it to your bank. | `totals.idle_in_embedded` |
+| **Idle in embedded** | Truly free cash in the main wallet — HL perps USDC + HL spot USDC + EVM USDC (all three legs). Only the Hyperliquid legs can fund strategies — EVM USDC does not bridge in (deposit via the funding card lands on Hyperliquid). Only `idle_hl_usdc` is withdrawable in the app. | `totals.idle_in_embedded` |
 | **Idle in strategies** | Free margin sitting *inside* a strategy wallet, not yet in a position — waiting for a signal. | `totals.idle_in_strategies` |
 | **Deployed in positions** | Margin actively backing open trades. | `totals.deployed_in_positions` |
 

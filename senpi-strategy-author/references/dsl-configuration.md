@@ -7,7 +7,8 @@ The DSL (Dynamic Stop-Loss) manages exit logic for open perpetual positions. It 
 ## Presets
 
 **Presets live in [`dsl-presets.yaml`](dsl-presets.yaml) — that file is the only copy.** Copy the
-chosen preset's `dsl_preset:` block verbatim; never hand-roll a ladder. Which preset suits which
+chosen preset's `dsl_preset:` block for its fields and structure, then fit its numbers to the strategy's
+leverage and markets ([`fitting-the-exit.md`](fitting-the-exit.md)); never invent a field. Which preset suits which
 thesis, and how to explain the result to the user, is in
 [`explaining-the-exit.md`](explaining-the-exit.md).
 
