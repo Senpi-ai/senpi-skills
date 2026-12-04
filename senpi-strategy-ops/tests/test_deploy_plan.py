@@ -2104,12 +2104,21 @@ class FirstBatchWords(unittest.TestCase):
                "of scanner reserves and this one needs 64 MB more, which does not fit its 4 GB. Larger boxes are for "
                "accounts that pay: top up credits or subscribe at senpi.ai. Nothing was created.")
 
-    def _box_refuses(self, reason, refused):
+    # The runtime's rows at 01837b32 (batch.ts boxRefusal, box-status.ts boxResizingSentence).
+    FACT = ("The box holds 960 MB of scanner reserves and this one needs 64 MB more, which does not fit its "
+            "4 GB.")
+    RAISING = (f"[BOX_MEMORY] {FACT} Your box is being raised to 16 GB because auto top-up is on. That usually "
+               "takes a minute or two; if it still does not fit after 10 minutes, it can take up to an hour. "
+               "Try again in 2 minutes. Nothing was created.")
+    UNCHECKED = (f"[BOX_MEMORY] {FACT} The box's size could not be checked: the orchestrator could not be "
+                 "reached (fetch failed). Nothing was created.")
+
+    def _box_refuses(self, reason, refused, detail=None):
         def quote(params):
             ans = _batch_quote(params)
             for row in ans["payload"]["rows"]:
                 if row["label"] in refused:
-                    row.update(status="would_refuse", reason=reason, detail=self.UPGRADE)
+                    row.update(status="would_refuse", reason=reason, detail=detail or self.UPGRADE)
                     row.pop("creditsPerHour")
             ans["payload"]["box"] = {"beforeGb": 4}
             return ans
@@ -2148,6 +2157,31 @@ class FirstBatchWords(unittest.TestCase):
         self.assertIn("Your box (4 GB) has room for 1 of these 2 simulations, not all of them, next to what already "
                       "runs. To make room, stop a running simulation or start fewer at once. Paying accounts get a "
                       "bigger box: top up credits or subscribe at senpi.ai. Nothing was started.", err)
+
+    def test_a_box_being_raised_keeps_the_reason_and_the_wait(self):
+        self._box_refuses("BOX_MEMORY", {"wider-stop"}, self.RAISING)
+        _code, _out, err = self._catalog()
+        self.assertNotIn("[BOX_MEMORY]", err)
+        self.assertNotIn("MB", err)
+        self.assertIn("Your box (4 GB) has room for 1 of these 2 simulations, not all of them, next to what already "
+                      "runs. Your box is being raised to 16 GB because auto top-up is on. That usually takes a "
+                      "minute or two; if it still does not fit after 10 minutes, it can take up to an hour. Try "
+                      "again in 2 minutes, or start fewer at once. Nothing was started.", err)
+
+    def test_a_box_whose_size_could_not_be_checked_gets_the_generic_line(self):
+        self._box_refuses("BOX_MEMORY", {"wider-stop"}, self.UNCHECKED)
+        _code, _out, err = self._catalog()
+        self.assertNotIn("orchestrator", err)
+        self.assertIn("Your box (4 GB) has room for 1 of these 2 simulations, not all of them, next to what already "
+                      "runs. It is being made bigger or its size could not be checked: try again in a few minutes, "
+                      "or start fewer at once. Nothing was started.", err)
+
+    def test_an_upgrade_row_ignores_a_raise_sentence(self):
+        self._box_refuses("BOX_UPGRADE", {"wider-stop"}, self.RAISING)
+        _code, _out, err = self._catalog()
+        self.assertNotIn("being raised", err)
+        self.assertIn("To make room, stop a running simulation or start fewer at once. Paying accounts get a bigger "
+                      "box: top up credits or subscribe at senpi.ai. Nothing was started.", err)
 
     def test_a_box_at_its_largest_says_so(self):
         self._box_refuses("BOX_FULL", {"pickier", "wider-stop"})
