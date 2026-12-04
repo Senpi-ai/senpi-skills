@@ -272,7 +272,10 @@ class Plan(unittest.TestCase):
         _, _, err = self._run("hawk")
         self.assertIn("`deploy.py settings hawk` lists its settings", err)
         self.assertIn("--variant 'Control|-|the strategy as it is'", err)
-        self.assertIn("do not show this plan", err[err.find("Show it and end your turn"):])
+        # One order, not two: the test comes first, and showing this plan is tied to an ask for this simulation.
+        self.assertLess(err.index("do not show this plan"), err.index("Show it and end your turn"))
+        self.assertIn('("simulate hawk", "simulate hawk with $50"), one simulation is what they asked for: Show it',
+                      err)
         # Not when the plan already holds versions, or quotes a package of the user's own.
         self.assertNotIn("three to ten variations", self._catalog()[2])
         self.assertNotIn("three to ten variations", self._run(str(_write_pkg(self.root)))[2])

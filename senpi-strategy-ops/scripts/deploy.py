@@ -3718,14 +3718,17 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
     return "\n".join(lines)
 
 
-# The last note when plan quotes a catalog strategy alone. A catalog pick reaches plan from discover
-# without the author skill, which is where the test is described.
-PLAN_ONE_NOTE = ("This plan is one simulation, with nothing beside it to compare: right when one simulation is "
-                 "what the user asked for. If they chose to simulate this strategy first, before live, and did "
-                 "not ask for just one, they get the test instead, the strategy as it is next to three to ten "
-                 "variations: do not show this plan. `deploy.py settings {ref}` lists its settings; pick the "
-                 "variations, one change each, and run plan again with --design, --trades, one --variant each "
-                 "and --variant 'Control|-|the strategy as it is'.")
+# Leads the order to show the plan when plan quotes a catalog strategy alone, so the agent reads one order,
+# by what the user asked. A catalog pick reaches plan from discover without the author skill, which is where
+# the test is described.
+PLAN_ONE_NOTE = ("This plan is one simulation, with nothing beside it to compare. If the user chose simulating "
+                 "before going live (\"simulate first\", \"simulate it first\", said with their pick or in "
+                 "answer to \"go live now, or simulate first?\"), they get the test instead, the strategy as it "
+                 "is next to three to ten variations: do not show this plan. `deploy.py settings {ref}` lists "
+                 "its settings; pick the variations, one change each, and run plan again with --design, "
+                 "--trades, one --variant each and --variant 'Control|-|the strategy as it is'.\n"
+                 "If they asked to simulate this strategy (\"simulate {ref}\", \"simulate {ref} with $50\"), "
+                 "one simulation is what they asked for: ")
 
 
 def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=None):
@@ -4053,8 +4056,9 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
               f"plan and starts nothing unless their credits cover it then. They can top up credits at senpi.ai"
               + (f", or pick {short[0]} of them: then run plan again with only those --variant lines and "
                  f"--new-request." if short[0] else "."), file=sys.stderr)
-    print("\n" + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from),
-          file=sys.stderr)
+    lone = not (variants or design_label or local or replaces or a.forked_from)
+    print("\n" + (PLAN_ONE_NOTE.format(ref=shlex.quote(a.package)) if lone else "")
+          + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from), file=sys.stderr)
     if running:
         print("The strategy as it is already runs as a simulation, so this plan starts only the variations "
               "beside it. Never start the strategy as it is again for this plan.", file=sys.stderr)
@@ -4065,8 +4069,6 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     for rep in replaces if isinstance(replaces, list) else [replaces] if replaces else []:
         print(f"Never close {rep['id']} yourself, before or after: that start stops it once the new one "
               f"runs.", file=sys.stderr)
-    if not (variants or design_label or local or replaces or a.forked_from):
-        print(PLAN_ONE_NOTE.format(ref=shlex.quote(a.package)), file=sys.stderr)
     _write_plan_record(a.package, list(quotes), variants, local, quotes, a.forked_from, design_label, replaces,
                        legs=len(books) or 1, baseline=with_design)
     return 0
