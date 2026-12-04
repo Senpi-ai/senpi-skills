@@ -14,8 +14,9 @@
    no book, never an empty one), signals only in the
    first 20 minutes after the close (checked again after the reads, and each expires with the window),
    the worst-case tick ends inside the timeout and the markets it did not reach are read by the next tick
-   (81 markets at 3 s a read all trade), a failed or stale read never stops the others, a market the
-   window left unread is read first the hour after, the ledger reaches a real exit, the dry run reads.
+   (81 markets at 3 s a read all trade), a failed or stale read never stops the others, a read without the
+   new hour is read again inside the window, a market the window left unread is read first the hour after,
+   the ledger reaches a real exit, the dry run reads.
 
 Run: python3 -B -m pytest strategies/petrel/tests -q
 """
@@ -366,7 +367,7 @@ def test_the_short_side_and_a_held_market_under_either_spelling(monkeypatch):
 
 def test_one_computation_per_closed_hour(monkeypatch):
     st = _State()
-    mcp = _MCP({"xyz:GOLD": _storm_sweep(1)})
+    mcp = _MCP({"xyz:GOLD": _storm_sweep(1), "BTC": _series(BAR + H, seed=3)})   # both have the new hour
     _run(monkeypatch, mcp, st, BAR + H + 60_000, switchEnabled=False)
     n = len(mcp.calls)
     assert _run(monkeypatch, mcp, st, BAR + H + 900_000, switchEnabled=False) == []
@@ -398,7 +399,7 @@ def test_a_failed_or_stale_read_never_stops_the_others(monkeypatch):
     assert [s["asset"] for s in out] == ["xyz:GOLD"]
     st = _State()
     assert _run(monkeypatch, _MCP(series, stale=("BTC",)), st, BAR + H + 60_000, switchEnabled=False)
-    assert "BTC" not in st.log[-1]["m"]                       # a stale market catches up next hour
+    assert "BTC" not in st.log[-1]["m"] and st.log[-1]["todo"] == ["BTC"]   # a stale market: read again next tick
     # The scaffold throws away a tick that returns [] after a failed read, so the hour stays open. A market
     # that keeps failing is skipped after two tries this hour, so a later tick closes it for the others.
     st2, mcp = _State(), _MCP({"xyz:GOLD": _series(BAR + H), "BTC": _series(BAR + H, seed=3)}, fail=("BTC",))
@@ -629,6 +630,33 @@ def test_a_read_that_failed_once_is_tried_again_by_the_next_tick(monkeypatch):
     assert _run(monkeypatch, mcp, st, BAR + H + 360_000, switchEnabled=False) == []
     assert [a["asset"] for t, a in mcp.calls[n:] if t == "market_get_asset_data"] == ["BTC"]
     assert st.log[-1]["todo"] == [] and st.log[-1]["m"]["BTC"]["t"] == BAR
+
+
+def test_a_read_without_the_new_hour_is_read_again_inside_the_window(monkeypatch):
+    """Ignas's question on #1248 (asked of Snapback; Petrel had the same gap): a successful read can come back
+    without the hour that just closed. The hour then settled that market, so its setup was never sent. Now it
+    stays on the hour's list and a later tick inside the 20 minutes reads it again; past them, nothing is sent
+    and the ledger still steps."""
+    series = {"xyz:GOLD": _storm_sweep(1), "BTC": _series(BAR + H, seed=3)}
+    st, mcp = _State(), _MCP(series, stale=("xyz:GOLD",))
+    assert _run(monkeypatch, mcp, st, BAR + H + 60_000, switchEnabled=False) == []        # 12:01: GOLD lacks 11:00
+    assert st.log[-1]["bar"] == BAR and st.log[-1]["todo"] == ["xyz:GOLD"] and "xyz:GOLD" not in st.log[-1]["m"]
+    mcp.stale, n = (), len(mcp.calls)
+    out = _run(monkeypatch, mcp, st, BAR + H + 360_000, switchEnabled=False)               # 12:06: it is there now
+    assert [a["asset"] for t, a in mcp.calls[n:] if t == "market_get_asset_data"] == ["xyz:GOLD"]
+    assert [(s["asset"], s["direction"]) for s in out] == [("xyz:GOLD", "LONG")]
+    assert st.log[-1]["todo"] == [] and st.log[-1]["m"]["xyz:GOLD"]["tr"]["t0"] == BAR
+    # without the new hour all through the window: read again at every tick inside it, then nothing is sent
+    st, mcp = _State(), _MCP(series, stale=("xyz:GOLD",))
+    for k in range(4):                                                                     # 12:01, :06, :11, :16
+        assert _run(monkeypatch, mcp, st, BAR + H + 60_000 + k * 300_000, switchEnabled=False) == []
+    assert sum(1 for t, a in mcp.calls if t == "market_get_asset_data" and a["asset"] == "xyz:GOLD") == 4
+    assert st.log[-1]["todo"] == ["xyz:GOLD"]
+    mcp.stale = ()
+    assert _run(monkeypatch, mcp, st, BAR + H + 1_260_000, switchEnabled=False) == []     # 12:21: past the window
+    assert st.log[-1]["todo"] == [] and st.log[-1]["m"]["xyz:GOLD"]["tr"]["t0"] == BAR    # the ledger still steps
+    n = len(mcp.calls)
+    assert _run(monkeypatch, mcp, st, BAR + H + 1_560_000, switchEnabled=False) == [] and len(mcp.calls) == n
 
 
 def test_a_market_the_window_left_unread_is_read_first_the_hour_after(monkeypatch):

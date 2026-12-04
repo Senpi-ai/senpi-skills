@@ -20,10 +20,11 @@ first 20 minutes after the close, checked again after the reads, and each one ex
 ends.
 
 An hour can take more than one tick. A read starts only if it can end inside the tick's timeout; the
-markets a tick does not reach (or whose read failed once) stay on the hour's list in ctx.state, and the
-next tick reads only those. The hour is done when the list is empty or its 20-minute window has closed;
-after that, ticks read nothing until the next close. A new hour reads the markets furthest behind first,
-so a market the window left unread is read first the hour after.
+markets a tick does not reach (or whose read failed once, or came back without the hour that just closed)
+stay on the hour's list in ctx.state, and the next tick reads only those. The hour is done when the list
+is empty or its 20-minute window has closed; after that, ticks read nothing until the next close. A new
+hour reads the markets furthest behind first, so a market the window left unread is read first the hour
+after.
 
 The ledger is why the switch can be exact: each signal is judged on the bar it fired, with the full
 hourly read of that moment, and its outcome is stepped on every later closed bar. A cold start (a new
@@ -347,7 +348,8 @@ def scan(inputs, ctx):
             continue
         notes[asset] = note
         if note == "stale":
-            stale += 1                             # read, without the new hour: it catches up next hour
+            stale += 1
+            left.append(asset)                     # read, without the new hour yet: the next tick reads it again
             continue
         markets[asset] = rec
         closed.extend(rows)
