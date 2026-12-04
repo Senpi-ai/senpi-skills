@@ -124,12 +124,7 @@ they want, rank the eligible set, and recommend in a natural voice. It must neve
 - **After a pick, ask how they want to start.** Simulate it first (recommended): the pick as it is, the control,
   next to three to ten variations of its settings, on the live market with virtual money, so real money goes to
   the one that did best. Or live as it is. Their call, unless they already asked for live (author's Start here).
-- **"Simulate first" is that test, and you build it.** `deploy.py plan <id>` with no `--variant` quotes one
-  simulation, with nothing to compare it to: that is for a user who asked for one ("simulate Hawk with $50").
-  For the test, read the pick's settings (senpi-strategy-ops: `deploy.py settings <id>`), choose three to ten
-  variations by how much it leaves open, one change each (author's `references/variations.md` says what to
-  vary and what never to), and quote them in one `deploy.py plan <id>` with `--design`, `--trades`, a
-  `--variant` each and `--variant "Control|-|the strategy as it is"`. Relay what it prints as given.
+  "Simulate first" is that test, and you build it: `deploy.py plan <id>` alone is one simulation.
 
 ## How to run the engine
 

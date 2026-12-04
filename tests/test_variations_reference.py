@@ -42,11 +42,10 @@ def test_a_proposed_test_of_a_catalog_strategy_passes_the_control():
 
 def test_a_catalog_pick_simulated_first_gets_the_test_not_one_simulation():
     # A catalog pick goes from discover to ops without the author skill, so the rule sits on that path:
-    # in discover and in ops Step 0.75 (and in the note plan prints, pinned in ops' own plan tests).
+    # one sentence in discover, ops Step 0.75, and the note plan prints (pinned in ops' own plan tests),
+    # which carries the how.
     discover = " ".join(_read("senpi-strategy-discover/SKILL.md").split())
-    assert '**"Simulate first" is that test, and you build it.**' in discover
-    assert "`deploy.py plan <id>` with no `--variant` quotes one simulation" in discover
-    assert '--variant "Control|-|the strategy as it is"' in discover
+    assert '"Simulate first" is that test, and you build it: `deploy.py plan <id>` alone is one simulation.' in discover
     ops = _read("senpi-strategy-ops/SKILL.md")
     assert "(as is + 3–10 variations you pick, each a `--variant`)" in ops
     assert '("simulate Hawk with $50"; "simulate it first" is the test above)' in ops
