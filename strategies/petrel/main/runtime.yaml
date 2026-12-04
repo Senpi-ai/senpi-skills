@@ -94,10 +94,11 @@ actions:
         scanner: petrel_main_signals
 
 # ── EXIT (DSL only) ───────────────────────────────────────────────────────────────────────
-# Every threshold is ROE (% of margin); in PRICE it is ROE / leverage, and the scanner picks the leverage
-# so 20% ROE is the signal's stop distance (1R). So the ladder is in R on every market: the first floor
-# arms at +1R and keeps 10% of the best gain, then 50% from +2R and 85% from +3R. The switch replays
-# exactly this ladder on its hypothetical trades (scoring.LADDER_ROE; the tests pin the two together).
+# Every threshold is ROE (% of margin); in PRICE it is ROE / leverage, and the scanner picks the whole
+# leverage (capped by the market) that puts 20% ROE nearest the signal's stop distance (1R = 20% ROE). So
+# the ladder is in R on every market: the first floor arms at +1R and keeps 10% of the best gain, then 50%
+# from +2R and 85% from +3R. The switch replays exactly this exit on its hypothetical trades, at the
+# leverage each signal carries (scoring.LADDER_ROE, scoring.exit_risk; the tests pin them together).
 # Clock cuts are OFF: the DSL decides every exit.
 exit:
   engine: dsl

@@ -6,14 +6,16 @@ then every market in `universe` once (hourly and 4-hour candles in one call) and
   - looks for the signal on that bar (scoring.candidate): a storm (VS >= vsMin) and a sweep of the 24-hour
     low (high) by pierceSigma daily sigmas that closes back inside -> LONG (SHORT);
   - keeps a ledger, in ctx.state, of every such signal as a hypothetical trade, one at a time per market,
-    stepped bar by bar with the exit's own ladder (the switch's evidence);
+    stepped bar by bar with the exit the live position gets at the leverage the signal carries (the
+    switch's evidence);
 Then the switch: the mean R of the hypothetical trades that closed in the last switchLookDays (opened in
 the last switchSeenDays) must be above switchEdgeR over at least switchMinSamples trades. While it is on,
 it emits this bar's signals (never on a market it already holds, and never past maxSameSide positions on
-one side) at marginPct of the free balance and the leverage that puts the exit's maxLossRoe stop at the
-signal's stop distance. Both checks need the book as it is now: when the account cannot be read, the tick
-sends nothing and records nothing, so the next tick decides the hour. Signals go out only in the first
-20 minutes after the close, checked again after the reads, and each one expires when that window ends.
+one side) at marginPct of the free balance and the whole leverage, capped by the market, that puts the
+exit's maxLossRoe stop nearest the signal's stop distance. Both checks need the book as it is now: when
+the account cannot be read, the tick sends nothing and records nothing, so the next tick decides the
+hour. Signals go out only in the first 20 minutes after the close, checked again after the reads, and
+each one expires when that window ends.
 
 The ledger is why the switch can be exact: each signal is judged on the bar it fired, with the full
 hourly read of that moment, and its outcome is stepped on every later closed bar. A cold start (a new
@@ -30,7 +32,7 @@ import time
 
 import scoring
 
-_STATE_VERSION = 1
+_STATE_VERSION = 2                # 2: the ledger replays the capped-leverage exit
 # The runtime discards a tick that outlives the scanner's timeout_seconds, its state and signals with it.
 # One read can take (1 + mcp_call_retries) x the scaffold's 30 s call bound (defaults: 1 retry = 60 s).
 # A read starts only if it can finish with _AFTER_S left; markets it does not reach catch up next hour.
@@ -113,6 +115,12 @@ def _load(ctx):
     return {"v": _STATE_VERSION, "bar": last.get("bar"), "m": dict(m), "closed": closed}
 
 
+def _cap(asset, lev_map, d):
+    """The most leverage a signal on `asset` may carry: 20x, the recipe's maxLev, the venue's max_leverage."""
+    venue = max(0.0, scoring._f(d.get("max_leverage"), 0.0))
+    return min(_LEV_CEILING, scoring._f(lev_map.get(asset), _LEV_CEILING), venue or _LEV_CEILING)
+
+
 def _read(ctx, asset):
     """(data dict or None, failed). Hornet Turn's call and parsing; no candle_limit, so the 4h read is the
     full 30-day window (180 finished bars) and the hourly read the full 7 days (168 finished bars)."""
@@ -179,8 +187,9 @@ def _held(ctx):
     return held
 
 
-def _process(asset, d, rec, bar_t, now, p, ladder):
-    """Advance one market's ledger to bar_t. Returns (rec, closed rows, this bar's signal or None, note)."""
+def _process(asset, d, rec, bar_t, now, p, ladder, cap):
+    """Advance one market's ledger to bar_t. Returns (rec, closed rows, this bar's signal or None, note).
+    cap: the most leverage a signal on this market may carry (_cap)."""
     candles = d.get("candles") if isinstance(d.get("candles"), dict) else {}
     h = scoring.contiguous_tail(scoring.finished_rows(candles.get("1h"), 3600, now), scoring.H_MS)
     if not h or h[-1]["t"] != bar_t:
@@ -212,7 +221,7 @@ def _process(asset, d, rec, bar_t, now, p, ladder):
             continue
         if tr is not None:
             if tr.get("e") is None:
-                scoring.open_trade(tr, bar["o"], p["bufferSigma"], p["stopFloorSigma"])
+                scoring.open_trade(tr, bar["o"], p["maxLossRoe"])
             gross = scoring.step_trade(tr, bar, ladder)
             if gross is None:
                 continue                           # still open: the market is busy
@@ -224,7 +233,11 @@ def _process(asset, d, rec, bar_t, now, p, ladder):
         cand = scoring.candidate(h, k, base, p)
         if cand is None:
             continue
-        tr = {"t0": bar["t"], "d": cand["d"], "ext": cand["ext"], "dsig": cand["dsig"], "e": None}
+        # The leverage the signal carries (whole, capped); the hypothetical trade gets the exit it gives.
+        cand["risk"] = scoring.risk_of(cand["close"], cand["d"], cand["ext"], cand["dsig"], p["bufferSigma"],
+                                       p["stopFloorSigma"])
+        cand["lev"] = scoring.leverage_for(cand["risk"], p["maxLossRoe"], cap)
+        tr = {"t0": bar["t"], "d": cand["d"], "lev": cand["lev"], "e": None}
         if k == len(h) - 1:
             cand["n_base"] = n_base
             signal = cand
@@ -275,7 +288,7 @@ def scan(inputs, ctx):
 
     markets = {u: ledger["m"].get(u) for u in universe}
     closed = list(ledger["closed"])
-    signals, notes, read_lev, failed_now = [], {}, {}, []
+    signals, notes, failed_now = [], {}, []
     read_ok = failed = stale = skipped = 0
     for asset in universe:
         if time.monotonic() - t0 + _CALL_S + _AFTER_S > _TICK_S:
@@ -294,9 +307,9 @@ def scan(inputs, ctx):
                 _FAILED["n"][asset] = _FAILED["n"].get(asset, 0) + 1
             continue
         read_ok += 1
-        read_lev[asset] = max(0.0, scoring._f(d.get("max_leverage"), 0.0))
         try:
-            rec, rows, sig, note = _process(asset, d, markets.get(asset), bar_t, now, p, ladder)
+            rec, rows, sig, note = _process(asset, d, markets.get(asset), bar_t, now, p, ladder,
+                                            _cap(asset, lev_map, d))
         except Exception as exc:  # noqa: BLE001 (one market's bad data must not stop the others)
             print(f"[petrel.scan] {asset}: skipped, {exc!r}", file=sys.stderr)
             notes[asset] = "error"
@@ -342,10 +355,7 @@ def scan(inputs, ctx):
             if p["maxSameSide"] and side_count[direction] >= p["maxSameSide"]:
                 held_note += f" {asset} {direction}: {side_count[direction]} {direction.lower()}s open, skipped"
                 continue
-            risk = scoring.risk_of(c["close"], c["d"], c["ext"], c["dsig"], p["bufferSigma"], p["stopFloorSigma"])
-            cap = min(_LEV_CEILING, scoring._f(lev_map.get(asset), _LEV_CEILING),
-                      read_lev.get(asset) or _LEV_CEILING)
-            lev = scoring.leverage_for(risk, p["maxLossRoe"], cap)
+            risk, lev = c["risk"], c["lev"]
             side = "low" if c["d"] > 0 else "high"
             reasons = [
                 f"{direction}: the hour swept the {p['rangeBars']}-hour {side} {c['level']:.6g} by "

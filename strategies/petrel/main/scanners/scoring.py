@@ -9,8 +9,11 @@ The rule, on the last closed hourly bar k of one market:
   risk  = max(|entry / (extreme x (1 - d x bufferSigma x dsig)) - 1|, stopFloorSigma x dsig)
 
 The switch replays every such signal as a hypothetical trade (one at a time per market), entered at the
-next bar's open, with the exit's own ladder: a stop at 1R, and once the best gain reaches a tier, a floor
-that keeps that tier's share of the best gain. A trade's result is in R after the round-trip cost.
+next bar's open, with the exit the live position gets at the leverage the signal carries: that whole,
+capped leverage puts the maxLossRoe stop at maxLossRoe / leverage of price (1R) and each ROE tier at the
+same multiple of it, so a capped or rounded leverage replays the wider or tighter stop it really gets.
+Once the best gain reaches a tier, a floor keeps that tier's share of the best gain. A trade's result is
+in R of that stop, after the round-trip cost.
 """
 
 import math
@@ -182,9 +185,15 @@ def ladder_r(max_loss_roe):
     return tuple((trig / max_loss_roe, lock) for trig, lock in LADDER_ROE)
 
 
-def open_trade(trade, entry, buf, floor):
-    """Fill a pending hypothetical trade at the open of the bar after its signal bar."""
-    risk = risk_of(entry, trade["d"], trade["ext"], trade["dsig"], buf, floor)
+def exit_risk(lev, max_loss_roe):
+    """Where the exit's max-loss stop (max_loss_roe ROE) sits at leverage lev, as a fraction of price: 1R."""
+    return (max_loss_roe / 100.0) / max(1, int(_f(lev, 1.0)))
+
+
+def open_trade(trade, entry, max_loss_roe):
+    """Fill a pending hypothetical trade at the open of the bar after its signal bar, with the stop the live
+    position gets at the leverage its signal carries (trade["lev"]), not the stop distance the rule asked for."""
+    risk = exit_risk(trade.get("lev"), max_loss_roe)
     trade.update({"e": entry, "risk": risk, "stop": entry * (1 - trade["d"] * risk), "hw": 0.0, "n": 0})
     return trade
 

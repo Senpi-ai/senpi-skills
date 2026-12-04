@@ -5,7 +5,8 @@
    agree on.
 2. The DSL decides every exit: no clock cut is enabled; the ladder only ever locks a gain.
 3. The math on small synthetic candles: finished bars only, the UTC 4h baseline 72 hours back, the sweep
-   both ways, the stop, the hypothetical trade's stop/ladder/gap, the switch's windows, the leverage.
+   both ways, the stop, the hypothetical trade's stop/ladder/gap at the leverage its signal carries (the
+   capped, whole leverage's 20% ROE stop, not the rule's raw distance), the switch's windows, the leverage.
 4. The scanner: one computation per closed hour (with no scanner memory, only the first tick after the
    close decides), a cold start sits out, a held market is never sent,
    never a fourth position on one side, no signal without a fresh account read, signals only in the
@@ -179,18 +180,42 @@ def test_the_stop_sits_beyond_the_extreme_and_at_least_half_a_day_away():
 
 def test_the_hypothetical_trade_steps_like_the_exit():
     ladder = scoring.ladder_r(20)
-    tr = scoring.open_trade({"t0": 0, "d": 1, "ext": 95.0, "dsig": 0.04}, 100.0, 0.25, 0.5)
+    tr = scoring.open_trade({"t0": 0, "d": 1, "lev": 8}, 100.0, 20)
     risk = tr["risk"]
-    assert abs(tr["stop"] - 100 * (1 - risk)) < 1e-9
+    assert risk == 0.025 and abs(tr["stop"] - 97.5) < 1e-9            # 20% ROE at 8x: 2.5% of price
     hi = 100 * (1 + 2.2 * risk)                              # reaches 2.2R: the 2R tier keeps 50%
     assert scoring.step_trade(tr, {"o": 100.0, "h": hi, "l": 99.9, "c": hi}, ladder) is None
     assert abs(tr["stop"] - 100 * (1 + 0.5 * 2.2 * risk)) < 1e-9
     g = scoring.step_trade(tr, {"o": hi, "h": hi, "l": 90.0, "c": 91.0}, ladder)
     assert abs(g - 0.5 * 2.2) < 1e-9                         # out at the floor: +1.1R
-    tr2 = scoring.open_trade({"t0": 0, "d": -1, "ext": 105.0, "dsig": 0.04}, 100.0, 0.25, 0.5)
+    tr2 = scoring.open_trade({"t0": 0, "d": -1, "lev": 5}, 100.0, 20)
     gap = 100 * (1 + 3 * tr2["risk"])                        # opens through the stop: filled at the open
     assert abs(scoring.step_trade(tr2, {"o": gap, "h": gap, "l": gap, "c": gap}, ladder) + 3.0) < 1e-9
     assert scoring.net_r(1.0, 0.02, True) == 1.0 - 0.0011 / 0.02
+
+
+def test_the_switch_replays_the_exit_the_capped_leverage_can_realize():
+    """Ignas's example on #1246: entry 100, the rule's stop 2% away, a market capped at 3x. The signal carries
+    3x, so the live stop is 20% ROE = 6.667% of price and the first tier arms at +6.667%; a rise to 104 is
+    +12% ROE and arms nothing. The hypothetical trade must replay that, not the 2% stop the rule asked for
+    (98, with a +2R floor armed at 102 by the same rise): the switch's evidence is what live can realize."""
+    ladder = scoring.ladder_r(20)
+    lev = scoring.leverage_for(0.02, 20, 3)
+    assert lev == 3                                          # 20% / 2% = 10x, capped at the market's 3x
+    live = scoring.open_trade({"t0": 0, "d": 1, "lev": lev}, 100.0, 20)
+    assert abs(live["stop"] - 93.3333333) < 1e-6
+    rise = {"o": 100.0, "h": 104.0, "l": 99.5, "c": 103.5}
+    assert scoring.step_trade(live, rise, ladder) is None
+    assert abs(live["stop"] - 93.3333333) < 1e-6 and abs(live["hw"] - 0.6) < 1e-9     # +12% ROE: no tier
+    # what the PR head replayed: the rule's 2% stop, where the same rise is +2R and arms a floor at 102
+    raw = scoring.open_trade({"t0": 0, "d": 1, "lev": 10}, 100.0, 20)
+    assert raw["risk"] == 0.02 and scoring.step_trade(raw, dict(rise), ladder) is None
+    assert abs(raw["stop"] - 102.0) < 1e-9
+    dip = {"o": 103.0, "h": 103.2, "l": 101.0, "c": 101.5}
+    assert abs(scoring.step_trade(raw, dict(dip), ladder) - 1.0) < 1e-9    # the raw replay banks +1R here ...
+    assert scoring.step_trade(live, dip, ladder) is None                 # ... the live position is still open
+    fall = {"o": 101.5, "h": 101.6, "l": 93.0, "c": 93.5}
+    assert abs(scoring.step_trade(live, fall, ladder) + 1.0) < 1e-9      # and its stop is the 20% ROE one: -1R
 
 
 def test_the_switch_reads_only_trades_closed_before_the_bar_inside_its_windows():
@@ -305,6 +330,24 @@ def test_a_cold_start_sits_out_until_the_switch_has_evidence(monkeypatch):
     s = out[0]
     assert s["marginPct"] == 5 and 1 <= s["leverage"] <= 10 and isinstance(s["leverage"], int)
     assert set(s["data"]) <= set(SIGNALS["signal_data_schema"]) and "switch" in s["data"]["reasons"][-1]
+
+
+def test_the_ledger_trade_carries_the_leverage_the_signal_carries(monkeypatch):
+    """Every hypothetical trade gets the exit of the signal it stands for: the same whole, capped leverage,
+    so its stop is maxLossRoe / leverage of price from the next open (the market's cap included)."""
+    for cap, want in ((25, 3), (2, 2)):                      # the sweep asks for ~3.1x; a 2x market caps it
+        st, mcp = _State(), _MCP({"xyz:GOLD": _storm_sweep(1)})
+        lev_map = {"xyz:GOLD": cap, "BTC": 40}
+        out = _run(monkeypatch, mcp, st, BAR + H + 60_000, switchEnabled=False, maxLev=lev_map)
+        assert [s["leverage"] for s in out] == [want]
+        tr = st.log[-1]["m"]["xyz:GOLD"]["tr"]
+        assert tr["lev"] == want and tr["e"] is None          # filled at the next bar's open
+        rows = _storm_sweep(1)                                 # the next hour closes; one more forms
+        mcp.series["xyz:GOLD"] = rows + [dict(rows[-1], t=BAR + 2 * H)]
+        _run(monkeypatch, mcp, st, BAR + 2 * H + 60_000, switchEnabled=False, maxLev=lev_map)
+        tr = st.log[-1]["m"]["xyz:GOLD"]["tr"]
+        assert tr["e"] == rows[-1]["o"] and tr["risk"] == 0.2 / want          # 20% ROE at the signal's leverage
+        assert abs(tr["stop"] - tr["e"] * (1 - 0.2 / want)) < 1e-9
 
 
 def test_the_short_side_and_a_held_market_under_either_spelling(monkeypatch):
