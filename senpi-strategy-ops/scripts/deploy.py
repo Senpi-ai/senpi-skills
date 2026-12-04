@@ -416,9 +416,30 @@ def _instance_names(pkg_dir):
     return list(dict.fromkeys(["main", *names]))
 
 
-def uploaded_take_live_pkg(arg, simulation_id, log):
-    """The stored uploaded package a take-live of `simulation_id` deploys, or None when that simulation
-    runs no uploaded package (catalog and local strategies resolve as before).
+def _template_of_copy(copy_id):
+    """The strategy a simulation copy (`<strategy id cut to fit>-<batch tag>-<n>`) was made from: a package
+    in the strategies root or a catalog id, or None when no single one fits the cut."""
+    m = _fork.COPY_ID.match(str(copy_id or "").strip().lower())
+    prefix = (m["prefix"] or "") if m else ""
+    if not prefix:
+        return None
+    if (_pkg.strategies_root() / prefix / "strategy.yaml").is_file():
+        return prefix
+    ids = _fetch.catalog_ids() or set()
+    if prefix in ids:
+        return prefix
+    cut = [i for i in ids if i.startswith(prefix)]
+    return cut[0] if len(cut) == 1 else None
+
+
+def take_live_source(arg, simulation_id, log):
+    """`(package, strategy)` for a take-live of `simulation_id`: the stored uploaded package it deploys and
+    None, or None and the strategy to resolve as before when that simulation runs no uploaded package.
+
+    A simulation the connector started was never started by this agent, so the only name the agent can
+    read for it is the copy id `senpi.packages.get` answers (or the simulation id). For a catalog or local
+    simulation either one resolves to the strategy the copy was made from; given `fromSimulationId` the
+    runtime deploys the simulation's own copy whatever the local resolve finds.
 
     The runtime's `senpi.packages.get` answer for the simulation names the uploaded package it runs
     (`packageId`; null for any other). That package, or a re-upload of the same strategy, is the only
@@ -435,7 +456,11 @@ def uploaded_take_live_pkg(arg, simulation_id, log):
     answer = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
     package_id = (answer or {}).get("packageId") or None
     if answer is not None and package_id is None:
-        return None
+        copy_id = str(answer.get("strategyId") or "")
+        template = _template_of_copy(copy_id) if arg in (copy_id, simulation_id) else None
+        if template:
+            log(f"  {simulation_id} runs {copy_id}, a copy of {template}: resolving {template}")
+        return None, template or arg
     stored = list(_stored_uploads())
     if answer is not None:
         # The answer names the package the simulation runs. Only a re-upload of that same strategy may stand
@@ -452,13 +477,13 @@ def uploaded_take_live_pkg(arg, simulation_id, log):
         found = next((d for d, rec in stored if {rec.get("strategyId"), rec.get("packageId")} & named), None)
     if found is None:
         if package_id is None:
-            return None
+            return None, arg
         print(f"[E_PACKAGE_NOT_FOUND] {simulation_id} runs the uploaded package {package_id}, and this box no "
               f"longer stores it. Nothing was started, no wallet was created and no funds moved. Tell the user; "
               f"never copy, fork or rebuild its files.", file=sys.stderr)
         raise SystemExit(EXIT_CODES["refused"])
     log(f"  {simulation_id} runs the uploaded package {found.name}: taking it live from its stored package {found}")
-    return _pkg.load(found)
+    return _pkg.load(found), None
 
 
 def full_validate(pkg):
@@ -4898,12 +4923,12 @@ def _main(argv):
     if a.cmd == "update":
         sys.exit(cmd_update(a))
 
-    uploaded = None
+    uploaded, strategy = None, a.package
     if a.cmd == "create" and src is not None:
         local = _pkg.resolve_pkg_dir(a.package)
         if not ((local / "strategy.yaml").is_file() and _in_durable_root(local)):
-            uploaded = uploaded_take_live_pkg(a.package, src, log)
-    pkg = uploaded or ensure_pkg(a.package, a.ref, log)
+            uploaded, strategy = take_live_source(a.package, src, log)
+    pkg = uploaded or ensure_pkg(strategy, a.ref, log)
 
     if a.cmd == "fork":
         _copy_needs_its_plans_fork_of(a)
