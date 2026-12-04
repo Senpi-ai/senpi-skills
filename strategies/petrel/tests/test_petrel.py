@@ -1,0 +1,375 @@
+"""Petrel: the storm-gated, self-calibrating failed-breakout fade, pinned.
+
+1. The runtime inputs ARE the strategy: the 81 markets with their max leverage, the rule's numbers, equal
+   risk (5% margin x the 20% ROE stop = 1% of the account), and the numbers the scanner and the DSL must
+   agree on.
+2. The DSL decides every exit: no clock cut is enabled; the ladder only ever locks a gain.
+3. The math on small synthetic candles: finished bars only, the UTC 4h baseline 72 hours back, the sweep
+   both ways, the stop, the hypothetical trade's stop/ladder/gap, the switch's windows, the leverage.
+4. The scanner: one computation per closed hour, a cold start sits out, a held market is never sent,
+   a failed or stale read never stops the others, the ledger reaches a real exit, the dry run reads.
+
+Run: python3 -B -m pytest strategies/petrel/tests -q
+"""
+import copy
+import json
+import math
+import os
+import random
+import sys
+
+import yaml
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "main", "scanners"))
+
+import scan  # noqa: E402
+import scoring  # noqa: E402
+
+RUNTIME = yaml.safe_load(open(os.path.join(HERE, "..", "main", "runtime.yaml"), encoding="utf-8"))
+MANIFEST = yaml.safe_load(open(os.path.join(HERE, "..", "strategy.yaml"), encoding="utf-8"))
+SIGNALS = next(s for s in RUNTIME["scanners"] if s["name"] == "petrel_main_signals")
+INPUTS = dict(SIGNALS["inputs"])
+DSL = RUNTIME["exit"]["dsl_preset"]
+H = 3600000
+H4 = 4 * H
+# an hour that closes on a UTC 4h boundary: bar 2026-11-30 11:00, closing at 12:00
+BAR = 1796036400000
+assert (BAR + H) % H4 == 0
+
+
+# ── 1. the inputs are the strategy ───────────────────────────────────────────────────────
+
+def test_the_universe_and_its_leverage_caps():
+    u = INPUTS["universe"]
+    assert len(u) == len(set(u)) == 81
+    assert set(INPUTS["maxLev"]) == set(u)
+    assert all(isinstance(v, int) and v >= 1 for v in INPUTS["maxLev"].values())
+    assert sum(1 for a in u if a.startswith("xyz:")) == 51                  # HIP-3 names carry the prefix
+    assert MANIFEST["catalog"]["leverage_max"] == scan._LEV_CEILING == 20
+    assert MANIFEST["catalog"]["max_slots"] == RUNTIME["strategy"]["slots"] == 4
+
+
+def test_equal_risk_and_the_stop_the_scanner_sizes_is_the_stop_the_dsl_enforces():
+    assert INPUTS["maxLossRoe"] == DSL["phase1"]["max_loss_pct"] == 20
+    assert INPUTS["marginPct"] == RUNTIME["strategy"]["margin_pct"] == 100 / INPUTS["maxLossRoe"]   # 1% at the stop
+    assert DSL["phase1"]["enabled"] is False
+
+
+def test_the_rule_numbers():
+    assert (INPUTS["rangeBars"], INPUTS["pierceSigma"], INPUTS["bufferSigma"], INPUTS["stopFloorSigma"],
+            INPUTS["vsMin"]) == (24, 0.25, 0.25, 0.5, 1.3)
+    assert (INPUTS["switchEnabled"], INPUTS["switchLookDays"], INPUTS["switchSeenDays"], INPUTS["switchEdgeR"],
+            INPUTS["switchMinSamples"]) == (True, 6, 6.5, 0.1, 5)
+    # every knob a variation needs is a plain value (simulation settings only take plain values)
+    for k in ("switchEnabled", "switchLookDays", "switchSeenDays", "stopFloorSigma", "switchEdgeR", "vsMin"):
+        assert isinstance(INPUTS[k], (bool, int, float))
+
+
+# ── 2. the DSL decides every exit ────────────────────────────────────────────────────────
+
+def test_no_clock_closes_anything():
+    for cut in ("hard_timeout", "weak_peak_cut", "dead_weight_cut"):
+        assert DSL[cut]["enabled"] is False, f"{cut} must stay off: the DSL decides every exit"
+
+
+def test_the_ladder_and_the_switch_model_the_same_exit():
+    tiers = [(t["trigger_pct"], t["lock_hw_pct"]) for t in DSL["phase2"]["tiers"]]
+    assert tiers == [(20, 10), (40, 50), (60, 85)]
+    assert [(a, b) for a, b in scoring.LADDER_ROE] == tiers                  # the switch replays this exit
+    assert scoring.ladder_r(DSL["phase1"]["max_loss_pct"]) == ((1.0, 10.0), (2.0, 50.0), (3.0, 85.0))
+
+
+def test_the_tick_budget_and_the_gates():
+    assert SIGNALS["timeout_seconds"] <= 240 and scan._READ_BUDGET_SECONDS + 35 < SIGNALS["timeout_seconds"]
+    rails = RUNTIME["risk"]["guard_rails"]
+    assert rails == {"per_asset_cooldown_seconds": 7200}                    # no halt that latches
+    assert SIGNALS["state_history_max_count"] >= 1                          # the ledger lives in ctx.state
+
+
+# ── 3. the math ──────────────────────────────────────────────────────────────────────────
+
+def _series(end_bar, hours=800, calm=0.002, storm=0.008, storm_hours=72, seed=7):
+    rnd = random.Random(seed)
+    rows, px = [], 100.0
+    for k in range(hours):
+        sig = storm if k >= hours - storm_hours else calm
+        c = px * math.exp(rnd.gauss(0.0, sig))
+        rows.append({"t": end_bar - (hours - 1 - k) * H, "o": px, "h": max(px, c) * (1 + sig / 4),
+                     "l": min(px, c) * (1 - sig / 4), "c": c})
+        px = c
+    return rows
+
+
+def _sweep(rows, d=1, depth=0.05):
+    win, last = rows[-25:-1], dict(rows[-1])
+    if d > 0:
+        lo_n = min(b["l"] for b in win)
+        last.update(o=rows[-2]["c"], l=lo_n * (1 - depth), c=lo_n * 1.002)
+        last["h"] = max(last["o"], last["c"]) * 1.001
+    else:
+        hi_n = max(b["h"] for b in win)
+        last.update(o=rows[-2]["c"], h=hi_n * (1 + depth), c=hi_n * 0.998)
+        last["l"] = min(last["o"], last["c"]) * 0.999
+    return rows[:-1] + [last]
+
+
+def _answer(rows, now_ms):
+    """What market_get_asset_data answers at now_ms with no candle_limit: the candle holding now-7d
+    (1h) / now-30d (4h) through the one forming, prices as strings."""
+    lo1 = ((now_ms - 168 * H) // H) * H
+    c1 = [{"t": r["t"], "T": r["t"] + H - 1, "o": repr(r["o"]), "h": repr(r["h"]), "l": repr(r["l"]),
+           "c": repr(r["c"]), "v": "1", "n": 1} for r in rows if lo1 <= r["t"] <= now_ms]
+    lo4, by = ((now_ms - 720 * H) // H4) * H4, {}
+    for r in rows:
+        b = (r["t"] // H4) * H4
+        if lo4 <= b and r["t"] <= now_ms:
+            by.setdefault(b, []).append(r)
+    c4 = [{"t": b, "T": b + H4 - 1, "o": repr(g[0]["o"]), "h": repr(max(x["h"] for x in g)),
+           "l": repr(min(x["l"] for x in g)), "c": repr(g[-1]["c"]), "v": "4", "n": 4}
+          for b, g in sorted(by.items())]
+    return {"1h": c1, "4h": c4}
+
+
+def test_finished_rows_drop_the_bar_still_forming_and_read_strings():
+    rows = _series(BAR + H, hours=5)                       # the last row opened at BAR + 1h: forming
+    ans = _answer(rows, BAR + H + 60_000)
+    fin = scoring.finished_rows(ans["1h"], 3600, (BAR + H) / 1000 + 60)
+    assert fin[-1]["t"] == BAR and all(isinstance(r["c"], float) for r in fin)
+    assert scoring.finished_rows([{"t": BAR, "o": "x", "h": "1", "l": "1", "c": "1"}, "junk"], 3600, 1e12) == []
+
+
+def test_the_baseline_is_utc_4h_returns_ending_72_hours_before_the_bar():
+    closes = [(BAR + H - k * H4, 100.0 * (1.01 if k % 2 else 0.99)) for k in range(200, -1, -1)]
+    base, n = scoring.base_sigma(closes, BAR + H)
+    end = BAR + H - 72 * H                                   # the bar closes on a boundary
+    used = [c for x, c in closes if end - 180 * H4 <= x <= end]
+    rets = [math.log(b / a) for a, b in zip(used, used[1:])]
+    assert n == 180 and abs(base - scoring.pstdev(rets) / 2) < 1e-15
+    # an hour closing between boundaries uses the boundary before it
+    assert scoring.base_sigma(closes, BAR + 2 * H) == scoring.base_sigma(closes, BAR + H)
+    # too little history is no reading at all
+    assert scoring.base_sigma(closes[-120:], BAR + H)[0] is None
+
+
+def test_the_sweep_both_ways_and_nothing_without_a_storm():
+    p = scan._params(INPUTS)
+    for d in (1, -1):
+        h = scoring.contiguous_tail(_sweep(_series(BAR, hours=168), d=d), H)
+        c = scoring.candidate(h, len(h) - 1, base=0.0025, p=p)
+        assert c and c["d"] == d and c["vs"] >= p["vsMin"] and c["score"] > p["pierceSigma"]
+        assert scoring.candidate(h, len(h) - 1, base=1.0, p=p) is None      # calm: VS far under 1.3
+    calm = scoring.contiguous_tail(_series(BAR, hours=168), H)
+    assert scoring.candidate(calm, len(calm) - 1, base=0.0025, p=p) is None   # a storm but no sweep
+
+
+def test_the_stop_sits_beyond_the_extreme_and_at_least_half_a_day_away():
+    r = scoring.risk_of(100.0, 1, 99.0, 0.02, 0.25, 0.5)
+    assert abs(r - (100.0 / (99.0 * (1 - 0.25 * 0.02)) - 1)) < 1e-12
+    assert scoring.risk_of(100.0, 1, 99.99, 0.02, 0.25, 0.5) == 0.5 * 0.02   # the floor binds
+
+
+def test_the_hypothetical_trade_steps_like_the_exit():
+    ladder = scoring.ladder_r(20)
+    tr = scoring.open_trade({"t0": 0, "d": 1, "ext": 95.0, "dsig": 0.04}, 100.0, 0.25, 0.5)
+    risk = tr["risk"]
+    assert abs(tr["stop"] - 100 * (1 - risk)) < 1e-9
+    hi = 100 * (1 + 2.2 * risk)                              # reaches 2.2R: the 2R tier keeps 50%
+    assert scoring.step_trade(tr, {"o": 100.0, "h": hi, "l": 99.9, "c": hi}, ladder) is None
+    assert abs(tr["stop"] - 100 * (1 + 0.5 * 2.2 * risk)) < 1e-9
+    g = scoring.step_trade(tr, {"o": hi, "h": hi, "l": 90.0, "c": 91.0}, ladder)
+    assert abs(g - 0.5 * 2.2) < 1e-9                         # out at the floor: +1.1R
+    tr2 = scoring.open_trade({"t0": 0, "d": -1, "ext": 105.0, "dsig": 0.04}, 100.0, 0.25, 0.5)
+    gap = 100 * (1 + 3 * tr2["risk"])                        # opens through the stop: filled at the open
+    assert abs(scoring.step_trade(tr2, {"o": gap, "h": gap, "l": gap, "c": gap}, ladder) + 3.0) < 1e-9
+    assert scoring.net_r(1.0, 0.02, True) == 1.0 - 0.0011 / 0.02
+
+
+def test_the_switch_reads_only_trades_closed_before_the_bar_inside_its_windows():
+    D = scoring.DAY_MS
+    T = 100 * D
+    rows = [[T - 2 * D, T - 1 * D, 0.5, "A", "L"]] * 5
+    assert scoring.switch_state(rows, T, 6, 6.5, 0.1, 5) == (True, 5, 0.5)
+    assert scoring.switch_state(rows[:4], T, 6, 6.5, 0.1, 5)[0] is False     # too few
+    assert scoring.switch_state([[T - 2 * D, T, 9.0, "A", "L"]] + rows, T, 6, 6.5, 0.1, 5)[1] == 5  # closed AT the bar: not yet
+    assert scoring.switch_state([[T - 7 * D, T - 1 * D, 9.0, "A", "L"]] + rows, T, 6, 6.5, 0.1, 5)[1] == 5  # opened too long ago
+    assert scoring.switch_state([[T - 6.4 * D, T - 6.1 * D, 9.0, "A", "L"]] + rows, T, 6, 6.5, 0.1, 5)[1] == 5  # closed too long ago
+    assert scoring.switch_state([[T - 2 * D, T - D, 0.1, "A", "L"]] * 5, T, 6, 6.5, 0.1, 5)[0] is False  # must be ABOVE the edge
+
+
+def test_leverage_puts_the_stop_nearest_the_signal_distance():
+    # whole leverage only (the venue's rule): of the two around 20% / risk, the nearer stop distance
+    assert scoring.leverage_for(0.013, 20, 20) == 15         # 15.4 -> 15: stop 1.33% (2.6% wide) beats 1.25%
+    assert scoring.leverage_for(0.07, 20, 20) == 3           # 2.86 -> 3: stop 6.67% (4.8% tight) beats 10%
+    assert scoring.leverage_for(0.1723, 20, 20) == 1         # 1.16 -> 1: stop 20% (16% wide) beats 10%
+    assert scoring.leverage_for(0.08, 20, 20) == 3           # 2.5 -> 3: stop 6.67% (17% tight) beats 10% (25% wide)
+    assert scoring.leverage_for(0.002, 20, 10) == 10         # capped at the market's maximum
+    assert scoring.leverage_for(0.002, 20, 50) == 50 and min(50, scan._LEV_CEILING) == 20
+    assert scoring.leverage_for(0.4, 20, 10) == 1            # never under 1x
+    assert scoring.has_split([100, 101, 12.6]) and not scoring.has_split([100, 130, 100])
+
+
+# ── 4. the scanner ───────────────────────────────────────────────────────────────────────
+
+class _State:
+    def __init__(self):
+        self.log = []
+
+    def last(self):
+        return copy.deepcopy(self.log[-1]) if self.log else None
+
+    def append(self, d):
+        self.log.append(json.loads(json.dumps(d)))          # what a restart reads back
+
+    def __len__(self):
+        return len(self.log)
+
+
+class _Ctx:
+    def __init__(self, mcp, state, dry_run=False):
+        self.senpi_mcp, self.state, self.dry_run, self.wallet = mcp, state, dry_run, "0xabc"
+        self.summary = ""
+
+    def set_summary(self, text):
+        self.summary = text
+
+
+class _MCP:
+    def __init__(self, series, held=(), fail=(), stale=()):
+        self.series, self.held, self.fail, self.stale, self.calls, self.now_ms = series, held, fail, stale, [], 0
+        self.failed = 0
+
+    def call_tool(self, tool, args):
+        self.calls.append((tool, args))
+        if tool == "strategy_get_clearinghouse_state":
+            used = "50" if self.held else "0"
+            empty = {"marginSummary": {"accountValue": "1000", "totalMarginUsed": used, "totalNtlPos": "0"},
+                     "withdrawable": "950", "assetPositions": []}
+            xyz = dict(empty, assetPositions=[{"position": {"coin": c, "szi": "-2"}} for c in self.held])
+            return {"success": True, "data": {"main": empty, "xyz": xyz}}
+        if tool == "market_get_asset_data":
+            a = args["asset"]
+            if a in self.fail:
+                self.failed += 1
+                raise RuntimeError("upstream timeout")
+            rows = self.series.get(a)
+            if rows is None:
+                return {"success": True, "data": {"asset": a, "candles": {"1h": [], "4h": []}}}
+            if a in self.stale:
+                rows = [r for r in rows if r["t"] < BAR]
+            return {"success": True, "data": {"asset": a, "max_leverage": 10, "candles": _answer(rows, self.now_ms)}}
+        raise AssertionError(f"unexpected tool {tool}")
+
+
+def _inputs(**over):
+    return dict(INPUTS, universe=["xyz:GOLD", "BTC"], maxLev={"xyz:GOLD": 25, "BTC": 40}, **over)
+
+
+def _run(monkeypatch, mcp, state, at_ms, dry_run=False, **over):
+    monkeypatch.setattr(scan.time, "time", lambda: at_ms / 1000.0)
+    mcp.now_ms = at_ms
+    scan._FAILED["bar"], scan._FAILED["n"] = None, {}
+    return scan.scan(_inputs(**over), _Ctx(mcp, state, dry_run))
+
+
+def _storm_sweep(d=1):
+    return _sweep(_series(BAR + H, hours=800)[:-1], d=d) + [_series(BAR + H, hours=800)[-1]]
+
+
+def test_a_cold_start_sits_out_until_the_switch_has_evidence(monkeypatch):
+    mcp = _MCP({"xyz:GOLD": _storm_sweep(1)})
+    st = _State()
+    assert _run(monkeypatch, mcp, st, BAR + H + 60_000) == []                 # a signal, but n = 0
+    rec = st.log[-1]
+    assert rec["bar"] == BAR and rec["sw"]["n"] == 0 and rec["m"]["xyz:GOLD"]["tr"]["t0"] == BAR
+    out = _run(monkeypatch, _MCP({"xyz:GOLD": _storm_sweep(1)}), _State(), BAR + H + 60_000, switchEnabled=False)
+    assert [(s["asset"], s["direction"]) for s in out] == [("xyz:GOLD", "LONG")]
+    s = out[0]
+    assert s["marginPct"] == 5 and 1 <= s["leverage"] <= 10 and isinstance(s["leverage"], int)
+    assert set(s["data"]) <= set(SIGNALS["signal_data_schema"]) and "switch" in s["data"]["reasons"][-1]
+
+
+def test_the_short_side_and_a_held_market_under_either_spelling(monkeypatch):
+    out = _run(monkeypatch, _MCP({"xyz:GOLD": _storm_sweep(-1)}), _State(), BAR + H + 60_000, switchEnabled=False)
+    assert [s["direction"] for s in out] == ["SHORT"]
+    for spelling in ("xyz:GOLD", "GOLD"):
+        mcp = _MCP({"xyz:GOLD": _storm_sweep(-1)}, held=(spelling,))
+        assert _run(monkeypatch, mcp, _State(), BAR + H + 60_000, switchEnabled=False) == []
+
+
+def test_one_computation_per_closed_hour(monkeypatch):
+    st = _State()
+    mcp = _MCP({"xyz:GOLD": _storm_sweep(1)})
+    _run(monkeypatch, mcp, st, BAR + H + 60_000, switchEnabled=False)
+    n = len(mcp.calls)
+    assert _run(monkeypatch, mcp, st, BAR + H + 900_000, switchEnabled=False) == []
+    assert len(mcp.calls) == n                                                  # read nothing
+    assert len(st.log) == 1
+
+
+def test_the_bar_still_forming_is_never_read_as_closed(monkeypatch):
+    rows = _storm_sweep(1)
+    forming = dict(rows[-1], l=rows[-1]["l"] * 0.5)          # a wild forming bar must change nothing
+    a = _run(monkeypatch, _MCP({"xyz:GOLD": rows}), _State(), BAR + H + 60_000, switchEnabled=False)
+    b = _run(monkeypatch, _MCP({"xyz:GOLD": rows[:-1] + [forming]}), _State(), BAR + H + 60_000, switchEnabled=False)
+    assert json.dumps(a) == json.dumps(b)
+
+
+def test_a_failed_or_stale_read_never_stops_the_others(monkeypatch):
+    series = {"xyz:GOLD": _storm_sweep(1), "BTC": _series(BAR + H, seed=3)}
+    out = _run(monkeypatch, _MCP(series, fail=("BTC",)), _State(), BAR + H + 60_000, switchEnabled=False)
+    assert [s["asset"] for s in out] == ["xyz:GOLD"]
+    st = _State()
+    assert _run(monkeypatch, _MCP(series, stale=("BTC",)), st, BAR + H + 60_000, switchEnabled=False)
+    assert "BTC" not in st.log[-1]["m"]                       # a stale market catches up next hour
+    # The scaffold throws away a tick that returns [] after a failed read, so the hour stays open. A market
+    # that keeps failing is skipped after two tries this hour, so a later tick closes it for the others.
+    st2, mcp = _State(), _MCP({"xyz:GOLD": _series(BAR + H), "BTC": _series(BAR + H, seed=3)}, fail=("BTC",))
+    scan._FAILED["bar"], scan._FAILED["n"] = None, {}
+    for k in range(4):
+        at = BAR + H + 60_000 + k * 300_000
+        monkeypatch.setattr(scan.time, "time", lambda at=at: at / 1000.0)
+        mcp.now_ms, before, failed = at, list(st2.log), mcp.failed
+        out = scan.scan(_inputs(), _Ctx(mcp, st2))
+        if out == [] and mcp.failed > failed:
+            st2.log = before                                   # the scaffold's rollback
+    assert sum(1 for t, a in mcp.calls if t == "market_get_asset_data" and a["asset"] == "BTC") == 2
+    assert len(st2.log) == 1 and st2.log[-1]["bar"] == BAR and "BTC" not in st2.log[-1]["m"]
+    assert "xyz:GOLD" in st2.log[-1]["m"]
+
+
+def test_the_ledger_steps_its_trade_to_an_exit_and_frees_the_market(monkeypatch):
+    rows = _series(BAR + 30 * H, hours=830)
+    k = len(rows) - 31                                       # the sweep bar = BAR
+    rows = _sweep(rows[:k + 1], d=1) + rows[k + 1:]
+    for j in range(k + 1, len(rows)):                        # then a straight fall through any stop
+        o = rows[j - 1]["c"]
+        c = o * 0.97
+        rows[j] = {"t": rows[j]["t"], "o": o, "h": o * 1.001, "l": c * 0.999, "c": c}
+    st, mcp = _State(), _MCP({"xyz:GOLD": rows})
+    for step in range(0, 6):
+        _run(monkeypatch, mcp, st, BAR + (step + 1) * H + 60_000)
+    rec = st.log[-1]
+    assert rec["m"]["xyz:GOLD"]["tr"] is None and len(rec["closed"]) == 1
+    t0, t1, r, asset, side = rec["closed"][0]
+    assert (t0, asset, side) == (BAR, "xyz:GOLD", "L") and t1 > t0 and r < -1.0   # stopped through: worse than 1R
+
+
+def test_the_dry_run_reads_everything_and_shows_the_signal_shape(monkeypatch):
+    mcp = _MCP({"xyz:GOLD": _series(BAR + H), "BTC": _series(BAR + H, seed=3)})
+    st = _State()
+    _run(monkeypatch, mcp, st, BAR + H + 60_000)
+    out = _run(monkeypatch, mcp, st, BAR + H + 900_000, dry_run=True)      # an hour already decided
+    assert sum(1 for t, _ in mcp.calls if t == "market_get_asset_data") == 4
+    assert len(out) == 1 and out[0]["data"]["reasons"] == ["dry-run shape check"]
+    assert set(out[0]["data"]) <= set(SIGNALS["signal_data_schema"])
+
+
+def test_reads_ask_for_both_intervals_on_the_right_dex_with_the_full_window(monkeypatch):
+    mcp = _MCP({"xyz:GOLD": _series(BAR + H), "BTC": _series(BAR + H, seed=3)})
+    _run(monkeypatch, mcp, _State(), BAR + H + 60_000)
+    reads = {a["asset"]: a for t, a in mcp.calls if t == "market_get_asset_data"}
+    assert reads["xyz:GOLD"]["dex"] == "xyz" and reads["BTC"]["dex"] == ""
+    for a in reads.values():
+        assert a["candle_intervals"] == ["1h", "4h"] and "candle_limit" not in a
+        assert a["include_funding"] is False and a["include_order_book"] is False

@@ -116,6 +116,11 @@ _CASES = [
     # ── the same ladder buying only above the 40-week average; roughly half the budget or more in USDC (2026-11-16) ──
     ("chipmunk", _intent(), "conservative dip buyer keep cash"),
     ("chipmunk", _intent(), "buy dips but keep half in usdc"),
+    # ── the storm sweep fade (2026-12-04): fade a failed 24-hour breakout in a volatility storm, while its
+    #    own recent signals are paying ──
+    ("petrel", _intent(), "a strategy that thrives on volatility"),
+    ("petrel", _intent(), "fade failed breakouts when volatility spikes"),
+    ("petrel", _intent(), "liquidity sweep stop hunt reversal"),
 ]
 
 

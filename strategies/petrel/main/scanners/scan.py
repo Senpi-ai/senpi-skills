@@ -1,0 +1,367 @@
+"""scan(inputs, ctx): Petrel, the storm-gated, self-calibrating failed-breakout fade.
+
+Once per closed hourly bar (the first tick after the close; other ticks return []), it reads every market
+in `universe` once (hourly and 4-hour candles in one call) and, per market:
+  - keeps only finished candles and checks the newest closed hour is there;
+  - looks for the signal on that bar (scoring.candidate): a storm (VS >= vsMin) and a sweep of the 24-hour
+    low (high) by pierceSigma daily sigmas that closes back inside -> LONG (SHORT);
+  - keeps a ledger, in ctx.state, of every such signal as a hypothetical trade, one at a time per market,
+    stepped bar by bar with the exit's own ladder (the switch's evidence);
+Then the switch: the mean R of the hypothetical trades that closed in the last switchLookDays (opened in
+the last switchSeenDays) must be above switchEdgeR over at least switchMinSamples trades. While it is on,
+it emits this bar's signals (never on a market it already holds) at marginPct of the free balance and the
+leverage that puts the exit's maxLossRoe stop at the signal's stop distance.
+
+The ledger is why the switch can be exact: each signal is judged on the bar it fired, with the full
+hourly read of that moment, and its outcome is stepped on every later closed bar. A cold start (a new
+simulation) begins with an empty ledger, so the switch stays off until enough hypothetical trades close.
+The ledger also keeps the 4h closes that age out of the 30-day 4h read, so the VS baseline reaches its
+full 180 returns after about three days (it starts with about 160).
+
+Read-only and single-pass. The runtime sizes, opens and exits; the DSL is the only exit.
+"""
+
+import copy
+import sys
+import time
+
+import scoring
+
+_STATE_VERSION = 1
+_READ_BUDGET_SECONDS = 170.0      # stop starting new reads past this; unread markets catch up next hour
+_LEV_CEILING = 20
+_MAX_FAILS_PER_BAR = 2            # a market whose read failed twice for this bar is skipped until the next
+_KEEP_4H_FROM_H = 800             # 4h closes kept from earlier reads: closes 680-800 hours before the
+_KEEP_4H_TO_H = 680               # current 4h boundary (the baseline needs back to 792)
+
+# Reads that failed for the current bar, kept across ticks in this process. The scaffold throws away a
+# tick that returns [] after a failed read (state does not move), so without this one market that keeps
+# failing would stop every other market's ledger from advancing.
+_FAILED = {"bar": None, "n": {}}
+
+
+def _say(ctx, text):
+    try:
+        ctx.set_summary(str(text)[:300])
+    except Exception as exc:  # noqa: BLE001
+        print(f"[petrel.scan] summary not set: {exc!r}", file=sys.stderr)
+
+
+def _dex_for(asset):
+    return "xyz" if str(asset).lower().startswith("xyz:") else ""
+
+
+def _key(name, section=None):
+    """(dex, TICKER): `xyz:NVDA` and an xyz-section `NVDA` are the same market; main `BTC` is ('main', 'BTC')."""
+    s = str(name or "").strip()
+    if s.lower().startswith("xyz:"):
+        return ("xyz", s.split(":", 1)[1].upper())
+    if ":" in s:
+        dex, tick = s.split(":", 1)
+        return (dex.lower(), tick.upper())
+    return ("xyz" if section == "xyz" else "main", s.upper())
+
+
+def _bool(v, default):
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    return str(v).strip().lower() in ("true", "1", "yes", "on")
+
+
+def _params(inputs):
+    f = scoring._f
+    return {
+        "rangeBars": int(f(inputs.get("rangeBars"), 24)),
+        "pierceSigma": f(inputs.get("pierceSigma"), 0.25),
+        "bufferSigma": f(inputs.get("bufferSigma"), 0.25),
+        "stopFloorSigma": f(inputs.get("stopFloorSigma"), 0.5),
+        "vsMin": f(inputs.get("vsMin"), 1.3),
+        "switchEnabled": _bool(inputs.get("switchEnabled"), True),
+        "switchLookDays": f(inputs.get("switchLookDays"), 6.0),
+        "switchSeenDays": f(inputs.get("switchSeenDays"), 6.5),
+        "switchEdgeR": f(inputs.get("switchEdgeR"), 0.1),
+        "switchMinSamples": int(f(inputs.get("switchMinSamples"), 5)),
+        "maxLossRoe": f(inputs.get("maxLossRoe"), 20.0),
+        "marginPct": min(max(f(inputs.get("marginPct"), 5.0), 0.1), 100.0),
+    }
+
+
+def _load(ctx):
+    last = None
+    if ctx.state is not None:
+        try:
+            last = ctx.state.last()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[petrel.scan] state read failed: {exc!r}", file=sys.stderr)
+    if not isinstance(last, dict) or last.get("v") != _STATE_VERSION:
+        return {"v": _STATE_VERSION, "bar": None, "m": {}, "closed": []}
+    last = copy.deepcopy(last)                     # never step the stored record in place
+    m = last.get("m") if isinstance(last.get("m"), dict) else {}
+    closed = [r for r in (last.get("closed") or []) if isinstance(r, list) and len(r) >= 5]
+    return {"v": _STATE_VERSION, "bar": last.get("bar"), "m": dict(m), "closed": closed}
+
+
+def _read(ctx, asset):
+    """(data dict or None, failed). Hornet Turn's call and parsing; no candle_limit, so the 4h read is the
+    full 30-day window (180 finished bars) and the hourly read the full 7 days (168 finished bars)."""
+    try:
+        md = ctx.senpi_mcp.call_tool("market_get_asset_data", {
+            "asset": asset,
+            "candle_intervals": ["1h", "4h"],
+            "include_funding": False,
+            "include_order_book": False,
+            "dex": _dex_for(asset),
+        })
+    except Exception as exc:  # noqa: BLE001
+        print(f"[petrel.scan] market_get_asset_data({asset}) read failed: {exc!r}", file=sys.stderr)
+        return None, True
+    if not isinstance(md, dict):
+        print(f"[petrel.scan] market_get_asset_data({asset}): non-dict answer {str(md)[:120]!r}", file=sys.stderr)
+        return None, True
+    if md.get("success") is False:
+        print(f"[petrel.scan] market_get_asset_data({asset}): success=false {str(md)[:160]!r}", file=sys.stderr)
+        return None, True
+    d = md.get("data", md)
+    if not isinstance(d, dict):
+        return None, True
+    if d.get("is_delisted") is True:
+        print(f"[petrel.scan] {asset} is delisted: skipped", file=sys.stderr)
+        return None, False
+    return d, False
+
+
+def _held(ctx):
+    """Markets with an open position, as _key() pairs, or None when the account read fails."""
+    try:
+        ch = ctx.senpi_mcp.call_tool("strategy_get_clearinghouse_state", {"strategy_wallet": ctx.wallet})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[petrel.scan] clearinghouse read failed: {exc!r}", file=sys.stderr)
+        return None
+    if not isinstance(ch, dict):
+        print(f"[petrel.scan] clearinghouse: non-dict answer {str(ch)[:120]!r}", file=sys.stderr)
+        return None
+    data = ch.get("data", ch)
+    if not isinstance(data, dict):
+        return None
+    held, used = set(), 0.0
+    for section in ("main", "xyz"):
+        s = data.get(section, {})
+        if not isinstance(s, dict):
+            continue
+        ms = s.get("marginSummary", {}) if isinstance(s.get("marginSummary"), dict) else {}
+        used = max(used, scoring._f(ms.get("totalMarginUsed", 0)), abs(scoring._f(ms.get("totalNtlPos", 0))))
+        for ap in s.get("assetPositions", []) or []:
+            if not isinstance(ap, dict):
+                continue
+            pos = ap.get("position", ap)
+            if not isinstance(pos, dict) or scoring._f(pos.get("szi", 0)) == 0:
+                continue
+            coin = str(pos.get("coin", "")).strip()
+            if coin:
+                held.add(_key(coin, section))
+    if used > 1.0 and not held:
+        print("[petrel.scan] read-sanity guard: margin in use but no positions listed: account unknown",
+              file=sys.stderr)
+        return None
+    return held
+
+
+def _process(asset, d, rec, bar_t, now, p, ladder):
+    """Advance one market's ledger to bar_t. Returns (rec, closed rows, this bar's signal or None, note)."""
+    candles = d.get("candles") if isinstance(d.get("candles"), dict) else {}
+    h = scoring.contiguous_tail(scoring.finished_rows(candles.get("1h"), 3600, now), scoring.H_MS)
+    if not h or h[-1]["t"] != bar_t:
+        return rec, [], None, "stale"           # the hour that just closed is not in the read yet
+    rows4 = scoring.finished_rows(candles.get("4h"), 14400, now)
+    c4 = scoring.merge_4h((rec or {}).get("c4"), rows4)
+    b4 = ((bar_t + scoring.H_MS) // scoring.H4_MS) * scoring.H4_MS
+    keep4 = [[x, c] for x, c in c4 if b4 - _KEEP_4H_FROM_H * scoring.H_MS <= x <= b4 - _KEEP_4H_TO_H * scoring.H_MS]
+    in_use4 = [c for x, c in c4 if x >= b4 - (scoring.BASE_RETURNS * 4 + 72) * scoring.H_MS]
+    split = scoring.has_split([b["c"] for b in h]) or scoring.has_split(in_use4)
+
+    rec = dict(rec or {})
+    tr = rec.get("tr") if isinstance(rec.get("tr"), dict) else None
+    last_t = rec.get("t")
+    if not isinstance(last_t, (int, float)) or last_t < h[0]["t"] - scoring.H_MS:
+        tr = None                                  # first look, or a gap longer than the read: start fresh
+        new_idx = [len(h) - 1]
+        note = "cold"
+    else:
+        new_idx = [k for k in range(len(h)) if h[k]["t"] > last_t]
+        note = "ok" if len(new_idx) <= 1 else f"caught up {len(new_idx)} bars"
+
+    crypto = scoring.is_crypto(asset)
+    closed_rows, signal = [], None
+    for k in new_idx:
+        bar = h[k]
+        if split:
+            tr, note = None, "split in the read: skipped"
+            continue
+        if tr is not None:
+            if tr.get("e") is None:
+                scoring.open_trade(tr, bar["o"], p["bufferSigma"], p["stopFloorSigma"])
+            gross = scoring.step_trade(tr, bar, ladder)
+            if gross is None:
+                continue                           # still open: the market is busy
+            closed_rows.append([tr["t0"], bar["t"], scoring.net_r(gross, tr["risk"], crypto), asset,
+                                "L" if tr["d"] > 0 else "S"])
+            tr = None
+            continue                               # the bar it ended on is still busy
+        base, n_base = scoring.base_sigma(c4, bar["t"] + scoring.H_MS)
+        cand = scoring.candidate(h, k, base, p)
+        if cand is None:
+            continue
+        tr = {"t0": bar["t"], "d": cand["d"], "ext": cand["ext"], "dsig": cand["dsig"], "e": None}
+        if k == len(h) - 1:
+            cand["n_base"] = n_base
+            signal = cand
+    rec["t"] = bar_t
+    rec["c4"] = keep4
+    rec["tr"] = tr
+    return rec, closed_rows, signal, note
+
+
+def scan(inputs, ctx):
+    started = time.time()
+    now = started
+    p = _params(inputs)
+    universe = []
+    for u in inputs.get("universe") or []:
+        s = str(u).strip()
+        if s and s not in universe:
+            universe.append(s)
+    lev_map = inputs.get("maxLev") if isinstance(inputs.get("maxLev"), dict) else {}
+    ladder = scoring.ladder_r(p["maxLossRoe"])
+    bar_t = (int(now) // 3600) * scoring.H_MS - scoring.H_MS     # open time of the hour that last closed
+
+    ledger = _load(ctx)
+    if ledger.get("bar") == bar_t and not ctx.dry_run:
+        return []                                  # this hour is decided; the next close is the next decision
+    if _FAILED["bar"] != bar_t:
+        _FAILED["bar"], _FAILED["n"] = bar_t, {}
+
+    markets = {u: ledger["m"].get(u) for u in universe}
+    closed = list(ledger["closed"])
+    signals, notes, read_lev, failed_now = [], {}, {}, []
+    read_ok = failed = stale = skipped = 0
+    for asset in universe:
+        if time.time() - started > _READ_BUDGET_SECONDS:
+            skipped += 1
+            notes[asset] = "out of time"
+            continue
+        if _FAILED["n"].get(asset, 0) >= _MAX_FAILS_PER_BAR:
+            skipped += 1
+            notes[asset] = "read failed twice this hour"
+            continue
+        d, bad = _read(ctx, asset)
+        if d is None:
+            if bad:
+                failed += 1
+                failed_now.append(asset)
+                _FAILED["n"][asset] = _FAILED["n"].get(asset, 0) + 1
+            continue
+        read_ok += 1
+        read_lev[asset] = max(0.0, scoring._f(d.get("max_leverage"), 0.0))
+        try:
+            rec, rows, sig, note = _process(asset, d, markets.get(asset), bar_t, now, p, ladder)
+        except Exception as exc:  # noqa: BLE001 (one market's bad data must not stop the others)
+            print(f"[petrel.scan] {asset}: skipped, {exc!r}", file=sys.stderr)
+            notes[asset] = "error"
+            continue
+        notes[asset] = note
+        if note == "stale":
+            stale += 1
+            continue
+        markets[asset] = rec
+        closed.extend(rows)
+        if sig is not None:
+            signals.append((asset, sig))
+
+    if read_ok == 0:
+        for asset in failed_now:                   # an outage, not one bad market: keep retrying them all
+            _FAILED["n"][asset] = max(0, _FAILED["n"].get(asset, 1) - 1)
+    keep_from = bar_t - (max(p["switchLookDays"], p["switchSeenDays"]) + 1.0) * scoring.DAY_MS
+    closed = [r for r in closed if r[0] >= keep_from]
+    closed.sort(key=lambda r: (r[1], r[0], str(r[3])))
+    on, n, mean = scoring.switch_state(closed, bar_t, p["switchLookDays"], p["switchSeenDays"],
+                                       p["switchEdgeR"], p["switchMinSamples"])
+    trade = on or not p["switchEnabled"]
+    sw_text = (f"switch {'ON' if on else 'OFF'}: {n} hypothetical trades closed in the last "
+               f"{p['switchLookDays']:g}d (opened in the last {p['switchSeenDays']:g}d), mean {mean:+.2f}R, "
+               f"needs {p['switchMinSamples']}+ and above {p['switchEdgeR']:+.2f}R")
+    if not p["switchEnabled"]:
+        sw_text += " (the switch is disabled in the settings: trades either way)"
+
+    out, held_note = [], ""
+    if trade and signals:
+        held = _held(ctx)
+        if held is None:
+            held_note = " account unreadable: the runtime's own check stops a second open"
+            held = set()
+        for asset, c in signals:
+            if _key(asset) in held:
+                held_note += f" {asset} held: skipped"
+                continue
+            direction = "LONG" if c["d"] > 0 else "SHORT"
+            risk = scoring.risk_of(c["close"], c["d"], c["ext"], c["dsig"], p["bufferSigma"], p["stopFloorSigma"])
+            cap = min(_LEV_CEILING, scoring._f(lev_map.get(asset), _LEV_CEILING),
+                      read_lev.get(asset) or _LEV_CEILING)
+            lev = scoring.leverage_for(risk, p["maxLossRoe"], cap)
+            side = "low" if c["d"] > 0 else "high"
+            reasons = [
+                f"{direction}: the hour swept the {p['rangeBars']}-hour {side} {c['level']:.6g} by "
+                f"{c['score']:.2f} daily sigma and closed back inside at {c['close']:.6g}",
+                f"storm: VS {c['vs']:.2f} (needs {p['vsMin']:g}+), one day's sigma {c['dsig'] * 100:.2f}%",
+                f"stop {risk * 100:.2f}% of price: {lev}x puts the {p['maxLossRoe']:g}% ROE stop at "
+                f"{p['maxLossRoe'] / lev:.2f}% of price",
+                sw_text,
+            ]
+            out.append({
+                "asset": asset,
+                "direction": direction,
+                "marginPct": p["marginPct"],
+                "leverage": lev,
+                "data": {"score": round(float(c["score"]), 4), "direction": direction, "reasons": reasons},
+            })
+
+    took = time.time() - started
+    cands = ", ".join(f"{a} {'LONG' if c['d'] > 0 else 'SHORT'}" for a, c in signals) or "none"
+    line = (f"bar {time.strftime('%Y-%m-%d %H:%M', time.gmtime(bar_t / 1000))} UTC | read {read_ok}/{len(universe)}"
+            f" (failed {failed}, stale {stale}, skipped {skipped}) in {took:.1f}s | signals {cands} | {sw_text}"
+            f" | emitted {len(out)}{held_note}")
+    print(f"[petrel.scan] {line}", file=sys.stderr)
+
+    if read_ok == 0 or stale * 2 > read_ok:
+        # Nothing (or mostly nothing) of this hour was readable: leave the hour open, the next tick retries.
+        _say(ctx, f"Waiting: {read_ok} of {len(universe)} markets read, {stale} without the new hour yet.")
+        return _dry(ctx, out, universe, p) if ctx.dry_run else []
+
+    record = {"v": _STATE_VERSION, "bar": bar_t, "m": {u: markets[u] for u in universe if markets.get(u)},
+              "closed": closed, "sw": {"on": on, "n": n, "mean": round(mean, 4)},
+              "emitted": [[s["asset"], s["direction"]] for s in out]}
+    if ctx.state is not None:
+        try:
+            ctx.state.append(record)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[petrel.scan] WARNING: state append failed; the next tick redoes this hour: {exc!r}",
+                  file=sys.stderr)
+    _say(ctx, f"{'ON' if on else 'OFF'} n={n} mean {mean:+.2f}R | signals {cands} | emitted {len(out)} | "
+              f"read {read_ok}/{len(universe)} in {took:.0f}s")
+    if ctx.dry_run:
+        return _dry(ctx, out, universe, p)
+    return out
+
+
+def _dry(ctx, out, universe, p):
+    """Validation only: with no live signal, one signal of the real shape so the live test checks it."""
+    if out or not universe:
+        return out
+    return [{
+        "asset": universe[0],
+        "direction": "LONG",
+        "marginPct": p["marginPct"],
+        "leverage": 1,
+        "data": {"score": 0.0, "direction": "LONG", "reasons": ["dry-run shape check"]},
+    }]
