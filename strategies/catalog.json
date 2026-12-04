@@ -763,6 +763,86 @@
       ]
     },
     {
+      "id": "petrel",
+      "name": "Petrel — Storm Sweep Fade",
+      "emoji": "🐦",
+      "varies": null,
+      "tagline": "Waits for a volatility storm in 81 liquid crypto and xyz markets, then fades a failed breakout: an hour that sweeps past the 24-hour low or high and closes back inside. A built-in switch keeps it out of the market whenever its own recent signals have not been paying, so it can sit idle for weeks.",
+      "belief_plain": "When a market turns stormy, an hourly candle often stabs past the low (or high) of the last day, trips the stops resting there, and snaps back inside. Petrel watches 81 liquid markets (crypto, and xyz stocks, indices, commodities and the euro) and, only in a storm, takes the snap-back: long after a swept low that closes back above it, short after a swept high that closes back below it. It keeps a record of every such signal as if it had traded it with the same exit, and trades only while the ones that finished in the last six days averaged a gain. When they did not, it sits out. It trades in bursts: several times in a stormy week, then nothing for days or weeks. A new deployment starts with an empty record, so it usually waits several days before its first trade. Each trade risks about 1% of the free balance at its stop, with up to four open at once and at most three on one side.",
+      "version": "1.0.0",
+      "thesis": "Stop-runs are a volatility phenomenon: when realised volatility jumps (the last 72 hours of hourly moves at least 1.3x their pace over the prior month), a sweep of an obvious level, the prior 24-hour low or high, is often a grab for the stops resting there rather than a breakout, and price returns inside the range. Petrel fades it with a stop just beyond the sweep's extreme (at least half a day's sigma away) and sizes every trade to the same 1% of risk by choosing the leverage, from 1x on a wild market to 20x on a quiet one. Whether the pattern pays comes and goes with the regime, so a switch reads the strategy's own recent signals, replayed as hypothetical trades with the live exit and costs, and stands aside while their average is under +0.1 of their risk. HONEST CAVEATS: the switch is the strategy, so Petrel spends long stretches flat, and a new deployment trades nothing until its record holds at least five closed signals. The stop is an exchange stop, so a market that jumps through it (an xyz stock at the cash open, a crypto liquidation cascade) can lose more than the planned 1%.",
+      "tags": [
+        "volatility",
+        "storm",
+        "liquidity-sweep",
+        "stop-run",
+        "failed-breakout",
+        "fade",
+        "reversal",
+        "regime-switch",
+        "self-calibrating",
+        "crypto",
+        "xyz",
+        "equities",
+        "commodities",
+        "indices",
+        "long-short"
+      ],
+      "group": "contrarian",
+      "archetype": "contrarian_fade",
+      "archetype_label": "Contrarian / Fade",
+      "sub_style": "market_structure",
+      "sub_style_label": "Trades SMC/ICT/Wyckoff structure: break-of-structure, liquidity sweeps, fair-value gaps.",
+      "asset_classes": [
+        "btc_eth",
+        "major_alts",
+        "xyz_equities",
+        "commodities",
+        "indices",
+        "fx"
+      ],
+      "asset_scope": "universe",
+      "assets": [],
+      "direction": "long_short",
+      "risk_level": "moderate",
+      "tier": "advanced",
+      "leverage_max": 20,
+      "time_horizon": "swing",
+      "cadence_seconds": 300,
+      "min_budget": 250,
+      "wallet_count": 1,
+      "min_budget_binding_wallet": "main",
+      "instance_count": 1,
+      "funding_split": [
+        1.0
+      ],
+      "max_slots": 4,
+      "branch": "main",
+      "sort_order": 8,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "c68becd51bb8b22cb4f3b7343531858d1b7b97244d92e636ea145a56c9475db0"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "9ac4dae6477c520af8fa2f458805c61cac790094de9620253043dabfa849f760"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "926e01acc124385fbf76b26d5d841da79ca15972037f73e2094b983a90673e33"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "86ab66d8a251726d30a9cd521a9dcf85f46266f25236908f99bfba526b9234b2"
+        },
+        {
+          "path": "tests/test_petrel.py",
+          "sha256": "7754701555f868669a0af5fabafe80c475cbf1f581d0592909048169ef32d6c4"
+        }
+      ]
+    },
+    {
       "id": "jackal",
       "name": "Jackal — The Smart Stalker",
       "emoji": "🐺",

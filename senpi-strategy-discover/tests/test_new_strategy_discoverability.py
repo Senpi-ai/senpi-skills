@@ -124,6 +124,11 @@ _CASES = [
     ("volcano", _intent(), "trade the breakout after a market goes quiet"),
     ("volcano", _intent(), "bollinger band squeeze breakout"),
     ("volcano", _intent(), "4 hour squeeze breakout across crypto stocks and commodities"),
+    # ── the storm sweep fade (2026-12-04): fade a failed 24-hour breakout in a volatility storm, while its
+    #    own recent signals are paying ──
+    ("petrel", _intent(), "a strategy that thrives on volatility"),
+    ("petrel", _intent(), "fade failed breakouts when volatility spikes"),
+    ("petrel", _intent(), "liquidity sweep stop hunt reversal"),
 ]
 
 

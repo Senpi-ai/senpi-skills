@@ -1,0 +1,136 @@
+# ── PETREL · single instance — the storm-gated, self-calibrating failed-breakout fade ──────────────
+# Every hour, on 81 liquid Hyperliquid markets (crypto, and xyz stocks, indices, commodities, FX), it
+# waits for a storm (the last 3 days of hourly moves at least 1.3x their pace over the 30 days before)
+# and then fades a failed breakout: an hour that sweeps the 24-hour low (high) by a quarter of a day's
+# sigma and closes back inside is a LONG (SHORT). A switch decides whether to act: the scanner keeps
+# every such signal in ctx.state as a hypothetical trade with this exit, and trades only while those
+# that closed in the last 6 days (opened in the last 6.5) averaged above +0.1R over at least 5 trades.
+# Equal risk: 5% of the free balance as margin at the whole leverage that puts the 20% ROE stop nearest
+# the signal's stop distance = about 1% of the balance at the stop. The DSL is the only exit.
+#
+# Why these numbers: the 4 Dec 2026 volatility study (May-Dec 2026 hourly candles, 79 markets, 0.11% a
+# round trip on crypto and 0.04% on xyz): the same rule with this ladder and the switch, replayed as a
+# 4-slot book at 1% risk a trade. The replay the scanner matches, and the fake-box proof, are in the PR
+# that added this package. The switch is what makes it work: without it the same signals roughly broke
+# even with a deep drawdown.
+name: petrel-main
+group: petrel
+version: 1.0.0
+description: >
+  PETREL — storm-gated failed-breakout fade on 81 liquid markets, long and short. Every hour it reads
+  each market's hourly and 4-hour candles and waits for a storm: hourly moves over the last 3 days
+  running at least 1.3 times their pace over the 30 days before. In a storm, an hour that sweeps below
+  the low of the 24 hours before it by at least a quarter of a typical day's move and closes back
+  above that low is a buy; the mirror at the 24-hour high is a short. It acts only while its own
+  record of these signals, kept as hypothetical trades with the same exit, shows the ones that closed
+  in the last 6 days averaging better than +0.1 of their risk over at least 5 trades; otherwise it
+  sits out, sometimes for weeks, and a new deployment starts with an empty record. Each trade puts 5%
+  of the free balance at the whole leverage (1x to 20x, never above the market's maximum) that puts
+  the 20% ROE stop nearest a point just beyond the sweep and at least half a typical day's move away,
+  so a stop-out costs about 1% of the free balance. The DSL is the only exit: the 20% ROE stop, then from +20% ROE a floor
+  keeping 10% of the best gain, 50% from +40% and 85% from +60%. No clock closes anything. Up to 4
+  positions, one per market and at most 3 on one side, and 2 hours before re-entering a market after a
+  close. It acts only in the first 20 minutes after an hour closes, and only with the account read then.
+
+strategy:
+  wallet: "${PETREL_WALLET}"
+  slots: 4                                # up to four markets at once, one position each
+  margin_pct: 5                           # baseline %; scan emits marginPct per signal (same number)
+  default_leverage: 1                     # fallback only — every signal carries its own leverage; 1 is the
+                                          # LOWEST it can emit, which is what min_budget must size
+  trading_risk: moderate
+  enabled: true
+
+scanners:
+  - name: position_tracker
+    type: position_tracker
+    interval_seconds: 10
+  - name: petrel_main_signals
+    type: external_scanner
+    path: ./scanners
+    entrypoint: scan.py
+    interval_seconds: 300                  # decides once per closed hour; other ticks read nothing
+    timeout_seconds: 240                   # the whole tick: a read starts only if it can end by 220 s (60 s with its retry)
+    default_signal_validity_seconds: 600   # fallback only: each signal expires with its hour's 20-minute window
+    state_history_max_count: 3             # the ledger of hypothetical trades + aged-out 4h closes
+    inputs:
+      universe: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA", "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP", "xyz:SKHY", "xyz:KORU", "xyz:SPCX", "xyz:GOOGL", "xyz:BRENTOIL", "xyz:NBIS", "xyz:SMSN", "xyz:CL", "xyz:MSTR", "XMR", "xyz:CRCL", "xyz:AAPL", "xyz:EWY", "xyz:META", "xyz:KIOXIA", "xyz:TSLA", "xyz:SNXX", "xyz:NET", "xyz:AMZN", "TRUMP", "xyz:MINIMAX", "xyz:NATGAS", "LIT", "xyz:INTC", "xyz:CXMT", "xyz:AMD", "PUMP", "BNB", "xyz:CRWV", "xyz:SOXS", "DOGE", "xyz:ORCL", "xyz:UNITREE", "ENA", "xyz:MSFT", "UNI", "xyz:ZHIPU", "ALGO", "xyz:CBRS", "VVV", "ADA", "xyz:IREN", "SUI", "xyz:BE", "xyz:COIN", "kPEPE", "xyz:MRVL", "xyz:ARM", "xyz:STRC", "xyz:EUR", "AAVE", "AVAX", "xyz:PURRDAT", "WLFI", "XPL", "LTC", "FARTCOIN", "xyz:TSM", "TAO", "LINK", "xyz:COPPER", "ASTER"]
+      # each market's maximum leverage on the venue (4 Dec 2026); a signal never asks for more, nor above 20x
+      maxLev: {"BTC": 40, "ETH": 25, "ZEC": 10, "HYPE": 10, "xyz:XYZ100": 30, "xyz:ANT": 10, "xyz:SP500": 50, "xyz:SKHX": 10, "SOL": 20, "xyz:NVDA": 10, "xyz:SOXL": 10, "xyz:SNDK": 10, "xyz:SILVER": 25, "xyz:MU": 10, "NEAR": 10, "xyz:GOLD": 25, "xyz:DRAM": 20, "STRK": 5, "XRP": 20, "xyz:SKHY": 10, "xyz:KORU": 10, "xyz:SPCX": 20, "xyz:GOOGL": 20, "xyz:BRENTOIL": 20, "xyz:NBIS": 10, "xyz:SMSN": 10, "xyz:CL": 20, "xyz:MSTR": 10, "XMR": 5, "xyz:CRCL": 10, "xyz:AAPL": 20, "xyz:EWY": 20, "xyz:META": 20, "xyz:KIOXIA": 10, "xyz:TSLA": 20, "xyz:SNXX": 10, "xyz:NET": 10, "xyz:AMZN": 20, "TRUMP": 10, "xyz:MINIMAX": 10, "xyz:NATGAS": 10, "LIT": 5, "xyz:INTC": 10, "xyz:CXMT": 10, "xyz:AMD": 10, "PUMP": 10, "BNB": 10, "xyz:CRWV": 10, "xyz:SOXS": 10, "DOGE": 10, "xyz:ORCL": 10, "xyz:UNITREE": 10, "ENA": 10, "xyz:MSFT": 20, "UNI": 10, "xyz:ZHIPU": 10, "ALGO": 5, "xyz:CBRS": 10, "VVV": 3, "ADA": 10, "xyz:IREN": 10, "SUI": 10, "xyz:BE": 10, "xyz:COIN": 10, "kPEPE": 10, "xyz:MRVL": 10, "xyz:ARM": 10, "xyz:STRC": 10, "xyz:EUR": 50, "AAVE": 10, "AVAX": 10, "xyz:PURRDAT": 10, "WLFI": 5, "XPL": 10, "LTC": 10, "FARTCOIN": 10, "xyz:TSM": 10, "TAO": 5, "LINK": 10, "xyz:COPPER": 20, "ASTER": 5}
+      rangeBars: 24                        # the hours before the signal bar whose low/high is swept
+      pierceSigma: 0.25                    # the sweep goes past that low/high by this many daily sigmas
+      bufferSigma: 0.25                    # the stop sits this many daily sigmas beyond the sweep's extreme
+      stopFloorSigma: 0.5                  # ... and at least this many daily sigmas from entry
+      vsMin: 1.3                           # the storm gate: 72h hourly stdev / 30-day 4h baseline
+      switchEnabled: true                  # false = trade every signal (the switch still reports)
+      switchLookDays: 6                    # hypothetical trades that CLOSED in the last N days ...
+      switchSeenDays: 6.5                  # ... and OPENED in the last N days ...
+      switchEdgeR: 0.1                     # ... must average above this many R (after costs) ...
+      switchMinSamples: 5                  # ... over at least this many trades
+      maxLossRoe: 20                       # MUST equal exit.dsl_preset.phase1.max_loss_pct (tests pin it)
+      marginPct: 5                         # PERCENT of withdrawable; 5% x 20% ROE = 1% of the balance at the stop
+      maxSameSide: 3                       # at most this many positions on one side, as in the replay (0 = no limit)
+    signal_data_schema:
+      score: { type: number }
+      direction: { type: string }
+      reasons: { type: array, required: false }
+
+actions:
+  - name: position_tracker_action
+    action_type: POSITION_TRACKER
+    decision_mode: rule
+    scanners: [position_tracker]
+  - name: petrel_main_entry
+    action_type: OPEN_POSITION
+    decision_mode: rule                    # the scan already applied the whole rule and the switch
+    scanners: [petrel_main_signals]
+    params:
+      order_type: FEE_OPTIMIZED_LIMIT
+      fee_optimized_limit_options:
+        ensure_execution_as_taker: true    # the fade is at the close of the signal hour — taker fallback
+        execution_timeout_seconds: 30
+    context:
+      - type: signal
+        scanner: petrel_main_signals
+
+# ── EXIT (DSL only) ───────────────────────────────────────────────────────────────────────
+# Every threshold is ROE (% of margin); in PRICE it is ROE / leverage, and the scanner picks the leverage
+# so 20% ROE is the signal's stop distance (1R). So the ladder is in R on every market: the first floor
+# arms at +1R and keeps 10% of the best gain, then 50% from +2R and 85% from +3R. The switch replays
+# exactly this ladder on its hypothetical trades (scoring.LADDER_ROE; the tests pin the two together).
+# Clock cuts are OFF: the DSL decides every exit.
+exit:
+  engine: dsl
+  interval_seconds: 30
+  dsl_preset:
+    hard_timeout: { enabled: false, interval_in_minutes: 2880 }
+    weak_peak_cut: { enabled: false, interval_in_minutes: 360, min_value: 3.0 }
+    dead_weight_cut: { enabled: false, interval_in_minutes: 60 }
+    phase1:
+      # Trailing DISABLED fleet-wide: the phase-1 floor trails HIGH-WATER, so after a small favourable
+      # move it can still sit BELOW entry and close a WINNER at a loss. max_loss_pct is the hard
+      # stop; retrace_threshold is inert while enabled is false.
+      # HARD STOP: max_loss_pct is an exchange stop-loss at -max_loss_pct ROE from entry; enabled: false turns off the trailing only, never the stop.
+      enabled: false
+      max_loss_pct: 20                     # 1R: the signal's stop distance at the leverage it carries
+      retrace_threshold: 20
+      consecutive_breaches_required: 1
+    phase2:
+      enabled: true
+      tiers:                               # trigger / lock, ROE = R x 20
+        - { trigger_pct: 20, lock_hw_pct: 10 }    # +1R -> floor keeps 10% of the best gain
+        - { trigger_pct: 40, lock_hw_pct: 50 }    # +2R -> 50%
+        - { trigger_pct: 60, lock_hw_pct: 85 }    # +3R -> 85%
+
+# ── RISK guard rails ─────────────────────────────────────────────────────────────────────
+# No drawdown halt and no daily-loss halt: both latch, and the switch is already the strategy's own
+# brake (it stops trading when its recent signals stop paying). Every trade risks about 1% at its stop.
+risk:
+  data_retention_seconds: 604800           # 7d — the switch reads a week of history
+  guard_rails:
+    per_asset_cooldown_seconds: 7200       # 2h before re-entering a market after a close
+
+notifications:
+  dsl_lifecycle: true
+  dsl_notify_sl_updates: false
+  action_lifecycle: true
