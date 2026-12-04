@@ -372,14 +372,22 @@ class _P:
         return " ".join(x for x in out if x).strip()
 
 
-def safe_load(text):
+def safe_load(text, whole=False):
+    """The document `text` holds. This reader stops at the first line it cannot read and returns what came
+    before it; with `whole`, a line left unread raises YAMLError instead."""
     if text is None:
         return None
+    if text.startswith("\ufeff"):  # a byte order mark is not content (PyYAML drops it too)
+        text = text[1:]
     p = _P(text)
     p._skip()
     if p.i >= len(p.lines):
         return None
-    return p.parse_node(_indent(p.lines[p.i]))
+    node = p.parse_node(_indent(p.lines[p.i]))
+    p._skip()
+    if whole and p.i < len(p.lines):
+        raise YAMLError(f"line {p.i + 1} cannot be read here: {p.lines[p.i].strip()!r}")
+    return node
 
 
 def loads(text):

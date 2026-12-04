@@ -16,6 +16,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -856,6 +857,17 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertIn("strategy.default_leverage = 100", line)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["duo"], "a fork was made")
 
+    def test_a_several_wallet_template_whose_owner_cannot_be_read_for_the_check_is_refused(self):
+        # The user's name finds their fork. Read once for the check (fails) and once for the quote (answers),
+        # the check would read the template while the quote runs the fork edited to 100x.
+        fork = self._duo_fork(self._duo())
+        swing = fork / "swing" / "runtime.yaml"
+        swing.write_text(swing.read_text().replace("default_leverage: 5", "default_leverage: 100"))
+        answers = iter([None])
+        deploy._username = lambda: next(answers, self.OWNER)
+        self._refusal(*self._run("duo"))
+        self.assertEqual(self._venue_reads(), [])
+
     # The files a start runs are the runtime files strategy.yaml names. One this script cannot parse may still
     # parse for the runtime (its YAML reader takes a tab after a colon), so it is refused, not passed unchecked.
 
@@ -910,6 +922,94 @@ class PlanLeverageCap(unittest.TestCase):
                 self.assertIn("[E_PACKAGE_INCOMPLETE]", err)
                 self.assertEqual(self._quotes(), [])
                 self.assertEqual(self._venue_reads(), [])
+
+    # The runtime reads a package's files with a YAML 1.2 reader: a number written with a leading zero is a
+    # decimal there (`050` is 50, `08` is 8), where PyYAML, a YAML 1.1 reader, reads `050` as octal 40.
+
+    def test_an_own_value_with_a_leading_zero_is_read_as_the_runtime_reads_it(self):
+        # No coin list: the cap is the highest max on Hyperliquid, BTC's 40.
+        for written, refused in (("050", True), ("08", False)):
+            with self.subTest(written=written):
+                self.calls.clear()
+                self.mcp_calls.clear()
+                shutil.rmtree(self.root / "mine", ignore_errors=True)
+                pkg = self._own(strategy=f"  default_leverage: {written}\n", inputs="", assets=None)
+                if refused:
+                    line = self._refusal(*self._run(str(pkg)))
+                    self.assertIn("strategy.default_leverage = 50 is above 40", line)
+                else:
+                    code, out, err = self._run(str(pkg))
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual(len(self._quotes()), 1)
+
+    def test_a_runtime_file_whose_scanners_is_not_a_list_is_refused_not_a_crash(self):
+        pkg = self._own(strategy="  default_leverage: 100\n")
+        rt = pkg / self.BOOK / "runtime.yaml"
+        rt.write_text(rt.read_text().replace("scanners:\n", "unused:\n") + "scanners: 5\n")
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn(f"{self.BOOK}/runtime.yaml", line)
+        self.assertIn("then plan again", line)
+
+    # A setting `scanner.inputs.<key>` is written to the signal scanner only: the first scanner of the first
+    # OPEN_POSITION action. Any other scanner that action takes signals from keeps its own value.
+
+    def _two_scanners(self, signal_leverage, other_leverage):
+        pkg = self._own(inputs=f"      leverage: {signal_leverage}\n")
+        rt = pkg / self.BOOK / "runtime.yaml"
+        rt.write_text(rt.read_text().replace("exit:\n", (
+            "  - name: second\n    type: external_scanner\n    path: ./scanners\n    entrypoint: scan.py\n"
+            f"    inputs:\n      leverage: {other_leverage}\n"
+            "actions:\n  - name: open\n    action_type: OPEN_POSITION\n    scanners: [breakouts, second]\n"
+            "exit:\n"), 1))
+        return pkg
+
+    def _every_row_sets_leverage(self, pkg):
+        return self._call({"requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000, "dryRun": True,
+                           "variants": [{"label": "lev-4", "settings": {"scanner.inputs.leverage": 4}},
+                                        {"label": "lev-3", "settings": {"scanner.inputs.leverage": 3}}]})
+
+    def test_a_scanner_input_every_row_sets_still_runs_on_a_scanner_that_is_not_the_signal_scanner(self):
+        line = self._refusal(*self._every_row_sets_leverage(self._two_scanners(5, 100)))
+        self.assertIn("scanner.inputs.leverage = 100", line)
+
+    def test_a_scanner_input_every_row_sets_replaces_the_signal_scanners_own_value(self):
+        code, out, err = self._every_row_sets_leverage(self._two_scanners(100, 5))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    # A host without PyYAML reads package files with the vendored reader (`_yaml`), which takes only the YAML
+    # the packages use and stops, with no error, at the first line it cannot read. The runtime reads on.
+
+    def test_a_file_the_vendored_reader_cannot_read_whole_is_refused(self):
+        import _yaml
+        wrapped = "description: a long line\n  wrapped onto the next\n"
+        for why, edit, file, said in (
+                ("wrapped line in a runtime file", lambda t: wrapped + t, "swing/runtime.yaml",
+                 "swing/runtime.yaml does not parse as YAML here"),
+                ("document start line", lambda t: "---\n" + t, "swing/runtime.yaml",
+                 "swing/runtime.yaml does not parse as YAML here"),
+                ("byte order mark", lambda t: "﻿" + t[t.index("strategy:"):] + t[:t.index("strategy:")],
+                 "swing/runtime.yaml", "strategy.default_leverage = 100"),
+                ("wrapped line in strategy.yaml", lambda t: t.replace("instances:", wrapped + "instances:"),
+                 "strategy.yaml", "cannot be read here")):
+            with self.subTest(why), mock.patch.object(deploy._pkg, "yaml", _yaml):
+                self.calls.clear()
+                self.mcp_calls.clear()
+                shutil.rmtree(self.root / "mine", ignore_errors=True)
+                pkg = self._own(strategy="  default_leverage: 100\n")
+                (pkg / file).write_text(edit((pkg / file).read_text()))
+                line = self._refusal(*self._call({
+                    "requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000, "dryRun": True,
+                    "variants": [{"label": "as-is", "settings": {}}]}))
+                self.assertIn(said, line)
+
+    def test_an_own_package_within_the_cap_quotes_under_the_vendored_reader(self):
+        import _yaml
+        with mock.patch.object(deploy._pkg, "yaml", _yaml):
+            code, out, err = self._run(str(self._own()))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+        self.assertEqual(self._venue_reads(), [VENUE_READ])
 
     # ----- values too large for a float -----
 
@@ -966,6 +1066,20 @@ class CatalogOwnLeverage(unittest.TestCase):
                                    f"(leverage_max {cap!r})")
         self.assertGreater(checked, 0)
         self.assertEqual(bad, [], f"{len(bad)} own leverage values a plan would refuse")
+
+    def test_every_catalog_package_is_read_for_its_own_leverage_by_both_readers(self):
+        # With PyYAML and with the vendored reader of a host without it: no catalog package is refused as
+        # unreadable, so a user's package made from one is not either.
+        import _pkg
+        import _yaml
+        refused = []
+        for manifest in sorted((Path(__file__).resolve().parents[2] / "strategies").glob("*/strategy.yaml")):
+            for reader in (_pkg.yaml, _yaml):
+                with mock.patch.object(_pkg, "yaml", reader):
+                    rows = deploy._own_leverage_rows(str(manifest.parent), [])
+                if isinstance(rows, str):
+                    refused.append(f"{manifest.parent.name} ({reader.__name__}): {rows}")
+        self.assertEqual(refused, [])
 
 
 if __name__ == "__main__":

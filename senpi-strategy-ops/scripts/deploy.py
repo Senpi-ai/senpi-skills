@@ -3167,6 +3167,12 @@ def _plan_source_ref(ref):
     return None, f"no fork of {ref} yet; listing the catalog's settings"
 
 
+def _plan_fork_unnamed(ref):
+    return (f"{ref} has several wallets and simulates as the user's own copy, and their Senpi username could not "
+            f"be read to name it. Ask what to call it, run `deploy.py fork {ref} --name \"<their words>\"`, then "
+            f"plan the directory it prints")
+
+
 def _plan_source(ref):
     """`(dir, copy)`: the package directory `plan` quotes and starts as one `packageDir` batch, or None for
     a catalog batch; `copy` names the user's fork when `dir` is it. A path or a package of the user's own
@@ -3178,9 +3184,7 @@ def _plan_source(ref):
         return pkg, None
     owner = _username()
     if not owner:
-        raise PlanInputError(f"{ref} has several wallets and simulates as the user's own copy, and their Senpi "
-                             f"username could not be read to name it. Ask what to call it, run `deploy.py fork "
-                             f"{ref} --name \"<their words>\"`, then plan the directory it prints")
+        raise PlanInputError(_plan_fork_unnamed(ref))
     try:
         dest, info = _fork.fork(pkg, _pkg.strategies_root(), owner=owner, simulation=True)
     except _fork.ForkError as e:
@@ -3667,11 +3671,19 @@ def cmd_plan(a):
             print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
             return EXIT_CODES["refused"]
     # The files a start runs: a template of several wallets runs as the user's fork of it, the fork already
-    # made (edits and all) or else a copy of the template on disk.
+    # made (edits and all) or else a copy of the template on disk. The fork is found by the user's name, read
+    # once here: a check that could not read it would read the template while the quote runs their fork.
     try:
-        runs = (_plan_source_ref(a.package)[0] or a.package) if local else None
-    except _fork.ForkError as e:
-        print(f"[INVALID_REQUEST] {a.package}: {e}. Nothing was quoted or started.", file=sys.stderr)
+        kind, runs = _plan_resolve(a.package) if local else (None, None)
+        if kind == "fork":
+            owner = _username()
+            if not owner:
+                raise PlanInputError(_plan_fork_unnamed(a.package))
+            dest, reused = _fork.resolve(runs, _pkg.strategies_root(), owner=owner, simulation=True)
+            runs = dest if reused else runs.dir
+    except (PlanInputError, _fork.ForkError) as e:
+        print(f"[INVALID_REQUEST] {'' if isinstance(e, PlanInputError) else f'{a.package}: '}{e}. Nothing was "
+              f"quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
     refusal = _leverage_refusal({"packageDir": str(runs)} if local else {"strategy": a.package},
                                 [(r["label"], r["settings"]) for batch in _plan_batches(
@@ -4674,16 +4686,40 @@ def _leverage_cap(leverage_max, coins, venue):
     return venue[coin], venue_where
 
 
+def _runtime_yaml(text):
+    """The YAML document `text` as the runtime's reader (YAML 1.2) reads it, or YAMLError where this host's reader
+    cannot tell. PyYAML reads YAML 1.1, where `010` is octal 8 and `08` is text; the runtime reads 10 and 8. The
+    reader of a host without PyYAML stops at the first line it cannot read, so it must read every line."""
+    y = _pkg.yaml
+    if not hasattr(y, "SafeLoader"):
+        return y.safe_load(text, whole=True)
+
+    class Loader(y.SafeLoader):
+        pass
+
+    def decimal(loader, node):
+        digits = loader.construct_scalar(node).replace("_", "")
+        return int(digits, 10) if re.fullmatch(r"[-+]?[0-9]+", digits) else y.SafeLoader.construct_yaml_int(loader, node)
+    Loader.add_implicit_resolver("tag:yaml.org,2002:int", re.compile(r"^[-+]?[0-9]+$"), list("-+0123456789"))
+    Loader.add_constructor("tag:yaml.org,2002:int", decimal)
+    return y.load(text, Loader=Loader)
+
+
 def _own_leverage_rows(package_dir, rows):
     """The leverage values a package's own files hold, as `(label, {key: value}, runtime file path)` for
     `_leverage_refusal`: the `strategy:` block and each scanner's `inputs` of the runtime file every book
-    (instance) of strategy.yaml names, keyed as a setting is (`strategy.<key>`, `scanner.inputs.<key>`). A key
-    every row of the batch sets is left out: no row runs the package's own value for it.
+    (instance) of strategy.yaml names, keyed as a setting is (`strategy.<key>`, `scanner.inputs.<key>`), read
+    as the runtime reads them (`_runtime_yaml`). A key every row of the batch sets is left out where the
+    runtime writes it: the `strategy:` block, and the inputs of the signal scanner only (the first scanner of
+    the first OPEN_POSITION action); any other scanner keeps its own value.
     A string says why the files cannot be read here: a file that does not parse as YAML here may still parse
     for the runtime (it takes a tab after a colon), which would then start it unchecked. A package with no
     strategy.yaml, a strategy.yaml with no id or books, or a book whose runtime file is missing gives no rows:
     the runtime refuses to load it, so nothing starts."""
     try:
+        manifest = _pkg.resolve_pkg_dir(package_dir).resolve() / "strategy.yaml"
+        if manifest.is_file():
+            _runtime_yaml(manifest.read_text())
         pkg = _pkg.load(package_dir)
     except Exception as e:  # noqa: BLE001 — sorted below into what the runtime refuses and what it may start
         if isinstance(e, _pkg.BadPackage) and not isinstance(e.__context__, _pkg.yaml.YAMLError):
@@ -4694,14 +4730,25 @@ def _own_leverage_rows(package_dir, rows):
     for inst in pkg.instances:
         if inst.runtime_text is None:
             continue
-        if inst.runtime_doc is None:
+        try:
+            doc = _runtime_yaml(inst.runtime_text) or {}
+        except Exception:  # noqa: BLE001 — any failure to read is a file not read
             return f"book {inst.name}'s {inst.runtime_path} does not parse as YAML here"
-        doc = inst.runtime_doc if isinstance(inst.runtime_doc, dict) else {}
-        blocks = [("strategy", doc.get("strategy"))] + [
-            ("scanner.inputs", sc.get("inputs")) for sc in doc.get("scanners") or [] if isinstance(sc, dict)]
-        for prefix, block in blocks:
-            own = {f"{prefix}.{k}": v for k, v in block.items() if k in LEVERAGE_KEYS | LEVERAGE_FLOORS
-                   and f"{prefix}.{k}" not in every} if isinstance(block, dict) else {}
+        scanners = doc.get("scanners") or [] if isinstance(doc, dict) else None
+        if not (isinstance(scanners, list) and all(isinstance(sc, dict) for sc in scanners) and all(
+                isinstance(b or {}, dict) for b in [doc.get("strategy")] + [sc.get("inputs") for sc in scanners])):
+            return (f"book {inst.name}'s {inst.runtime_path} does not parse here as a runtime file (a map, its "
+                    f"strategy a map, its scanners a list of maps)")
+        actions = doc.get("actions") if isinstance(doc.get("actions"), list) else []
+        opens = next((a.get("scanners") for a in actions if isinstance(a, dict)
+                      and a.get("action_type") == "OPEN_POSITION"), None)
+        first = opens[0] if isinstance(opens, list) and opens else None
+        signal = next((n for n, sc in enumerate(scanners) if sc.get("name") == first and isinstance(first, str)), None)
+        blocks = [("strategy", doc.get("strategy"), every)] + [
+            ("scanner.inputs", sc.get("inputs"), every if n == signal else set()) for n, sc in enumerate(scanners)]
+        for prefix, block, hidden in blocks:
+            own = {f"{prefix}.{k}": v for k, v in (block or {}).items()
+                   if k in LEVERAGE_KEYS | LEVERAGE_FLOORS and f"{prefix}.{k}" not in hidden}
             if own:
                 out.append((f"book {inst.name} as the package sets it", own, inst.runtime_path))
     return out
