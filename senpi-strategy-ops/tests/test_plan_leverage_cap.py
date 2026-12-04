@@ -35,12 +35,14 @@ NOTHING = "Nothing was quoted or started."
 
 # Hyperliquid's instrument list as `market_list_instruments` answers it: data.instruments[], each row with
 # its name and max_leverage. The highest max on the venue is BTC's 40.
+VENUE_ARGS = {"fields": ["max_leverage"], "include_delisted": False, "limit": 500}
 VENUE = [
     {"name": "BTC", "max_leverage": 40, "is_delisted": False},
     {"name": "ETH", "max_leverage": 25, "is_delisted": False},
     {"name": "SOL", "max_leverage": 20, "is_delisted": False},
     {"name": "DOGE", "max_leverage": 10, "is_delisted": False},
     {"name": "FARTCOIN", "max_leverage": 3, "is_delisted": False},
+    {"name": "NIL", "max_leverage": 3, "is_delisted": False},
     {"name": "xyz:NVDA", "max_leverage": 20, "is_delisted": False},
 ]
 
@@ -136,6 +138,7 @@ class PlanLeverageCap(unittest.TestCase):
         self.calls, self.mcp_calls = [], []
         self.instruments = list(VENUE)
         self.venue_error = None
+        self.venue_truncated = False
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         self.root = Path(tmp)
@@ -164,7 +167,9 @@ class PlanLeverageCap(unittest.TestCase):
             if tool == VENUE_READ:
                 if self.venue_error is not None:
                     raise self.venue_error
-                return {"data": {"per_dex": {}, "instruments": list(self.instruments)}}
+                rows = [{"name": r["name"], "max_leverage": r["max_leverage"]} for r in self.instruments]
+                return {"data": {"count": len(rows), "total_matched": len(rows) + self.venue_truncated,
+                                 "truncated": self.venue_truncated, "instruments": rows}}
             raise mcp_client.MCPError(f"no {tool} in these tests")
         orig_call = mcp_client.MCPClient.mcp_call
         mcp_client.MCPClient.mcp_call = _mcp_call
@@ -295,20 +300,40 @@ class PlanLeverageCap(unittest.TestCase):
 
     # ----- Hyperliquid's cap for the strategy's coins -----
 
-    def test_a_coin_whose_venue_max_is_below_the_strategy_cap_sets_the_cap(self):
-        _catalog_package(self.root, "memes", 10, ["BTC", "ETH", "FARTCOIN"], leverage=2)
-        code, out, err = self._run("memes", "--variant", "lev-5|strategy.default_leverage=5|5x leverage")
-        line = self._refusal(code, out, err)
-        self.assertIn("strategy.default_leverage", line)
-        self.assertRegex(line, r"\b5\b")
-        self.assertIn("FARTCOIN", line)
-        self.assertRegex(line, r"\b3\b")
+    def test_a_value_within_the_highest_max_among_the_coins_is_quoted(self):
+        # Each coin trades at no more than its own Hyperliquid max: NIL's 3x does not cap what BTC trades at.
+        _catalog_package(self.root, "legs", 5, ["BTC", "NIL"], leverage=2)
+        code, out, err = self._run("legs", "--variant", "lev-5|strategy.default_leverage=5|5x leverage")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([v["settings"] for q in self._quotes() for v in q["variants"]],
+                         [{"strategy.default_leverage": 5}])
+
+    def test_a_value_above_every_coins_max_is_refused_naming_the_highest(self):
+        _catalog_package(self.root, "memes", 50, ["ETH", "SOL", "NIL"], leverage=2)
+        line = self._refusal(*self._run("memes", "--variant", "lev-30|strategy.default_leverage=30|30x leverage"))
+        self.assertIn("strategy.default_leverage = 30 is above 25", line)
+        self.assertIn("ETH", line)
         self.assertIn("Hyperliquid", line)
 
-    def test_a_listed_coin_missing_from_the_venue_is_refused_naming_it(self):
-        _catalog_package(self.root, "gone", 5, ["BTC", "ETH", "NOTACOIN"], leverage=2)
-        code, out, err = self._run("gone", "--variant", "lev-3|strategy.default_leverage=3|3x leverage")
-        self.assertIn("NOTACOIN", self._refusal(code, out, err))
+    def test_a_listed_coin_the_venue_does_not_list_is_left_out_of_the_venue_cap(self):
+        _catalog_package(self.root, "gone", 50, ["BTC", "NOTACOIN"], leverage=2)
+        line = self._refusal(*self._run("gone", "--variant", "lev-45|strategy.default_leverage=45|45x leverage"))
+        self.assertIn("is above 40", line)
+        self.assertIn("BTC", line)
+        self.calls.clear()
+        self.mcp_calls.clear()
+        code, out, err = self._run("gone", "--variant", "lev-30|strategy.default_leverage=30|30x leverage")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    def test_a_strategy_none_of_whose_coins_the_venue_lists_is_held_to_its_leverage_max_alone(self):
+        _catalog_package(self.root, "gone", 5, ["NOTACOIN"], leverage=2)
+        line = self._refusal(*self._run("gone", "--variant", "lev-7|strategy.default_leverage=7|7x leverage"))
+        self.assertIn("is above 5", line)
+        self.assertIn("leverage_max", line)
+        code, out, err = self._run("gone", "--variant", "lev-5|strategy.default_leverage=5|5x leverage")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
 
     def test_a_strategy_with_no_coin_list_is_refused_above_the_highest_venue_max(self):
         _catalog_package(self.root, "screener", 50, None, scope="universe", leverage=10)
@@ -324,20 +349,34 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self._quotes()), 1)
 
-    def test_a_failed_venue_read_refuses_a_leverage_setting_and_says_to_plan_again(self):
+    def test_a_venue_read_that_fails_or_is_cut_checks_against_leverage_max_alone(self):
         self._hawk()
-        for why, error, rows in (("read raises", mcp_client.MCPError("market_list_instruments HTTP 502"), VENUE),
-                                 ("no instruments", None, [])):
+        for why, error, rows, cut in (
+                ("read raises", mcp_client.MCPError("market_list_instruments HTTP 502"), VENUE, False),
+                ("no instruments", None, [], False),
+                ("answer cut", None, VENUE, True)):
             with self.subTest(why):
                 self.calls.clear()
                 self.mcp_calls.clear()
-                self.venue_error, self.instruments = error, list(rows)
+                shutil.rmtree(self.root / deploy.PLAN_RECORD_DIR, ignore_errors=True)
+                self.venue_error, self.instruments, self.venue_truncated = error, list(rows), cut
+                line = self._refusal(*self._run("hawk", "--variant", "lev-7|scanner.inputs.leverage=7|7x leverage"))
+                self.assertIn("scanner.inputs.leverage = 7 is above 5", line)
+                self.assertIn("leverage_max", line)
                 code, out, err = self._run("hawk", "--variant", "lev-4|scanner.inputs.leverage=4|4x leverage")
-                self.assertEqual(code, REFUSED, f"the plan was not refused (exit {code}); stderr:\n{err}")
-                self.assertEqual(out, "")
-                self.assertIn(NOTHING, err)
-                self.assertRegex(err, r"(?i)plan again")
-                self.assertEqual(self._quotes(), [])
+                self.assertEqual(code, 0, err)
+                self.assertEqual(len(self._quotes()), 1)
+
+    def test_a_venue_read_that_fails_or_is_cut_with_no_leverage_max_leaves_nothing_to_check(self):
+        pkg = _own_package(self.root, "mine", {"swing": _own_runtime("mine", "swing", "  default_leverage: 100\n")})
+        for why, error, cut in (("read raises", mcp_client.MCPError("market_list_instruments HTTP 502"), False),
+                                ("answer cut", None, True)):
+            with self.subTest(why):
+                self.calls.clear()
+                self.venue_error, self.venue_truncated = error, cut
+                code, out, err = self._run(str(pkg))
+                self.assertEqual(code, 0, err)
+                self.assertEqual(len(self._quotes()), 1)
 
     def test_the_venue_is_read_once_for_a_plan_with_several_leverage_settings(self):
         self._hawk()
@@ -347,6 +386,7 @@ class PlanLeverageCap(unittest.TestCase):
                                    "--variant", "lev-2|leverage=2|2x")
         self.assertEqual(code, 0, err)
         self.assertEqual(self._venue_reads(), [VENUE_READ])
+        self.assertEqual([kw for t, kw in self.mcp_calls if t == VENUE_READ], [VENUE_ARGS])
 
     # ----- values the venue does not take -----
 
@@ -394,12 +434,12 @@ class PlanLeverageCap(unittest.TestCase):
 
     def test_a_package_with_no_leverage_max_is_held_to_the_hyperliquid_cap_only(self):
         _catalog_package(self.root, "mine", None, ["BTC", "ETH"], leverage=2)
-        code, out, err = self._run("mine", "--variant", "lev-30|strategy.default_leverage=30|30x leverage")
+        code, out, err = self._run("mine", "--variant", "lev-45|strategy.default_leverage=45|45x leverage")
         line = self._refusal(code, out, err)
         self.assertIn("Hyperliquid", line)
-        self.assertIn("ETH", line)
-        self.assertRegex(line, r"\b25\b")
-        code, out, err = self._run("mine", "--variant", "lev-20|strategy.default_leverage=20|20x leverage")
+        self.assertIn("BTC", line)
+        self.assertRegex(line, r"\b40\b")
+        code, out, err = self._run("mine", "--variant", "lev-30|strategy.default_leverage=30|30x leverage")
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self._quotes()), 1)
 
@@ -467,6 +507,7 @@ class PlanLeverageCap(unittest.TestCase):
         line = self._refusal(*self._call(self._start_params(parent, {"strategy.default_leverage": 3})))
         self.assertIn("strategy.default_leverage", line)
         self.assertIn("simulations could not be read", line)
+        self.assertIn("Send this call again in a minute", line)
 
     def test_a_batch_that_names_no_strategy_is_refused_a_leverage_setting(self):
         line = self._refusal(*self._call(self._start_params({}, {"scanner.inputs.leverage": 3})))
@@ -586,14 +627,27 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertRegex(line, r"\b3\b")
         self.assertIn("leverage_max", line)
 
-    def test_a_parent_batch_whose_strategy_cannot_be_told_is_refused(self):
+    def test_a_parent_batch_on_a_version_no_longer_held_takes_the_current_catalog_record(self):
         self._catalog_lists({"id": "zz-cat", "version": "2.0.0", "leverage_max": 3, "assets": ["BTC", "ETH"]})
-        for why, source, listed in (
-                ("code changed", {"catalogId": "zz-cat", "catalogVersion": "2.0.0", "modified": True}, True),
-                ("no catalog id", {"catalogVersion": "2.0.0", "modified": False}, True),
-                ("a version neither the catalog nor this box holds",
-                 {"catalogId": "zz-cat", "catalogVersion": "1.0.0", "modified": False}, True),
-                ("not one of the user's simulations", None, False)):
+        self._parent_runs({"catalogId": "zz-cat", "catalogVersion": "1.0.0", "instance": "main", "modified": False})
+        parent = {"parentId": self.PARENT}
+        line = self._refusal(*self._call(self._start_params(parent, {"strategy.default_leverage": 4})))
+        self.assertIn("strategy.default_leverage = 4 is above 3", line)
+        self.assertIn("leverage_max", line)
+        self.calls.clear()
+        self.mcp_calls.clear()
+        code, out, err = self._call(self._start_params(parent, {"strategy.default_leverage": 3}))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    def test_a_parent_batch_whose_strategy_cannot_be_told_is_refused_with_a_step_that_can_work(self):
+        # Asking again cannot change these, so the refusal gives the next step instead of a retry.
+        self._catalog_lists({"id": "zz-cat", "version": "2.0.0", "leverage_max": 3, "assets": ["BTC", "ETH"]})
+        for why, source, listed, step in (
+                ("code changed", {"catalogId": "zz-cat", "catalogVersion": "2.0.0", "modified": True}, True,
+                 "as a new strategy"),
+                ("no catalog id", {"catalogVersion": "2.0.0", "modified": False}, True, "as a new strategy"),
+                ("not one of the user's simulations", None, False, "Check the simulation id")):
             with self.subTest(why):
                 self.calls.clear()
                 self.mcp_calls.clear()
@@ -601,6 +655,8 @@ class PlanLeverageCap(unittest.TestCase):
                 line = self._refusal(*self._call(self._start_params({"parentId": self.PARENT},
                                                                     {"strategy.default_leverage": 2})))
                 self.assertIn("strategy.default_leverage", line)
+                self.assertIn(step, line)
+                self.assertNotIn("again in a minute", line)
                 self.assertEqual(self._venue_reads(), [])
 
 
@@ -621,37 +677,108 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertIn(self.BOOK, line)
         self.assertIn("strategy.default_leverage", line)
         self.assertRegex(line, r"\b100\b")
-        self.assertRegex(line, r"\b25\b")  # ETH's Hyperliquid max, the lower of its two coins
-        self.assertIn("ETH", line)
+        self.assertRegex(line, r"\b40\b")  # BTC's Hyperliquid max, the higher of its two coins
+        self.assertIn("BTC", line)
         self.assertIn("Hyperliquid", line)
 
     def test_every_own_leverage_key_and_floor_above_the_cap_is_refused(self):
-        # As a scanner input, each set to 30: above ETH's 25. Floors (minLeverage, leverageMin) are held to it too.
+        # As a scanner input, each set to 45: above BTC's 40. Floors (minLeverage, leverageMin) are held to it too.
         for key in sorted((deploy.LEVERAGE_KEYS | deploy.LEVERAGE_FLOORS) - {deploy.LEVERAGE_MULTIPLIERS}):
             with self.subTest(key=key):
                 self.calls.clear()
                 self.mcp_calls.clear()
                 shutil.rmtree(self.root / "mine", ignore_errors=True)
-                pkg = self._own(inputs=f"      {key}: 30\n")
+                pkg = self._own(inputs=f"      {key}: 45\n")
                 line = self._refusal(*self._run(str(pkg)))
                 self.assertIn(f"scanner.inputs.{key}", line)
-                self.assertRegex(line, r"\b30\b")
+                self.assertRegex(line, r"\b45\b")
 
     def test_an_own_tier_list_with_a_leverage_above_the_cap_is_refused(self):
-        # Column 2 of [score, leverage, margin] is the leverage: 30 is above ETH's 25; 40 is a margin percent.
-        pkg = self._own(inputs="      leverageTiers: [[6, 3, 20], [8, 30, 40]]\n")
+        # Column 2 of [score, leverage, margin] is the leverage: 45 is above BTC's 40; 50 is a margin percent.
+        pkg = self._own(inputs="      leverageTiers: [[6, 3, 20], [8, 45, 50]]\n")
         line = self._refusal(*self._run(str(pkg)))
         self.assertIn("scanner.inputs.leverageTiers", line)
-        self.assertRegex(line, r"\b30\b")
+        self.assertRegex(line, r"\b45\b")
 
     def test_own_leverage_multipliers_that_trade_above_the_packages_leverage_max_are_refused(self):
-        # 0.5 of BTC's 40x trades at 20x, above the package's own leverage_max of 5.
-        pkg = self._own(strategy="  default_leverage: 5\n  leverage_multipliers:\n    moderate: 0.5\n",
-                        leverage_max=5)
+        # No default_leverage, so the runtime trades at the coin's max times the multiplier of its trading risk
+        # (moderate when none is set): 0.5 of BTC's 40x is 20x, above the package's own leverage_max of 5.
+        pkg = self._own(strategy="  leverage_multipliers:\n    moderate: 0.5\n", leverage_max=5)
         line = self._refusal(*self._run(str(pkg)))
         self.assertIn("strategy.leverage_multipliers", line)
         self.assertRegex(line, r"\b20x\b")
         self.assertIn("leverage_max", line)
+
+    def test_own_leverage_multipliers_are_not_checked_when_default_leverage_is_set(self):
+        # With default_leverage set the runtime opens at it and never reads the multipliers.
+        pkg = self._own(strategy="  default_leverage: 3\n  trading_risk: aggressive\n  leverage_multipliers:\n"
+                                 "    aggressive: 1.0\n", leverage_max=5)
+        code, out, err = self._run(str(pkg))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    def test_own_leverage_multipliers_are_checked_only_for_the_trading_risk_in_use(self):
+        # 0.1 of BTC's 40x is 4x, within leverage_max 5; 1.0 of it is 40x, above it.
+        for risk, refused in (("aggressive", True), ("conservative", False)):
+            with self.subTest(risk=risk):
+                self.calls.clear()
+                self.mcp_calls.clear()
+                shutil.rmtree(self.root / "mine", ignore_errors=True)
+                pkg = self._own(strategy=f"  trading_risk: {risk}\n  leverage_multipliers:\n    conservative: 0.1\n"
+                                         "    aggressive: 1.0\n", leverage_max=5)
+                if refused:
+                    line = self._refusal(*self._run(str(pkg)))
+                    self.assertIn("strategy.leverage_multipliers", line)
+                    self.assertRegex(line, r"\b40x\b")
+                else:
+                    code, out, err = self._run(str(pkg))
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual(len(self._quotes()), 1)
+
+    def test_a_rows_leverage_multipliers_are_not_checked_when_its_package_sets_default_leverage(self):
+        pkg = self._own(leverage_max=5)  # default_leverage: 5
+        code, out, err = self._call({
+            "requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000, "dryRun": True,
+            "variants": [{"label": "risky", "settings": {"strategy.leverage_multipliers": {"moderate": 0.5}}}]})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    # ----- sizingTiers rows: some carry a leverage beside their margin -----
+
+    def test_own_sizing_tiers_with_a_leverage_above_the_cap_are_refused(self):
+        pkg = self._own(inputs="      sizingTiers:\n        - { minScore: 9, leverage: 3, marginPct: 0.2 }\n"
+                               "        - { minScore: 12, leverage: 50, marginPct: 0.3 }\n")
+        line = self._refusal(*self._run(str(pkg)))
+        self.assertIn("scanner.inputs.sizingTiers", line)
+        self.assertRegex(line, r"\b50\b")
+
+    def test_sizing_tiers_rows_with_no_leverage_are_skipped(self):
+        pkg = self._own(strategy="", inputs="      sizingTiers:\n        - { minScore: 9, marginPct: 0.2 }\n")
+        code, out, err = self._run(str(pkg))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+        self.assertEqual(self._venue_reads(), [])
+
+    def test_a_variations_sizing_tiers_are_checked_by_their_leverage(self):
+        _catalog_package(self.root, "tiers", 5, ["BTC", "ETH"],
+                         extra_inputs="      sizingTiers: [{minScore: 9, leverage: 3, marginPct: 0.2}]\n")
+        line = self._refusal(*self._run(
+            "tiers", "--variant", 'hot|scanner.inputs.sizingTiers=[{"minScore":9,"leverage":7,"marginPct":0.2}]|7x'))
+        self.assertIn("scanner.inputs.sizingTiers", line)
+        self.assertIn("leverage_max", line)
+        self.calls.clear()
+        self.mcp_calls.clear()
+        code, out, err = self._run(
+            "tiers", "--variant", 'calm|scanner.inputs.sizingTiers=[{"minScore":9,"leverage":4,"marginPct":0.2}]|4x')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    def test_an_own_package_at_its_leverage_max_with_a_coin_below_it_quotes(self):
+        # As Spider ships: leverage_max 5, default 5, and NIL at 3x on Hyperliquid; BTC trades at 5x.
+        pkg = self._own(leverage_max=5, assets=("BTC", "NIL"))
+        code, out, err = self._run(str(pkg))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
 
     def test_an_own_value_above_the_cap_in_a_second_book_is_refused_naming_that_book(self):
         pkg = _own_package(self.root, "mine", {
@@ -663,13 +790,12 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertRegex(line, r"\b50\b")
 
     def test_an_own_value_takes_the_same_cap_as_a_variation(self):
-        # The strategy's leverage_max when below Hyperliquid's; else the lowest venue max among its coins; with
-        # no coin list the highest venue max (BTC's 40); a listed coin the venue does not list refuses.
+        # The strategy's leverage_max when below Hyperliquid's; else the highest venue max among its coins; with
+        # no coin list the highest venue max (BTC's 40 both times).
         for why, kw, value, named in (
                 ("leverage_max", {"leverage_max": 5}, 7, ("leverage_max", r"\b5\b")),
-                ("lowest coin", {}, 30, ("ETH", r"\b25\b", "Hyperliquid")),
-                ("no coin list", {"assets": None}, 45, (r"\b40\b", "Hyperliquid")),
-                ("coin not listed", {"assets": ("BTC", "NOTACOIN")}, 3, ("NOTACOIN",))):
+                ("highest coin", {"assets": ("ETH", "SOL")}, 30, ("ETH", r"\b25\b", "Hyperliquid")),
+                ("no coin list", {"assets": None}, 45, (r"\b40\b", "Hyperliquid"))):
             with self.subTest(why):
                 self.calls.clear()
                 self.mcp_calls.clear()
@@ -738,7 +864,7 @@ class PlanLeverageCap(unittest.TestCase):
     # Controls: within the cap, a package quotes.
 
     def test_an_own_package_within_the_cap_quotes_with_one_venue_read(self):
-        # No leverage_max: Hyperliquid's cap for ETH (25) is the only one, so the venue is read once.
+        # No leverage_max: Hyperliquid's cap for BTC (40) is the only one, so the venue is read once.
         pkg = self._own(strategy="  default_leverage: 20\n", inputs="      leverage: 20\n      minLeverage: 0\n"
                         "      minLeverageStrict: true\n      minMaxLeverage: 20\n      ipopMaxLeverageCap: 8\n")
         code, out, err = self._run(str(pkg))
@@ -761,13 +887,16 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertEqual([v["settings"] for q in self._quotes() for v in q["variants"]], [{}])
         self.assertEqual(self._venue_reads(), [])
 
-    # The next step for a package's own value is an edit to that book's file, then a new plan; a variation's
-    # is to ask the user for another value.
+    # The refusal of a package's own value names its file and says to ask the user before changing it; a
+    # variation's asks the user for another value.
 
-    def test_an_own_value_above_the_cap_says_to_set_it_in_its_book_and_plan_again(self):
+    def test_an_own_value_above_the_cap_names_its_file_and_says_to_ask_before_changing_it(self):
         pkg = self._own(strategy="  default_leverage: 100\n")
         line = self._refusal(*self._run(str(pkg)))
-        self.assertIn(f"Set it to 25 or less in {pkg.resolve() / 'swing' / 'runtime.yaml'}, then plan again", line)
+        self.assertIn(f"{pkg.resolve() / 'swing' / 'runtime.yaml'} sets strategy.default_leverage = 100, above 40, ",
+                      line)
+        self.assertIn("Tell the user and ask before changing that file", line)
+        self.assertNotIn("Set it to", line)
         self.assertNotIn("ask for a value", line)
 
     def test_a_variation_above_the_cap_still_says_to_ask_the_user_for_a_value(self):
@@ -811,8 +940,7 @@ class PlanLeverageCap(unittest.TestCase):
         swing = fork / "swing" / "runtime.yaml"
         swing.write_text(swing.read_text().replace("default_leverage: 5", "default_leverage: 100"))
         line = self._refusal(*self._run("duo"))
-        self.assertIn("strategy.default_leverage = 100", line)
-        self.assertIn(f"in {swing.resolve()}, then plan again", line)
+        self.assertIn(f"{swing.resolve()} sets strategy.default_leverage = 100, above", line)
 
     def test_a_users_fork_within_the_cap_quotes_whatever_the_template_on_disk_holds(self):
         template = self._duo()
@@ -909,7 +1037,7 @@ class PlanLeverageCap(unittest.TestCase):
                 pkg = self._own(strategy=f"  default_leverage: {written}\n", inputs="", assets=None)
                 if refused:
                     line = self._refusal(*self._run(str(pkg)))
-                    self.assertIn("strategy.default_leverage = 50 is above 40", line)
+                    self.assertIn("sets strategy.default_leverage = 50, above 40", line)
                 else:
                     code, out, err = self._run(str(pkg))
                     self.assertEqual(code, 0, err)
@@ -958,8 +1086,8 @@ class PlanLeverageCap(unittest.TestCase):
             "requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000, "dryRun": True,
             "variants": [{"label": "lev-4", "settings": {"strategy.default_leverage": 4}},
                          {"label": "lev-3", "settings": {"strategy.default_leverage": 3}}]}))
-        self.assertIn("scanner.inputs.leverage = 50 is above 25", line)
-        self.assertIn(f"in {pkg.resolve() / self.BOOK / 'runtime.yaml'}, then plan again", line)
+        self.assertIn(f"{pkg.resolve() / self.BOOK / 'runtime.yaml'} sets scanner.inputs.leverage = 50, above 40",
+                      line)
 
     # A host without PyYAML reads package files with the vendored reader (`_yaml`), which takes only the YAML
     # the packages use and stops, with no error, at the first line it cannot read. The runtime reads on.
@@ -971,6 +1099,8 @@ class PlanLeverageCap(unittest.TestCase):
                 ("wrapped line in a runtime file", lambda t: wrapped + t, "swing/runtime.yaml",
                  "swing/runtime.yaml does not parse as YAML here"),
                 ("document start line", lambda t: "---\n" + t, "swing/runtime.yaml",
+                 "strategy.default_leverage = 100"),
+                ("second document start line", lambda t: "---\n" + t + "---\n" + t, "swing/runtime.yaml",
                  "swing/runtime.yaml does not parse as YAML here"),
                 ("byte order mark", lambda t: "\ufeff" + t[t.index("strategy:"):] + t[:t.index("strategy:")],
                  "swing/runtime.yaml", "strategy.default_leverage = 100"),
@@ -1013,7 +1143,7 @@ class CatalogOwnLeverage(unittest.TestCase):
 
     def test_every_catalog_strategys_own_leverage_is_within_its_leverage_max(self):
         import _pkg
-        keys = (deploy.LEVERAGE_KEYS | deploy.LEVERAGE_FLOORS) - {deploy.LEVERAGE_MULTIPLIERS}
+        keys = deploy.LEVERAGE_SETTINGS - {deploy.LEVERAGE_MULTIPLIERS}
         bad, checked = [], 0
         for manifest in sorted((Path(__file__).resolve().parents[2] / "strategies").glob("*/strategy.yaml")):
             doc = _pkg.yaml.safe_load(manifest.read_text()) or {}
@@ -1026,7 +1156,7 @@ class CatalogOwnLeverage(unittest.TestCase):
                 for key, value in own:
                     checked += 1
                     lowest = 0 if key.rsplit(".", 1)[-1] in deploy.LEVERAGE_FLOORS else 1
-                    held = deploy._leverages_in(value) or []
+                    held = deploy._leverages_of(key, value) or []
                     whole = bool(held) and all(isinstance(n, (int, float)) and not isinstance(n, bool)
                                                and n >= lowest and float(n).is_integer() for n in held)
                     if not isinstance(cap, (int, float)) or not whole or max(held) > cap:

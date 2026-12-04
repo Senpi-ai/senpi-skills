@@ -51,13 +51,17 @@ VENUE_MAX_LEVERAGE = 50
 @pytest.fixture(autouse=True)
 def _venue_listed(monkeypatch):
     """Hyperliquid lists every coin the catalog names, each at 50x max leverage, unless a test says otherwise:
-    no test reads the network. Every other MCP tool goes to the real client."""
+    no test reads the network. A read that names `fields` gets only those fields per row, as the tool answers
+    it. Every other MCP tool goes to the real client."""
     catalog = json.loads((Path(__file__).resolve().parents[2] / "strategies" / "catalog.json").read_text())
     coins = {c for s in catalog["skills"] for c in s.get("assets") or []} | {"BTC", "ETH", "SOL"}
     rows = [{"name": c, "max_leverage": VENUE_MAX_LEVERAGE, "is_delisted": False} for c in sorted(coins)]
     sent = mcp_client.MCPClient.mcp_call
 
     def mcp_call(self, tool, timeout=12, **arguments):
+        if tool == "market_list_instruments" and arguments.get("fields"):
+            kept = [{k: r[k] for k in ("name", *arguments["fields"])} for r in rows]
+            return {"data": {"count": len(kept), "total_matched": len(kept), "truncated": False, "instruments": kept}}
         if tool == "market_list_instruments":
             return {"data": {"per_dex": {}, "instruments": list(rows)}}
         return sent(self, tool, timeout, **arguments)

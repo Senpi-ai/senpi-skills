@@ -4573,6 +4573,12 @@ LEVERAGE_KEYS = frozenset({
 # the least leverage a coin must take at the strategy's own leverage, a value above the cap fits no coin, so
 # the cap holds for it too.
 LEVERAGE_FLOORS = frozenset({"minLeverage", "leverageMin"})
+# A list of sizing rows, where a row may carry the leverage a position opens at beside its margin
+# (`{minScore, leverage, marginPct}`). Only the rows that carry one are checked.
+LEVERAGE_ROW_LISTS = frozenset({"sizingTiers"})
+LEVERAGE_SETTINGS = LEVERAGE_KEYS | LEVERAGE_FLOORS | LEVERAGE_ROW_LISTS
+# The runtime's trading risks; a `strategy.trading_risk` that is none of them runs as moderate.
+TRADING_RISKS = ("conservative", "moderate", "aggressive")
 
 
 def _leverage_name(key):
@@ -4602,88 +4608,110 @@ def _leverages_in(value):
     return out or None
 
 
-def _simulation_catalog_strategy(sid):
+def _leverages_of(key, value):
+    """The leverages the setting `key` holds (`_leverages_in`); for a list of sizing rows (LEVERAGE_ROW_LISTS),
+    the `leverage` of each row that has one, an empty list when none has one."""
+    if _leverage_name(key) not in LEVERAGE_ROW_LISTS:
+        return _leverages_in(value)
+    value = _setting_json(value)
+    return [row["leverage"] for row in value if isinstance(row, dict) and "leverage" in row
+            ] if isinstance(value, list) else []
+
+
+def _simulation_catalog_strategy(sid, again):
     """`(catalog id, version)` of the catalog strategy the simulation `sid` runs with its code unchanged, as
     its `strategy_list` record names it (`strategyMetadata.source`, which the runtime writes when it starts
-    a simulation), or a string saying why it names none."""
+    a simulation), or a string saying why it names none and the next step (`again` after a read that
+    failed)."""
     why = []
     rows = _cli.strategies_for_or_none(MCPClient(), strategy_id=sid, why=why, simulation=True)
     if rows is None:
-        return f"the user's simulations could not be read ({why[0] if why else 'no cause'})"
+        return f"the user's simulations could not be read ({why[0] if why else 'no cause'}). {again}"
     if not rows:
-        return f"{sid} is not one of the user's simulations"
+        return f"{sid} is not one of the user's simulations. Check the simulation id with the user"
     source = (_cli._strategy_metadata(_cli.strategy_obj(rows[0])) or {}).get("source")
     source = source if isinstance(source, dict) else {}
     cid, version = source.get("catalogId"), source.get("catalogVersion")
     if source.get("modified") is not False or not (isinstance(cid, str) and cid) or not (
             isinstance(version, str) and version):
-        return f"{sid} does not run a catalog strategy's code unchanged, so the cap of what it runs is not known"
+        return (f"{sid} does not run a catalog strategy's code unchanged, so the cap of what it runs is not known. "
+                f"To change its leverage, plan it from its package as a new strategy (`deploy.py plan <package "
+                f"dir>`)")
     return cid, version
 
 
-def _strategy_leverage_facts(source):
+def _strategy_leverage_facts(source, again):
     """`(leverage_max, coins)` as the strategy a batch from `source` runs states them in `catalog:`
     (`leverage_max`, None when it states none; `assets`, None when it lists no coins), or a string saying
-    why they could not be read. A catalog strategy (`strategy`) runs what the catalog publishes, so its
-    catalog record is read first and its package on disk only when no catalog lists it; a package directory
-    (`packageDir`) is read from disk; a running simulation (`parentId`) is read as the catalog strategy and
-    version its record names, from whichever of the two holds that version."""
+    why they could not be read and the next step (`again` after a read that failed). A catalog strategy
+    (`strategy`) runs what the catalog publishes, so its catalog record is read first and its package on
+    disk only when no catalog lists it; a package directory (`packageDir`) is read from disk; a running
+    simulation (`parentId`) is read as the catalog strategy and version its record names, from whichever of
+    the two holds that version, else from the catalog's current record of that strategy."""
     ref, version = source.get("strategy"), None
     if source.get("parentId"):
-        found = _simulation_catalog_strategy(source["parentId"])
+        found = _simulation_catalog_strategy(source["parentId"], again)
         if isinstance(found, str):
             return found
         ref, version = found
-    held = []
-    if ref:
-        record = _fetch.catalog_record(ref)
-        if record is not None:
-            held.append((record, record.get("version")))
+    record = _fetch.catalog_record(ref) if ref else None
+    held = [(record, record.get("version"))] if record is not None else []
     ref = ref or source.get("packageDir")
     try:
         pkg = _pkg.load(ref)
         held.append((pkg.catalog, pkg.version))
     except Exception:  # noqa: BLE001 — not on this box
         pass
-    catalog = next((c for c, at in held if version is None or str(at) == version), None)
+    catalog = next((c for c, at in held if version is None or str(at) == version), record)
     if not isinstance(catalog, dict):
-        return (f"it runs {ref} {version}, which neither the strategy catalog nor this box holds" if version else
-                f"{ref} is not on this box, and the strategy catalog could not be read or does not list it")
+        return (f"it runs {ref} {version}, which this box does not hold, and the strategy catalog could not be "
+                f"read or does not list {ref}. {again}" if version else
+                f"{ref} is not on this box, and the strategy catalog could not be read or does not list it. {again}")
     cap, coins = catalog.get("leverage_max"), catalog.get("assets")
     if cap is not None and not (_plan_num(cap) and cap >= 1):
-        return f"its catalog.leverage_max ({cap!r}) is not a leverage of 1 or more"
+        return f"its catalog.leverage_max ({cap!r}) is not a leverage of 1 or more. Tell the user"
     coins = [c for c in coins if isinstance(c, str) and c] if isinstance(coins, list) else []
     return cap, coins or None
 
 
 def _venue_max_leverage():
-    """`({coin: max leverage}, None)` for every coin Hyperliquid lists and has not delisted, from one
-    `market_list_instruments` read, or `(None, why)` when it cannot be read or lists none."""
+    """`{coin: max leverage}` for every coin Hyperliquid lists and has not delisted, from one
+    `market_list_instruments` read, or None when the read fails, lists none, or is cut short (`truncated`):
+    a cut list can miss a coin."""
     try:
-        resp = MCPClient().mcp_call("market_list_instruments", timeout=25)
-    except Exception as e:  # noqa: BLE001 — any failure is an unread venue
-        return None, str(e) or type(e).__name__
+        resp = MCPClient().mcp_call("market_list_instruments", timeout=25, fields=["max_leverage"],
+                                    include_delisted=False, limit=500)
+    except Exception:  # noqa: BLE001 — any failure is an unread venue
+        return None
     data = resp.get("data", resp) if isinstance(resp, dict) else None
-    rows = data.get("instruments") if isinstance(data, dict) else None
+    rows = data.get("instruments") if isinstance(data, dict) and data.get("truncated") is not True else None
     venue = {r["name"]: r["max_leverage"] for r in rows if isinstance(r, dict) and isinstance(r.get("name"), str)
              and not r.get("is_delisted") and _plan_num(r.get("max_leverage")) and r["max_leverage"] >= 1
              } if isinstance(rows, list) else {}
-    return (venue, None) if venue else (None, "it listed no instruments")
+    return venue or None
+
+
+def _top_venue_coin(coins, venue):
+    """The coin with the highest Hyperliquid max leverage among `coins` (every coin on `venue` when `coins` is
+    None), leaving out a coin Hyperliquid does not list; None when none is left or `venue` is None."""
+    pool = ([c for c in coins if c in venue] if coins else list(venue)) if venue else []
+    return max(pool, key=venue.get) if pool else None
 
 
 def _leverage_cap(leverage_max, coins, venue):
     """`(cap, where)`: the most a leverage setting may be, the lower of the strategy's own `leverage_max` and
-    Hyperliquid's cap: the lowest max leverage among the strategy's coins, or with no coin list the highest on
-    Hyperliquid (no coin trades above it). `where` says where the cap comes from."""
-    if coins:
-        coin = min(coins, key=lambda c: venue[c])
-        venue_where = f"Hyperliquid's max leverage for {coin}, one of this strategy's coins"
-    else:
-        coin = max(venue, key=lambda c: venue[c])
-        venue_where = f"the highest max leverage on Hyperliquid ({coin}), so no coin trades above it"
-    if leverage_max is not None and leverage_max <= venue[coin]:
-        return leverage_max, "the most this strategy trades at (its catalog.leverage_max)"
-    return venue[coin], venue_where
+    Hyperliquid's cap: the highest max leverage among the strategy's coins, or with no coin list the highest on
+    Hyperliquid. Each coin trades at no more than its own max, so a value is out of reach only above every
+    coin's. With no venue (`venue` None) or none of its coins listed there, `leverage_max` alone; `(None,
+    None)` when neither is known. `where` says where the cap comes from."""
+    coin = _top_venue_coin(coins, venue)
+    if coin is not None and (leverage_max is None or venue[coin] < leverage_max):
+        return venue[coin], (
+            f"the highest Hyperliquid max leverage among this strategy's coins ({coin}), so none of them trades "
+            f"above it" if coins else f"the highest max leverage on Hyperliquid ({coin}), so no coin trades above it")
+    if leverage_max is None:
+        return None, None
+    return leverage_max, "the most this strategy trades at (its catalog.leverage_max)"
 
 
 def _runtime_yaml(text):
@@ -4706,12 +4734,13 @@ def _runtime_yaml(text):
 
 
 def _own_leverage_rows(package_dir, rows):
-    """The leverage values a package's own files hold, as `(label, {key: value}, runtime file path)` for
-    `_leverage_refusal`: the `strategy:` block and each scanner's `inputs` of the runtime file every book
-    (instance) of strategy.yaml names, keyed as a setting is (`strategy.<key>`, `scanner.inputs.<key>`), read
-    as the runtime reads them (`_runtime_yaml`). A key every row of the batch sets is left out where the
-    runtime writes it: the `strategy:` block, and the inputs of the signal scanner only (the first scanner of
-    the first OPEN_POSITION action); any other scanner keeps its own value.
+    """The leverage values a package's own files hold, as `(label, {key: value}, runtime file path, the book's
+    whole strategy block)` for `_leverage_refusal`: the `strategy:` block (one entry per book, even with no
+    leverage value) and each scanner's `inputs` of the runtime file every book (instance) of strategy.yaml
+    names, keyed as a setting is (`strategy.<key>`, `scanner.inputs.<key>`), read as the runtime reads them
+    (`_runtime_yaml`). A key every row of the batch sets is left out where the runtime writes it: the
+    `strategy:` block, and the inputs of the signal scanner only (the first scanner of the first OPEN_POSITION
+    action); any other scanner keeps its own value.
     A string says why the files cannot be read here: a file that does not parse as YAML here may still parse
     for the runtime (it takes a tab after a colon), which would then start it unchecked. A package with no
     strategy.yaml, a strategy.yaml with no id or books, or a book whose runtime file is missing gives no rows:
@@ -4748,9 +4777,10 @@ def _own_leverage_rows(package_dir, rows):
             ("scanner.inputs", sc.get("inputs"), every if n == signal else set()) for n, sc in enumerate(scanners)]
         for prefix, block, hidden in blocks:
             own = {f"{prefix}.{k}": v for k, v in (block or {}).items()
-                   if k in LEVERAGE_KEYS | LEVERAGE_FLOORS and f"{prefix}.{k}" not in hidden}
-            if own:
-                out.append((f"book {inst.name} as the package sets it", own, inst.runtime_path))
+                   if k in LEVERAGE_SETTINGS and f"{prefix}.{k}" not in hidden}
+            if own or prefix == "strategy":
+                out.append((f"book {inst.name} as the package sets it", own, inst.runtime_path,
+                            doc.get("strategy") or {}))
     return out
 
 
@@ -4758,9 +4788,6 @@ def _leverage_refusal(source, rows, again):
     """Why the leverage settings of a batch from `source` (its `strategy`, `packageDir` or `parentId`) cannot
     be quoted or started, or None. `rows` is `[(label, settings)]`. A leverage setting is a whole number of 1
     or more (0 or more for a floor, LEVERAGE_FLOORS), at most `_leverage_cap`.
-    `strategy.leverage_multipliers` holds fractions of each coin's Hyperliquid max leverage (the runtime
-    trades at that max times the fraction, rounded down, at least 1 and at most that max), so the most it
-    trades at, on the strategy's highest-max coin, is checked against the strategy's own `leverage_max`.
     A package directory runs its own files, so its own leverage values are checked as rows too
     (`_own_leverage_rows`). The strategy's cap and Hyperliquid's instruments are read once, and only when a
     row or the package holds a leverage value. `again` is the next step after a read that failed."""
@@ -4768,12 +4795,13 @@ def _leverage_refusal(source, rows, again):
     if isinstance(own, str):
         return f"the package's own leverage values cannot be checked: {own}. Fix that file, then plan again"
     found = [(label, key, value, None) for label, settings in rows for key, value in settings.items()
-             if _leverage_name(key) in LEVERAGE_KEYS | LEVERAGE_FLOORS]
-    found += [(label, key, value, path) for label, settings, path in own for key, value in settings.items()]
+             if _leverage_name(key) in LEVERAGE_SETTINGS]
+    found += [(label, key, value, path) for label, settings, path, _block in own for key, value in settings.items()]
+    found = [(label, key, value, path, held) for label, key, value, path in found
+             for held in [_leverages_of(key, value)] if held != []]
     if not found:
         return None
-    for label, key, value, _path in found:
-        held = _leverages_in(value)
+    for label, key, value, _path, held in found:
         lowest = 0 if _leverage_name(key) in LEVERAGE_FLOORS else 1
         if _leverage_name(key) == LEVERAGE_MULTIPLIERS:
             if not isinstance(_setting_json(value), dict) or not held or not all(
@@ -4784,41 +4812,59 @@ def _leverage_refusal(source, rows, again):
                                      for n in held):
             return (f"{label}: {key} = {_plan_exact(value)} is not a leverage the venue takes: {key} is a "
                     f"whole number of {lowest} or more. Ask the user for one")
-    label, key, _value, _path = found[0]
+    label, key, _value, _path, _held = found[0]
     if not any(source.get(k) for k in ("strategy", "packageDir", "parentId")):
         return (f"{label}: {key} cannot be checked: this batch names no catalog id, package directory or running "
                 f"simulation, so the strategy's leverage cap cannot be read. A leverage setting starts only "
                 f"through `deploy.py plan <catalog id or package dir>`, or a batch that names its strategy, "
                 f"packageDir or parentId")
-    facts = _strategy_leverage_facts(source)
+    facts = _strategy_leverage_facts(source, again)
     if isinstance(facts, str):
-        return f"{label}: {key} cannot be checked against this strategy's leverage cap: {facts}. {again}"
-    venue, why = _venue_max_leverage()
-    if venue is None:
-        return f"{label}: {key} cannot be checked: Hyperliquid's max leverage could not be read ({why}). {again}"
+        return f"{label}: {key} cannot be checked against this strategy's leverage cap: {facts}"
     leverage_max, coins = facts
-    missing = [c for c in coins or [] if c not in venue]
-    if missing:
-        return (f"{label}: {key} cannot be checked: this strategy trades {', '.join(missing)}, which Hyperliquid does "
-                f"not list now, so there is no max leverage for it. Tell the user")
+    venue = _venue_max_leverage()
     cap, where = _leverage_cap(leverage_max, coins, venue)
-    for label, key, value, path in found:
-        held = _leverages_in(value)
-        if _leverage_name(key) == LEVERAGE_MULTIPLIERS:
-            if leverage_max is None:
+    for label, key, value, path, held in found:
+        if _leverage_name(key) == LEVERAGE_MULTIPLIERS or cap is None or max(held) <= cap:
+            continue
+        if path:
+            return (f"{label}: {path} sets {key} = {_plan_exact(value)}, above {cap:g}, {where}. Tell the user and "
+                    f"ask before changing that file")
+        return (f"{label}: {key} = {_plan_exact(value)} is above {cap:g}, {where}. Tell the user and ask for a "
+                f"value of {cap:g} or less")
+    return _multipliers_refusal(rows, own, leverage_max, coins, venue)
+
+
+def _multipliers_refusal(rows, own, leverage_max, coins, venue):
+    """Why a row's `strategy.leverage_multipliers` trades above the strategy's own `leverage_max`, or None.
+    The runtime reads the multipliers only when the config a row runs (the book's own `strategy:` block, where
+    this script reads it, with the row's `strategy.*` settings over it) has no `default_leverage`, and only the
+    multiplier of its `trading_risk` (moderate when that is none of TRADING_RISKS). It trades at the coin's
+    Hyperliquid max times that multiplier, rounded down, at least 1 and at most that max, so the most it
+    trades at is on the strategy's highest-max coin. With no block read and no trading_risk in the row, the
+    risk is not known and every multiplier counts. Nothing to check with no `leverage_max` or no venue read."""
+    coin = _top_venue_coin(coins, venue)
+    if leverage_max is None or coin is None:
+        return None
+    top = venue[coin]
+    books = list({path: (label, block) for label, _own, path, block in own}.values()) or [(None, None)]
+    for label, settings in rows:
+        for book, block in books:
+            config = dict(block or {})
+            config.update({k[len("strategy."):]: v for k, v in settings.items() if k.startswith("strategy.")})
+            multipliers = _setting_json(config.get(LEVERAGE_MULTIPLIERS))
+            if config.get("default_leverage") is not None or not isinstance(multipliers, dict):
                 continue
-            coin = max(coins or venue, key=lambda c: venue[c])
-            top = venue[coin]
-            trades = max(min(top, max(1, math.floor(top * m))) for m in held)
+            risk = config.get("trading_risk")
+            risks = TRADING_RISKS if block is None and risk is None else [risk if risk in TRADING_RISKS else "moderate"]
+            trades = max((min(top, max(1, math.floor(top * multipliers[r]))) for r in risks
+                          if _plan_num(multipliers.get(r))), default=0)
             if trades > leverage_max:
-                return (f"{label}: {key} = {_plan_exact(value)} trades at up to {trades:g}x on {coin}, Hyperliquid's "
-                        f"max there being {top:g}x, above {leverage_max:g}, the most this strategy trades at (its "
-                        f"catalog.leverage_max). Tell the user and ask for multipliers that keep it at "
-                        f"{leverage_max:g}x or less")
-        elif max(held) > cap:
-            return (f"{label}: {key} = {_plan_exact(value)} is above {cap:g}, {where}. " + (
-                f"Set it to {cap:g} or less in {path}, then plan again" if path else
-                f"Tell the user and ask for a value of {cap:g} or less"))
+                who = label if f"strategy.{LEVERAGE_MULTIPLIERS}" in settings else book
+                return (f"{who}: strategy.{LEVERAGE_MULTIPLIERS} = {_plan_exact(config[LEVERAGE_MULTIPLIERS])} trades "
+                        f"at up to {trades:g}x on {coin}, Hyperliquid's max there being {top:g}x, above "
+                        f"{leverage_max:g}, the most this strategy trades at (its catalog.leverage_max). Tell the "
+                        f"user and ask for multipliers that keep it at {leverage_max:g}x or less")
     return None
 
 

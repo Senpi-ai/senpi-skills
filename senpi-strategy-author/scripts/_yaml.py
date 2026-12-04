@@ -381,6 +381,9 @@ def safe_load(text, whole=False):
         text = text[1:]
     p = _P(text)
     p._skip()
+    if p.i < len(p.lines) and re.fullmatch(r"---\s*(#.*)?", p.lines[p.i].rstrip()):
+        p.i += 1  # a document start marker is not content (one document only, as PyYAML's safe_load reads)
+        p._skip()
     if p.i >= len(p.lines):
         return None
     node = p.parse_node(_indent(p.lines[p.i]))
