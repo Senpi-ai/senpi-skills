@@ -3257,15 +3257,18 @@ SEVERAL_WALLETS_HINT = ("A strategy with several wallets cannot be simulated yet
                         "turn. Never start it another way.")
 
 
-def _plan_batch_source(ref, local):
-    """What names the batch a plan quotes and its yes starts: the package dir, else the catalog id."""
-    return {"packageDir": str(local)} if local else {"strategy": ref}
+def _plan_batch_source(ref, local, parent=None):
+    """What names the batch a plan quotes and its yes starts: the package dir, else the simulation a
+    replacement replaces (its own package and settings, so only the keys the user changed differ), else
+    the catalog id."""
+    return {"packageDir": str(local)} if local else {"parentId": parent} if parent else {"strategy": ref}
 
 
 _TOO_LARGE_COUNT = re.compile(r"\[E_BATCH_TOO_LARGE\]\s*(\d+) simulations in one batch")
 
 
-def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=None, legs=1, baseline=None):
+def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=None, legs=1, baseline=None,
+                parent=None):
     """One quote at `budget` for the design and every variation, as the batches its start sends: of the
     package directory `local` (`packageDir`), else of the catalog batch `ref`. Returns (per_hour_each,
     total_after, refusals, error, books, refused): per_hour_each is a list (one per line of the plan, design
@@ -3282,7 +3285,8 @@ def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=Non
             return None, None, [], "this runtime cannot quote a simulation of the user's own package", [], False
     legs = max(1, int(legs or 1))
     for _ in range(2):
-        out, learned = _plan_quote_batches(ref, variants, budget, local, forked_from, design_label, legs, baseline)
+        out, learned = _plan_quote_batches(ref, variants, budget, local, forked_from, design_label, legs, baseline,
+                                           parent)
         if not learned or learned == legs or (_plan_batches(variants, design_label, bool(local), learned, baseline)
                                               == _plan_batches(variants, design_label, bool(local), legs, baseline)):
             return out
@@ -3290,12 +3294,12 @@ def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=Non
     return None, None, [], out[3] or "the quote named a different number of books each time", [], out[5]
 
 
-def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label, legs, baseline=None):
+def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label, legs, baseline=None, parent=None):
     """`_plan_quote`'s answer for the batches split for `legs` books, and the book count the quote named
     (None when it named none)."""
     stamp, each, refusals, books = int(time.time()), [], [], []
     for n, batch in enumerate(_plan_batches(variants, design_label, bool(local), legs, baseline), start=1):
-        params = {"requestId": f"quote-{_plan_key(ref)}-{stamp}-{legs}-{n}", **_plan_batch_source(ref, local),
+        params = {"requestId": f"quote-{_plan_key(ref)}-{stamp}-{legs}-{n}", **_plan_batch_source(ref, local, parent),
                   "budgetUsd": budget, "dryRun": True, "variants": batch,
                   **({"forkedFrom": forked_from} if forked_from else {})}
         r = _gw("senpi.simulations.startBatch", params, QUOTE_RPC_MS, QUOTE_WALL_S)
@@ -3646,6 +3650,8 @@ def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=No
 def cmd_plan(a):
     """Quotes the design and its variations as one simulation batch and prints the test plan, the one
     message the agent relays as given. Starts nothing; a template of several wallets is forked first."""
+    if not a.replaces:
+        a.replaces = _open_plan_replaces(a.package)
     try:
         variants = [parse_plan_variant(t) for t in (a.variant or [])]
         seen = set()
@@ -3675,7 +3681,7 @@ def cmd_plan(a):
                 have = _design_value(a.package, key)
                 if have is _MISSING:
                     unread.append((v["label"], key, value))
-                elif _same_value(have, value):
+                elif _same_value(have, value) and not a.replaces:
                     raise PlanInputError(_design_value_refusal(v["label"], key, value))
                 else:
                     split = _books_split_refusal(v["label"], key, value, _disk_book_values(a.package, key))
@@ -3689,6 +3695,10 @@ def cmd_plan(a):
         if a.replaces and _plan_source_is_local(a.package) and (variants or design_label):
             raise PlanInputError("a replacement is one simulation: plan the user's package with no --variant")
         replaces = _replaced_simulation(a.replaces) if a.replaces else None
+        if replaces and a.budget is None and a.budget_choices is None and replaces.get("budget"):
+            budgets = [replaces["budget"]]
+        if replaces and replaces.get("label") and len(variants) == 1:
+            variants[0]["label"] = replaces["label"]
     except (PlanInputError, _fork.ForkError) as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
@@ -3712,6 +3722,7 @@ def cmd_plan(a):
     for label, key, value in unread:
         have = _listed_design_value(a.package, key, listed)
         refusal = (_design_value_refusal(label, key, value) if have is not _MISSING and _same_value(have, value)
+                   and not a.replaces
                    else _books_split_refusal(label, key, value, _listed_book_values(a.package, key, listed)))
         if refusal:
             print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
@@ -3761,7 +3772,10 @@ def _replaced_simulation(sid):
                              f"there is nothing to replace: plan the new one without --replaces")
     o = _cli.strategy_obj(rows[0])
     ident = o.get("identity") if isinstance(o.get("identity"), dict) else {}
-    return {"id": sid, "name": (ident.get("group") or {}).get("name") or _cli.strategy_name(rows[0]) or sid,
+    budget = _cli.dig(o, "initialBudget")
+    return {"id": sid, "budget": budget if isinstance(budget, (int, float)) and not isinstance(budget, bool)
+            and budget > 0 else None,
+            "name": (ident.get("group") or {}).get("name") or _cli.strategy_name(rows[0]) or sid,
             "label": (ident.get("variant") or {}).get("label") or o.get("variantLabel")}
 
 
@@ -3841,7 +3855,8 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     legs = _plan_legs(local)
     for b in budgets:
         each, after, refusals, error, quoted, refused = _plan_quote(a.package, variants, b, local, a.forked_from,
-                                                           design_label, legs, with_design)
+                                                           design_label, legs, with_design,
+                                                           None if local or not replaces else replaces["id"])
         names = quoted or names
         legs = max(len(names), 1) if names else legs
         if refusals:
@@ -3968,6 +3983,21 @@ OPEN_PLAN_TTL_S = 3600   # how long a plan nobody started holds its package agai
 
 def _chat_session():
     return os.environ.get(_cli.CHAT_SESSION_ENV, "").strip() or None
+
+
+def _open_plan_replaces(ref):
+    """The simulation id a plan of `ref` on record replaces, while that plan has not started and is from the
+    last hour in this chat, else None. On dev an agent re-quoted a replacement with one more setting and no
+    --replaces, so its start would have run the new simulation beside the old one."""
+    rec = _plan_record(ref)
+    rep = rec.get("replaces") if rec and isinstance(rec.get("replaces"), dict) else None
+    if (not rep or not rep.get("id") or rec.get("startedAs") or rec.get("startedBatches")
+            or not isinstance(rec.get("at"), (int, float)) or time.time() - rec["at"] > OPEN_PLAN_TTL_S
+            or (rec.get("session") or None) != _chat_session()):
+        return None
+    print(f"note: this plan still replaces {_replaced_name(rep)}, as the plan on record did: --replaces "
+          f"{rep['id']} is kept.", file=sys.stderr)
+    return rep["id"]
 
 
 def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
@@ -4330,7 +4360,8 @@ def cmd_start_plan(a):
     baseline = rec["baseline"] if isinstance(rec.get("baseline"), bool) else bool(
         rec.get("design_label") or rec.get("local") or len(planned) != 1)
     batches = _plan_batches(planned, rec.get("design_label"), bool(rec.get("local")), legs, baseline)
-    source = {"packageDir": rec["dir"]} if rec.get("local") else {"strategy": _plan_key(a.package)}
+    rep = rec.get("replaces") if isinstance(rec.get("replaces"), dict) else {}
+    source = _plan_batch_source(_plan_key(a.package), rec["dir"] if rec.get("local") else None, rep.get("id"))
     key, k = _plan_key(a.package), len(batches)
     forked = {"forkedFrom": rec["forked_from"]} if rec.get("forked_from") else {}
     plan_flag = "" if abs(budget - PLAN_BUDGET_USD) < 0.005 else f" --budget {budget:g}"
