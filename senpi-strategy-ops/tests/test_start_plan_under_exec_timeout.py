@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`deploy.py start-plan` must hand the agent its batch before the agent's own exec limit ends it.
 
-On dev an agent ran `start-plan` for 3 Barracuda variations with exec `timeoutSeconds: 180`. The batch
+On dev an agent ran `start-plan` for 3 variations of a template with exec `timeoutSeconds: 180`. The batch
 took about 5 minutes to validate and start all three, and start-plan waited up to 280 s, so OpenClaw sent
 SIGTERM (`overall-timeout`) at 181 s. Its stdout was block-buffered into the pipe, so even the line
 naming the request was lost. The agent could not read the batch, told the user the third simulation
