@@ -5169,6 +5169,7 @@ def _own_leverage_rows(package_dir, rows):
     for the runtime (it takes a tab after a colon), which would then start it unchecked. A package with no
     strategy.yaml, a strategy.yaml with no id or books, or a book whose runtime file is missing gives no rows:
     the runtime refuses to load it."""
+    manifest = None
     try:
         manifest = _pkg.resolve_pkg_dir(package_dir).resolve() / "strategy.yaml"
         if manifest.is_file():
@@ -5177,7 +5178,7 @@ def _own_leverage_rows(package_dir, rows):
     except Exception as e:  # noqa: BLE001 — sorted below into what the runtime refuses and what it may start
         if isinstance(e, _pkg.BadPackage) and not isinstance(e.__context__, _pkg.yaml.YAMLError):
             return []
-        return f"the package cannot be read here ({'; '.join(str(e).splitlines()[:2])})"
+        return f"{manifest or package_dir} cannot be read here ({'; '.join(str(e).splitlines()[:2])})"
     every = set.intersection(*(set(settings) for _label, settings in rows)) if rows else set()
     out = []
     for inst in pkg.instances:
@@ -5217,7 +5218,8 @@ def _leverage_refusal(source, rows, again):
     row or the package holds a leverage value. `again` is the next step after a read that failed."""
     own = _own_leverage_rows(source["packageDir"], rows) if source.get("packageDir") else []
     if isinstance(own, str):
-        return f"the package's own leverage values cannot be checked: {own}. Fix that file, then plan again"
+        return (f"the package's own leverage values cannot be checked: {own}. Tell the user and ask before "
+                f"changing that file")
     found = [(label, key, value, None) for label, settings in rows for key, value in settings.items()
              if _leverage_name(key) in LEVERAGE_SETTINGS]
     found += [(label, key, value, path) for label, settings, path, _block in own for key, value in settings.items()]

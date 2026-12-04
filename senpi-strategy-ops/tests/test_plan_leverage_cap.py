@@ -993,7 +993,7 @@ class PlanLeverageCap(unittest.TestCase):
         pkg = self._own(strategy="  default_leverage:\t100\n")
         line = self._refusal(*self._run(str(pkg)))
         self.assertIn("swing/runtime.yaml does not parse as YAML here", line)
-        self.assertIn("then plan again", line)
+        self.assertIn("Tell the user and ask before changing that file", line)
         self.assertEqual(self._venue_reads(), [])
 
     def test_a_strategy_yaml_that_does_not_parse_here_is_refused_by_call_too(self):
@@ -1002,8 +1002,8 @@ class PlanLeverageCap(unittest.TestCase):
         man.write_text(man.read_text().replace('version: "1.0.0"', 'version:\t"1.0.0"'))
         line = self._refusal(*self._call({"requestId": "r-1", "packageDir": str(pkg), "budgetUsd": 1000,
                                           "dryRun": True, "variants": [{"label": "as-is", "settings": {}}]}))
-        self.assertIn("cannot be read here", line)
-        self.assertIn("then plan again", line)
+        self.assertIn(f"{man.resolve()} cannot be read here", line)
+        self.assertIn("Tell the user and ask before changing that file", line)
 
     def test_a_runtime_file_strategy_yaml_names_outside_book_dirs_is_checked(self):
         pkg = self._own()
@@ -1066,7 +1066,7 @@ class PlanLeverageCap(unittest.TestCase):
         rt.write_text(rt.read_text().replace("scanners:\n", "unused:\n") + "scanners: 5\n")
         line = self._refusal(*self._run(str(pkg)))
         self.assertIn(f"{self.BOOK}/runtime.yaml", line)
-        self.assertIn("then plan again", line)
+        self.assertIn("Tell the user and ask before changing that file", line)
 
     # A setting `scanner.inputs.<key>` is written to the signal scanner only: the first scanner of the first
     # OPEN_POSITION action. Any other scanner that action takes signals from keeps its own value.
