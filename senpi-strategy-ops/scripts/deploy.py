@@ -3061,7 +3061,7 @@ def cmd_batch_wait(a):
     if no_room:
         box = answer.get("box") if isinstance(answer.get("box"), dict) else {}
         words = _box_refusal_words(no_room[0]["status"], len(no_room), states.count("started") or None,
-                                   box.get("beforeGb")).replace(" Nothing was started.", " Those did not start.")
+                                   box.get("beforeGb"), no_room[0].get("detail")).replace(" Nothing was started.", " Those did not start.")
         rows = [{**row, "status": "did not start", "detail": "no room on the box (below)"} if row in no_room
                 else row for row in rows]
     if len(rows) > PLAN_COMPACT_OVER:
@@ -3799,11 +3799,15 @@ BOX_REFUSAL_NEXT = ("Next: tell the user the line above in your words. Never sho
                     "the box's memory figures. To start fewer, run plan again with only the versions they pick.")
 
 
-def _box_refusal_words(reason, refused, fits=None, box_gb=None):
+BOX_RAISING = re.compile(r"Your box is being raised to [\d.]+ GB[^.]*\. That usually takes a minute or two;[^.]*\.")
+
+
+def _box_refusal_words(reason, refused, fits=None, box_gb=None, detail=None):
     """What the user reads when their box has no room for `refused` simulations, from the refusal's
-    code and the quote's counts, never the runtime's sentence (its MB figures leave out the box's own
-    use and its headroom, so they read as a box with room). `fits` is how many of the same quote
-    would start, None when unknown."""
+    code and the quote's counts. Of the runtime's `detail` only its being-raised sentence is kept (why
+    and how long); the rest is left out because its MB figures leave out the box's own use and its
+    headroom, so they read as a box with room. `fits` is how many of the same quote would start, None
+    when unknown."""
     box = f"Your box ({box_gb:g} GB)" if isinstance(box_gb, (int, float)) and not isinstance(box_gb, bool) \
         else "Your box"
     if fits:
@@ -3816,6 +3820,9 @@ def _box_refusal_words(reason, refused, fits=None, box_gb=None):
            "BOX_FULL": " It is already at its largest size, so stop a running simulation or start fewer at once.",
            "BOX_MEMORY": " It is being made bigger or its size could not be checked: try again in a few "
                          "minutes, or start fewer at once."}[reason]
+    raising = BOX_RAISING.search(detail or "") if reason == "BOX_MEMORY" else None
+    if raising:
+        how = f" {raising.group(0)} Try again in 2 minutes, or start fewer at once."
     return head + how + " Nothing was started."
 
 
@@ -3865,7 +3872,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
             if box:
                 single = len(_plan_batches(variants, design_label, bool(local), legs, with_design)) == 1
                 print(_box_refusal_words(box[0]["reason"], len(box), box[0]["fits"] if single else None,
-                                         box[0]["boxGb"]), file=sys.stderr)
+                                         box[0]["boxGb"], box[0]["detail"]), file=sys.stderr)
                 print(BOX_REFUSAL_NEXT, file=sys.stderr)
             if other:
                 print(f"The quote at {_plan_money(b)} would refuse: " + "; ".join(other)
