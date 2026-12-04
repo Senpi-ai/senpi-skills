@@ -4857,7 +4857,8 @@ def _multipliers_refusal(rows, own, leverage_max, coins, venue):
                 continue
             risk = config.get("trading_risk")
             risks = TRADING_RISKS if block is None and risk is None else [risk if risk in TRADING_RISKS else "moderate"]
-            trades = max((min(top, max(1, math.floor(top * multipliers[r]))) for r in risks
+            # Bounded to [1, top] before rounding down: a product too large for a float is infinity.
+            trades = max((math.floor(min(max(top * multipliers[r], 1), top)) for r in risks
                           if _plan_num(multipliers.get(r))), default=0)
             if trades > leverage_max:
                 who = label if f"strategy.{LEVERAGE_MULTIPLIERS}" in settings else book

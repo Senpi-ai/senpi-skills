@@ -709,6 +709,22 @@ class PlanLeverageCap(unittest.TestCase):
         self.assertRegex(line, r"\b20x\b")
         self.assertIn("leverage_max", line)
 
+    def test_own_leverage_multipliers_too_large_for_a_float_product_are_read_as_the_runtime_reads_them(self):
+        # 40 x 1e308 overflows to infinity: the runtime trades at BTC's 40x (above 5); with -1e308, at 1x.
+        for multiplier, refused in (("1.0e+308", True), ("-1.0e+308", False)):
+            with self.subTest(multiplier=multiplier):
+                self.calls.clear()
+                self.mcp_calls.clear()
+                shutil.rmtree(self.root / "mine", ignore_errors=True)
+                pkg = self._own(strategy=f"  leverage_multipliers:\n    moderate: {multiplier}\n", inputs="",
+                                leverage_max=5)
+                if refused:
+                    self.assertRegex(self._refusal(*self._run(str(pkg))), r"\b40x\b")
+                else:
+                    code, out, err = self._run(str(pkg))
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual(len(self._quotes()), 1)
+
     def test_own_leverage_multipliers_are_not_checked_when_default_leverage_is_set(self):
         # With default_leverage set the runtime opens at it and never reads the multipliers.
         pkg = self._own(strategy="  default_leverage: 3\n  trading_risk: aggressive\n  leverage_multipliers:\n"
