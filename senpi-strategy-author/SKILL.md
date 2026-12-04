@@ -196,7 +196,8 @@ For each: ask the question, offer the options as plain choices, then map the ans
    days" lives* — a cached cohort in `ctx.state`, rebuilt every N days. Always ask this if the idea
    involved a cohort, leaderboard, or "rotate/refresh."
 7. **Exit & Risk — "How should it exit, and what's the risk appetite?"** Offer the DSL presets. Each is a
-   stop with a profit-lock ladder, plus clocks that close a position on time; pick by the hold first:
+   stop with a profit-lock ladder (the locks are the trailing stop: from the first one on, the stop keeps a
+   share of the best gain and moves with it), plus clocks that close a position on time; pick by the hold first:
 
    | preset | made for | stop · first rung (ROE) | clocks |
    |---|---|---|---|

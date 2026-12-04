@@ -22,8 +22,9 @@
 #   applies from entry as an exchange stop-loss — a disabled phase1 is never "no stop".
 #   `max_loss_pct` is now set to what each preset's `retrace_threshold` already was,
 #   because the trail always bound first — so the per-trade RISK CAP is UNCHANGED and
-#   only the ratchet-into-a-loss behaviour is gone. `retrace_threshold` is retained but
-#   INERT while phase1 is disabled (the parser forces it to 1).
+#   only the ratchet-into-a-loss behaviour is gone. `retrace_threshold` and
+#   `consecutive_breaches_required` are retained but INERT while phase1 is disabled
+#   (the parser forces both to 1), so a variation that changes only them runs the control.
 #   No tier may carry `lock_hw_pct: 0` — a breakeven lock exits flat and still pays
 #   fees, so a "scratch" is a loss. Applied fleet-wide across 129 instances.
 
@@ -142,9 +143,9 @@ presets:
       Widest in the catalog. Built for asymmetric parabolic moves (the HYPE
       2026-05 +60% run is the reference) where standard DSL trails would chop
       out on 5-8% intraday gyrations. Late first lock (+30%, no early tier),
-      lighter early ratchet, wide retrace_threshold (18), requires 2
-      consecutive breaches so a single volatile bar doesn't trip Phase 1, and
-      a 14d hard_timeout outer bound to accommodate multi-week runs.
+      lighter early ratchet, an 18% ROE stop (its retrace 18 and 2-breach
+      settings apply only if phase1 is turned on), and a 14d hard_timeout
+      that closes whatever is still open after two weeks.
       **Trade-off: bleeds in chop.** Deploy only when you've already
       identified the parabolic setup — not as a default trend preset.
     dsl_preset:
@@ -156,7 +157,7 @@ presets:
         enabled: false          # trailing OFF — see header
         max_loss_pct: 18.0            # was the trail's effective cap; risk unchanged
         retrace_threshold: 18             # INERT while phase1.enabled is false
-        consecutive_breaches_required: 2  # one bad bar doesn't trip
+        consecutive_breaches_required: 2  # INERT while phase1.enabled is false (the parser uses 1)
       phase2:
         enabled: true
         tiers:

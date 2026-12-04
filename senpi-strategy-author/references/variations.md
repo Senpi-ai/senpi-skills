@@ -52,8 +52,9 @@ what they said yes to.
   with every clock still off, and keep it outside noise, about 3% of price or more: at 2x,
   `exit.dsl_preset.phase1.max_loss_pct=6` against the design's 8 is a 3% move against 4%. An earlier lock moves
   the ladder's rungs, a list in the package rather than a setting, so it is its own fork, plan and yes, like a
-  code change (senpi-strategy-ops, **Running variations**). A clock is a variation only on a short-term design
-  ([`time-cuts-by-horizon.md`](time-cuts-by-horizon.md)).
+  code change (senpi-strategy-ops, **Running variations**). `retrace_threshold` and `consecutive_breaches_required`
+  do nothing while `phase1.enabled` is false, as in every preset, so a variation that changes only them runs the
+  control. A clock is a variation only on a short-term design ([`time-cuts-by-horizon.md`](time-cuts-by-horizon.md)).
 - **Fees count.** A variation that trades more pays more fees, and simulations charge them: it has to beat
   them, not just win more often.
 
