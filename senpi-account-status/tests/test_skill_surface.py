@@ -209,6 +209,8 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
             "running out of credits stops the strategies",
             "no stop moves",
             "running out of credits does not stop a live strategy.",
+            # simulations paused at zero resume by themselves when credits are added
+            "paused simulations stay paused until",
         ):
             self.assertNotIn(stale, text, stale)
         for needle in (
@@ -216,7 +218,8 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
             "on an active plan your agent and strategies keep trading",
             "top up or upgrade to restart ai chat now, or wait for renewal on <date>",
             "ratchet stops run on senpi's backend, so they keep trailing even while the agent is paused",
-            "paused simulations stay paused until the user resumes them",
+            "simulations resume by themselves once credits are added",
+            "simulations resume by themselves as far as credits cover",
             "when `credits.remaining` is 0",
         ):
             self.assertIn(needle, text, needle)
