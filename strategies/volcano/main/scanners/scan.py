@@ -4,7 +4,9 @@ Every tick it works out which 4h bar closed last (00, 04, 08, 12, 16 and 20 UTC)
 after a close reads the last 180 4h candles of every market in `universe` and decides that bar
 for each one; later ticks in the same bar read nothing and send nothing. A market whose read
 fails, or whose newest closed candle is not the bar that just closed, is tried again on the next
-tick, until `maxSignalAgeSeconds` after the close. The math is in scoring.py.
+tick, until `maxSignalAgeSeconds` after the close. A tick the scaffold throws away (a failed read
+and no signal) keeps its progress in this process, so the next tick goes on where it stopped. The
+math is in scoring.py.
 
 It never signals a market this strategy already holds. With `maxSameSide` above 0 it sends no
 more signals on a side that already holds that many positions; the runtime caps slots, not sides,
@@ -29,6 +31,15 @@ _CALL_S = 60                 # the longest one read can take, its retry included
 _AFTER_S = 20                # the rest of the tick after the last read, with room to spare
 _MAX_LEVERAGE = 20
 _TAG = "[volcano.scan]"
+
+# Markets this process decided without a signal, for the bar in progress. The scaffold throws away
+# a tick that returns [] after any failed MCP call, its state append included (scan-contract.md), so
+# on a bar where each tick has a failed read and no signal the saved progress never moves: every
+# tick would start again from the first market, and with slow reads the last ones could stay unread
+# until the window ends. This memory survives that, in this process only (a restart falls back to
+# the saved state). A market whose signal was in a tick that was thrown away is not in it, so that
+# market is decided again.
+_DECIDED = {"key": None, "done": []}
 
 
 def _say(ctx, text):
@@ -193,6 +204,9 @@ def scan(inputs, ctx):
     done = set(_names(last.get("done"))) if mine else set()
     sent = [s for s in (last.get("sent") or []) if isinstance(s, list) and len(s) == 2] if mine else []
     book = last.get("held") if isinstance(last.get("held"), dict) else {}
+    key = (ctx.wallet, bar_ms)
+    if not ctx.dry_run and ctx.state is not None and _DECIDED["key"] == key:
+        done.update(_DECIDED["done"])                 # decided in a tick the scaffold threw away
 
     if not universe:
         _say(ctx, "No markets in the universe setting.")
@@ -321,6 +335,8 @@ def scan(inputs, ctx):
 
     _persist(ctx, {"bar": bar_ms, "done": sorted(done), "sent": sent, "held": held,
                    "pending": pending})
+    if ctx.state is not None:
+        _DECIDED["key"], _DECIDED["done"] = key, sorted(done - {s["asset"] for s in out})
     emitted = ["%s %s" % (s["asset"], s["direction"]) for s in out]
     print(f"{_TAG} {label}: decided {len(done)}/{len(universe)} pending={pending[:10]} "
           f"squeezes={squeezes} signals={emitted} skipped={skipped} held={sorted(held)}",

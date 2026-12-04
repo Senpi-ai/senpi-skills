@@ -9,9 +9,10 @@
    CLOSED bars; a window with a gap or a stock-perp split is not read.
 4. The scanner decides each 4h bar once, reads HIP-3 markets on the xyz dex, never signals a market
    it holds (under either spelling), keeps a side to three positions and sends nothing when it cannot
-   read the positions, retries a failed or stale read on the next tick, ends every tick inside its
-   timeout, sends nothing past 15 minutes after the close (judged on one clock after the last read)
-   and lets each signal expire then, and a dry run reads everything.
+   read the positions, retries a failed or stale read on the next tick (a tick the scaffold throws
+   away keeps what it decided), ends every tick inside its timeout, sends nothing past 15 minutes
+   after the close (judged on one clock after the last read) and lets each signal expire then, and a
+   dry run reads everything.
 5. The measured parameters are the shipped ones; see the last test's docstring.
 
 All candles are small synthetic series built here; no fixtures.
@@ -82,6 +83,7 @@ def _decide(bars, now=None, guard=True):
 class _State:
     def __init__(self):
         self.rows = []
+        scan._DECIDED.update(key=None, done=[])          # a new scanner is a new process: nothing in memory
 
     def last(self):
         return json.loads(json.dumps(self.rows[-1])) if self.rows else None
@@ -329,7 +331,7 @@ class _Clock:
     figure per call, in order)."""
 
     def __init__(self, monkeypatch, at, call_s):
-        self.t, self.at, self.call_s, self.starts = 0.0, at, call_s, []
+        self.t, self.at, self.call_s, self.starts, self.failed = 0.0, at, call_s, [], 0
         monkeypatch.setattr(scan.time, "time", lambda: self.at + self.t)
         monkeypatch.setattr(scan.time, "monotonic", lambda: self.t)
 
@@ -339,9 +341,43 @@ class _Clock:
         def call_tool(tool, args):
             self.starts.append(self.t)
             self.t += self.call_s.pop(0) if isinstance(self.call_s, list) else self.call_s
-            return inner(tool, args)
+            try:
+                return inner(tool, args)
+            except Exception:
+                self.failed += 1                     # the scaffold's own tally sees every failed call
+                raise
         mcp.call_tool = call_tool
         return mcp
+
+
+class _TxState(_State):
+    """ctx.state as the scaffold keeps it: a tick's appends are kept only when the tick is."""
+
+    def __init__(self):
+        super().__init__()
+        self.staged = []
+
+    def append(self, row):
+        self.staged.append(json.loads(json.dumps(row)))
+
+    def end_tick(self, keep):
+        self.rows += self.staged if keep else []
+        self.staged = []
+
+
+def _tick(monkeypatch, state, at, inputs, series, fail=(), call_s=30.0, keep=None):
+    """One tick as the scaffold runs it (scan-contract.md): one that returns [] after any failed MCP call is
+    thrown away, state and all; `keep=False` throws away any tick (a timeout, a failed state write).
+    Returns what scan() returned, whether the tick was kept, and the MCP fake."""
+    clock = _Clock(monkeypatch, at, call_s)
+    mcp = clock.slow(_MCP(series, fail=fail))
+    out = scan.scan(dict(inputs), _Ctx(mcp, state))
+    kept = (bool(out) or clock.failed == 0) if keep is None else keep
+    state.end_tick(kept)
+    for s in out:
+        _check_signal(s)
+        assert at + clock.t + s["valid_for_seconds"] <= CLOSE_S + INPUTS["maxSignalAgeSeconds"]
+    return out, kept, mcp
 
 
 FOUR = dict(TWO, universe=["AAA", "xyz:BBB", "CCC", "DDD"], maxLev={"AAA": 10, "xyz:BBB": 3, "CCC": 10, "DDD": 10})
@@ -385,6 +421,37 @@ def test_one_clock_for_the_whole_batch(monkeypatch):
             assert clock.at + clock.t + s["valid_for_seconds"] <= CLOSE_S + 900          # stamped at return
         assert [(s["asset"], s["valid_for_seconds"]) for s in out] == sent
         assert state.last()["done"] == ["AAA", "CCC"] and state.last()["sent"] == [[a, "LONG"] for a, _ in sent]
+
+
+SLOW = dict(TWO, universe=["AAA", "C1", "C2", "C3", "C4", "C5", "C6", "xyz:BBB"])
+SLOW_DATA = dict(DATA, **{c: _rows(FLAT) for c in SLOW["universe"][1:-1]})
+
+
+def test_a_thrown_away_tick_keeps_its_progress(monkeypatch):
+    """Ignas, 4 Dec (1239): the scaffold throws away a tick that returns [] after a failed read, its state with
+    it, so the saved progress never moved and every tick started again from the first market. With 30 s reads
+    a tick reaches five markets; AAA fails on every tick and C1-C6 are quiet, so every tick read AAA and C1-C4
+    and xyz:BBB's breakout sat the bar out. What a thrown-away tick decided now stays in the scanner process:
+    the second tick goes on from C5 and sends xyz:BBB, expiring with the window as before."""
+    state = _TxState()
+    out, kept, _ = _tick(monkeypatch, state, CLOSE_S + 37, SLOW, SLOW_DATA, fail={"AAA"})
+    assert out == [] and not kept and state.rows == []                   # thrown away: AAA failed, no signal
+    out, kept, mcp = _tick(monkeypatch, state, CLOSE_S + 337, SLOW, SLOW_DATA, fail={"AAA"})
+    assert [a["asset"] for t, a in mcp.calls if t == "market_get_asset_data"] == ["AAA", "C5", "C6", "xyz:BBB"]
+    assert [(s["asset"], s["direction"], s["valid_for_seconds"]) for s in out] == [("xyz:BBB", "SHORT", 413)]
+    assert kept and state.last()["done"] == sorted(SLOW["universe"][1:]) and state.last()["pending"] == ["AAA"]
+
+
+def test_a_signal_in_a_thrown_away_tick_is_decided_again(monkeypatch):
+    """The process keeps only markets decided without a signal. A tick that sent signals and was thrown away all
+    the same (a timeout, a failed state write) never delivered them: the next tick decides those markets again,
+    and only those."""
+    state = _TxState()
+    out, _, _ = _tick(monkeypatch, state, CLOSE_S + 37, FOUR, DATA4, keep=False)
+    assert [s["asset"] for s in out] == ["AAA", "xyz:BBB"] and state.rows == []
+    out, kept, mcp = _tick(monkeypatch, state, CLOSE_S + 337, FOUR, DATA4)
+    assert [a["asset"] for t, a in mcp.calls if t == "market_get_asset_data"] == ["AAA", "xyz:BBB"]
+    assert kept and [(s["asset"], s["direction"]) for s in out] == [("AAA", "LONG"), ("xyz:BBB", "SHORT")]
 
 
 def test_a_squeeze_that_lasts_keeps_the_window_open():
