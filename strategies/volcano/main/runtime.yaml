@@ -1,0 +1,151 @@
+# ── VOLCANO · single instance — the 4-hour squeeze breakout on 61 liquid markets ──────────────────────
+# At each 4-hour close (00/04/08/12/16/20 UTC) read the last 180 four-hour candles of every market in the
+# universe. A SQUEEZE starts on a bar when its Bollinger width (4 population standard deviations of the
+# last 20 closes over their mean) is within 5% of its lowest of the 42 bars before, AND its 14-bar ATR
+# is at most 0.8x its median over the 150 bars before. Within 3 bars of a squeeze, a close above the
+# 6-bar high is a LONG, a close below the 6-bar low a SHORT. Fixed 3x, 6.67% of withdrawable as margin,
+# so the 15% ROE stop costs about 1% of the account. The DSL is the ONLY exit; no clock closes anything.
+#
+# Why these numbers: the study replay (vol-study, 4 Dec 2026) on Hyperliquid hourly candles, May - 4 Dec
+# 2026, entry at the next hour's open, the stop and the ladder on the hourly extremes, fees and slippage
+# 0.11% a round trip on crypto and 0.04% on xyz, funding at each market's average rate. The agent that
+# proposed the rule used 4x with an 8% ROE stop (2% of price); comparing a few stops, 5% of price at 3x
+# was chosen, so the stop is FITTED to this history. A 180-bar read leaves 150 bars for the ATR baseline
+# (the study used 180); the scanner's own rule replays to 111 trades, +0.23R a trade, +27% at 1% risk a
+# trade, worst drawdown 5.9% (Jun - 4 Dec 2026), and the package's scan() reproduces that replay's 613
+# signals exactly, bar for bar, in a fake-box run on the same candles served as strings.
+name: volcano-main
+group: volcano
+version: 1.0.0
+description: >
+  VOLCANO — 4-hour squeeze breakout, long or short, on 61 Hyperliquid markets: crypto plus xyz
+  stocks, indices and commodities, each with at least $10M traded a day on 4 Dec 2026. It decides
+  once per 4-hour candle (00, 04, 08, 12, 16 and 20 UTC), within 15 minutes of the close; a market it
+  cannot read in that time sits that candle out. A market is in a squeeze when its Bollinger band
+  width (4 standard deviations of the last 20 four-hour closes, over their average) is within 5% of
+  its lowest of the 42 bars (7 days) before, and its average true range over 14 bars is at most 0.8
+  times its median of the 150 bars (25 days) before. For three bars after a squeeze starts, a 4-hour
+  close above the highest high of the 6 bars (24 hours) before it opens a long, and a close below
+  their lowest low opens a short. A stock perp whose 4-hour close moved more than 40% in one bar (a
+  split) is skipped for the 28 days that bar stays in its window. Each trade uses 3x leverage and
+  6.67% of the free balance, so the stop costs about 1% of the account. Four positions at most, at
+  most three on one side, one per market, and no new entry on a market closed less than 2 hours ago.
+  Exit: a stop 15% of margin from entry (5% of price at 3x), then profit locks that keep 25% of the
+  best gain from +20% of margin, 40% from +30%, 60% from +50%, 75% from +75% and 85% from +100%. No
+  time-based exit: a trade that goes nowhere holds its slot until the stop or a lock ends it.
+
+strategy:
+  wallet: "${VOLCANO_WALLET}"
+  slots: 4                                # four positions at most; maxSameSide keeps one side to three
+  margin_pct: 6.67                        # fallback only — every signal carries marginPct (the same number)
+  default_leverage: 3                     # fallback only — every signal carries its whole-number leverage
+  trading_risk: moderate
+  enabled: true
+
+scanners:
+  - name: position_tracker
+    type: position_tracker
+    interval_seconds: 10
+  - name: volcano_signals
+    type: external_scanner
+    path: ./scanners
+    entrypoint: scan.py
+    interval_seconds: 300                  # the 4h close is the decision point; 5 min bounds the delay
+    timeout_seconds: 240                   # 61 candle reads + one positions read on a decision tick
+    default_signal_validity_seconds: 600
+    state_history_max_count: 20            # the bar being decided, markets done, signals sent, book held
+    inputs:
+      # The 61 markets with at least $10M of 24h volume on 4 Dec 2026 (main + xyz), exact names from
+      # market_list_instruments. maxLev is each one's venue maximum the same day; leverage is capped by
+      # it (and by the venue's live figure, and by 20), so VVV (3x max) never exceeds 3x.
+      universe: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA", "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP", "xyz:SKHY", "xyz:KORU", "xyz:SPCX", "xyz:GOOGL", "xyz:BRENTOIL", "xyz:NBIS", "xyz:SMSN", "xyz:CL", "xyz:MSTR", "XMR", "xyz:CRCL", "xyz:AAPL", "xyz:EWY", "xyz:META", "xyz:KIOXIA", "xyz:TSLA", "xyz:SNXX", "xyz:NET", "xyz:AMZN", "TRUMP", "xyz:MINIMAX", "xyz:NATGAS", "LIT", "xyz:INTC", "xyz:CXMT", "xyz:AMD", "PUMP", "BNB", "xyz:CRWV", "xyz:SOXS", "DOGE", "xyz:ORCL", "xyz:UNITREE", "ENA", "xyz:MSFT", "UNI", "xyz:ZHIPU", "ALGO", "xyz:CBRS", "VVV", "ADA", "xyz:IREN"]
+      maxLev: {"BTC": 40, "ETH": 25, "ZEC": 10, "HYPE": 10, "xyz:XYZ100": 30, "xyz:ANT": 10, "xyz:SP500": 50, "xyz:SKHX": 10, "SOL": 20, "xyz:NVDA": 10, "xyz:SOXL": 10, "xyz:SNDK": 10, "xyz:SILVER": 25, "xyz:MU": 10, "NEAR": 10, "xyz:GOLD": 25, "xyz:DRAM": 20, "STRK": 5, "XRP": 20, "xyz:SKHY": 10, "xyz:KORU": 10, "xyz:SPCX": 20, "xyz:GOOGL": 20, "xyz:BRENTOIL": 20, "xyz:NBIS": 10, "xyz:SMSN": 10, "xyz:CL": 20, "xyz:MSTR": 10, "XMR": 5, "xyz:CRCL": 10, "xyz:AAPL": 20, "xyz:EWY": 20, "xyz:META": 20, "xyz:KIOXIA": 10, "xyz:TSLA": 20, "xyz:SNXX": 10, "xyz:NET": 10, "xyz:AMZN": 20, "TRUMP": 10, "xyz:MINIMAX": 10, "xyz:NATGAS": 10, "LIT": 5, "xyz:INTC": 10, "xyz:CXMT": 10, "xyz:AMD": 10, "PUMP": 10, "BNB": 10, "xyz:CRWV": 10, "xyz:SOXS": 10, "DOGE": 10, "xyz:ORCL": 10, "xyz:UNITREE": 10, "ENA": 10, "xyz:MSFT": 20, "UNI": 10, "xyz:ZHIPU": 10, "ALGO": 5, "xyz:CBRS": 10, "VVV": 3, "ADA": 10, "xyz:IREN": 10}
+      bbBars: 20                           # Bollinger window (closes)
+      bbMinLookback: 42                    # the width must be within bbTolerance of its low over these bars (7 days)
+      bbTolerance: 1.05
+      atrBars: 14
+      atrBaselineBars: 150                 # ATR median window; 180 bars read - 14 ATR - 3 squeeze bars - 1
+      atrCompression: 0.8                  # ATR at most this times its median
+      squeezeValidBars: 3                  # a breakout counts on the squeeze bar and the 3 after it
+      rangeBars4h: 6                       # the breakout range: the 6 bars (24h) before the decision bar
+      leverage: 3                          # whole number; capped per market at maxLev
+      marginPct: 6.67                      # PERCENT of withdrawable; 6.67 x 15% ROE stop = 1% at risk
+      maxSameSide: 3                       # no more signals on a side already holding 3 (0 = off)
+      maxSignalAgeSeconds: 900             # a bar not decided within 15 minutes of its close is skipped
+    signal_data_schema:
+      score: { type: number }
+      direction: { type: string }
+      reasons: { type: array, required: false }
+
+actions:
+  - name: position_tracker_action
+    action_type: POSITION_TRACKER
+    decision_mode: rule
+    scanners: [position_tracker]
+  - name: volcano_entry
+    action_type: OPEN_POSITION
+    decision_mode: rule                    # the scan already applied the whole rule
+    scanners: [volcano_signals]
+    params:
+      order_type: FEE_OPTIMIZED_LIMIT
+      fee_optimized_limit_options:
+        ensure_execution_as_taker: true    # the entry is AT the close — maker window first, taker fallback
+        execution_timeout_seconds: 30
+    context:
+      - type: signal
+        scanner: volcano_signals
+
+# ── EXIT (DSL only) ───────────────────────────────────────────────────────────────────────────────
+# Every threshold is ROE (% of margin); at 3x its price distance is a third of it: stop 5% of price;
+# rungs arm at +6.7% / +10% / +16.7% / +25% / +33.3% of price and keep 25 / 40 / 60 / 75 / 85% of the
+# best gain (the let_winners_run preset's ladder). Clock cuts are OFF (Jason's standing rule: the DSL
+# decides every exit). A market capped below 3x by the venue would run a wider price ladder; none of the
+# 61 is (VVV's maximum is exactly 3x).
+exit:
+  engine: dsl
+  interval_seconds: 30
+  order_type: FEE_OPTIMIZED_LIMIT
+  fee_optimized_limit_options:
+    ensure_execution_as_taker: true        # closes MUST happen — taker fallback safety floor
+    execution_timeout_seconds: 30
+  dsl_preset:
+    hard_timeout: { enabled: false, interval_in_minutes: 2880 }
+    weak_peak_cut: { enabled: false, interval_in_minutes: 480, min_value: 3.0 }
+    dead_weight_cut: { enabled: false, interval_in_minutes: 480 }
+    phase1:
+      # Trailing DISABLED fleet-wide: the phase-1 floor trails HIGH-WATER, so after a small favourable
+      # move it can still sit BELOW entry and close a WINNER at a loss. max_loss_pct is the hard stop;
+      # retrace_threshold is inert while enabled is false.
+      # HARD STOP: max_loss_pct is an exchange stop-loss at -max_loss_pct ROE from entry; enabled: false turns off the trailing only, never the stop.
+      enabled: false
+      max_loss_pct: 15                     # 5% of price at 3x; with marginPct 6.67 a full stop is ~1% of the account
+      retrace_threshold: 15
+      consecutive_breaches_required: 1
+    phase2:
+      enabled: true
+      tiers:                               # trigger / lock, ROE (price at 3x)
+        - { trigger_pct: 20, lock_hw_pct: 25 }    # +6.7%  -> keeps 25% of the best gain
+        - { trigger_pct: 30, lock_hw_pct: 40 }    # +10%
+        - { trigger_pct: 50, lock_hw_pct: 60 }    # +16.7%
+        - { trigger_pct: 75, lock_hw_pct: 75 }    # +25%
+        - { trigger_pct: 100, lock_hw_pct: 85 }   # +33.3%
+
+# ── RISK guard rails ──────────────────────────────────────────────────────────────────────────────────
+# Wide breakers that should never bind on the rule itself: the replay's busiest day opened 4 trades, its
+# worst day lost about 3% of the account and its worst drawdown was 5.9%. No consecutive-loss pause: with
+# about half the trades ending at the stop, three losses in a row are normal and a pause would skip the
+# breakouts the rule exists for.
+risk:
+  data_retention_seconds: 259200
+  guard_rails:
+    daily_loss_limit_pct: 10               # ten full stops' worth in one UTC day
+    max_entries_per_day: 12                # three times the replay's busiest day
+    bypass_max_entries_per_day_on_profit: false
+    drawdown_halt_pct: 25                  # the wallet-wide hard stop; four times the replay's worst drawdown
+    drawdown_reset_on_day_rollover: false  # clearing it is the user's decision, not midnight's
+    per_asset_cooldown_seconds: 7200       # 2h before re-entering a market that just closed
+
+notifications:
+  dsl_lifecycle: true
+  dsl_notify_sl_updates: false
+  action_lifecycle: true
