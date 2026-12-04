@@ -155,6 +155,14 @@ def test_gecko_survives_any_named_asset():
         assert "gecko" in ids, f"gecko filtered out for named {coin} — configurability broken"
 
 
+def test_a_universe_template_survives_a_named_market_it_trades():
+    # snapback trades a fixed list of 81 markets and declares it in catalog.assets, so naming one of them
+    # keeps it in the answer; with `assets: []` a named BTC filtered it out (review of #1243, 4 Dec 2026).
+    for coin in ("BTC", "xyz:NVDA", "LINK"):
+        rank = _rank("snapback", _intent(assets=[("named", coin)]), "fade sharp hourly spikes when the market is volatile")
+        assert rank is not None and rank <= 3, f"snapback ranked {rank} for a named {coin} it trades"
+
+
 def test_gold_resolves_from_gold_and_xauusd():
     w = []
     assert ("class", "commodities") in discover._norm_assets("gold", w)

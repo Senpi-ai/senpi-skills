@@ -35,7 +35,15 @@ catalog:
   min_budget_floor: 75      # each trade is 16.67% of the FREE balance, so the 4th of 4 positions gets
                             # 16.67% x (1 - 16.67%)^3 = 9.6% of the account, 19.3% notional at 2x: it clears
                             # the venue's $12 minimum from $62 (the first slot alone computes to $40)
-  assets: []
+  assets: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA",
+           "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP",
+           "xyz:SKHY", "xyz:KORU", "xyz:SPCX", "xyz:GOOGL", "xyz:BRENTOIL", "xyz:NBIS", "xyz:SMSN", "xyz:CL",
+           "xyz:MSTR", "XMR", "xyz:CRCL", "xyz:AAPL", "xyz:EWY", "xyz:META", "xyz:KIOXIA", "xyz:TSLA",
+           "xyz:SNXX", "xyz:NET", "xyz:AMZN", "TRUMP", "xyz:MINIMAX", "xyz:NATGAS", "LIT", "xyz:INTC",
+           "xyz:CXMT", "xyz:AMD", "PUMP", "BNB", "xyz:CRWV", "xyz:SOXS", "DOGE", "xyz:ORCL", "xyz:UNITREE",
+           "ENA", "xyz:MSFT", "UNI", "xyz:ZHIPU", "ALGO", "xyz:CBRS", "VVV", "ADA", "xyz:IREN", "SUI",
+           "xyz:BE", "xyz:COIN", "kPEPE", "xyz:MRVL", "xyz:ARM", "xyz:STRC", "xyz:EUR", "AAVE", "AVAX",
+           "xyz:PURRDAT", "WLFI", "XPL", "LTC", "FARTCOIN", "xyz:TSM", "TAO", "LINK", "xyz:COPPER", "ASTER"]
   tags: [volatility, high-volatility, volatility-regime, vol-gate, mean-reversion, fade, fade-the-spike,
          snap-back, snapback, overextended, overreaction, stretch, vwap, atr, reversal, contrarian, hourly,
          long-short, crypto, xyz, equities, stocks, commodities, indices, fx, pre-ipo, universe,
