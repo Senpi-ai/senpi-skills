@@ -533,6 +533,10 @@
       "behaviour": "aeeea29548d7a15a",
       "version": "1.2.3"
     },
+    "snapback": {
+      "behaviour": "eb93c7ac3beaf7e3",
+      "version": "1.0.0"
+    },
     "spider": {
       "behaviour": "7d6f8495e008124c",
       "version": "6.2.1"
