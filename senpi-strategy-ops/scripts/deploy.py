@@ -3055,7 +3055,7 @@ def cmd_batch_wait(a):
                      ("still_starting", EXIT_PENDING) if "starting" in states else ("started", 0))
     if a.json:
         print(json.dumps({"requestId": a.request_id, "outcome": outcome, "rows": answer["rows"]}, indent=2))
-        return code
+        return _stop_what_it_replaces(a.request_id, quiet=True) if code == 0 else code
     rows = answer["rows"]
     no_room = [row for row in rows if row.get("status") in BOX_REFUSALS]
     if no_room:
@@ -3083,6 +3083,50 @@ def cmd_batch_wait(a):
            "not_started": "At least one did not start: report its detail above.",
            "still_starting": f"Still starting when this command stopped waiting {_budget_note()}: run "
                              f"`deploy.py batch-wait {a.request_id}` to keep waiting; never start it again."}[outcome])
+    return _stop_what_it_replaces(a.request_id) if code == 0 else code
+
+
+def _started_records():
+    """`[(path, record)]` of every batch start this box recorded."""
+    try:
+        paths = list(_batch_records_dir().glob(f"{BATCH_RECORD_PREFIX}*.json"))
+    except OSError:
+        return []
+    out = []
+    for path in paths:
+        try:
+            rec = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("batches"), dict):
+            out.append((path, rec))
+    return out
+
+
+def _stopped_replaced_ids():
+    return {s["rep"]["id"] for _p, rec in _started_records() for s in rec.get("stops") or []
+            if isinstance(s, dict) and s.get("stopped") and isinstance(s.get("rep"), dict)}
+
+
+def _stop_what_it_replaces(request_id, quiet=False):
+    """Stops each simulation a plan replaced once every batch it waits for (`requests`) has been read running,
+    this one now included, and returns 0, or the code of a stop that failed. A start that timed out leaves
+    the stop to this read: on dev the replaced simulation ran on for 8 minutes beside its replacement."""
+    code = 0
+    for path, rec in _started_records():
+        if request_id not in rec["batches"]:
+            continue
+        running = sorted(set(rec.get("running") or []) | {request_id})
+        rec["running"] = running
+        for stop in rec.get("stops") or []:
+            if (not isinstance(stop, dict) or stop.get("stopped") or not isinstance(stop.get("rep"), dict)
+                    or not set(stop.get("requests") or [request_id]) <= set(running)):
+                continue
+            stopped = _stop_replaced_once_running(stop["rep"], 0, "", quiet)
+            stop["stopped"] = stopped == 0
+            code = code or stopped
+        with contextlib.suppress(OSError):
+            path.write_text(json.dumps(rec))
     return code
 
 
@@ -3264,6 +3308,14 @@ def _plan_batch_source(ref, local, parent=None):
     return {"packageDir": str(local)} if local else {"parentId": parent} if parent else {"strategy": ref}
 
 
+def _batch_parent(variants, n, parent=None):
+    """The simulation batch `n` (from 1) of a plan of `variants` starts from: the replaced simulation of its
+    row when each row replaces its own (`_plan_batches` makes one batch a row then), else `parent`."""
+    if any(v.get("parent") for v in variants):
+        return variants[n - 1].get("parent")
+    return parent
+
+
 _TOO_LARGE_COUNT = re.compile(r"\[E_BATCH_TOO_LARGE\]\s*(\d+) simulations in one batch")
 
 
@@ -3299,7 +3351,8 @@ def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label,
     (None when it named none)."""
     stamp, each, refusals, books = int(time.time()), [], [], []
     for n, batch in enumerate(_plan_batches(variants, design_label, bool(local), legs, baseline), start=1):
-        params = {"requestId": f"quote-{_plan_key(ref)}-{stamp}-{legs}-{n}", **_plan_batch_source(ref, local, parent),
+        params = {"requestId": f"quote-{_plan_key(ref)}-{stamp}-{legs}-{n}",
+                  **_plan_batch_source(ref, local, _batch_parent(variants, n, parent)),
                   "budgetUsd": budget, "dryRun": True, "variants": batch,
                   **({"forkedFrom": forked_from} if forked_from else {})}
         r = _gw("senpi.simulations.startBatch", params, QUOTE_RPC_MS, QUOTE_WALL_S)
@@ -3455,8 +3508,12 @@ def _plan_batches(variants, design_label=None, local=False, legs=1, baseline=Non
     """The rows a plan quotes and its yes starts, split into batches of up to PLAN_MAX_SIMULATIONS
     simulations: a strategy of several books (legs) starts one simulation a book for every row, so a
     batch of it holds PLAN_MAX_SIMULATIONS // legs rows. `baseline` forces the design row in or out, for a
-    plan on record that says which it was quoted with."""
-    rows = [{"label": v["label"], "settings": v["settings"]} for v in variants]
+    plan on record that says which it was quoted with. A row that replaces its own running simulation
+    (`parent`) is a batch of its own, started from that simulation."""
+    rows = [{"label": v["label"], **({"budgetUsd": v["budgetUsd"]} if v.get("budgetUsd") is not None else {}),
+             "settings": v["settings"]} for v in variants]
+    if any(v.get("parent") for v in variants):
+        return [[r] for r in rows]
     if _plan_has_design(variants, design_label, local) if baseline is None else baseline:
         rows = [{"label": design_label or DESIGN_ROW_LABEL, "settings": {}}] + rows
     size = max(1, PLAN_MAX_SIMULATIONS // max(1, int(legs or 1)))
@@ -3569,20 +3626,20 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
     together = (f"They start together after one yes, in {batches} batches of up to {PLAN_MAX_SIMULATIONS}."
                 if batches > 1 else None)
 
-    def facts(what, pace, i):
+    def facts(what, pace, i, own=None):
         bits = [what] if what else []
         if pace:
             bits.append(f"trades {pace}")
         if one is not None:
             each = quotes[one][0][i]
-            bits += [_plan_money(one), f"{each:g} credits an hour" + ("" if variants else f" ({each * 24:g} a day)")]
+            bits += [_plan_money(own if own is not None else one), f"{each:g} credits an hour" + ("" if variants else f" ({each * 24:g} a day)")]
         return " · ".join(bits)
 
     if len(variants) == 1 and not design_label:
         v = variants[0]
         what = f"{v['label']}: {v['tests']} ({_plan_settings_shown(v['settings'])})"
         variants = []
-        lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(what, v.get('trades') or trades, 0)}"]
+        lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(what, v.get('trades') or trades, 0, v.get('budgetUsd'))}"]
     elif variants:
         head = (f"Test plan for {name}, on virtual money (nothing real moves): {len(variants)} variations of your "
                 f"running {name} simulation, which keeps running as it is." if running else
@@ -3612,7 +3669,7 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
             listed = []
         for i, v in enumerate(listed, start=first):
             what = f"{v['tests']} ({_plan_settings_shown(v['settings'])})"
-            lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + off)}")
+            lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + off, v.get('budgetUsd'))}")
     else:
         lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(design, trades, 0)}"]
     if one is not None:
@@ -3650,8 +3707,20 @@ def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=No
 def cmd_plan(a):
     """Quotes the design and its variations as one simulation batch and prints the test plan, the one
     message the agent relays as given. Starts nothing; a template of several wallets is forked first."""
-    if not a.replaces:
-        a.replaces = _open_plan_replaces(a.package)
+    with _plan_lock(a.package) as held:
+        if not held:
+            print(f"[E_ONE_PLAN] Nothing was quoted: another plan of {_plan_key(a.package)} is being quoted right "
+                  f"now. One plan holds every variation of a request, with one --replaces per --variant for each "
+                  f"running simulation it replaces.\n"
+                  f"  Next: wait for that plan's answer. If it quotes all of the request, relay it and end your "
+                  f"turn. If it quotes only part, run plan once more with every --variant line (and its --replaces) "
+                  f"and --new-request, relay that one, and end your turn.", file=sys.stderr)
+            return EXIT_CODES["refused"]
+        return _cmd_plan(a)
+
+
+def _cmd_plan(a):
+    a.replaces = list(a.replaces or [])
     try:
         variants = [parse_plan_variant(t) for t in (a.variant or [])]
         seen = set()
@@ -3674,6 +3743,18 @@ def cmd_plan(a):
         if len(variants) + bool(design_label) > 1 and not (a.design and a.trades):
             raise PlanInputError("a test plan needs --design (one sentence) and --trades (how often it "
                                  "should trade)")
+        if not a.replaces and not getattr(a, "new_request", False):
+            _refuse_dropped_replaces(a.package)
+        if len(a.replaces) > 1 and (len(a.replaces) != len(variants) or design_label
+                                    or len(set(a.replaces)) != len(a.replaces)):
+            raise PlanInputError(f"{len(a.replaces)} --replaces for {len(variants) + bool(design_label)} versions: "
+                                 f"give one --replaces per --variant, in the same order, each the running "
+                                 f"simulation that version replaces (a change to both books is two --variant "
+                                 f"lines, each with its own book's --replaces), or one --replaces when every "
+                                 f"version replaces that one simulation")
+        if len(a.replaces) > 1 and a.budget_choices is not None:
+            raise PlanInputError("each replacement keeps the budget of the simulation it replaces: pass --budget "
+                                 "only when the user named one, never --budget-choices")
         unread = []  # settings whose design value is not on disk: checked against the settings list below
         for v in variants:
             v["settings"] = _full_setting_keys(a.package, v)
@@ -3694,11 +3775,24 @@ def cmd_plan(a):
             a.forked_from = _fork.parent_id(a.forked_from, "--forked-from")
         if a.replaces and _plan_source_is_local(a.package) and (variants or design_label):
             raise PlanInputError("a replacement is one simulation: plan the user's package with no --variant")
-        replaces = _replaced_simulation(a.replaces) if a.replaces else None
+        each = [_replaced_simulation(sid) for sid in a.replaces]
+        replaces = each[0] if len(each) == 1 else None
         if replaces and a.budget is None and a.budget_choices is None and replaces.get("budget"):
             budgets = [replaces["budget"]]
         if replaces and replaces.get("label") and len(variants) == 1:
             variants[0]["label"] = replaces["label"]
+        if len(each) > 1:
+            replaces = each
+            for v, rep in zip(variants, each):
+                v["parent"] = rep["id"]
+                v["label"] = rep.get("label") or v["label"]
+                if a.budget is None and rep.get("budget"):
+                    v["budgetUsd"] = rep["budget"]
+            if len({v["label"].lower() for v in variants}) != len(variants):
+                raise PlanInputError("two of the simulations it replaces have the same label: give each "
+                                     "--replaces its own")
+            if a.budget is None:
+                budgets = [variants[0].get("budgetUsd") or PLAN_BUDGET_USD]
     except (PlanInputError, _fork.ForkError) as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
@@ -3863,7 +3957,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     for b in budgets:
         each, after, refusals, error, quoted, refused = _plan_quote(a.package, variants, b, local, a.forked_from,
                                                            design_label, legs, with_design,
-                                                           None if local or not replaces else replaces["id"])
+                                                           None if local or not isinstance(replaces, dict) else replaces["id"])
         names = quoted or names
         legs = max(len(names), 1) if names else legs
         if refusals:
@@ -3903,7 +3997,10 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
         print(f"This quotes your own copy, {copy}, edits and all, because that copy is what a start runs.")
     lines = render_plan(name, a.design, a.trades, variants, quotes, books, running=running,
                         design_label=design_label, with_design=with_design).split("\n")
-    if replaces:
+    if isinstance(replaces, list):
+        lines.insert(-1, f"Replaces {' and '.join(map(_replaced_name, replaces))}: each stops only once its "
+                         f"replacement is running.")
+    elif replaces:
         lines.insert(-1, f"Replaces {_replaced_name(replaces)}: it stops only once this one is running.")
     left = _credits_balance() if len(budgets) == 1 else None
     hours = _hours_left_line(left, quotes[budgets[0]][1]) if left is not None else None
@@ -3928,8 +4025,8 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
         print("The strategy as it is is not in this plan, and it starts only if the user asks for it: then run "
               "plan again with every --variant above and one more, '<their word>|-|the strategy as it is'. "
               "Never add it unasked.", file=sys.stderr)
-    if replaces:
-        print(f"Never close {replaces['id']} yourself, before or after: that start stops it once the new one "
+    for rep in replaces if isinstance(replaces, list) else [replaces] if replaces else []:
+        print(f"Never close {rep['id']} yourself, before or after: that start stops it once the new one "
               f"runs.", file=sys.stderr)
     _write_plan_record(a.package, list(quotes), variants, local, quotes, a.forked_from, design_label, replaces,
                        legs=len(books) or 1, baseline=with_design)
@@ -3957,7 +4054,9 @@ def _write_plan_record(ref, budgets, variants, quoted, quotes=None, forked_from=
     `start-plan` has nothing to send and names `plan`."""
     path = _plan_record_path(ref)
     quote = {"package": str(ref), "budgets": budgets, "local": quoted is not None,
-             "variants": [{"label": v["label"], "settings": v["settings"]} for v in variants],
+             "variants": [{"label": v["label"], "settings": v["settings"],
+                           **{k: v[k] for k in ("parent", "budgetUsd") if v.get(k) is not None}} for v in variants],
+             **({"fingerprint": _package_fingerprint(quoted)} if quoted is not None else {}),
              "legs": legs,
              "baseline": _plan_has_design(variants, design_label, quoted is not None) if baseline is None else baseline,
              "batches": _plan_batches(variants, design_label, quoted is not None, legs, baseline),
@@ -3992,19 +4091,68 @@ def _chat_session():
     return os.environ.get(_cli.CHAT_SESSION_ENV, "").strip() or None
 
 
-def _open_plan_replaces(ref):
-    """The simulation id a plan of `ref` on record replaces, while that plan has not started and is from the
-    last hour in this chat, else None. On dev an agent re-quoted a replacement with one more setting and no
-    --replaces, so its start would have run the new simulation beside the old one."""
-    rec = _plan_record(ref)
-    rep = rec.get("replaces") if rec and isinstance(rec.get("replaces"), dict) else None
-    if (not rep or not rep.get("id") or rec.get("startedAs") or rec.get("startedBatches")
-            or not isinstance(rec.get("at"), (int, float)) or time.time() - rec["at"] > OPEN_PLAN_TTL_S
-            or (rec.get("session") or None) != _chat_session()):
+def _package_fingerprint(path):
+    """A digest of every file of the package directory `path` (names and bytes), or None when it cannot be
+    read. A quote binds the files it priced; an edit after it makes this differ, as it makes the runtime
+    refuse that quote's start (`E_QUOTE_SOURCE_CHANGED`)."""
+    root = Path(path)
+    digest = hashlib.sha256()
+    try:
+        for f in sorted(p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+            digest.update(str(f.relative_to(root)).encode() + b"\0" + f.read_bytes() + b"\0")
+    except OSError:
         return None
-    print(f"note: this plan still replaces {_replaced_name(rep)}, as the plan on record did: --replaces "
-          f"{rep['id']} is kept.", file=sys.stderr)
-    return rep["id"]
+    return digest.hexdigest()
+
+
+@contextlib.contextmanager
+def _plan_lock(ref):
+    """Holds the plan of `ref` while one `plan` quotes it, yielding False when another `plan` of it holds it
+    now. On dev an agent ran one plan per book at the same moment; each read no plan on record, and the
+    record kept only the one that wrote last."""
+    path = _plan_record_path(ref).with_suffix(".lock")
+    try:
+        import fcntl
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except (ImportError, OSError):
+        yield True   # no lock to take here: the plan goes on as before
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)
+
+
+def _recorded_replaces(rec):
+    """The simulations a plan on record replaces: `[rep]` when one replaces every row, one per row when each
+    row replaces its own, else []."""
+    rep = rec.get("replaces") if isinstance(rec, dict) else None
+    reps = rep if isinstance(rep, list) else [rep] if rep else []
+    return [r for r in reps if isinstance(r, dict) and r.get("id")]
+
+
+def _refuse_dropped_replaces(ref):
+    """Raises when a plan of `ref` with no --replaces follows an unstarted replacement plan of it from the last
+    hour in this chat. A replacement is never carried into a later plan: carried, it closed a simulation the
+    user had asked to keep, and on dev the long book's id, carried into a re-quote of both books, started two
+    long books. Dropped silently, the new one runs beside the old one. So the agent says which it is."""
+    rec = _plan_record(ref)
+    reps = _recorded_replaces(rec)
+    if (not reps or rec.get("startedAs") or rec.get("startedBatches") or not _chat_session()
+            or not isinstance(rec.get("at"), (int, float)) or time.time() - rec["at"] > OPEN_PLAN_TTL_S
+            or rec.get("session") != _chat_session()):
+        return
+    flags = " ".join(f"--replaces {r['id']}" for r in reps)
+    raise PlanInputError(f"the plan on record replaces {' and '.join(map(_replaced_name, reps))}, and this one "
+                         f"names no --replaces. If it still replaces them, re-run it with {flags} (one --replaces "
+                         f"per --variant, in the same order, when each version replaces its own simulation). If "
+                         f"the user dropped the replacement and keeps them running, re-run it with --new-request")
 
 
 def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
@@ -4018,6 +4166,8 @@ def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
             or not isinstance(rec.get("at"), (int, float)) or time.time() - rec["at"] > OPEN_PLAN_TTL_S
             or not _chat_session() or rec.get("session") != _chat_session()):
         return None
+    if rec.get("local") and rec.get("dir") and rec.get("fingerprint") != _package_fingerprint(rec["dir"]):
+        return None   # the package changed since its quote: the runtime refuses that quote's start
     old = [r for b in rec.get("batches") or [] for r in b if isinstance(r, dict)]
     have = {_row_hash(r) for r in rec.get("variants") or [] if isinstance(r, dict)} | (
         {"design:" + rec["design_label"].lower()} if isinstance(rec.get("design_label"), str) else set())
@@ -4048,7 +4198,7 @@ def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
     return EXIT_CODES["refused"]
 
 
-def _note_started(ref, rec, request_ids, rows_by_rid=None):
+def _note_started(ref, rec, request_ids, rows_by_rid=None, stops=()):
     """Keeps the request ids a start of this plan was sent as, so a later start the runtime refuses as
     spent names the batches the yes already started, and `runtime --simulation` restarts them."""
     try:
@@ -4056,7 +4206,7 @@ def _note_started(ref, rec, request_ids, rows_by_rid=None):
                                                       "startedBatches": request_ids}))
     except OSError:
         pass
-    _note_batch_started(_plan_key(ref), rows_by_rid or {})
+    _note_batch_started(_plan_key(ref), rows_by_rid or {}, stops)
 
 
 # A batch this box started is remembered (strategy, request ids, each request's rows by hash and label, the
@@ -4144,7 +4294,7 @@ def _call_batch_key(params):
     return None
 
 
-def _note_batch_started(key, rows_by_rid):
+def _note_batch_started(key, rows_by_rid, stops=()):
     """Records that this box started these request ids (`{requestId: rows}`) of `key`; one record per start,
     joined to an earlier one that shares a request id. Best-effort."""
     rows_by_rid = {r: rows for r, rows in rows_by_rid.items() if isinstance(r, str) and rows}
@@ -4163,9 +4313,11 @@ def _note_batch_started(key, rows_by_rid):
         path = _batch_records_dir() / f"{BATCH_RECORD_PREFIX}{digest}.json"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        kept = {s["rep"]["id"]: s for s in old.get("stops", []) if isinstance(s, dict) and s.get("rep")}
         path.write_text(json.dumps({"strategy": key, "batches": {**old.get("batches", {}), **mine},
                                     "at": time.time(), "rowSims": old.get("rowSims", {}),
-                                    "batchIds": old.get("batchIds", {})}))
+                                    "batchIds": old.get("batchIds", {}), "running": old.get("running", []),
+                                    "stops": list({**{s["rep"]["id"]: s for s in stops}, **kept}.values())}))
     except OSError:
         pass
 
@@ -4367,18 +4519,20 @@ def cmd_start_plan(a):
     baseline = rec["baseline"] if isinstance(rec.get("baseline"), bool) else bool(
         rec.get("design_label") or rec.get("local") or len(planned) != 1)
     batches = _plan_batches(planned, rec.get("design_label"), bool(rec.get("local")), legs, baseline)
-    rep = rec.get("replaces") if isinstance(rec.get("replaces"), dict) else {}
-    source = _plan_batch_source(_plan_key(a.package), rec["dir"] if rec.get("local") else None, rep.get("id"))
+    reps = _recorded_replaces(rec)
+    local_dir = rec["dir"] if rec.get("local") else None
     key, k = _plan_key(a.package), len(batches)
+    rids = [_plan_request_id(key, rec, budget, n) for n in range(1, k + 1)]
+    # One replaced simulation stops once every batch of the plan runs; one a row, once its row's batch runs.
+    stops = ([{"rep": r, "requests": [rid]} for r, rid in zip(reps, rids)] if isinstance(rec.get("replaces"), list)
+             else [{"rep": reps[0], "requests": rids}] if reps else [])
     forked = {"forkedFrom": rec["forked_from"]} if rec.get("forked_from") else {}
     plan_flag = "" if abs(budget - PLAN_BUDGET_USD) < 0.005 else f" --budget {budget:g}"
     earlier = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
     auto = baseline and not rec.get("design_label")
     begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
     try:
-        refusal = _started_batch_guard(key, _batch_rows(batches, auto),
-                                       [_plan_request_id(key, rec, budget, n) for n in range(1, k + 1)],
-                                       getattr(a, "again", False))
+        refusal = _started_batch_guard(key, _batch_rows(batches, auto), rids, getattr(a, "again", False))
         if refusal is not None:
             return refusal
         if not earlier and _credits_refusal(a.package, rec, budget, budget_flag, plan_flag):
@@ -4387,6 +4541,7 @@ def cmd_start_plan(a):
         for n, batch in enumerate(batches, start=1):
             rid = _plan_request_id(key, rec, budget, n)
             what = f"Batch {n} of {k} ({', '.join(str(v.get('label')) for v in batch)})"
+            source = _plan_batch_source(key, local_dir, _batch_parent(planned, n, reps[0]["id"] if reps else None))
             r = _gw("senpi.simulations.startBatch", {"requestId": rid, **source, "budgetUsd": budget,
                                                      "dryRun": False, "userSaidYes": True, "variants": batch,
                                                      **forked}, START_RPC_MS, START_WALL_S)
@@ -4395,7 +4550,7 @@ def cmd_start_plan(a):
                 rows_by_rid[rid] = _batch_rows([batch], auto and n == 1)
             if _cli.is_sigkill(r["rc"]):
                 if ids:
-                    _note_started(a.package, rec, ids, rows_by_rid)
+                    _note_started(a.package, rec, ids, rows_by_rid, stops)
                 return _cli.emit_oom("  " + _cli.oom_stop(
                     f"Whether batch {n} of {k} started is not known, and no batch after it was sent.",
                     "the box is out of memory"))
@@ -4407,7 +4562,7 @@ def cmd_start_plan(a):
             else:
                 sent.append((what, rid))
         if ids:
-            _note_started(a.package, rec, ids, rows_by_rid)
+            _note_started(a.package, rec, ids, rows_by_rid, stops)
         codes = [EXIT_INTERNAL] * bool(unconfirmed) + [EXIT_CODES["refused"]] * bool(refused)
         wait_until = time.monotonic() + BATCH_WAIT_BUDGET
         for what, rid in sent:
@@ -4439,10 +4594,17 @@ def cmd_start_plan(a):
                       f"Never run `deploy.py plan` again for this request: a new plan would start them twice.",
                       file=sys.stderr)
         code = next((c for c in (_cli.EXIT_OOM, EXIT_INTERNAL, EXIT_CODES["refused"], BATCH_NOT_STARTED,
-                                 EXIT_PENDING) if c in codes), 0)
-        return _stop_replaced_once_running(
-            rec.get("replaces"), code, f"Re-run `deploy.py start-plan {a.package}{budget_flag} --user-said-yes` "
-                                       f"once: it waits for the started batches and stops it only when they run")
+                                 EXIT_PENDING, REPLACED_STILL_RUNNING) if c in codes), 0)
+        stopped = _stopped_replaced_ids()
+        for stop in stops:
+            if stop["rep"]["id"] in stopped or code == REPLACED_STILL_RUNNING:
+                continue
+            print(f"Nothing was stopped: {_replaced_name(stop['rep'])} is still running. It stops once "
+                  + " and ".join(f"`deploy.py batch-wait {r}`" for r in stop["requests"])
+                  + " reads its replacement running."
+                  + (f" Re-run `deploy.py start-plan {a.package}{budget_flag} --user-said-yes` once: it waits for "
+                     f"the started batches and stops it only when they run." if code == EXIT_PENDING else ""))
+        return code
     finally:
         end_command_budget()
 
@@ -4939,8 +5101,10 @@ def _main(argv):
     pp.add_argument("--budget-choices", default=None,
                     help="Two to four budgets to offer as choices (e.g. 100,500,1000), each quoted.")
     pp.add_argument("--name", default=None, help="The strategy's name as the user knows it.")
-    pp.add_argument("--replaces", default=None, metavar="SIMULATION_ID",
-                    help="The running simulation this one replaces: start-plan stops it only once the new one runs.")
+    pp.add_argument("--replaces", action="append", default=None, metavar="SIMULATION_ID",
+                    help="The running simulation this one replaces: start-plan stops it only once the new one runs. "
+                         "One per --variant, in the same order, when each version replaces its own simulation "
+                         "(both books of a strategy: two --variant lines, each with its book's --replaces).")
     pp.add_argument("--again", action="store_true",
                     help="Skip the check for a batch of these same versions already running. Only for when the user "
                             "explicitly asks to run the same versions again alongside the running ones.")
