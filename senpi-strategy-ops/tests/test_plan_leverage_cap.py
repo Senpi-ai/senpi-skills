@@ -9,6 +9,7 @@ from, and nothing is quoted or started. A plan with no leverage setting makes no
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -319,6 +320,102 @@ class PlanLeverageCap(unittest.TestCase):
                 line = self._refusal(code, out, err)
                 self.assertIn("scanner.inputs.leverage", line)
                 self.assertIn(value, line)
+
+    # ----- where the strategy's own cap comes from -----
+
+    def _catalog_lists(self, *records):
+        """The catalog.json on github.com lists these records."""
+        body = json.dumps({"skills": list(records)}).encode()
+
+        def _get(host, path, accept, timeout):
+            if path.endswith("/strategies/catalog.json"):
+                return 200, body, {}
+            raise OSError("no network in tests")
+        _fetch._get = _get
+
+    def test_a_strategy_not_on_disk_takes_its_cap_from_the_catalog_listing(self):
+        self._catalog_lists({"id": "zz-listed", "leverage_max": 3, "assets": ["BTC", "ETH"]})
+        code, out, err = self._run("zz-listed", "--variant", "lev-4|strategy.default_leverage=4|4x leverage")
+        line = self._refusal(code, out, err)
+        self.assertIn("leverage_max", line)
+        self.assertRegex(line, r"\b3\b")
+        self.calls.clear()
+        self.mcp_calls.clear()
+        code, out, err = self._run("zz-listed", "--variant", "lev-3|strategy.default_leverage=3|3x leverage")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([v["settings"] for q in self._quotes() for v in q["variants"]],
+                         [{"strategy.default_leverage": 3}])
+
+    def test_a_package_with_no_leverage_max_is_held_to_the_hyperliquid_cap_only(self):
+        _catalog_package(self.root, "mine", None, ["BTC", "ETH"], leverage=2)
+        code, out, err = self._run("mine", "--variant", "lev-30|strategy.default_leverage=30|30x leverage")
+        line = self._refusal(code, out, err)
+        self.assertIn("Hyperliquid", line)
+        self.assertIn("ETH", line)
+        self.assertRegex(line, r"\b25\b")
+        code, out, err = self._run("mine", "--variant", "lev-20|strategy.default_leverage=20|20x leverage")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    # ----- strategy.leverage_multipliers: fractions of each coin's Hyperliquid max -----
+
+    def test_leverage_multipliers_that_trade_above_the_strategy_cap_are_refused(self):
+        # The runtime trades at the coin's max times the multiplier, rounded down: 0.5 of BTC's 40x is 20x.
+        self._hawk()
+        code, out, err = self._run("hawk", "--variant",
+                                   'risky|strategy.leverage_multipliers={"moderate":0.5}|half the venue max')
+        line = self._refusal(code, out, err)
+        self.assertIn("strategy.leverage_multipliers", line)
+        self.assertIn("BTC", line)
+        self.assertRegex(line, r"\b20x\b")
+        self.assertIn("leverage_max", line)
+
+    def test_leverage_multipliers_within_the_strategy_cap_are_quoted(self):
+        self._hawk()
+        code, out, err = self._run("hawk", "--variant",
+                                   'calm|strategy.leverage_multipliers={"moderate":0.1}|a tenth of the venue max')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+
+    # ----- a batch sent through `deploy.py call senpi.simulations.startBatch` -----
+
+    def _call(self, params):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = deploy._main(["deploy.py", "call", BATCH, "--params", json.dumps(params)]) or 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def _start_params(self, source, settings):
+        return {"requestId": "r-1", **source, "budgetUsd": 1000, "dryRun": False, "userSaidYes": True,
+                "variants": [{"label": "a", "settings": {}}, {"label": "b", "settings": settings}]}
+
+    def test_a_start_through_call_above_the_cap_is_refused_and_nothing_is_sent(self):
+        pkg = self._hawk()
+        for source in ({"strategy": "hawk"}, {"packageDir": str(pkg)}):
+            with self.subTest(source=source):
+                self.calls.clear()
+                code, out, err = self._call(self._start_params(source, {"scanner.inputs.leverage": 7}))
+                line = self._refusal(code, out, err)
+                self.assertIn("scanner.inputs.leverage", line)
+                self.assertIn("leverage_max", line)
+
+    def test_a_start_through_call_within_the_cap_goes_to_the_runtime(self):
+        self._hawk()
+        code, out, err = self._call(self._start_params({"strategy": "hawk"}, {"scanner.inputs.leverage": 4}))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._quotes()), 1)
+        self.assertEqual(self._venue_reads(), [VENUE_READ])
+
+    def test_a_parent_batch_that_sets_leverage_is_refused_and_one_that_does_not_is_sent(self):
+        parent = {"parentId": "simulation-11111111-2222-4333-8444-555555555555"}
+        code, out, err = self._call(self._start_params(parent, {"strategy.default_leverage": 3}))
+        self.assertIn("strategy.default_leverage", self._refusal(code, out, err))
+        code, out, err = self._call(self._start_params(parent, {"scanner.inputs.minScore": 7}))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._venue_reads(), [])
 
     # ----- a plan with no leverage setting is unchanged -----
 

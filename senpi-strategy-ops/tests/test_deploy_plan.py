@@ -92,7 +92,7 @@ def _write_pkg(root, name="dip-gift"):
     return pkg
 
 
-TWENTY = [x for i in range(1, 21) for x in ("--variant", f"v{i}|leverage={i + 10}|leverage {i + 10}")]
+TWENTY = [x for i in range(1, 21) for x in ("--variant", f"v{i}|minTraderCount={i + 10}|traders {i + 10}")]
 
 # The splitting into batches still runs past the per-batch limit (20); these tests pin the limit
 # at the old 5 so they keep covering it with a small plan.
@@ -346,14 +346,14 @@ class Plan(unittest.TestCase):
         self.assertEqual(code, 0, err)
 
     def test_books_with_one_design_value_refuse_it_and_books_that_differ_do_not(self):
-        self._listed(("core", {"risk.maxLeverage": 3}), ("dip", {"risk.maxLeverage": 3}))
+        self._listed(("core", {"risk.maxEntries": 3}), ("dip", {"risk.maxEntries": 3}))
         code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
-                                    "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
+                                    "--variant", "lev-3x|risk.maxEntries=3|same", "--variant", "lev-5x|risk.maxEntries=5|more")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("is already the design's own value", err)
-        self._listed(("core", {"risk.maxLeverage": 3}), ("dip", {"risk.maxLeverage": 2}))
+        self._listed(("core", {"risk.maxEntries": 3}), ("dip", {"risk.maxEntries": 2}))
         code, _out, err = self._run(LISTED_ONLY, "--design", "d", "--trades", "t",
-                                    "--variant", "lev-3x|risk.maxLeverage=3|same", "--variant", "lev-5x|risk.maxLeverage=5|more")
+                                    "--variant", "lev-3x|risk.maxEntries=3|same", "--variant", "lev-5x|risk.maxEntries=5|more")
         self.assertEqual(code, 0, err)
 
     def _two_books_on_disk(self):
@@ -454,7 +454,7 @@ class Plan(unittest.TestCase):
         lines = out.strip().splitlines()
         self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): the 20 versions you "
                                    "asked for; the strategy as it is is not one of them (ask to add it).")
-        self.assertEqual(lines[1], "- scanner.inputs.leverage 11–30 in steps of 1 · 20 versions · trades t · $1,000 each · "
+        self.assertEqual(lines[1], "- scanner.inputs.minTraderCount 11–30 in steps of 1 · 20 versions · trades t · $1,000 each · "
                                    "10 credits an hour each")
         self.assertEqual(lines[2], "All 20: 200 credits an hour (4800 a day). Nothing has started.")
         self.assertEqual(lines[3], "They start together after one yes, in 4 batches of up to 5.")
@@ -475,7 +475,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): 21 versions: 20 "
                                    "variations plus as-designed, the strategy as it is.")
         self.assertEqual(lines[1], "1. as-designed (as designed): d · trades t · $1,000 · 10 credits an hour")
-        self.assertEqual(lines[2], "- scanner.inputs.leverage 11–30 in steps of 1 · 20 versions · trades t · $1,000 each · "
+        self.assertEqual(lines[2], "- scanner.inputs.minTraderCount 11–30 in steps of 1 · 20 versions · trades t · $1,000 each · "
                                    "10 credits an hour each")
         self.assertEqual(lines[3], "All 21: 210 credits an hour (5040 a day). Nothing has started.")
         self.assertEqual(lines[4], "They start together after one yes, in 5 batches of up to 5.")
@@ -609,7 +609,7 @@ class Plan(unittest.TestCase):
 
     @SMALL_BATCHES
     def test_five_variations_fill_two_batches_and_the_design_is_only_in_the_first(self):
-        five = [x for i in range(1, 6) for x in ("--variant", f"v{i}|leverage={i + 10}|lev")]
+        five = [x for i in range(1, 6) for x in ("--variant", f"v{i}|minTraderCount={i + 10}|lev")]
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *five, *DESIGN_ROW)
         self.assertEqual(code, 0, err)
         quotes = [p for m, p in self.calls if m == BATCH]
@@ -619,7 +619,7 @@ class Plan(unittest.TestCase):
         self.assertIn("in 2 batches of up to 5.", out)
 
     def test_four_variations_stay_one_batch_with_no_batch_line(self):
-        four = [x for i in range(1, 5) for x in ("--variant", f"v{i}|leverage={i + 10}|lev")]
+        four = [x for i in range(1, 5) for x in ("--variant", f"v{i}|minTraderCount={i + 10}|lev")]
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *four)
         self.assertEqual(code, 0, err)
         self.assertEqual(len([p for m, p in self.calls if m == BATCH]), 1)
@@ -645,7 +645,7 @@ class Plan(unittest.TestCase):
     def test_a_label_with_percent_or_spaces_is_converted_and_the_quote_and_record_use_it(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t",
                                    "--variant", "stop-4%|leverage=4|stop at 4%",
-                                   "--variant", "stop 5 %|leverage=6|stop at 5%")
+                                   "--variant", "stop 5 %|leverage=3|stop at 5%")
         self.assertEqual(code, 0, err)
         [quote] = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([v["label"] for v in quote["variants"]], ["stop-4pct", "stop-5-pct"])

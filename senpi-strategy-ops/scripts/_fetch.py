@@ -353,6 +353,34 @@ def catalog_ids(ref=None, repo=None, timeout=10):
     return (_skill_ids(raw) or None) if status == 200 else None
 
 
+def catalog_record(strategy_id, ref=None, repo=None, timeout=10):
+    """The record catalog.json lists for `strategy_id` (its `leverage_max`, `assets` and the rest):
+    `strategies/catalog.json` on raw at the ref, else the catalog.json installed with
+    senpi-strategy-discover. The cached listing is not read: it keeps only each id's files. None when no
+    source lists it."""
+    ref, repo = ref or REF, repo or REPO
+    sources = []
+    try:
+        status, raw, _ = _get("raw.githubusercontent.com", f"/{repo}/{ref}/strategies/catalog.json", "*/*", timeout)
+        if status == 200:
+            sources.append(raw)
+    except (OSError, http.client.HTTPException):
+        pass
+    try:
+        sources.append(BUNDLED_CATALOG.read_bytes())
+    except OSError:
+        pass
+    for raw in sources:
+        try:
+            skills = json.loads(raw).get("skills")
+        except (ValueError, AttributeError):
+            continue
+        for rec in skills if isinstance(skills, list) else []:
+            if isinstance(rec, dict) and rec.get("id") == strategy_id:
+                return rec
+    return None
+
+
 def _out_path(dest_root, tree_path):
     """Local dest for a remote tree entry (strategies/<id>/...), refusing any path that escapes
     dest_root. Defense-in-depth: git won't emit `..` in tree paths, but the repo/ref this fetches

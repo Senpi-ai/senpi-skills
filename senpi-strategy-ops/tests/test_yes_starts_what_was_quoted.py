@@ -205,8 +205,8 @@ class AVariationStartNeedsItsPlan(Rig):
     def test_a_catalog_plans_labels_never_start_a_fork(self):
         self._plan("barracuda", "--design", "d", "--trades", "t",
                    "--variant", "Cautious-3x|strategy.default_leverage=2|less",
-                   "--variant", "Aggressive-10x|strategy.default_leverage=10|more")
-        fork = _write_pkg(self.root, "aggressive-10x", leverage=10)
+                   "--variant", "Aggressive-10x|strategy.default_leverage=6|more")
+        fork = _write_pkg(self.root, "aggressive-10x", leverage=6)
         code, _out, err = self._variation_start(fork)
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertEqual(self.started, [])
@@ -236,7 +236,7 @@ class TheQuoteIsThePlan(Rig):
 
     def test_what_plan_cannot_quote_is_still_quoted_through_call(self):
         for body in ({"requestId": "q-2", "parentId": PARENT, "budgetUsd": 500, "dryRun": True,
-                      "variants": [{"label": "lev5", "settings": {"strategy.default_leverage": 5}}]},
+                      "variants": [{"label": "lev5", "settings": {"scanner.inputs.minScore": 5}}]},
                      {"requestId": "q-3", "strategy": "barracuda", "budgetUsd": 500, "dryRun": True,
                       "variants": [{"label": "a", "budgetUsd": 60, "settings": {}},
                                    {"label": "b", "budgetUsd": 80, "settings": {"strategy.default_leverage": 5}}]}):
@@ -248,7 +248,7 @@ class TheDesignRowIsTheUsersStandard(Rig):
     THREE = ("--design", "breakouts", "--trades", "a few a day",
              "--variant", "Cautious-3x|strategy.default_leverage=2|less leverage",
              "--variant", "Standard|-|the strategy as it is",
-             "--variant", "Aggressive-10x|strategy.default_leverage=10|more leverage")
+             "--variant", "Aggressive-10x|strategy.default_leverage=6|more leverage")
 
     def test_three_asked_with_standard_are_three_quoted_and_three_started(self):
         out = self._plan("barracuda", "--budget", "500", *self.THREE)
@@ -260,11 +260,11 @@ class TheDesignRowIsTheUsersStandard(Rig):
         [start] = self._starts()
         self.assertEqual([(v["label"], v["settings"]) for v in start["variants"]],
                          [("Standard", {}), ("Cautious-3x", {"strategy.default_leverage": 2}),
-                          ("Aggressive-10x", {"strategy.default_leverage": 10})])
+                          ("Aggressive-10x", {"strategy.default_leverage": 6})])
 
     def test_the_design_and_one_variation_are_a_plan_of_two(self):
         out = self._plan("barracuda", "--design", "d", "--trades", "t",
-                         "--variant", "Standard|-|as it is", "--variant", "lev10|strategy.default_leverage=10|more")
+                         "--variant", "Standard|-|as it is", "--variant", "lev10|strategy.default_leverage=6|more")
         self.assertIn("1. Standard (as designed)", out)
         self.assertIn("2. lev10", out)
         self.assertIn("All 2:", out)

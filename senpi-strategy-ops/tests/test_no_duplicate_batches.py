@@ -393,7 +393,7 @@ class AnyRunningVersionIsGuarded(StartedBatchGuard):
         self._first()
         self.status_answer = _rows(_row("lev2", simulationId=SIM_A), _row("lev3", simulationId=SIM_B))
         self.open_rows = _open(SIM_A, SIM_B)
-        code, _o, err = self._start("second-1", [{"label": "lev9", "settings": {"maxLeverage": 9}}])
+        code, _o, err = self._start("second-1", [{"label": "lev9", "settings": {"maxLeverage": 4}}])
         self.assertEqual(code, 0, err)
 
     def test_the_refusal_names_every_request_id_of_the_matching_batches(self):
@@ -409,7 +409,8 @@ class AnyRunningVersionIsGuarded(StartedBatchGuard):
 
     def test_a_parent_batch_names_a_real_command(self):
         parent = "simulation-cccccccc-3333-4333-8333-333333333333"
-        params = {"requestId": "p-1", "parentId": parent, "dryRun": False, "userSaidYes": True, "variants": VARIANTS}
+        variants = [{"label": "lev2", "settings": {"minScore": 2}}, {"label": "lev3", "settings": {"minScore": 3}}]
+        params = {"requestId": "p-1", "parentId": parent, "dryRun": False, "userSaidYes": True, "variants": variants}
         self._main("call", START, "--params", json.dumps(params))
         self.status_answer = _rows(_row("lev2", simulationId=SIM_A))
         self.open_rows = _open(SIM_A)

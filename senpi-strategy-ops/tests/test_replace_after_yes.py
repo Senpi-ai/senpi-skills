@@ -118,7 +118,7 @@ class Rig(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def _plan(self, *extra):
-        code, out, err = self._main("plan", "barracuda", "--variant", "Aggressive-5x|leverage=5|5x leverage",
+        code, out, err = self._main("plan", "barracuda", "--variant", "Aggressive-5x|min_score=22|pickier entries",
                                     "--budget", "500", "--replaces", OLD, *extra)
         if code == 0:
             for rec in (self.root / deploy.PLAN_RECORD_DIR).glob("*.json"):

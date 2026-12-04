@@ -305,12 +305,12 @@ class APlanStartsAsOneBatch(unittest.TestCase):
         same 2 variations of their running simulation; on the yes, start-plan started the plan: an
         as-designed row the user never saw. The quote shown last is the one the yes answers."""
         self.assertEqual(self._plan("condor", "--design", "d", "--trades", "t",
-                                    "--variant", "a|strategy.default_leverage=6|six",
-                                    "--variant", "b|strategy.default_leverage=8|eight")[0], 0)
+                                    "--variant", "a|scanner.inputs.minScore=6|six",
+                                    "--variant", "b|scanner.inputs.minScore=8|eight")[0], 0)
         later = {"requestId": "quote-v-1", "parentId": "simulation-11111111-2222-4333-8444-555555555555",
                  "budgetUsd": 100, "dryRun": True,
-                 "variants": [{"label": "a", "settings": {"strategy.default_leverage": 6}},
-                              {"label": "b", "settings": {"strategy.default_leverage": 8}}]}
+                 "variants": [{"label": "a", "settings": {"scanner.inputs.minScore": 6}},
+                              {"label": "b", "settings": {"scanner.inputs.minScore": 8}}]}
         code, _out, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(later))
         self.assertEqual(code, 0, err)
         code, _out, err = self._main("start-plan", "condor", "--user-said-yes")

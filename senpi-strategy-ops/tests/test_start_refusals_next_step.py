@@ -212,7 +212,7 @@ class TheRuntimeHoldsTheYes(unittest.TestCase):
 
     def _call(self, **params):
         body = {"requestId": "r-1", "parentId": "simulation-1", "budgetUsd": 1000, "dryRun": False,
-                "userSaidYes": True, "variants": [{"label": "lev3", "settings": {"leverage": 3}}], **params}
+                "userSaidYes": True, "variants": [{"label": "lev3", "settings": {"minScore": 3}}], **params}
         return self._main("call", BATCH, "--params", json.dumps(body))
 
     def test_a_start_through_call_right_after_its_dry_run_goes_to_the_runtime(self):
