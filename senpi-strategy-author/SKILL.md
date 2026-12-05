@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.27.0"
+  version: "3.28.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -225,7 +225,8 @@ For each: ask the question, offer the options as plain choices, then map the ans
    book), let the first rung engage only on a real move, and **lower the leverage before you tighten the
    stop**. A clock cuts winners too: it closes on time, never on the trade, and 72% of the fleet's
    `hard_timeout` closes were in profit (15 Oct 2026). So a strategy meant to hold carries no clock (a 72h
-   one would close a weeks-long thesis's winners on day three); only a short-term sniper does
+   one would close a weeks-long thesis's winners on day three); only a short-term sniper does. The exception
+   is slot recovery: with no close scanner, keep one distant timeout
    ([time cuts by horizon](references/time-cuts-by-horizon.md)). Losers are the cost of the strategy;
    winners that run far enough pay for them.
 
@@ -252,8 +253,8 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
    can't get; offer a concrete alternative, not a warning: **first rung above ~40% ROE** (most trades never
    reach it, so nothing is ever locked) · **`lock_hw_pct: 0`** (exits flat, still pays fees) · **locks that
    shrink as triggers rise** (usually a typo) · **preset against the thesis** (a fader on `let_winners_run`,
-   a weeks-long thesis on a preset with a clock). If they keep their choice after you've explained it,
-   build what they asked for.
+   a weeks-long thesis on a preset whose clock falls inside the hold). If they keep their choice after
+   you've explained it, build what they asked for.
 2. **Scaffold.** Match the idea to an archetype row in `references/creating-a-strategy.md`, create the
    package dirs **under the durable strategies root** — `/data/workspace/strategies/<id>/`
    (`SENPI_STRATEGIES_DIR` overrides), **NEVER inside a managed skill directory** (skill updates
