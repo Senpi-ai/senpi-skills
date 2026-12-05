@@ -6,7 +6,7 @@
 
 ## 0. Before the build — a note on the conversation `SKILL.md` runs
 
-`SKILL.md` owns the start (build it, simulate a few variations, then live) and the funding heads-up.
+`SKILL.md` owns the start (build it, simulate three to ten variations, then live) and the funding heads-up.
 
 **Why the funding heads-up happens at minute one and never gates the interview:** users have
 completed the entire interview and build, then hit the funding wall at the last step and left. The
@@ -248,7 +248,7 @@ risk:   { guard_rails: { drawdown_halt_pct: 25, daily_loss_limit_pct: 15, cooldo
 **Closing from a signal.** A close is not a direction. The runtime routes a signal only to the actions whose
 `scanners:` name its scanner, and the open action refuses any direction but `LONG`/`SHORT`
 (`invalid_direction`): a "force-flat" signal with `direction: CLOSE` is refused, and one from a scanner no
-action lists is dropped without a log line. The shipped pattern is Barracuda's `close_all`: a **dedicated
+action lists is dropped without a log line. The working pattern is a **dedicated
 scanner** that emits each open position's `asset` and its side (`LONG`/`SHORT`, the reason in `data{}`),
 consumed by its own action:
 ```yaml
@@ -278,7 +278,7 @@ each a distinct `wallet_env`, `funding_share` summing to 1.0.
 
 ## 7. Exits — name a DSL preset, don't hand-roll
 
-Pick one of five validated presets from `senpi-strategy-author/references/dsl-presets.yaml`, **copy its `dsl_preset:` block** into `exit:`, and change at most one field. `default: balanced`. Tiers are **uncapped** in 3.0.
+Pick one of five validated presets from `senpi-strategy-author/references/dsl-presets.yaml`, **copy its `dsl_preset:` block** into `exit:` for the fields and structure, then fit its numbers to the strategy ([`fitting-the-exit.md`](fitting-the-exit.md)). `default: balanced`. Tiers are **uncapped** in 3.0.
 
 | Preset | Use for | Shape (max-loss · first lock · top tier · time-cuts) |
 |---|---|---|

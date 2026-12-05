@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.23.9"
+  version: "3.24.1"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -60,14 +60,14 @@ much risk). Your job is to draw those out, one question at a time, and compile t
 > "succeeds," the position is gone, and the user eats the round-trip. If the user hasn't said which of
 > (A)/(B) they want, **ask before placing anything** — and never route (B) into a managed wallet to save a step.
 
-## Start here — THEIR strategy: build it, simulate a few versions, then go live
+## Start here — THEIR strategy: build it, simulate three to ten variations, then go live
 
-The user is the driver and Senpi is the tool: what goes live is theirs, shaped by them. Every strategy ask starts here — a thesis, an X take, "what should I trade?", "recommend a strategy", "set me up". The arc you recommend is **build → simulate a few variations → take the best one live**. It is a recommendation, never a gate: read the user, and their call wins at every step.
+The user is the driver and Senpi is the tool: what goes live is theirs, shaped by them. Every strategy ask starts here — a thesis, an X take, "what should I trade?", "recommend a strategy", "set me up". The arc you recommend is **build → simulate three to ten variations → take the best one live**. It is a recommendation, never a gate: read the user, and their call wins at every step.
 
 - **Offer the start; don't pre-pick it.** Build it from scratch together (the interview below), or start from a template if they would like one. A specific idea leads with building; an open ask with no idea yet can offer either. Search templates (`senpi-strategy-discover`: their words as `--theme`, any stocks or coins they name as `--assets`) only when they want one or name one, never before; a named ticker never turns the ask into research on that asset, and checking tickers against `market_list_instruments` is a build step. A template fits only if it trades the same idea (the market, the edge, the horizon), not just the same asset; if you'd call it "not a tight fit", it doesn't fit: say none fits and build. One fitting template, by name, never a menu.
 - **A mandate is still their strategy.** "Trade for me", "you pick", "be aggressive": ask the one or two questions that turn it into a thesis (what they believe will move, how much risk they take), then build. Never hand-pick positions for them.
 - **Then propose the test, unprompted, with one command.** Once there is a design (built here, or a template they picked), pick three to ten variations, by how much the design left open (the design runs beside them as the control; on a catalog id, pass it: `--variant "Control|-|the strategy as it is"`), each changing one setting it left open (a variation the user asked for keeps every setting they named, `;` between them in its `--variant`; never drop one) (scoring, a scanner threshold, entry management, exit management; [`references/variations.md`](references/variations.md)), and run `python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py plan <package dir or catalog id> --design "<one sentence>" --trades "<how often>" --variant "<label>|<key>=<value>[;<key>=<value>…]|<what it tests>[|<how often it trades>]"` (one `--variant` each; `--budget` if they named one). Relay what it prints as given, adding nothing, and end your turn: it carries the quote and ends "simulate these first, or take it live as it is now?". If it exits `[E_SIMULATIONS_OFF]`, simulations are off: no test and no simulation pitch; offer live. Only "yes", "simulate", "go" or a tapped budget in their next message starts them, with the command its note names; "your call" or "sounds good" is not a yes: recommend, and ask again.
-- **Follow the user.** No simulation pitch when they ask to launch a strategy live, or to take a simulation live (ops `--from-simulation`): go. After a no, don't ask again in that conversation. When their recent strategies went straight live (`status.py --recent` in senpi-strategy-ops), lead with "go live now, or simulate a few options first?". A lasting preference they state ("I don't simulate") goes in MEMORY.md in their words, and you follow it.
+- **Follow the user.** No simulation pitch when they ask to launch a strategy live, or to take a simulation live (ops `--from-simulation`): go. After a no, don't ask again in that conversation. When their recent strategies went straight live (`status.py --recent` in senpi-strategy-ops), lead with "go live now, or simulate first?". A lasting preference they state ("I don't simulate") goes in MEMORY.md in their words, and you follow it.
 - **Make a template theirs.** Ops deploys a template as their fork (`<User>'s <Template>`); the variations are how they make it theirs, and so is a lever or a rule of their own ("Editing an existing strategy"). If they want it unchanged, it goes as it is, with no re-pitch.
 - **Cost is a fact, never a sales line.** Building takes roughly two to three times the agent work of deploying a template, and every simulation uses credits each hour it runs. Say it when asked and in the test plan; never use it to steer them to a template or away from a test.
 - **Never ask for a budget to start building** — see the funding heads-up below; the real-money number is asked once, at deploy.
@@ -89,7 +89,7 @@ ticker, field name, enum value, unit, MCP tool/arg, or output key compiles fine,
 |---|---|
 | Asset tickers | `market_list_instruments` (live). Verify EVERY hardcoded ticker → `senpi-strategy-ops/scripts/validate_universe.py`. |
 | `runtime.yaml` fields & units (risk gates, scanner config, actions) | `senpi-trading-runtime/references/runtime-yaml.md` — the **runtime's own** schema. If any other doc disagrees, **the runtime wins** (the helper docs have been wrong before). |
-| DSL exit fields | `references/dsl-presets.yaml` — copy a preset, change ≤1 field. |
+| DSL exit fields | `references/dsl-presets.yaml` — copy the fields and structure; fit the numbers to the strategy ([`references/fitting-the-exit.md`](references/fitting-the-exit.md)). |
 | MCP tool names / args / output keys | the published MCP I/O reference — and **call the tool once, inspect the real response, then extract**. |
 | Catalog facets & enums | `senpi-strategy-discover/references/glossary.yaml`. |
 
@@ -190,13 +190,14 @@ For each: ask the question, offer the options as plain choices, then map the ans
    rolling history · **pool/cohort cache with a refresh cadence** ← *this is where "rotate every N
    days" lives* — a cached cohort in `ctx.state`, rebuilt every N days. Always ask this if the idea
    involved a cohort, leaderboard, or "rotate/refresh."
-7. **Exit & Risk — "How should it exit, and what's the risk appetite?"** Offer the DSL presets:
+7. **Exit & Risk — "How should it exit, and what's the risk appetite?"** Start from the DSL preset whose shape fits the edge:
    `let_winners_run` (wide; rides to +100%, protect both sides) · `balanced` (default) ·
    `mean_reversion` (tight, locks early — for faders) · `scalp` (HFT) · `parabolic_runner` (scalpel). Pick by horizon, not the default: `references/time-cuts-by-horizon.md`.
+   **A preset is a shape, not an answer: fit its numbers to THIS strategy.** Its stop and rungs are ROE, so it is a different exit at 2× than at 5×, and on BTC (about 5% a day lately) than on a stock index (about 1.5%). Put the stop where the idea is wrong and outside the market's normal swing, take the leverage from the stop (`max_loss_pct ÷ stop distance`, per signal when the markets move differently, rounded down to a whole number from 1× to the market's maximum, then recompute the stop or `max_loss_pct`), set the rungs as multiples of the stop, and test a few stop sizes before calling it fitted: [`references/fitting-the-exit.md`](references/fitting-the-exit.md).
    Then set guard rails (`drawdown_halt_pct`, `daily_loss_limit_pct`) sized to the style, and cadence
-   (`interval_seconds`). **Never hand-roll stops — copy a preset from
+   (`interval_seconds`). **Copy the DSL's fields and structure from
    `senpi-strategy-author/references/dsl-presets.yaml`** (full path — it lives in THIS skill, not the
-   runtime package).
+   runtime package); never invent a field. The numbers are yours to fit.
    **Say what the exit DOES before you name a preset**, in plain words: *"Your Dynamic Stop Loss (DSL)
    moves your stop loss up as the price moves in your favor (up for long, down for short). As the trade
    gains it follows behind, locking more of the gain in. It never sells while the trade is still going
@@ -366,7 +367,7 @@ makes one new wallet per instance). Authoring just designs the package; **concur
 - **Pure thesis math in `scoring.py`** (no I/O, no MCP, no clock) so it unit-tests. Put the computed **score into the emitted `data`** — it is the signal's audit trail; the runtime's log line prints `score 0` for every emit fleet-wide, so never verify it from there. **`data{}` records, it never instructs**: a `stop_price` emitted there does NOT bind — the floor is the instance's `exit.dsl_preset`, so express the intended stop as a preset ([signal-data-does-not-bind.md](references/signal-data-does-not-bind.md)).
 - **Memory = `ctx.state`** (`.last()/.recent()/.append()`); set `state_history_max_count` > 0. Cohort
   rotation, dedup, and first-seen ledgers all live here. **Editing a LIVE scanner is an instant, unvalidated production change** (the scaffold re-reads it each tick) and **the universe must be bounded by the thesis**, never by a scoring condition: [creating-a-strategy.md](references/creating-a-strategy.md#bound-the-universe-to-the-thesis).
-- **Exits = a named DSL preset**, copied from `references/dsl-presets.yaml`, change ≤1 field.
+- **Exits = a DSL preset's fields with numbers fitted to the strategy** ([fitting-the-exit.md](references/fitting-the-exit.md)), copied from `references/dsl-presets.yaml`; never invent a field.
   `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %**.
 - **Catalog facets from the glossary** (`senpi-strategy-discover/references/glossary.yaml`):
   `archetype` is a closed set of 6; `asset_classes` is the one field the engine hard-filters on; the
