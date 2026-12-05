@@ -280,7 +280,7 @@ each a distinct `wallet_env`, `funding_share` summing to 1.0.
 
 Pick one of five validated presets from `senpi-strategy-author/references/dsl-presets.yaml`, **copy its `dsl_preset:` block** into `exit:` for the fields and structure, then fit its numbers to the strategy ([`fitting-the-exit.md`](fitting-the-exit.md)). `default: balanced`. Tiers are **uncapped** in 3.0.
 
-Pick by how long the thesis needs to hold, from the table in SKILL.md decision 7 (each preset's stop, first lock and clocks), never by the file's `default: balanced`: a clock closes a position on time, not on the trade, so a strategy meant to hold carries none ([`time-cuts-by-horizon.md`](time-cuts-by-horizon.md)).
+Pick by how long the thesis needs to hold, from the table in SKILL.md decision 7 (each preset's stop, first lock and clocks), never by the file's `default: balanced`: a clock closes a position on time, not on the trade, so a strategy meant to hold carries none, except one distant timeout for slot recovery when it has no close scanner ([`time-cuts-by-horizon.md`](time-cuts-by-horizon.md)).
 
 Each preset's numbers (stop, rungs, time cuts) are in `dsl-presets.yaml`: read them there, then fit them.
 
