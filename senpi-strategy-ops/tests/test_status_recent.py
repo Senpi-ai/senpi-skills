@@ -49,14 +49,14 @@ class TestRecent(unittest.TestCase):
         mcp = _FakeMCP([
             _row("a1", "2026-12-15T10:00:00.000Z"),                                   # straight live
             _row("a2", "2026-12-18T10:00:00.000Z", from_sim="simulation-2e21048d"),   # from a simulation
-            _row("a3", "2026-12-05T10:00:00.000Z", status_="CLOSED"),                 # closed still counts
+            _row("a3", "2026-12-09T10:00:00.000Z", status_="CLOSED"),                 # closed still counts
             _row("old", "2026-11-28T10:00:00.000Z"),                  # before simulations existed
             _row("copy", "2026-12-16T10:00:00.000Z", trader="0x" + "1" * 40),        # copy-trading
             _row("manual", "2026-12-16T10:00:00.000Z", skill=""),                    # no package
             _row("nodate", None),                                                    # unreadable date
         ])
         r = status.recent(mcp, days=30, now=NOW)
-        self.assertEqual(r, {"since": "2026-12-01", "live_started": 3, "from_simulation": 1})
+        self.assertEqual(r, {"since": "2026-12-07", "live_started": 3, "from_simulation": 1})
         # Every status: no server-side status filter on this read.
         self.assertEqual(mcp.calls, [("strategy_list", {})])
 
