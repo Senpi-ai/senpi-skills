@@ -1,12 +1,12 @@
 # Senpi strategy templates for Hyperliquid
 
-Every strategy template in senpi-skills, the open-source library every Senpi agent runs: 148 templates for trading Hyperliquid perps across crypto, stocks, commodities and indices. Each one is a package you can read here, and each has a page on [senpi.ai/strategies](https://senpi.ai/strategies) where your Senpi agent can run it 24/7 on its own strategy wallet, with a stop on every position.
+Every strategy template in senpi-skills, the open-source library every Senpi agent runs: 147 templates for trading Hyperliquid perps across crypto, stocks, commodities and indices. Each one is a package you can read here, and each has a page on [senpi.ai/strategies](https://senpi.ai/strategies) where your Senpi agent can run it 24/7 on its own strategy wallet, with a stop on every position.
 
 Catalog as of 2026-12-04. Generated from [`strategies/catalog.json`](strategies/catalog.json) by `scripts/gen_strategies_md.py`: don't edit this file by hand.
 
 | Style | Templates |
 |---|---|
-| [Breakout / Momentum](#breakout--momentum) | 42 |
+| [Breakout / Momentum](#breakout--momentum) | 41 |
 | [Trend-Follower](#trend-follower) | 33 |
 | [Single-Market Specialist](#single-market-specialist) | 20 |
 | [Contrarian / Fade](#contrarian--fade) | 19 |
@@ -22,7 +22,6 @@ Catalog as of 2026-12-04. Generated from [`strategies/catalog.json`](strategies/
 | Template | What it does | Markets | Direction | Risk |
 |---|---|---|---|---|
 | [Badger](strategies/badger/) ([page](https://senpi.ai/strategies/badger)) | Most price breakouts fail. The single best filter for whether a breakout will follow through is open interest: if price breaks its prior 24-hour high (or low) while open interest is rising, new money is committing and the move has conviction. | BTC, ETH, SOL, HYPE | Long and short | Moderate |
-| [Barracuda](strategies/barracuda/) ([page](https://senpi.ai/strategies/barracuda)) | Continuously scans every liquid crypto and xyz: equity perp for breakouts and breakdowns, opens with the strongest momentum in either direction (confirmed by smart-money positioning, funding squeeze and rising open interest, with a size bonus for the harder-pumping small caps), lets winners run on a trailing stop, and banks the whole book once total profit hits its target. | any crypto perp, stocks | Long and short | Aggressive |
 | [Bloodhound](strategies/bloodhound/) ([page](https://senpi.ai/strategies/bloodhound)) | Instead of watching one coin, this hunts the entire liquid market for recognisable chart setups, the double bottom (a W), the double top (an M), and clean staircase trends. | BTC and ETH, major alts, any crypto perp | Long and short | Moderate |
 | [Caracal](strategies/caracal/) ([page](https://senpi.ai/strategies/caracal)) | Watches the market for coins and stocks that have gone quiet (price barely moving), then pounces the moment one breaks out of its quiet range with a big jump, going long if it breaks up, short if it breaks down. | any crypto perp, stocks, commodities, indices | Long and short | Moderate |
 | [Cheetah](strategies/cheetah/) ([page](https://senpi.ai/strategies/cheetah)) | Watches which side the last four hours' winners are crowding across the whole market, but waits for everything to agree at once, the 4h leaders' side, the price, the volume, the speed of the move, before taking a single, high-conviction bet. | any crypto perp | Long and short | Aggressive |
