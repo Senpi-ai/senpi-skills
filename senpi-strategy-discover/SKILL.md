@@ -17,7 +17,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "2.59.2"
+  version: "2.61.0"
   platform: senpi
   exchange: hyperliquid
 ---

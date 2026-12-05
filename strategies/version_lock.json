@@ -41,10 +41,6 @@
       "behaviour": "21053f778453a700",
       "version": "1.2.3"
     },
-    "barracuda": {
-      "behaviour": "866b186c61b25135",
-      "version": "1.2.1"
-    },
     "beaver": {
       "behaviour": "aa99e61a04c37f2b",
       "version": "1.1.2"
@@ -572,6 +568,10 @@
     "viper": {
       "behaviour": "6df37315776b09ff",
       "version": "1.2.1"
+    },
+    "volcano": {
+      "behaviour": "1862937c05c41f0d",
+      "version": "1.0.0"
     },
     "vulture": {
       "behaviour": "ec3c16505e565e72",

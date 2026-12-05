@@ -128,8 +128,9 @@ def test_a_real_declared_asset_does_not_warn(ticker):
 
 def test_an_undeclared_coin_still_returns_the_configurable_route():
     """The warning explains the short list; it must not change it. gecko still survives, which
-    is what makes the advice in the warning ('can be pointed at it at deploy') true."""
-    res = discover.match(_intent(assets=[("named", "VVV")]), _RECORDS)
+    is what makes the advice in the warning ('can be pointed at it at deploy') true. WIF, not VVV:
+    volcano (4 Dec 2026) trades VVV, so VVV is a declared asset now."""
+    res = discover.match(_intent(assets=[("named", "WIF")]), _RECORDS)
     assert "gecko" in {c["id"] for c in res["candidates"]}
     assert [w for w in res["meta"]["warnings"] if "no template declares" in w]
 
@@ -139,7 +140,7 @@ def test_parse_warnings_are_preserved_alongside_the_new_one():
     w = []
     discover._canon("sideways", discover.DIRECTION_SYN, w, "direction")
     assert w, "precondition: _canon warns on an unrecognized direction"
-    itn = _intent(assets=[("named", "VVV")])
+    itn = _intent(assets=[("named", "WIF")])                # undeclared by every template
     itn["_warnings"] = list(w)
     res = discover.match(itn, _RECORDS)
     assert any("sideways" in x for x in res["meta"]["warnings"])

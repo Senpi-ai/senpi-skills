@@ -248,7 +248,7 @@ risk:   { guard_rails: { drawdown_halt_pct: 25, daily_loss_limit_pct: 15, cooldo
 **Closing from a signal.** A close is not a direction. The runtime routes a signal only to the actions whose
 `scanners:` name its scanner, and the open action refuses any direction but `LONG`/`SHORT`
 (`invalid_direction`): a "force-flat" signal with `direction: CLOSE` is refused, and one from a scanner no
-action lists is dropped without a log line. The shipped pattern is Barracuda's `close_all`: a **dedicated
+action lists is dropped without a log line. The working pattern is a **dedicated
 scanner** that emits each open position's `asset` and its side (`LONG`/`SHORT`, the reason in `data{}`),
 consumed by its own action:
 ```yaml
