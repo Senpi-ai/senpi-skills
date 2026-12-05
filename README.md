@@ -6,7 +6,7 @@ It's for pro traders who code, and for their AI agents: read exactly what a stra
 
 **In use:** 252 strategy runtimes ran on Senpi agents in the 7 days to 23 Nov 2026, and 2,122 machines cloned this repo 25,104 times in the 14 days to 22 Nov (GitHub's count; most are Senpi agent boxes updating their skills). Runtimes are counted from Senpi's production telemetry, with Senpi team and test accounts left out.
 
-**Try it:** deploy a template from [senpi.ai/strategies](https://senpi.ai/strategies) · browse all of them in [STRATEGIES.md](STRATEGIES.md) · ask Claude, ChatGPT, Codex or Cursor about any of them with the [Senpi plugin](https://github.com/Senpi-ai/senpi-plugin)
+**Try it:** pick a template on [senpi.ai/strategies](https://senpi.ai/strategies) and simulate it in [HyperSim](https://senpi.ai/resources/learn/how-hypersim-works) before it trades real money · browse all of them in [STRATEGIES.md](STRATEGIES.md) · research, code and simulate them from Claude, ChatGPT, Codex or Cursor with the [Senpi plugin](https://github.com/Senpi-ai/senpi-plugin)
 
 ---
 
@@ -17,16 +17,17 @@ A Senpi strategy is a small Python module that exports `scan(inputs, ctx)` and r
 1. Start from the template in [`strategies/`](strategies/) closest to your idea (each folder is a complete package), or describe the strategy in plain English to your Senpi agent at [senpi.ai](https://senpi.ai) and it writes the package with [`senpi-strategy-author`](senpi-strategy-author/).
 2. Put the thesis in `scanners/scoring.py` (pure functions you can unit-test) and the market reads in `scanners/scan.py`.
 3. Set the exits and risk limits in `runtime.yaml`. Every position gets a stop from the moment it opens.
+4. Simulate it before it trades real money. Your Senpi agent runs the package, and versions of it, in [HyperSim](https://senpi.ai/resources/learn/how-hypersim-works), Senpi's simulated Hyperliquid exchange: your own code on the same runtime that trades live, with virtual money, against Hyperliquid's live order book. Then take the best one live.
 
 The contract is in [`senpi-trading-runtime`](senpi-trading-runtime/). Guide: [How to code a trading strategy on Hyperliquid](https://senpi.ai/resources/learn/how-to-code-a-trading-strategy-on-hyperliquid).
 
 ## How do I use Claude or ChatGPT to trade on Hyperliquid?
 
-Add Senpi to Claude, ChatGPT, Grok or Hermes, and your own Senpi agent places, changes and closes Hyperliquid trades for you, with your approval: see [Senpi for Claude](https://senpi.ai/senpi-for-claude). In Claude Code, Codex and Cursor, the [Senpi plugin](https://github.com/Senpi-ai/senpi-plugin) adds Senpi's research tools: the market, smart money, top traders, your own portfolio and this repo's strategy catalog.
+Add Senpi to Claude, ChatGPT, Grok, Hermes or Muse, and your own Senpi agent places, changes and closes Hyperliquid trades for you, with your approval: see [Senpi for Claude](https://senpi.ai/senpi-for-claude). In Claude Code, Codex and Cursor, the [Senpi plugin](https://github.com/Senpi-ai/senpi-plugin) adds Senpi's research tools (the market, smart money, top traders, your own portfolio and this repo's strategy catalog) and HyperSim: your AI codes a strategy and simulates versions of it on virtual money, and taking one live happens in Senpi.
 
 ## How can I automate a trading strategy on Hyperliquid without coding?
 
-Describe it to your Senpi agent in plain English ("go long SOL when it breaks its 7-day high and the top traders are net long; cut it at 8%") and it builds, checks and deploys the strategy. Or pick a ready-made template on [senpi.ai/strategies](https://senpi.ai/strategies). Every one is open source here, so you can read its rules first. More: [How to automate a crypto trading strategy without coding](https://senpi.ai/resources/learn/automate-a-crypto-strategy-without-code).
+Describe it to your Senpi agent in plain English ("go long SOL when it breaks its 7-day high and the top traders are net long; cut it at 8%") and it builds and checks the strategy, simulates a few versions of it in HyperSim on virtual money, and runs the one you pick live. Or pick a ready-made template on [senpi.ai/strategies](https://senpi.ai/strategies). Every one is open source here, so you can read its rules first. More: [How to automate a crypto trading strategy without coding](https://senpi.ai/resources/learn/automate-a-crypto-strategy-without-code).
 
 ## How do I follow smart money or copy trade on Hyperliquid?
 
