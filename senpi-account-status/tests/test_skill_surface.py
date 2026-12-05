@@ -200,8 +200,8 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
         self.assertIn("what happens when my trial ends?", _flat(_split(SKILL)[0]))  # the router finds it
 
     def test_running_out_of_credits_stops_chat_and_simulations_not_the_agent(self):
-        # at zero credits AI chat stops and simulations pause; on an active plan the agent and its live
-        # strategies keep running
+        # at zero credits AI chat stops and simulations pause; on an active plan an agent with money on it
+        # keeps running with its live strategies, and one with no money on it is paused until credits are added
         text = _flat(_split(SKILL)[1]).lower()
         for stale in (
             "also stops the agent",
@@ -209,13 +209,17 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
             "running out of credits stops the strategies",
             "no stop moves",
             "running out of credits does not stop a live strategy.",
+            # an agent with no money on it is paused at zero credits, so the unconditional lines are gone
+            "your agent and strategies keep trading",
+            "the agent and its strategies keep trading",
             # simulations paused at zero resume by themselves when credits are added
             "paused simulations stay paused until",
         ):
             self.assertNotIn(stale, text, stale)
         for needle in (
             "at 100% ai chat and simulations stop",
-            "on an active plan your agent and strategies keep trading",
+            "on an active plan, an agent with money on it keeps running and its live strategies keep trading",
+            "one with no money on it is paused within the hour and comes back by itself when credits are added",
             "top up or upgrade to restart ai chat now, or wait for renewal on <date>",
             "ratchet stops run on senpi's backend, so they keep trailing even while the agent is paused",
             "simulations resume by themselves once credits are added",
@@ -223,6 +227,8 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
             "when `credits.remaining` is 0",
         ):
             self.assertIn(needle, text, needle)
+        if README.is_file():  # the row people and the skill listing read says the same
+            self.assertNotIn("the agent and its strategies keep trading", README.read_text(encoding="utf-8"))
 
     def test_the_keep_trading_assurance_is_only_for_an_active_plan(self):
         # an account with no plan that runs out of bought credits lapses: the agent and its strategies
@@ -237,7 +243,8 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
         ):
             self.assertIn(needle, text, needle)
         self.assertNotIn("\"at 100% ai chat and simulations stop. your agent and strategies keep trading", text)
-        self.assertIn("**on an active plan, out of credits stops chat and simulations, not the agent.**", text)
+        self.assertIn("**on an active plan, out of credits stops chat and simulations, and pauses an agent with no "
+                      "money on it.**", text)
 
     def test_a_lapse_is_paused_only_once_the_credits_are_gone(self):
         # a lapsed plan with credits left stays entitled; the pause comes when they run out

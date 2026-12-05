@@ -34,20 +34,6 @@
    "declared_horizon": null
   },
   {
-   "package": "barracuda",
-   "instance": "main",
-   "cut": "dead_weight_cut",
-   "interval_minutes": 360.0,
-   "declared_horizon": null
-  },
-  {
-   "package": "barracuda",
-   "instance": "main",
-   "cut": "weak_peak_cut",
-   "interval_minutes": 120.0,
-   "declared_horizon": null
-  },
-  {
    "package": "boar",
    "instance": "long",
    "cut": "dead_weight_cut",
