@@ -54,10 +54,10 @@ chosen preset actually has — each row names the cut and its real duration, che
 | preset | time cuts to mention |
 |---|---|
 | `let_winners_run` | none |
-| `balanced` | flat-and-fading `weak_peak_cut 6h` · outer bound `hard_timeout 72h` |
-| `mean_reversion` | flat-and-fading `weak_peak_cut 2h` · outer bound `hard_timeout 48h` |
-| `scalp` | flat-since-entry `dead_weight_cut 45m` · outer bound `hard_timeout 90m` |
-| `parabolic_runner` | outer bound `hard_timeout 336h` |
+| `balanced` | flat-and-fading `weak_peak_cut 6h` · `hard_timeout 72h` closes it, winner or not |
+| `mean_reversion` | flat-and-fading `weak_peak_cut 2h` · `hard_timeout 48h` closes it, winner or not |
+| `scalp` | flat-since-entry `dead_weight_cut 45m` · `hard_timeout 90m` closes it, winner or not |
+| `parabolic_runner` | `hard_timeout 336h` closes it, winner or not |
 
 ## When the ladder doesn't fit — offer, don't just warn
 
@@ -66,7 +66,7 @@ Every one of these ends in a concrete alternative the user can say yes to.
 **First rung above ~40% ROE.** Most trades never get there, so the position runs its whole life with
 nothing locked in. No shipped preset trips this — it catches hand-rolled ladders.
 > "Your first lock is at +100%. A trade that peaks at +93% locks nothing and can ride all the way
-> back down to your stop. `balanced` starts locking at +10%. Want that instead?"
+> back down to your stop. `let_winners_run` starts locking at +20% and has no clock. Want that instead?"
 
 **`lock_hw_pct: 0`.** Exits flat and still pays both sides of the fee, so a "scratch" is a loss.
 Never ship one; there is no reading of the user's intent that this serves.
@@ -74,9 +74,13 @@ Never ship one; there is no reading of the user's intent that this serves.
 **Locks that shrink as triggers rise** (`50` then `30`). The ladder loosens as the trade wins, which
 is backwards. Almost always a typo for the reverse order — read it back and ask.
 
-**Preset against the thesis.** A fader on `let_winners_run`, a multi-day trend on `scalp`.
+**Preset against the thesis.** A fader on `let_winners_run`, a multi-day trend on `scalp`, a thesis that
+needs weeks on `balanced`.
 > "You described fading spikes, and those resolve in hours — `mean_reversion` banks at +5% instead of
 > waiting for +20%."
+
+> "Your thesis needs weeks, and `balanced` closes whatever is still open at 72 hours, winning or not.
+> `let_winners_run` has no clock: the stop and the locks decide when it ends."
 
 If the user keeps their choice after you have explained it, build what they asked for. The rule is
 that they choose knowingly, not that they choose what you would.

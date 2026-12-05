@@ -25,11 +25,10 @@ horizon is fine — see *Slot recovery* below for why the floor is not "never".
 
 **The default preset is `balanced`, and it is not horizon-neutral**: it ships a 360m
 `weak_peak_cut` and a 4320m `hard_timeout`. Take it for a multi-day strategy and you have
-given a swing thesis a six-hour clock without deciding to. Of the shipped presets,
-`let_winners_run` and `parabolic_runner` carry no weak-peak cut (correct for long holds),
-`scalp` carries a 45m `dead_weight_cut` and a 90m `hard_timeout` (correct for a sniper), and
-`balanced` / `mean_reversion` sit in between. **Choose the preset from the horizon, then check
-its cuts against the table — do not inherit the default.**
+given a swing thesis a six-hour clock without deciding to. **Choose the preset from the horizon
+(each preset's clocks are in SKILL.md decision 7), then check its cuts against the table — do not
+inherit the default.** A variation follows the same rule: a tighter exit on a long hold is a tighter
+stop with the clocks still off, never a swap to a preset that has them ([`variations.md`](variations.md)).
 
 ## The `min_value` trap
 
