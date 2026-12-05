@@ -2,7 +2,7 @@
 
 This folder reproduces the worked example in
 [`senpi-strategy-author/references/fitting-the-exit.md`](../../../senpi-strategy-author/references/fitting-the-exit.md).
-It replays one entry rule four times. Every run uses the same `let_winners_run` rungs, and only the stop changes.
+It replays one entry rule four times. Every run uses the same `let_winners_run` rungs in ROE; the runs differ in the stop and the leverage that sets it.
 
 ```bash
 python3 replay.py
@@ -15,7 +15,7 @@ Output from the inputs read on 4 Dec 2026:
 
 ```
 59 markets with at least 1,500 hourly bars
-  stop  trades    result   worst drawdown  exit
+  stop  trades    result  closed-trade DD  exit
   2.0%     199    +35.2%           -22.6%  the preset as written, 4x
   5.0%     112    +36.4%            -6.0%  fitted, 3x at 15% ROE
   3.0%     167    +11.5%           -15.9%  tighter, 5x at 15% ROE
@@ -54,6 +54,8 @@ Output from the inputs read on 4 Dec 2026:
   added as described above.
 - **Portfolio.** At most 4 positions, 3 on one side, and one per market. Each trade risks 1% of the current
   account at its stop, so gains and losses compound.
+- **Drawdown.** The account moves only when a trade closes, so the drawdown reported is closed-trade drawdown.
+  Open positions are not marked to market: a loss that recovers before the trade closes does not show.
 
 ## Runs on a later date
 
@@ -63,6 +65,6 @@ later than 10 May and loses its earliest trades.
 
 Starting the replay 3, 7, 14 or 30 days later changes the returns: the fitted stop made +29.6% to +45.0%. The
 finding holds in every one of those runs:
-- The fitted stop's worst drawdown was 5.6% each time, against 6.0% in the full run.
-- The preset's worst drawdown stayed between 17.4% and 22.6%.
+- The fitted stop's worst closed-trade drawdown was 5.6% each time, against 6.0% in the full run.
+- The preset's worst closed-trade drawdown stayed between 17.4% and 22.6%.
 - The tighter and the looser stops both made less than the fitted one.

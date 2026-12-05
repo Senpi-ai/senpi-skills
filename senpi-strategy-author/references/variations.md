@@ -36,7 +36,7 @@ what they said yes to.
 | Scoring | the entry score a signal needs | fewer, stronger entries against more, weaker ones |
 | Scanner thresholds | a lookback, the move or volume a signal needs, a trend filter on or off | what counts as a setup |
 | Entry management | cooldown, max entries a day, slots, size per position (margin %), leverage | how hard it presses a setup |
-| Exit management | the DSL: a tighter or looser stop, a faster or slower profit lock (a preset from `dsl-presets.yaml`, one field changed) | how long it lets a trade run |
+| Exit management | the DSL: a tighter or looser stop, a faster or slower profit lock (the preset's fields, its numbers fitted as in [`fitting-the-exit.md`](fitting-the-exit.md)) | how long it lets a trade run |
 
 - **Keys come from the package, never memory.** A setting is a value its `runtime.yaml` already has, keyed
   `strategy.<key>`, `scanner.inputs.<name>`, `entry.<param>`, `exit.<path>` or `risk.<path>` (ops
