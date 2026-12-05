@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""The runtime holds the yes now: it starts a batch only on the trader's reply in the chat that showed
+its quote, spends that yes once, and refuses a source that changed after the quote. `deploy.py` sends
+the quoted batch and relays the runtime's refusal with the one next step that does not ask the trader
+twice for one batch.
+
+    python3 -m pytest senpi-strategy-ops/tests/test_start_refusals_next_step.py
+"""
+# Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import _cli      # noqa: E402
+import deploy    # noqa: E402
+
+BATCH = "senpi.simulations.startBatch"
+HEALTH = "senpi.getHealthStatus"
+CAPABILITIES = {"simulationYesGate": True, "simulationBatchPackageDir": True}
+
+NOT_ANSWERED = ("[E_QUOTE_NOT_ANSWERED] Nothing was started: the user has not replied in this chat since this exact "
+                "quote was shown to them. Show the user the quote, end your turn, and start exactly what was quoted "
+                "only after they reply yes.")
+SPENT = ("[E_QUOTE_SPENT] Nothing was started: the user's yes to this quote already started this batch, and one yes "
+         "starts it once. If the user wants it started again, quote it again with \"dryRun\": true, show them, end "
+         "your turn, and start it only after their new yes.")
+SOURCE_CHANGED = ("[E_QUOTE_SOURCE_CHANGED] Nothing was started: what this batch runs changed after it was quoted "
+                  "(the package's files, the catalog's version of it, or the settings and budget of the simulation "
+                  "it forks), so the user's yes does not cover it. Quote it again with \"dryRun\": true, show the "
+                  "user the new quote, end your turn, and start it only after their yes.")
+NOT_QUOTED = ("[E_START_NOT_QUOTED] Nothing was started: Senpi holds no quote of this exact batch for the user, so "
+              "their reply does not cover it. Quote this exact batch with \"dryRun\": true and the same params, show "
+              "the user that quote, end your turn, and after their yes start exactly what was quoted.")
+UNAVAILABLE = ("[E_YES_CHECK_UNAVAILABLE] Nothing was started: Senpi could not confirm the user's reply to the quote "
+               "just now. Running simulations and live strategies are not affected. Tell the user and try again in "
+               "a minute.")
+
+QUOTE_NOT_REGISTERED = ("[E_YES_CHECK_UNAVAILABLE] Nothing was quoted: Senpi could not register this quote just now, "
+                        "so a yes to it could not start it. Do not show it to the user. Quote it again in a minute; "
+                        "running simulations and live strategies are not affected.")
+
+RUNTIME_YAML = """name: my-moose-main
+strategy:
+  wallet: "${W_MAIN}"
+  default_leverage: 3
+scanners:
+  - name: signals
+    type: external_scanner
+    path: ./scanners
+    entrypoint: scan.py
+    inputs:
+      minScore: 5
+exit:
+  dsl_preset: let_winners_run
+"""
+
+
+def _answer(kind, payload=None, message=None):
+    return {"kind": kind, "payload": payload, "message": message, "code": None, "rc": 0, "stderr": "",
+            "argv": [], "elapsed": 0.1, "transport": None}
+
+
+class TheRuntimeHoldsTheYes(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.root = Path(tmp)
+        old = os.environ.get("SENPI_STRATEGIES_DIR")
+        os.environ["SENPI_STRATEGIES_DIR"] = tmp
+        self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old) if old is not None
+                        else os.environ.pop("SENPI_STRATEGIES_DIR", None))
+        self.pkg = self.root / "my-moose"
+        self.pkg.mkdir()
+        (self.pkg / "strategy.yaml").write_text("id: my-moose\nversion: \"1.0.0\"\n")
+        (self.pkg / "runtime.yaml").write_text(RUNTIME_YAML)
+        (self.pkg / "scanners").mkdir(exist_ok=True)
+        (self.pkg / "scanners" / "scan.py").write_text("")
+        self.calls = []
+        self.refuse_start = None
+        self.refuse_quote = None
+        orig_gw, orig_sleep = _cli.gateway_call, deploy._sleep
+        self.addCleanup(lambda: setattr(_cli, "gateway_call", orig_gw))
+        self.addCleanup(lambda: setattr(deploy, "_sleep", orig_sleep))
+        deploy._sleep = lambda s: None
+
+        def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            params = json.loads(json.dumps(params or {}))
+            self.calls.append((method, params))
+            if method == HEALTH:
+                return _answer("ok", {"deploy": {"capabilities": CAPABILITIES}})
+            if method == BATCH and params.get("dryRun"):
+                if self.refuse_quote:
+                    return _answer("refused", None, self.refuse_quote)
+                rows = [{"label": v["label"], "status": "would_start", "budgetUsd": params["budgetUsd"],
+                         "creditsPerHour": 10} for v in params["variants"]]
+                return _answer("ok", {"requestId": params["requestId"], "dryRun": True, "rows": rows,
+                                      "creditsPerHourAfter": 10 * len(rows)})
+            if method == BATCH:
+                if self.refuse_start:
+                    return _answer("refused", None, self.refuse_start)
+                return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": [
+                    {"label": v["label"], "status": "started", "phase": "queued"} for v in params["variants"]]})
+            if method == "senpi.simulations.batchStatus":
+                return _answer("ok", {"requestId": params["requestId"], "rows": [
+                    {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
+            return _answer("error", None, f"{method} is not served here")
+        _cli.gateway_call = _gateway
+
+    def _main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                deploy._main(["deploy.py", *argv])
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), " ".join(err.getvalue().split())
+
+    def _starts(self):
+        return [p for m, p in self.calls if m == BATCH and not p.get("dryRun")]
+
+    def _plan_then_start(self, *plan_extra):
+        code, _out, err = self._main("plan", str(self.pkg), *plan_extra)
+        self.assertEqual(code, 0, err)
+        return self._main("start-plan", str(self.pkg), "--user-said-yes")
+
+    def test_a_start_right_after_its_plan_goes_to_the_runtime(self):
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, 0, err)
+        [quote] = [p for m, p in self.calls if m == BATCH and p.get("dryRun")]
+        [start] = self._starts()
+        self.assertEqual({k: v for k, v in start.items() if k not in ("requestId", "dryRun", "userSaidYes")},
+                         {k: v for k, v in quote.items() if k not in ("requestId", "dryRun")})
+
+    def test_a_second_start_of_one_plan_is_the_runtimes_to_refuse(self):
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, 0, err)
+        self.refuse_start = SPENT
+        code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(len(self._starts()), 2)
+        first = self._starts()[0]["requestId"]
+        self.assertIn("[E_QUOTE_SPENT]", err)
+        self.assertIn(f"Next: Their yes already started this batch: read what it started with "
+                      f"`deploy.py batch-wait {first}` and report it; never ask the user again for this batch.", err)
+
+    def test_a_package_edited_after_its_quote_is_sent_and_the_runtime_refusal_asks_for_a_new_plan(self):
+        code, _out, err = self._main("plan", str(self.pkg))
+        self.assertEqual(code, 0, err)
+        (self.pkg / "runtime.yaml").write_text(RUNTIME_YAML.replace("default_leverage: 3", "default_leverage: 40"))
+        (self.pkg / "scanners").mkdir(exist_ok=True)
+        (self.pkg / "scanners" / "scan.py").write_text("")
+        self.refuse_start = SOURCE_CHANGED
+        code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(len(self._starts()), 1)
+        self.assertIn("[E_QUOTE_SOURCE_CHANGED]", err)
+        self.assertIn(f"Next: Run `deploy.py plan {self.pkg}` again", err)
+        self.assertIn("say what changed", err)
+
+    def test_a_quote_not_answered_yet_is_not_quoted_again(self):
+        self.refuse_start = NOT_ANSWERED
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_QUOTE_NOT_ANSWERED]", err)
+        self.assertNotIn("deploy.py plan", err)
+        self.assertIn("the plan already shown is the one to answer", err)
+        self.assertIn(f"re-run `deploy.py start-plan {self.pkg} --user-said-yes` unchanged", err)
+
+    def test_a_reply_that_could_not_be_confirmed_is_retried_not_asked_again(self):
+        self.refuse_start = UNAVAILABLE
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertNotIn("deploy.py plan", err)
+        self.assertIn(f"in a minute re-run `deploy.py start-plan {self.pkg} --user-said-yes` unchanged", err)
+
+    def test_a_batch_the_runtime_holds_no_quote_of_is_planned_again(self):
+        self.refuse_start = NOT_QUOTED
+        code, _out, err = self._plan_then_start("--budget", "500")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn(f"Next: Run `deploy.py plan {self.pkg} --budget 500` again", err)
+        self.assertIn("end your turn", err)
+
+    def test_a_quote_senpi_could_not_register_is_quoted_again_not_called_unsimulable(self):
+        books = self.root / "two-books"
+        books.mkdir()
+        (books / "strategy.yaml").write_text("id: two-books\ninstances:\n  - name: long\n    runtime: long/runtime.yaml\n"
+                                             "  - name: short\n    runtime: short/runtime.yaml\n")
+        for book in ("long", "short"):
+            (books / book).mkdir()
+            (books / book / "runtime.yaml").write_text(RUNTIME_YAML)
+            (books / book / "scanners").mkdir(exist_ok=True)
+            (books / book / "scanners" / "scan.py").write_text("")
+        self.refuse_quote = QUOTE_NOT_REGISTERED
+        code, out, err = self._main("plan", str(books))
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(out, "")
+        self.assertIn("[E_YES_CHECK_UNAVAILABLE]", err)
+        self.assertNotIn("cannot be simulated", err)
+        self.assertIn(f"in a minute run `deploy.py plan {books}` again", err)
+        self.assertEqual(self._starts(), [])
+
+    def _call(self, **params):
+        body = {"requestId": "r-1", "parentId": "simulation-1", "budgetUsd": 1000, "dryRun": False,
+                "userSaidYes": True, "variants": [{"label": "lev3", "settings": {"leverage": 3}}], **params}
+        return self._main("call", BATCH, "--params", json.dumps(body))
+
+    def test_a_start_through_call_right_after_its_dry_run_goes_to_the_runtime(self):
+        code, _out, err = self._call(requestId="q-1", dryRun=True)
+        self.assertEqual(code, 0, err)
+        code, _out, err = self._call()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._starts()), 1)
+
+    def test_a_start_through_call_relays_the_next_step(self):
+        self.refuse_start = NOT_ANSWERED
+        code, _out, err = self._call()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_QUOTE_NOT_ANSWERED]", err)
+        self.assertIn("send the same call again unchanged", err)
+        self.assertNotIn('"dryRun": true', err)
+
+
+class NoBoxSideReplyGate(unittest.TestCase):
+    SKILL = " ".join((Path(__file__).resolve().parents[1] / "SKILL.md").read_text().split())
+
+    def test_the_skill_names_the_refused_start_next_step(self):
+        self.assertIn("a refused start prints its `Next:`: do exactly that", self.SKILL)
+
+    def test_the_skill_version_is_above_the_previous_one(self):
+        version = re.search(r'version: "(\d+)\.(\d+)\.(\d+)"', self.SKILL).groups()
+        self.assertGreater(tuple(int(p) for p in version), (3, 41, 7))
+
+
+if __name__ == "__main__":
+    unittest.main()

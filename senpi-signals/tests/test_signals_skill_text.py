@@ -72,6 +72,14 @@ def test_the_skill_text_is_instructions_not_implementation():
     assert len(skill.split()) < 2600, len(skill.split())
 
 
+def test_the_skill_never_tells_the_agent_how_to_pick_the_backend():
+    """sweep.py picks one of two fixed backends from the box's environment. An instruction naming a
+    variable or a host would invite the agent to point its Senpi sign-in somewhere else."""
+    skill = _flat(SKILL)
+    for gone in ("SENPI_SIGNALS_URL", "SENPI_MCP_URL", "AGENT_BRIDGE_ORIGIN", "dev.senpi.ai", "--url"):
+        assert gone not in skill, gone
+
+
 def test_every_run_ends_with_one_question_to_trade_or_build():
     """The feed is observation; acting is a separate, consented step. One question closes every run,
     it routes to senpi-trade or to building the user's own strategy, and nothing is placed or funded

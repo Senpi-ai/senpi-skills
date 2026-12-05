@@ -4,7 +4,8 @@
 #
 # Named DSL presets by strategy class. Copy the chosen preset's `dsl_preset`
 # block into your strategy's runtime.yaml `exit:` config, or hand-author your
-# own. `default: balanced`.
+# own. `default: balanced`. The numbers are a starting point: fit them to the
+# strategy's leverage and markets (fitting-the-exit.md).
 #
 # NOTE: `max_loss_pct` and `retrace_threshold` are ROE % (margin), NOT price %.
 # The engine converts to a price floor by dividing by leverage. See
@@ -22,8 +23,9 @@
 #   applies from entry as an exchange stop-loss — a disabled phase1 is never "no stop".
 #   `max_loss_pct` is now set to what each preset's `retrace_threshold` already was,
 #   because the trail always bound first — so the per-trade RISK CAP is UNCHANGED and
-#   only the ratchet-into-a-loss behaviour is gone. `retrace_threshold` is retained but
-#   INERT while phase1 is disabled (the parser forces it to 1).
+#   only the ratchet-into-a-loss behaviour is gone. `retrace_threshold` and
+#   `consecutive_breaches_required` are retained but INERT while phase1 is disabled
+#   (the parser forces both to 1), so a variation that changes only them runs the control.
 #   No tier may carry `lock_hw_pct: 0` — a breakeven lock exits flat and still pays
 #   fees, so a "scratch" is a loss. Applied fleet-wide across 129 instances.
 
@@ -53,17 +55,19 @@ presets:
           - { trigger_pct: 100, lock_hw_pct: 85 }
 
   balanced:
-    use_for: General-purpose / unsure (the default)
+    use_for: A move that should start within hours and be done within three days (the file default; pick by the hold, not the default)
     character: >-
       Breathes early (no lock until +10%), locks gradually, runner tier to
       +100%, 8% margin floor. Smart auto-close: weak_peak_cut frees a
       position that is BOTH flat (never reached +3% ROE in 6h) AND fading — it
-      never touches a winner or a position still near its high — and a 72h
-      hard_timeout is a true outer bound that won't cap a multi-day trend.
+      never touches a winner or a position still near its high. The 72h
+      hard_timeout is a clock: it closes whatever is still open at 72h, winner
+      or not, so a thesis that needs longer takes let_winners_run
+      (time-cuts-by-horizon.md).
     dsl_preset:
       hard_timeout:
         enabled: true
-        interval_in_minutes: 4320       # 72h — outer bound only; long enough not to cut a multi-day winner
+        interval_in_minutes: 4320       # 72h — closes whatever is still open at 72h, winner or not
       weak_peak_cut:
         enabled: true
         interval_in_minutes: 360        # 6h — gives a slow developer real room; only fires if peak ROE never cleared +3% AND price is declining (Phase 1 only; never cuts a position past T0)
@@ -140,9 +144,9 @@ presets:
       Widest in the catalog. Built for asymmetric parabolic moves (the HYPE
       2026-05 +60% run is the reference) where standard DSL trails would chop
       out on 5-8% intraday gyrations. Late first lock (+30%, no early tier),
-      lighter early ratchet, wide retrace_threshold (18), requires 2
-      consecutive breaches so a single volatile bar doesn't trip Phase 1, and
-      a 14d hard_timeout outer bound to accommodate multi-week runs.
+      lighter early ratchet, an 18% ROE stop (its retrace 18 and 2-breach
+      settings apply only if phase1 is turned on), and a 14d hard_timeout
+      that closes whatever is still open after two weeks.
       **Trade-off: bleeds in chop.** Deploy only when you've already
       identified the parabolic setup — not as a default trend preset.
     dsl_preset:
@@ -154,7 +158,7 @@ presets:
         enabled: false          # trailing OFF — see header
         max_loss_pct: 18.0            # was the trail's effective cap; risk unchanged
         retrace_threshold: 18             # INERT while phase1.enabled is false
-        consecutive_breaches_required: 2  # one bad bar doesn't trip
+        consecutive_breaches_required: 2  # INERT while phase1.enabled is false (the parser uses 1)
       phase2:
         enabled: true
         tiers:

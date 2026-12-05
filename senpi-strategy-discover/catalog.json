@@ -1,6 +1,6 @@
 {
   "_version": "2.1",
-  "_updated": "2026-11-20",
+  "_updated": "2026-12-04",
   "_generated": true,
   "_instructions": "GENERATED from each strategy package's strategy.yaml — do not hand-edit; run senpi-trading-runtime/scripts/gen_catalog.py. Agents read this via senpi-strategy-discover (scripts/discover.py). DECLARED fields (archetype, sub_style, asset_classes, asset_scope, risk_level, tier, belief_plain, direction) are author-set in strategy.yaml `catalog:`; DERIVED fields (assets, leverage_max, funding_split, instance_count, cadence_seconds, time_horizon, max_slots) are computed from instances/params. Labels/glosses come from senpi-strategy-discover/references/glossary.yaml. 'min_budget' is the machine-COMPUTED minimum total budget at which the design functions (min_budget.py) — the smallest budget where every wallet funds and its smallest slot clears the $12 bumped notional; 'wallet_count' + 'min_budget_binding_wallet' explain it. It is NOT authored — deleting an authored min_budget is a no-op; use min_budget_floor to RAISE it. Positions scale with budget above the min. A strategy is a deployable package; install via senpi-strategy-ops.",
   "skills": [
@@ -54,7 +54,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "b314634ec256cc409fbcb4f9da0645476acaa8da621c26236ee2e744e56f04e3"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "9e66a495e41569c02f16b8b40d28b1536046047ae6e502f0badd84cd2bf2479b"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "4e1bdc47899492236b582a790b5a93ad5ac2465f7e67c0d77b2b359ac3050e1f"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "fd06441d6c1f479561a028c99e22caea860005dd27277744f51a8056fd3d09aa"
+        }
+      ]
     },
     {
       "id": "camel",
@@ -105,7 +123,37 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "harvest/runtime.yaml",
+          "sha256": "004c6bc0a468ea0e1fade7a926c8cfa4eec4c83ba224edb488e5adee0c752964"
+        },
+        {
+          "path": "harvest/scanners/scan.py",
+          "sha256": "e65324983d4419527d3760edc20da6a399f869f7513d81745e2c316b32d299e4"
+        },
+        {
+          "path": "harvest/scanners/scoring.py",
+          "sha256": "951c8898093df692b7692b8f8b3c3e25d2a457385478e984688169ab91447d19"
+        },
+        {
+          "path": "payout/runtime.yaml",
+          "sha256": "829df5b07cc09556ad00f76e2efdd32bf1ef5fd840e6e00a62215b8fb7d03fd2"
+        },
+        {
+          "path": "payout/scanners/scan.py",
+          "sha256": "e65324983d4419527d3760edc20da6a399f869f7513d81745e2c316b32d299e4"
+        },
+        {
+          "path": "payout/scanners/scoring.py",
+          "sha256": "951c8898093df692b7692b8f8b3c3e25d2a457385478e984688169ab91447d19"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "bdc2726477a0267dd9187b69c2153e286172a96012c82506a252786bff49a119"
+        }
+      ]
     },
     {
       "id": "bald-eagle",
@@ -163,7 +211,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "b0e74aeee299522985c3e165eab8682f871b83688d4dcaa34512d7508d36c5b2"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "aa7711f471900926824e40ad03e031c8945e567848b443e8c78e396c85b444c8"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "8bb912da54c0629b908ea962c6ad8260b78b2f2343fae7187a8c8cc3258862d8"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "f967fa082c7634fd8c579b6fe7a5f029b25d6667f8fe65c1a1eff34dfe77eb1c"
+        }
+      ]
     },
     {
       "id": "dog",
@@ -219,7 +285,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 2
+      "sort_order": 2,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "c35c3f2a9ea346b451cbb0e1aca86b541da4d54fdee636f8915ca02420d586c0"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "ed08bd6d596f0144451a9373fc9316bd7372d8916e9219bb50a12eb97341b67c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "7a90b72489669fc916b4205f44e2b7b97a975db53ea4dda0d3a533ed0188cd09"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "36e6a1a7050efb5bc52506248a05c6cab33fa7b29f2aa753a425987ddcfe62b1"
+        }
+      ]
     },
     {
       "id": "egret",
@@ -275,7 +359,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 3
+      "sort_order": 3,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "e0c1c351d697983378c60067202fc79f4ae41c0d412837e6921e77c0160dbf0d"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "66eef0cd197eab3da789eb383b456ff50d6aca426c38318d55e41616c77133be"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "5e7a11b7a49d0093d1cb807e919a15725fcdb4a5e60c0e90171bc45c902ee5f0"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "36fe3ad0248c9c9b7673a573c00c3b39f545e91098061847ae1b05ae4b3f35fb"
+        }
+      ]
     },
     {
       "id": "hyena",
@@ -340,7 +442,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 4
+      "sort_order": 4,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "0f1156b46bb9e8509a7d91ebf1fda3137891b040e08387ebdda65eb33c0fbb2c"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "ee9c9c3f13ad6b9f28521b189629e9cd7a598c3aa8d7da755a922717311e7a0d"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "07e22c3977371043efc4ae6cff520e08faaa364d9641e0d9a8bc50073a52ddab"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "51dc7ad48db31cd28d66304752673d89f1f8025f4506ec5a4322f9fec890eeab"
+        }
+      ]
     },
     {
       "id": "lemon",
@@ -407,7 +527,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 5
+      "sort_order": 5,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "102f269dbef72515b73abae4dc1ffa7e94354eec937a08616f7258b8fb4c9f2a"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e89f03911fd0487adf91a5a3ea7382e991698d2d97d67254f00a8dd1ccaa6b08"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "37a8f92dcecfeb96cf757800967c3faab4679dd1ad6fa1c08efa8352598d5c74"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5bec17ef6075b314d5fa321064d1803bfce2c41f8e6774ae89fe1cbc77f0c88c"
+        }
+      ]
     },
     {
       "id": "owl",
@@ -454,7 +592,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 6
+      "sort_order": 6,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "c71909dd68fc5b5df4b7c9c560945c43d0aed9431e77c7c66fd010c08d587a74"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "5209fea4c35497fa9ea6bafd0a1a5b38aa8604250a389e2b3d6809857ce41bd9"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "5bd37bd70bc2ed2e9b917058f12df89b8ebc5082a3e8c6156c2dc356db66b0ae"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "22620deb8775cb79e13a6d35da7c1dae11d66b01ee92dc556a381eb966aacb1e"
+        }
+      ]
     },
     {
       "id": "pangolin",
@@ -499,7 +655,191 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 7
+      "sort_order": 7,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "4ae9324e9108a9105a34767cc539a68e10f6ae0ba9f350833c5d0f78ed928854"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "ffef5b8066c6f1c14e48fb08ef1909a5c109cef63a217ba0951d737ecd22b3c3"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "84e1efe01b010dacc1998df0fd45d5697a5c51a664455c8b8e9b9bd502434005"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "9baa907d9b3d284d58653c06487ca89159a61e2d0cea129dc2ef79a18b974c36"
+        },
+        {
+          "path": "tests/test_hourly_funding.py",
+          "sha256": "0a0dd08abc982283d7698e5e868b1b303ecbf55051ae4f348f02ad697ebace82"
+        }
+      ]
+    },
+    {
+      "id": "petrel",
+      "name": "Petrel — Storm Sweep Fade",
+      "emoji": "🐦",
+      "varies": null,
+      "tagline": "Waits for a volatility storm in 81 liquid crypto and xyz markets, then fades a failed breakout: an hour that sweeps past the 24-hour low or high and closes back inside. A built-in switch keeps it out of the market whenever its own recent signals have not been paying, so it can sit idle for weeks.",
+      "belief_plain": "When a market turns stormy, an hourly candle often stabs past the low (or high) of the last day, trips the stops resting there, and snaps back inside. Petrel watches 81 liquid markets (crypto, and xyz stocks, indices, commodities and the euro) and, only in a storm, takes the snap-back: long after a swept low that closes back above it, short after a swept high that closes back below it. It keeps a record of every such signal as if it had traded it with the same exit, and trades only while the ones that finished in the last six days averaged a gain. When they did not, it sits out. It trades in bursts: several times in a stormy week, then nothing for days or weeks. A new deployment starts with an empty record, so it usually waits several days before its first trade. Each trade risks about 1% of the free balance at its stop, with up to four open at once and at most three on one side.",
+      "version": "1.0.0",
+      "thesis": "Stop-runs are a volatility phenomenon: when realised volatility jumps (the last 72 hours of hourly moves at least 1.3x their pace over the prior month), a sweep of an obvious level, the prior 24-hour low or high, is often a grab for the stops resting there rather than a breakout, and price returns inside the range. Petrel fades it with a stop just beyond the sweep's extreme (at least half a day's sigma away) and sizes every trade to the same 1% of risk by choosing the leverage, from 1x on a wild market to 20x on a quiet one. Whether the pattern pays comes and goes with the regime, so a switch reads the strategy's own recent signals, replayed as hypothetical trades with the live exit and costs, and stands aside while their average is under +0.1 of their risk. HONEST CAVEATS: the switch is the strategy, so Petrel spends long stretches flat, and a new deployment trades nothing until its record holds at least five closed signals. The stop is an exchange stop, so a market that jumps through it (an xyz stock at the cash open, a crypto liquidation cascade) can lose more than the planned 1%.",
+      "tags": [
+        "volatility",
+        "storm",
+        "liquidity-sweep",
+        "stop-run",
+        "failed-breakout",
+        "fade",
+        "reversal",
+        "regime-switch",
+        "self-calibrating",
+        "crypto",
+        "xyz",
+        "equities",
+        "commodities",
+        "indices",
+        "long-short"
+      ],
+      "group": "contrarian",
+      "archetype": "contrarian_fade",
+      "archetype_label": "Contrarian / Fade",
+      "sub_style": "market_structure",
+      "sub_style_label": "Trades SMC/ICT/Wyckoff structure: break-of-structure, liquidity sweeps, fair-value gaps.",
+      "asset_classes": [
+        "btc_eth",
+        "major_alts",
+        "xyz_equities",
+        "commodities",
+        "indices",
+        "fx"
+      ],
+      "asset_scope": "universe",
+      "assets": [
+        "BTC",
+        "ETH",
+        "ZEC",
+        "HYPE",
+        "xyz:XYZ100",
+        "xyz:ANT",
+        "xyz:SP500",
+        "xyz:SKHX",
+        "SOL",
+        "xyz:NVDA",
+        "xyz:SOXL",
+        "xyz:SNDK",
+        "xyz:SILVER",
+        "xyz:MU",
+        "NEAR",
+        "xyz:GOLD",
+        "xyz:DRAM",
+        "STRK",
+        "XRP",
+        "xyz:SKHY",
+        "xyz:KORU",
+        "xyz:SPCX",
+        "xyz:GOOGL",
+        "xyz:BRENTOIL",
+        "xyz:NBIS",
+        "xyz:SMSN",
+        "xyz:CL",
+        "xyz:MSTR",
+        "XMR",
+        "xyz:CRCL",
+        "xyz:AAPL",
+        "xyz:EWY",
+        "xyz:META",
+        "xyz:KIOXIA",
+        "xyz:TSLA",
+        "xyz:SNXX",
+        "xyz:NET",
+        "xyz:AMZN",
+        "TRUMP",
+        "xyz:MINIMAX",
+        "xyz:NATGAS",
+        "LIT",
+        "xyz:INTC",
+        "xyz:CXMT",
+        "xyz:AMD",
+        "PUMP",
+        "BNB",
+        "xyz:CRWV",
+        "xyz:SOXS",
+        "DOGE",
+        "xyz:ORCL",
+        "xyz:UNITREE",
+        "ENA",
+        "xyz:MSFT",
+        "UNI",
+        "xyz:ZHIPU",
+        "ALGO",
+        "xyz:CBRS",
+        "VVV",
+        "ADA",
+        "xyz:IREN",
+        "SUI",
+        "xyz:BE",
+        "xyz:COIN",
+        "kPEPE",
+        "xyz:MRVL",
+        "xyz:ARM",
+        "xyz:STRC",
+        "xyz:EUR",
+        "AAVE",
+        "AVAX",
+        "xyz:PURRDAT",
+        "WLFI",
+        "XPL",
+        "LTC",
+        "FARTCOIN",
+        "xyz:TSM",
+        "TAO",
+        "LINK",
+        "xyz:COPPER",
+        "ASTER"
+      ],
+      "direction": "long_short",
+      "risk_level": "moderate",
+      "tier": "advanced",
+      "leverage_max": 20,
+      "time_horizon": "swing",
+      "cadence_seconds": 300,
+      "min_budget": 250,
+      "wallet_count": 1,
+      "min_budget_binding_wallet": "main",
+      "instance_count": 1,
+      "funding_split": [
+        1.0
+      ],
+      "max_slots": 4,
+      "branch": "main",
+      "sort_order": 8,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "7b7c8e5d98b57a5cb7f91a534c50b0c123ae69c9c151cdbed282de3ca4813457"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "17af7ed713e07c9c8f178be9f08da0da57dcf32a8941b878440e59c1d7375421"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "5c332a6dc12e97e0a95166072c55aa722110dd6cf1a27f797254a260fef6a4ec"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "b292dd8021c6f6fd80e233099d6ca0cb91a35ba679c26186be822c38ecb7c551"
+        },
+        {
+          "path": "tests/test_petrel.py",
+          "sha256": "33a18bee9dcb5b89cf5d469286e19d91e319e0dbe2da70e9051356b926a52479"
+        }
+      ]
     },
     {
       "id": "jackal",
@@ -545,7 +885,29 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "24d41dfc6522e615f5a5fab9c86a8d95ce92a910623898205417c1343b163e53"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "bf7010eae8f4c40e7670a113780b601cb7afbca8ec734bd9c8b8e3d77d5a77ac"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "5745545e44e62fb10498bed79ae0b5410e8ccc726d22ed8b27839eb87d0d1a84"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "9b0dc6ca40a7806dd64c55c390b1c1bed17bb52943aa6562b2f9b8ab0f2ed954"
+        },
+        {
+          "path": "tests/test_partial_pool_read.py",
+          "sha256": "47736e0af5458b07fb8728a0ea3ae4d02e9c6f9d82a530827c41e38e58f7b745"
+        }
+      ]
     },
     {
       "id": "raptor",
@@ -589,7 +951,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 2
+      "sort_order": 2,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "793b55b5983227807bc6322bc77438e05742eebb664a129ddd383a615e50265f"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "67db1f9a85c61a5872731331d22dd30e90e3bc46a7faf2496f2eb172fbbf0cea"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "803f5e072de6f9a580c6b62cfd2357bfb88bf3416c4403042e8014529c0c0a37"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "7fb3f756787f11b48026c97893666a87fae9be8a8ac994dd0ceaf60395a18a25"
+        }
+      ]
     },
     {
       "id": "chipmunk",
@@ -646,7 +1026,61 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "rung1/runtime.yaml",
+          "sha256": "10ba0f04d00e7b5d4dde81a0b5df63269c710c0d1c28f6fe9bbb3f5889ba955a"
+        },
+        {
+          "path": "rung1/scanners/scan.py",
+          "sha256": "ecd1db0ca2556c44c42108048661a7bc623b0b71e12b8b5a998669edd01e6707"
+        },
+        {
+          "path": "rung1/scanners/scoring.py",
+          "sha256": "0da2656d7d2ff49905a60f6982028b033205e34ad6b495e40b376f66accb57d6"
+        },
+        {
+          "path": "rung2/runtime.yaml",
+          "sha256": "0a534ba88eb56443b51a3a7315975cdedac5f1e7bb50c3961eace81e7d8f4dce"
+        },
+        {
+          "path": "rung2/scanners/scan.py",
+          "sha256": "ecd1db0ca2556c44c42108048661a7bc623b0b71e12b8b5a998669edd01e6707"
+        },
+        {
+          "path": "rung2/scanners/scoring.py",
+          "sha256": "0da2656d7d2ff49905a60f6982028b033205e34ad6b495e40b376f66accb57d6"
+        },
+        {
+          "path": "rung3/runtime.yaml",
+          "sha256": "71508ff18cac880d91f31a83801449428b546a89c166d10b54d6df6cb04fe356"
+        },
+        {
+          "path": "rung3/scanners/scan.py",
+          "sha256": "ecd1db0ca2556c44c42108048661a7bc623b0b71e12b8b5a998669edd01e6707"
+        },
+        {
+          "path": "rung3/scanners/scoring.py",
+          "sha256": "0da2656d7d2ff49905a60f6982028b033205e34ad6b495e40b376f66accb57d6"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "482638e4a9bb527fbdc4a8f5694866231cbc6a2ee6a758b4645ff90991af7ed8"
+        },
+        {
+          "path": "tests/test_chipmunk.py",
+          "sha256": "6299f7ca234be22fdfd392be196e3a32e21362bbce81b2bb5936ccdff1062336"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "170c13a3a32784fb75f93e5634175b6327bca567c1b779a13374142c289de8d5"
+        },
+        {
+          "path": "tests/test_regime_window.py",
+          "sha256": "471113d8a8e2b90cde3eb48ea3ce915e0f7ba3c85e0a1049d29c03cb08bb872f"
+        }
+      ]
     },
     {
       "id": "squirrel",
@@ -707,7 +1141,57 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 2
+      "sort_order": 2,
+      "files": [
+        {
+          "path": "rung1/runtime.yaml",
+          "sha256": "9c45ed5d8eeef3547c7095a540160a1ed97336d1704d78e53efc722f38b1e7f6"
+        },
+        {
+          "path": "rung1/scanners/scan.py",
+          "sha256": "ecd1db0ca2556c44c42108048661a7bc623b0b71e12b8b5a998669edd01e6707"
+        },
+        {
+          "path": "rung1/scanners/scoring.py",
+          "sha256": "0da2656d7d2ff49905a60f6982028b033205e34ad6b495e40b376f66accb57d6"
+        },
+        {
+          "path": "rung2/runtime.yaml",
+          "sha256": "eb23215d0c89054ccae1004704b6a4a9d251a6b39c3544e1e0094b02c7b21611"
+        },
+        {
+          "path": "rung2/scanners/scan.py",
+          "sha256": "ecd1db0ca2556c44c42108048661a7bc623b0b71e12b8b5a998669edd01e6707"
+        },
+        {
+          "path": "rung2/scanners/scoring.py",
+          "sha256": "0da2656d7d2ff49905a60f6982028b033205e34ad6b495e40b376f66accb57d6"
+        },
+        {
+          "path": "rung3/runtime.yaml",
+          "sha256": "48344ef0fbab7cbcca4a8965e02b0f4b53c95b06dfef468a842a47db80c83ba6"
+        },
+        {
+          "path": "rung3/scanners/scan.py",
+          "sha256": "ecd1db0ca2556c44c42108048661a7bc623b0b71e12b8b5a998669edd01e6707"
+        },
+        {
+          "path": "rung3/scanners/scoring.py",
+          "sha256": "0da2656d7d2ff49905a60f6982028b033205e34ad6b495e40b376f66accb57d6"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "d1cbb44ceccdc5c789c3fd99612478b32df7eac237907366826f9ce184963f84"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "13ffd1cc239fb8aad1422326e2f90637de9fcca755c4b9067b436c79f726f0d2"
+        },
+        {
+          "path": "tests/test_squirrel.py",
+          "sha256": "815e2f5ddc16363e8d5123c15f4ae912bea0693698eb7b27e9b5550e024c5030"
+        }
+      ]
     },
     {
       "id": "tortoise",
@@ -762,7 +1246,29 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 3
+      "sort_order": 3,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "87b20199bcb4189289b5e6e9368cc10a9f0ba0c8d2bd82807386bbeab0848528"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "ba6eba7752496a8758eb229ec2ef20c07b437bb8d24c60b5498f370445b5a924"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "4796d373e773a7f618022c2b8857b3cca203dd15d8f0e92de64dba17901b8725"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "c5e44c2b4eaa7ac960f0829a3810bf14062b3406f8dd0f84a1936a7e4879bba4"
+        },
+        {
+          "path": "tests/test_tortoise.py",
+          "sha256": "4c0dc86fd4fe4c5d860a2f6b502a132acc777f147724221db06c29cd2e5ecb38"
+        }
+      ]
     },
     {
       "id": "magpie",
@@ -812,7 +1318,41 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "graduation/runtime.yaml",
+          "sha256": "d296c1eec94116b3348c3f58186e5d5a7e6dd3f87c0069b3c612bd6aeee7bf92"
+        },
+        {
+          "path": "graduation/scanners/scan.py",
+          "sha256": "fd417b6f86a2cea670cad1119c41327f25e91f02477e0ab65bd6430dcf6c74ff"
+        },
+        {
+          "path": "graduation/scanners/scoring.py",
+          "sha256": "b2f099905e7db081a1418ce87d54982de321ede7ed7c1723098b278bf89a84b7"
+        },
+        {
+          "path": "pre_listing/runtime.yaml",
+          "sha256": "783bc96c874f3701a32932fa7cb17a3370476f8b1ddce9244197c128b4c57c47"
+        },
+        {
+          "path": "pre_listing/scanners/scan.py",
+          "sha256": "aedbf76f8a62a51dbf2d7ff591acd1d6f80741ac665ef795cf2570e33d87b2fc"
+        },
+        {
+          "path": "pre_listing/scanners/scoring.py",
+          "sha256": "82d069d3c42fefe21a922b07409c681c85811aa9ae88ce500d9e5955fbeb8beb"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "e0065f0d128966f0a85ce74ad982a3769b18fa838e9ef2ced905bb01afd85dc0"
+        },
+        {
+          "path": "tests/test_magpie.py",
+          "sha256": "88976478a1f84140de4817c3b2eaf16606602e98c959b995edec4c5447b3d6c0"
+        }
+      ]
     },
     {
       "id": "elephant",
@@ -883,7 +1423,37 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "fade/runtime.yaml",
+          "sha256": "7b19a6475ae2cadca9833d9267f65000184478053e9cb8b9bb09f18bc769de43"
+        },
+        {
+          "path": "fade/scanners/scan.py",
+          "sha256": "41173881854b9b72d7a80b95383a2ed6b479cf1c54fff1d8d43f53c871a2c321"
+        },
+        {
+          "path": "fade/scanners/scoring.py",
+          "sha256": "4777ef13dd5264427ad1c9f16a086504f959ef0e72b9e6ad600beb7056e9f654"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "4cfc8887a03a38b94a6df3f87ecc8b18276e05f9589bc6605cdc99ffd85231e8"
+        },
+        {
+          "path": "trend/runtime.yaml",
+          "sha256": "e33fd166b05fb4dd5800c48a2aebf1eebe562f44d107a82aa7e14427ff3eaa61"
+        },
+        {
+          "path": "trend/scanners/scan.py",
+          "sha256": "d6f90ef6ac202dbfe354f71e2c290f096c7bf9ea8f4ca6c5b8ef7bbe64df5782"
+        },
+        {
+          "path": "trend/scanners/scoring.py",
+          "sha256": "99e2758f684405f8b950c13b951a8863cf800f716aeb393813a9e60d266ba96d"
+        }
+      ]
     },
     {
       "id": "badger",
@@ -936,7 +1506,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "26da8b4f01793bb2fc62eba803d31b940d69a22e5980e6ea2d4a997e7a53ff3b"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "c38df82f7389f762aa330905c3cae89fabd72f040a0aa994a83c34b1d08b6373"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "5e38d8a7156d30d05dafb6f642ed0069ed13b31da6e71f3deda59c0c2d079bda"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "9e3330bf00bc44db71018a2de906bfcaf801e9bcb4fc5d91ae5f6b106dc3037d"
+        }
+      ]
     },
     {
       "id": "barnacle",
@@ -990,7 +1578,25 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 2
+      "sort_order": 2,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "22b2de6d39ffef409d5841b9d469dc3f04a63b78d10a8d9913014d3ac0352c00"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "d18c5e78265f12fe2c34f0b485a3961d86e02c318451faf14bf62591e9f95586"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "49e95ceb93defea8bbd28270f4771151ec76ba6dafe0846c6a3e50c77e8c8d09"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "34726a64cb51cfb6a39970a9cafb0f4f65bcbe9f9d14a01795e40b9702f85c2b"
+        }
+      ]
     },
     {
       "id": "bison",
@@ -1041,7 +1647,29 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 3
+      "sort_order": 3,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "0b7c9885a59ff317bc9225d6974ecdd43629bfd06f8e662619aa0b343877fa9a"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "43995aaf687b4ba01d454f7eff40b9329cdeecd5fb882aef4fa04bc41dec39fc"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "6bb735ed4668f9a7ee9266ab6fc2b3790e4ecf642fc5b98f0da53200b0dbd0f3"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "399b605cf22df952c0db7abd84b03a65b744d0d112b7968bfa0a8183f0126bd0"
+        },
+        {
+          "path": "tests/test_leverage.py",
+          "sha256": "977d4e5488b4f40fcde43dd8a1afc3cfb4bfd2cb457a46156ab24881f7462b59"
+        }
+      ]
     },
     {
       "id": "bloodhound",
@@ -1094,7 +1722,25 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 4
+      "sort_order": 4,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "06f2a3f7c02b09e5d1004d10ff750d1784d69304ba1e1d1c19d1600b0130752d"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "ae5f2e96953a8b953af30bbfa6bdca20bcd8812354038bbffac9c77e3ff9b76d"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "0c4c067f79c1f686917b5b129264280736f9d864556fe644d848c2cf59efbee9"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "1592532aecb50e2adfd94d3c1751761565e8ab578e0d40248eef823ca6687466"
+        }
+      ]
     },
     {
       "id": "caracal",
@@ -1150,7 +1796,37 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 5
+      "sort_order": 5,
+      "files": [
+        {
+          "path": "breakout/runtime.yaml",
+          "sha256": "5ec8bc666511e1dde5be27925aef687ec613fa670ddbbcd4dd75943739f0ea3f"
+        },
+        {
+          "path": "breakout/scanners/scan.py",
+          "sha256": "0bcb74f60be1bfdbf82bf8195f301682d52560db5969cf31f71d15be218f575a"
+        },
+        {
+          "path": "breakout/scanners/scoring.py",
+          "sha256": "bfdc70d4fbdb6e42fe1d71114cb2bf6ad03dc420b867a6889cac9251f23c1cf7"
+        },
+        {
+          "path": "catalyst/runtime.yaml",
+          "sha256": "f0071efa32ea4213022997c32404e8d23dc46e838c59ad0d4012bbb241a36e8f"
+        },
+        {
+          "path": "catalyst/scanners/scan.py",
+          "sha256": "9c48fbc0c538f8d0b21083331b66079e54368dbd5d8eea803100cb7520371c50"
+        },
+        {
+          "path": "catalyst/scanners/scoring.py",
+          "sha256": "3f2c5e0ce59b68259849f57d019290b5a3f09dd7351dfe4e1c103edbed716132"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "013cf7b606bd110269a1f6a3d420f6a3673a95f73f3920b7d9b5cdbfc9ebe287"
+        }
+      ]
     },
     {
       "id": "cheetah",
@@ -1195,7 +1871,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 6
+      "sort_order": 6,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "6c86c7c75bd47472723233d02789ea6c9b2f8345b19ffc5607eb54d5730d9e13"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "2c97fa450d744842ac97b41da7b96577d872e2d05610dd138ca94656a7c070a4"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "860a615232005eec96f5434509db730b7c52763f3e628d0ccccbf3385d2f7862"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "cf2f63672de95a7c6fbad9417a010d5518cb5332b77dbf537a4aa9134122ed69"
+        }
+      ]
     },
     {
       "id": "condor-concentrated",
@@ -1244,7 +1938,33 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 7
+      "sort_order": 7,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "7ffb5ee39a0efb1a36bfaefd41cce5b493ad608227a7b38894e7772a895e8b58"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "32d94c678cdea8d45ab630aa6004f1a5844814d6c257b7e5a749bebb8031cf0f"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "6825fad7c44d72fd49876bd6d297e6dabe1aa3b1d672c40028451ace3dfe1211"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "b558ac923677a2c311085941db464900887cea8a88520ffbc37d23babe57c704"
+        },
+        {
+          "path": "tests/test_condor_concentrated.py",
+          "sha256": "9ca3a66f6cdfc9eafd97d8267d5de499badd332d5ea9fbf8f399f03997ea8cf6"
+        },
+        {
+          "path": "tests/test_sizing_and_freshness.py",
+          "sha256": "0602a73a322466e42c502c33b1910cd207ca4939d71b659feb68d36bdc53a9a1"
+        }
+      ]
     },
     {
       "id": "condor",
@@ -1289,7 +2009,33 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 8
+      "sort_order": 8,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "d85a3a7792c6ad5b464f9ac90f45a48ec10b228025e09ef2e59259d4ad30cd2a"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "f1314fc1609bc786453d995341d1a6cdf1e8d00a5178e18068e6a74821f2df4c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "c246873a6510caadc3886b22a8679a243006d05631fcef8b581ad6bb4dc8273d"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "0075280c4d61550cb84f48806eaee27eaef25391c8caeae673701d89a550a007"
+        },
+        {
+          "path": "tests/test_emit_path.py",
+          "sha256": "75d8f48ad2a465d8993f0aeec465e2de98f7ad1b9b90ecdf7c9e59b61ba6a5f0"
+        },
+        {
+          "path": "tests/test_sizing_and_freshness.py",
+          "sha256": "c84aa3ad2d4e679d3dc562049f3a5ed5bfee1298697eec5ea850ffa26c06bd86"
+        }
+      ]
     },
     {
       "id": "falcon",
@@ -1335,7 +2081,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 9
+      "sort_order": 9,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "af7796034945ff244d0602cbedfbec68cf30a1f9b7cb0c1269b96a40020606c1"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e7a09e77489a3ce90b122ac46f0aa3f7be8fadc51e8aea355915e32b226fe628"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "95cee2bc76b265e6a37d4c37477f918f380fd7c1e9a23c6d9ea0709e6007242f"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5ff7cd0ce121252f651a6a87f2cc5316eda41158e6a342fbcc2eb72d8f94afdb"
+        }
+      ]
     },
     {
       "id": "hare",
@@ -1388,7 +2152,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 10
+      "sort_order": 10,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "e1262b10494f407597225ef721ea4fe03aa8bf7ba13cc3fea3bcd940b4a824b4"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "bd712ef9b7d17e5a2d39629e493295ec1c2c28969a1e32f2cdf5c205ab57bfc0"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "9e5ba6327e0939e803fef57e2061837b0c7d51c726ecceb9a949162b6937383c"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6556b93d036adb89da1e4d9b42587059c79bc4275c94370678afe0a9587d76e8"
+        }
+      ]
     },
     {
       "id": "hedgehog",
@@ -1440,7 +2222,25 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 11
+      "sort_order": 11,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "400fc1a7c1437e10bcba022ee7b03104212846717ffd2b8cb58ccd3e2b00d006"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "9728ecf4ec1535a365ed43a06d11a9d0e9668cc0612def7bdc7f0e2c5fe11427"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "62dd94060a004aaa0a6ce0b5cd6862727463aad4def5f96741d774dbab5679b6"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "08bc981b38b5a21edc0bbccf73844be8c2522869553a2ed80278f13d0c5448cd"
+        }
+      ]
     },
     {
       "id": "hen",
@@ -1506,7 +2306,29 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 12
+      "sort_order": 12,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "cc59e7b09ac182e6b638e670edac4e541c7185ac6f384bc7f7d9fe04e4fb436d"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "07a90e436b55ac3c063b48b1bec4a1e36966c09f7cd503b0b231eb0f2e606e7c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "3b9df5cf8578ba47e30135ca762f32279ff0d7bdb315c7db6d71309c1e854878"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5ea76c7d6d371ae002e984b0ef11e7761a316c9e8cdf57ee37a5fbb98b13569f"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "14989f0cbb6f4edee55d6e71d0eab8e250ec09c63f369e226db743af7890e5a4"
+        }
+      ]
     },
     {
       "id": "hornet-concentrated",
@@ -1576,7 +2398,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 13
+      "sort_order": 13,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "011806b5e4d62c0e45f817cf46e537d5854b7a631478343cfa0c6d2508170218"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "f19b199f5f6b0b78c56bf16ecba6d4b5a7e48d3e338569fc045864d7afa22f1f"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "15bb227c7ce379e8d7586d3502a38f5d7cc6c5130ecbd083bd26959560ed1ae8"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "66d1ca65dbc461bf3fbbc055c20b78ca5e34fb95e4d2e22f8d0ba9c7f7bf4534"
+        }
+      ]
     },
     {
       "id": "hornet",
@@ -1646,7 +2486,25 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 14
+      "sort_order": 14,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "92ceff7c528c1bcec690a72c1c5c8f78fd59b5192da6e0231fa95e103ae7e3fc"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "f19b199f5f6b0b78c56bf16ecba6d4b5a7e48d3e338569fc045864d7afa22f1f"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "15bb227c7ce379e8d7586d3502a38f5d7cc6c5130ecbd083bd26959560ed1ae8"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "e5783b3d37f80842cbd19205ed0e0ffa5094a95e837d0c4889345e57e8e49e57"
+        }
+      ]
     },
     {
       "id": "ibis-concentrated",
@@ -1702,7 +2560,41 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 15
+      "sort_order": 15,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "a6141ffcab09ce0d39e34da62a1d1f78931eb43cdb0a525380328919206ca950"
+        },
+        {
+          "path": "main/scanners/close_regime_flip.py",
+          "sha256": "4e1142a7c46240f6f7ae829d28ad913d4270cdbd8d199101bb030fd85a0ebe53"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "cd7ecbf892d7fd8efdd00d4fb14c4fa912cbe5d9b935e9d8480eae27ca720fff"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "1ac67508e693077e2524a271ba678871c996c0022fd449978f7da685da9417b5"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6d5aeba29a1cc7db2013fd3ec057bf55c0c455342a3922394ae330dd5d48283e"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "1272d5dd340f12f65ad385a6a2557d390da3daa2ae56f951dcb9078f2e0d839a"
+        },
+        {
+          "path": "tests/test_ibis_concentrated.py",
+          "sha256": "6c71fbc3fcc3713d0a05af86ab23c1c3cb7ef8284bda4b4500a27027a4d46dd4"
+        },
+        {
+          "path": "tests/test_regime_flip_close.py",
+          "sha256": "2383759f5524dea466f27db813bf486271e863595fc31e3c558454a4ebca96a8"
+        }
+      ]
     },
     {
       "id": "ibis",
@@ -1754,7 +2646,25 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 16
+      "sort_order": 16,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "75d4790586385815eb640ba1004567f134aec4fbd0a45ab201a4d753d55f1978"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "400d89f86deec8243d2c86af184b3c824beb265db2c1fe73c1d3f848b33fac4c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "1ac67508e693077e2524a271ba678871c996c0022fd449978f7da685da9417b5"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5f044a0090a26a6cd20fe53c4311e2397b0bd560a4c35325fee8b05800a956c4"
+        }
+      ]
     },
     {
       "id": "lemur",
@@ -1803,7 +2713,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 17
+      "sort_order": 17,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "f6c990f8de11c66f875bafe9f612348bf2b1310bf5ce273e0341164ac7177973"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "9b5fe624ecfdfc75292eca770a5196380bbb9f2806973511d4f1d00cf4b8084f"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "65c93ff6aa7e6f8217b48e40a7d1310b6b105993a522b5eedcbed562452ac41e"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "71232dd576237b05dd0482bcfc3dfe9ea6728a365b2eacfcafdcfa93cf3c3644"
+        },
+        {
+          "path": "tests/test_lemur.py",
+          "sha256": "58154c9fe4d60d49171f120252a38c077652ef067b4131dc998f849ee347a7a6"
+        }
+      ]
     },
     {
       "id": "lynx",
@@ -1857,7 +2789,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 18
+      "sort_order": 18,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "8434ce34d149233997e9024e69ea0831e47a15948a2046f1a54f16fea8d6a57e"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e72d53914b5779ad31784d2f1fef306bbaf94829be41c820787e4cb3339a5a91"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "64fe488098d487c14492aa8c9a69bfcf501e6fcfc9a3b31d54c9b795a7d34a0d"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "1c1e1daf30d55ccde00b358780f3dae248019da6a6671735912adc2f834aa403"
+        }
+      ]
     },
     {
       "id": "marlin",
@@ -1911,7 +2861,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 19
+      "sort_order": 19,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "d1a99c8da7ac02bf8449a08a5e031913604fcd23ce92f99b4feba7386d66217e"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "0d4c35974d78372a8eefa2e45abaa1d31c37fb99711f4b72398d518bc145b9c3"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "1e11cf378d09522edfd1db1e2685af6e01ff8a0110c8a6e39439dbec2cf136dc"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5c6f3d6e00bc329ea0ead3c3146c5f164c6e9ba58953fd188475cd0bf741691f"
+        }
+      ]
     },
     {
       "id": "meerkat",
@@ -1958,7 +2926,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 20
+      "sort_order": 20,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "bb0f33687e11d49393a8c23ad15083b3065d5c5a8104d42b0511195bd719522a"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "530230fbd0a54b291a975ed54ebe4622c6d5b5e656e47da817885e890da54678"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "27543088ec531e83a8ac4d35a5335c19e4ca0cd392bb4dab99f9fc95f7a78496"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "c9bb05d7884268bee274c1b21a599cd0d8e4fdf1bb3eb7ae865055f9037c43f3"
+        },
+        {
+          "path": "tests/test_event_feed.py",
+          "sha256": "a11e07b0747c824aaf413cf1139dd0f309e77be7e4c3d83d7d3b241a28949d35"
+        }
+      ]
     },
     {
       "id": "moose",
@@ -2029,7 +3019,29 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 21
+      "sort_order": 21,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "5b881aa6c45abea3b812c97e6019cbcfadbb253c74dc20fbaef748c6301ab835"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "b8179ddb3739b07f16a21659d4070cce608ed2fa5cf529c84d1af8751331efd3"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "7fb624b56b7df8ca65a2aed1ae871c6f56ac5c214b1d3da09492ec859f8b89d7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6d11cacc49df95398ad38fff1f32a65dfb8a0ded31bb11ed54d5befb67e91e28"
+        },
+        {
+          "path": "tests/test_moose.py",
+          "sha256": "b6551730eae2c0df9789382c85a1dc7590863e195eae6096eebaf22273a48706"
+        }
+      ]
     },
     {
       "id": "orca",
@@ -2075,7 +3087,29 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 22
+      "sort_order": 22,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "cf48c3dbf96f2aef0359a71472f526ed9b78760f48f49272392e2b906ad3cbb1"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "95f827ad8989d31b8efa9497471b369a519363384aab92a6f964ddc59f2347ea"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "0c2d5a2ded6fed1228b4edcbb67e8cb4cc3c3f76bd18c2d5699295774f02c918"
+        },
+        {
+          "path": "tests/test_volume_gate.py",
+          "sha256": "2ac7e2b6c0b8217ace52817b24792895bbc60c26aa931bd05c09f2bbd282358a"
+        }
+      ]
     },
     {
       "id": "otter",
@@ -2122,7 +3156,29 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 23
+      "sort_order": 23,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "fa6c521fc01a0691158cde17bfa8230d0d8408e58546642d25e5c6f7011205c4"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "7297d8b5d86fdf0ea50af012a85e06e0e9b53631f5f53f4e4ff3cbfb3df631da"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "3e8c77f15428e8a238caa252c37d6c2dfff30f3c17efa56fd667354fe77e3dd3"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "d9656747acc317c5f75a0f56d1d9d7d240cdb12e7067c92bf617ad4d7f048cfb"
+        },
+        {
+          "path": "tests/test_book_and_tiers.py",
+          "sha256": "04b5ed9d372ce85b14298bc6fcfce29519f7e1a4ea0e9370195a6c760330ffe0"
+        }
+      ]
     },
     {
       "id": "pelican",
@@ -2188,7 +3244,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 24
+      "sort_order": 24,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "6ee8df7ed038a82ada4d8bbd85ac8b27917c9aef8812e72e2005bcdabbfb1751"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "0668d092e3841dab2e0c09eb329fc9d1b89da927b9bbde81f1d004306d4e7166"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "57e98bcd99a9ae26e23491a8ae51d4c891c7216029ea834da66cb285d36dc65a"
+        }
+      ]
     },
     {
       "id": "pelicans-duo",
@@ -2254,7 +3328,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 25
+      "sort_order": 25,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "e601c613a7765ce0a674ed9d7943fb2af553be10d397533d090ba8fd0509ed89"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "0668d092e3841dab2e0c09eb329fc9d1b89da927b9bbde81f1d004306d4e7166"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "b830c0b026c59c40e966544d1a81c0f8c1c3f08b8897f0a84599a49e964b3b9e"
+        }
+      ]
     },
     {
       "id": "penguin-chase-150bp",
@@ -2309,7 +3401,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 26
+      "sort_order": 26,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "bcefc6f1a189435d5ec884cedf3549cbe3919f7bdff0a410e03b2b1821769f4b"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e23f4c3bb5c000439f6619e320f04ff6b2fb2b9d5f4918a598fd1b4acfa6bc17"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "12a5489a743c5be2eeaf6ea00fb296a5bca1218ac51ce90bdcddff69b9c42221"
+        }
+      ]
     },
     {
       "id": "penguin-chase-200bp",
@@ -2364,7 +3474,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 27
+      "sort_order": 27,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "6f574059a07b638265979631d1aac1612226a497e3585b363e8ccc55d86cdf75"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e23f4c3bb5c000439f6619e320f04ff6b2fb2b9d5f4918a598fd1b4acfa6bc17"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "a9245578ce7a87e98215d8de2d55072b661f59f2b98194a8aca5e32417e1582d"
+        }
+      ]
     },
     {
       "id": "penguin-chase-300bp",
@@ -2419,7 +3547,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 28
+      "sort_order": 28,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "809650c722b4117252abc91531df68857e0c193256a2dbc4b53e8b2037f0cb5c"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e23f4c3bb5c000439f6619e320f04ff6b2fb2b9d5f4918a598fd1b4acfa6bc17"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "0b177c2ac9c68fcd0585177805345aee5952040456f3fa529b781c8a22652c3d"
+        }
+      ]
     },
     {
       "id": "penguin-x5",
@@ -2471,7 +3617,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 29
+      "sort_order": 29,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "f23c6e084cc4e88ce36810ed9c9c101a69abcb0b368397b2b10d63fcd5dc75ca"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "56d45eb008b18b934cc32064cd8fc542dce158053b3346a659aabe2e019502a7"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "889e5a72e34a1df077c0e5b750304b4a19c89ca98af2cb198b74915a33bb88ff"
+        }
+      ]
     },
     {
       "id": "penguin",
@@ -2523,7 +3687,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 30
+      "sort_order": 30,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "97c962426819ef2caf948b8d31de9a982be49efb53c6258f404a35b2a597f04b"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e23f4c3bb5c000439f6619e320f04ff6b2fb2b9d5f4918a598fd1b4acfa6bc17"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "f1730630f444bfcfcc310b3a78ca5bc31f32bd6eca50fb2bfac9bb8ccd9d1b83"
+        }
+      ]
     },
     {
       "id": "penguins-duo-chase-150bp",
@@ -2578,7 +3760,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 31
+      "sort_order": 31,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "7a494be31c99521aa364f8f53912ec7400f4462b64223d6fbe88d2f3ae9101fa"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e23f4c3bb5c000439f6619e320f04ff6b2fb2b9d5f4918a598fd1b4acfa6bc17"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6aadd3afdd44767e59a230a20662dc3a35f41aa616c2489de35e12daa97be1fc"
+        }
+      ]
     },
     {
       "id": "penguins-duo-chase-200bp",
@@ -2633,7 +3833,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 32
+      "sort_order": 32,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "5be27fd64bc7a216f314ff05fe3736622270a404a28d0ded876a1e99aac371cb"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e23f4c3bb5c000439f6619e320f04ff6b2fb2b9d5f4918a598fd1b4acfa6bc17"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "9f359974f0f97ead6f1d43af14e7d6aed035c9001c6d5fdb0d15d203ac57026a"
+        }
+      ]
     },
     {
       "id": "penguins-duo-chase-300bp",
@@ -2688,7 +3906,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 33
+      "sort_order": 33,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "d745a72cf57b847534b38b713e45360f5d4e252432ddf273b3fda33f066e7c35"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e23f4c3bb5c000439f6619e320f04ff6b2fb2b9d5f4918a598fd1b4acfa6bc17"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "7467ce64677fc6db5dfac5410f03a671e70d8cd061d7cdbed012e3673ff513ba"
+        }
+      ]
     },
     {
       "id": "penguins-duo",
@@ -2740,7 +3976,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 34
+      "sort_order": 34,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "1442f18b7d143dc3bf8ef349fd94d6ecfa8219aaa806e552e3e3c5020db7998c"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e23f4c3bb5c000439f6619e320f04ff6b2fb2b9d5f4918a598fd1b4acfa6bc17"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "aa0eedbffb45a0f761b5cfbc931179b572b9334f3cfeb7f075f37cac8a9fa86b"
+        }
+      ]
     },
     {
       "id": "piranha",
@@ -2795,7 +4049,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 35
+      "sort_order": 35,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "ae1efc02a622ba5db48aa8cd90b0010e066df6884cd549f9ffb4c652db2064fe"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "dba7223c36a312ffa1175d318ca96105ce6e2bb3fc5813791e52df41dae5129a"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "85927427f32188ad53951e2a5070215e6d7cacdafe46d41d8d1a920260117d6a"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "e44c84fa77bbd01261e8a93c96d8b08a83bf22502fb3df1720afeb8fbdc95bbb"
+        }
+      ]
     },
     {
       "id": "purple-penguin",
@@ -2848,7 +4120,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 36
+      "sort_order": 36,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "402a0ec811d7229461f0e4f7b06902d5b4b08d777ad04ae32da9b65533a2930c"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "05fc12711b3e0bc910cc2efde50469184503bbee0ecf746ecd6725713566fd47"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bd5fbb1c7894e2f9aaba6c737d0d07cf60924626ab267b4c01356c4535dd7ac7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "90609f419de43b7205a4db2177611d5825a099f9ccd135ee3a95874cd9f2ef5c"
+        }
+      ]
     },
     {
       "id": "python",
@@ -2895,7 +4185,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 37
+      "sort_order": 37,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "dbf775a98595327704b667ee8bd83864e0dff43df5570072ffcd74b580d348e1"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "644737347c692dfd726b0451afa8acec3ed60244ef1d9c6ae55062b6a5a84c31"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "1b1f2d312f58c851daf8bc1653781fd37facae36ca68e22ee0022ed005d4b618"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "991209518b071c3e4b75f7a3c14f36c990883f5c8c851c784dfa563925157bde"
+        }
+      ]
     },
     {
       "id": "roach",
@@ -2942,7 +4250,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 38
+      "sort_order": 38,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "1bf77a7ff4c350ccc5aef6d945d06e2a76f7ed54c0de8b09b52b49a188dbd812"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "d82fa396cbd89791ceef9048a560d028bb25afba14f05c13c18ab6f686e4144d"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "5758179a0a33aee8802320469ac56854409fa6dee5be9c060e8adc9c0378926b"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "b2c5c7b74f74ac620b47f0244e5770f28e5dcdf93cb8bc4fc668164261eaee7f"
+        }
+      ]
     },
     {
       "id": "rooster",
@@ -2993,7 +4319,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 39
+      "sort_order": 39,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "d50c9216d9aad4c7904c0450c5a6806189ef6f6a9b4fa69c84fe990df04130c1"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "3e4be849f13f69942251b01faec08b1dc5080626c7c15c331b6431a4e311ba58"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "02da647dc733795e853115c1fbfa5c5595c09d0f824386734824c1e3672e5c55"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "134d7e1f2dcdebaab78030ad987f13556d07b7aa4661f3b67b893a074c83a628"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "8f1dbeb12a67d16b7d352de6bffbe2c7d888beb387441fc24433c26969a764c1"
+        }
+      ]
     },
     {
       "id": "sailfish",
@@ -3046,7 +4394,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 40
+      "sort_order": 40,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "fcf409217fb970a36627b6fe39fbf3b0ec846e55a73185da2058254be499ea19"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "26d9e0d3fba96b44aa03157fc7dec0b34ac343d0316080721b3b903f26efe720"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "e5b2a84641c6fd0de85977b3707fab3632863adbffa9f2b9918e0715b62b82ae"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "8ee0ec5bff5f1e09037a58b7db82ec0b671ed4982487453710b3d2dba3626615"
+        }
+      ]
     },
     {
       "id": "salamander",
@@ -3099,7 +4465,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 41
+      "sort_order": 41,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "04d4a98d02ed4ed7c917d319935f0656e88f48569e3bdc96dceec12d31cb895d"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "48cb23824d7c30df5082741a5804eec4d70cc338daeda37abab87ff29a4c1195"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "17bad28001cf1eeeb6ae8eeece8e969d30023d64388a01275452854fac142847"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "1f521d837b411569330ffd4a4dd0eb155c4b1dd580e886b2dec04a8449cf5e70"
+        },
+        {
+          "path": "tests/test_salamander.py",
+          "sha256": "7fabccd7d810343e897dd5e823c0e6b1e2c789071af54b9a3a0821d35b8934ba"
+        }
+      ]
     },
     {
       "id": "sheep",
@@ -3155,7 +4543,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 42
+      "sort_order": 42,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "7d042eba47d022e7ddf21a2a6ff46c3fbc1bb6c47faa426b1ad34b342b239efd"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e317a5f3d42aba3c2aa424ced0b3d67d0dd5770ec6ff8812f7a19975fdb94901"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "7ff90a9456ca7021da9a35de4897ab8c4cef8841b690a689379bac6f99b28995"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "c21eecf2585e2365da62b73922e0a7d0ccc28547c7d4cf382026c484cf29dedc"
+        }
+      ]
     },
     {
       "id": "wild-cheetah",
@@ -3202,7 +4608,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 43
+      "sort_order": 43,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "1681d26e2cbe8956039e0d55cbe3961ba41769ebd6471ae44151a46f7f8e38a6"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "778a6f1025a9f282e8d789f47f507a64227dd01fc635ad48d60f6f01874a66ab"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "860a615232005eec96f5434509db730b7c52763f3e628d0ccccbf3385d2f7862"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "334f5a9bb1c61631f4c7f642546652aa4a67523f41e41cfebf43f2bf95f8ce2b"
+        }
+      ]
     },
     {
       "id": "wild-condor",
@@ -3249,7 +4673,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 44
+      "sort_order": 44,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "0abe415b493161b16036c788d93b8e187c215780a6dc0eaa3ea04ada55b0a01c"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "a9d2a261cf5ae405d8c92309539b54fcab837dbbe6fd0c501385b93eb50e29d8"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "c246873a6510caadc3886b22a8679a243006d05631fcef8b581ad6bb4dc8273d"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5d095281194555868724e1d6b65733b95731ef52d2cc8e280388bdfa359656a5"
+        }
+      ]
     },
     {
       "id": "jaguar",
@@ -3293,7 +4735,29 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "884887c1b58a93d8f6e383283508ad4a2001bc12204662d85247acc5294e5ed3"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "5900c0acf6108c08d3ad73223a1529072723ad05ba3b8dbc9d03cfb0fcf75324"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "0d5f3c2adabe8775d663d05b53d0cc4907a8b95d4b74724a485690c3c627430f"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "119cc37e444db5107cbbd557e632101912845fa6f839f609f72cba9ef57c25d0"
+        },
+        {
+          "path": "tests/test_rank_jump.py",
+          "sha256": "9b36f830b9f0cc21d12a4e4639beb45e645b02260013f1d6f6518c7929092bb3"
+        }
+      ]
     },
     {
       "id": "vulture",
@@ -3344,7 +4808,29 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "6fa961c4714d28461c83545a0e9557eb1c701f5d72965c8d929f0a17577d0e52"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "fc6b4082b4814fc0e27d1fb2cdb69b0ebebd61dcaf743ae344786d4484d9e3ba"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "d9c2b986e0a01f958d239ee3516fde0810444a217380d8b20bed83e06d004eee"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "f922719b881abcfc7e8392f058b20c597e054e83fe8258045b154f01722453da"
+        },
+        {
+          "path": "tests/test_vulture.py",
+          "sha256": "4786bc7db49ba95116298d2890903ace9f73b7778b2d7ee35954a476c8551b9e"
+        }
+      ]
     },
     {
       "id": "cub",
@@ -3425,7 +4911,53 @@
       ],
       "max_slots": 12,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "long/runtime.yaml",
+          "sha256": "01213c718db4eb04e5b9d4b34dd55d6ad80db9369bfb8cd6e250ea3a5168e22a"
+        },
+        {
+          "path": "long/scanners/scan.py",
+          "sha256": "73a719394fb9be273315cc8e35c22f9f882b5108ffc3d6e827fa6320e3c2c43e"
+        },
+        {
+          "path": "long/scanners/scoring.py",
+          "sha256": "2513e6d66e924fdbe3e950521340db82102b8d6eee8ec8d4dc14e2802fd305a3"
+        },
+        {
+          "path": "preipo/runtime.yaml",
+          "sha256": "07030bf4238136641e8d99c012385dee8de417d0e29b3e1fc6b03069fe2bde68"
+        },
+        {
+          "path": "preipo/scanners/scan.py",
+          "sha256": "1658b33e0557180d02db250873905cdcdd5de99992c73d0ff9526385f08aabac"
+        },
+        {
+          "path": "preipo/scanners/scoring.py",
+          "sha256": "2513e6d66e924fdbe3e950521340db82102b8d6eee8ec8d4dc14e2802fd305a3"
+        },
+        {
+          "path": "short/runtime.yaml",
+          "sha256": "b412f855f94fd1d4fd07f4c9010810bd00ffd65fb10ac7b385d1d42a79576425"
+        },
+        {
+          "path": "short/scanners/scan.py",
+          "sha256": "40d9a2853585bd0a78983084517dd48b88fb8dde72f5de6c620ba746967b6e41"
+        },
+        {
+          "path": "short/scanners/scoring.py",
+          "sha256": "2513e6d66e924fdbe3e950521340db82102b8d6eee8ec8d4dc14e2802fd305a3"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "2a4abb591f00d8f9a13d83bcadcc2044fad777112d17bf6a60e5e5174490e064"
+        },
+        {
+          "path": "test_preipo_fresh_listing.py",
+          "sha256": "d97e303b6af1221c99ef7c265ecdd6bd561ffffcaf921bd5b74408978dfa6786"
+        }
+      ]
     },
     {
       "id": "ant",
@@ -3475,7 +5007,33 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "NOTES.md",
+          "sha256": "350234b6b458d57059d7c0d8bb4a3a335187deb8d3c2964f067876c8aecbf2c0"
+        },
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "6af589bc654bde7bd33e2523d4ec2c82ff3f318f4e29ee589ea3f6ecb41f1f98"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "69dae76b1a54a217f9a145552164676a513c6ad0a0520ece026defa96a6974fb"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "c9c5178cbf9e542f239f6550501ef4f75b3903e23f943a77957f6171e14223f9"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "937e07f6d548f2b784f6a229138db5aca533df084466ea6f45305cfa9e4bbcdf"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "a211d088a1560f68317ccb05856ca56ca6fc8942aa8d0ec49939d7b252869af6"
+        }
+      ]
     },
     {
       "id": "armadillo",
@@ -3522,7 +5080,29 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 2
+      "sort_order": 2,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "a72ccd419e2bc903faa4f7b342bb70ca5b85561e87c09d3aad566ada98608291"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "e809b1d2cd5573d9c967fe5e5c9fa26f297abd1d1cc2a2f276a6399e939407f7"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "8bafd527b3041fd1e0d44d26ab68aa9044f1203edf6bd11806257e9abb80077a"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "4198e366a5373350291dd172cbcbf6b1a722b1315f39bc7401b2eaf0d89d05b9"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "54e7abccfd2eceba210a7adf3138a98802c8ef1321bc37f32ba408b25efdf8cb"
+        }
+      ]
     },
     {
       "id": "chimp",
@@ -3574,7 +5154,33 @@
       ],
       "max_slots": 8,
       "branch": "main",
-      "sort_order": 3
+      "sort_order": 3,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "3b24b7a77c77269a6d89fa840b699544a5e4cd71ee5b46b715f6a9f30f83eebc"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "22da2867bcf8eb59ee51234a270dadafcb528094b69fae913cc7d76597526054"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "4aecf64eff9b4d13b8dbdde611b3199231ee65300ad7b0756e1cf11e52fc5b66"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "264c463e2d874891e0fac7e55f2a9ba4769d37eb0d0be3246675d5a082386ac1"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "7e066f5ae7958c1e6c15a819dce65c189c78a64bd784caef14760d4321e16428"
+        },
+        {
+          "path": "tests/test_package_shape.py",
+          "sha256": "23d2fad59e3be6647d79fdc8d86e2b2358c2f2f72221eae0b2f48056c6fcfc82"
+        }
+      ]
     },
     {
       "id": "gibbon",
@@ -3625,7 +5231,33 @@
       ],
       "max_slots": 8,
       "branch": "main",
-      "sort_order": 4
+      "sort_order": 4,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "45e5ee4a24b5f2ef21259ed89c3e5b0e9fcd12b7ed470692f953120d6773f9ef"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "22da2867bcf8eb59ee51234a270dadafcb528094b69fae913cc7d76597526054"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "99dc764a4eb4e6b92004e34ff0be437a27f80879645f794201d763d3b7944b2d"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "9778174cf6eab6786292f6ab8cb3c8148980264acfefd96b7eaef6ede9c93e2c"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "f6cf2fd2cee3455e567ccf4b275e3132a2db25c71e4d084f598c101c528fc3aa"
+        },
+        {
+          "path": "tests/test_package_shape.py",
+          "sha256": "23d2fad59e3be6647d79fdc8d86e2b2358c2f2f72221eae0b2f48056c6fcfc82"
+        }
+      ]
     },
     {
       "id": "gorilla",
@@ -3677,7 +5309,33 @@
       ],
       "max_slots": 7,
       "branch": "main",
-      "sort_order": 5
+      "sort_order": 5,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "1e4e1cc579a90c8f76f7a021d664d0c914e6dd194ee8bccc2ab034d768ad86f8"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "22da2867bcf8eb59ee51234a270dadafcb528094b69fae913cc7d76597526054"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "4aecf64eff9b4d13b8dbdde611b3199231ee65300ad7b0756e1cf11e52fc5b66"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "2751b9d4df926b5df0be73999975fc924543712433a3a2f153ecaeba95eee110"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "7e066f5ae7958c1e6c15a819dce65c189c78a64bd784caef14760d4321e16428"
+        },
+        {
+          "path": "tests/test_package_shape.py",
+          "sha256": "23d2fad59e3be6647d79fdc8d86e2b2358c2f2f72221eae0b2f48056c6fcfc82"
+        }
+      ]
     },
     {
       "id": "mantis",
@@ -3726,7 +5384,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 6
+      "sort_order": 6,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "e24f50afed3c2cf635e3864e7cc7eb7ef6b3bd709d9618330eab034bc1bbf41c"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "41aec90c5295784c75b9db86941a748e6144eb4db7f704d6f94c2672ece1bd26"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "41e8dfda5d642881d8b535877f47bf79d927d573c1ff836af8361dda8f57d365"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "af9a4eb81e6023f2ff95871ecbaafdfc016eecee26af5a1a291fedce0aef545f"
+        }
+      ]
     },
     {
       "id": "octopus",
@@ -3773,7 +5449,37 @@
       ],
       "max_slots": 8,
       "branch": "main",
-      "sort_order": 7
+      "sort_order": 7,
+      "files": [
+        {
+          "path": "long/runtime.yaml",
+          "sha256": "58774199c7771cb6940231eb46842168c70236ef39bed783c5e97502a0fa92e0"
+        },
+        {
+          "path": "long/scanners/scan.py",
+          "sha256": "f5b9a65520f63136d84d42f63148f3ac831acc7d6c524d7a9108ce9a23ca8cf1"
+        },
+        {
+          "path": "long/scanners/scoring.py",
+          "sha256": "2f573f6814bba174eb4d5483c2805f0482569f06a2e9a9f92db4005843ec09d9"
+        },
+        {
+          "path": "short/runtime.yaml",
+          "sha256": "a8b4defac74552b6d7f6e4e9cc8d9e743a733793cfa5a8cf1bd0e624f4d3591e"
+        },
+        {
+          "path": "short/scanners/scan.py",
+          "sha256": "f5b9a65520f63136d84d42f63148f3ac831acc7d6c524d7a9108ce9a23ca8cf1"
+        },
+        {
+          "path": "short/scanners/scoring.py",
+          "sha256": "2f573f6814bba174eb4d5483c2805f0482569f06a2e9a9f92db4005843ec09d9"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "a7b07c047331e3fec4936673094c9fc34e83661bf5a1f2ed892cf37b30703896"
+        }
+      ]
     },
     {
       "id": "orangutan",
@@ -3824,7 +5530,33 @@
       ],
       "max_slots": 7,
       "branch": "main",
-      "sort_order": 8
+      "sort_order": 8,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "60404a3173549b551c58e5ef7aa3c7fff28e53f8b672a88e22d6591d4f7253f0"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "22da2867bcf8eb59ee51234a270dadafcb528094b69fae913cc7d76597526054"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "99dc764a4eb4e6b92004e34ff0be437a27f80879645f794201d763d3b7944b2d"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "c164ad84afd9e13b9882ab69c029c5fb2c3e9a4053e67f3ec10e8e8fe2da692d"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "f6cf2fd2cee3455e567ccf4b275e3132a2db25c71e4d084f598c101c528fc3aa"
+        },
+        {
+          "path": "tests/test_package_shape.py",
+          "sha256": "23d2fad59e3be6647d79fdc8d86e2b2358c2f2f72221eae0b2f48056c6fcfc82"
+        }
+      ]
     },
     {
       "id": "oryx",
@@ -3878,7 +5610,29 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 9
+      "sort_order": 9,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "32529587682bd98f1bb3553efdd9309f7b2ea1245cabf2511ad20f41c0fdd087"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "b79e5536226993cb1c759094f94e44fddffc07a7276dd3e6e0d3072b8605698e"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "fcda750b35bfbb5ea939f223b218bc49f2be5c21de003aa7c93f636e971b0501"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5fe7cde4b948e3b75d316c1ed771a037c7dab8d12923b1106a44f805e9721e9c"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "385af07333288a8fa0720d987e527ed8962e4c9a7031e90e634f19c987e46475"
+        }
+      ]
     },
     {
       "id": "pilotfish",
@@ -3930,7 +5684,41 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 10
+      "sort_order": 10,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "687f376e2a30443cf999a506e61c1bdcd40314c69f1ea375c78eb976e37f4b79"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "b698112e96a075bb2a5b911007d91cbe9366485df8bb51562d56e1f20650468c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "b7f036a7126471f489278de84eeaded9fece2276a67aa4c83a5cc85e99da8325"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6eeb6b53935a75a485c3ad895733eceea59c9061ce1f802483ea847d548cd4b9"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "bb2ebfe0b59765a9294662cec2cfa1a93613fa4ff820597ee7974f45fff1f282"
+        },
+        {
+          "path": "tests/test_engine_verbatim.py",
+          "sha256": "af3a0ba754388fec518c01ab01f71b1763e3f1ee4c499fc429fd2cd52db26102"
+        },
+        {
+          "path": "tests/test_partial_headcount.py",
+          "sha256": "98d9c6d9d2aefd9d5ce580411db291ca603d25b4303e5737be654848215f5702"
+        },
+        {
+          "path": "tests/test_realized_key.py",
+          "sha256": "bf619aca2542e15a583cc03b8a7f5c82558035d774c74a2c5af9b6033a9c0076"
+        }
+      ]
     },
     {
       "id": "puffer",
@@ -3981,7 +5769,33 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 11
+      "sort_order": 11,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "f60466486aeecc8cfc38876eed87f081ceb37714d5244b0dfe8fc424c877fb7c"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "72272ce9a71a6f38eeb8d272cb40671b738c999658f424193702a5fa458d2b18"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "e92b414e28d59fe003f261f63d3d7effb8921e843feeee7fb929ca0abac7d0fd"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "0591da98bc89a435a34101459f0f0b18ef1a2a86fb4e9b90564ab8333811e0f3"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "34c62f51e8637ac32333a62b02d5431d3c1973def36805c2282898ad99d7574a"
+        },
+        {
+          "path": "tests/test_puffer.py",
+          "sha256": "ebb6b7ea0e77c23e551d95401c3e5354279afd81e1a8f17fa199235b967d3992"
+        }
+      ]
     },
     {
       "id": "raven",
@@ -4031,7 +5845,33 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 12
+      "sort_order": 12,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "c57c19251acf7edb8caacd7c69af5e5ee9b7c3d8525248d21f4a4291186eec81"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "6e563c41644bf1e102521a466fcf7bff90aa459bf3898c10347bca071c3cf4e6"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "107257e369d964fa389123b2e764cd4c1ceab8169fad0e002afaa463442264bc"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "34cd0b661414828fa423ac73637696ee843ac6a52793a6dc884cb7d76931df80"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "9ea178129255b633a227c51b66972a09ff7e9f06a2ce20e6ced813b03f135d6f"
+        },
+        {
+          "path": "tests/test_history_warning.py",
+          "sha256": "e3514544517152ec3bceb26ff1f80791e3c63fcc8561cc088936b058f5d5d647"
+        }
+      ]
     },
     {
       "id": "relativity-xyz",
@@ -4094,7 +5934,29 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 13
+      "sort_order": 13,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "b8904bd382013a23fea2bb97f7bb260dcf7c97ed4edbcab64e840f478dcd52da"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "f1266d387e71ce330b2c95fb98783db51abf939e82bc77b860ff98278eb8e29c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "1baf2f83efb74ee20b9919dedc9e7b2e68770c0f8cab61b81b3a09fe0f96e8c2"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6e0a16e87b578010089e917a4295601c9ce44cda5c77699956fddb9f5dcf28a9"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "7dae4b89bc5617da81cc27b7c4423cfe468e2850c5daa68294e3fa4cbc325659"
+        }
+      ]
     },
     {
       "id": "rotator",
@@ -4142,7 +6004,29 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 14
+      "sort_order": 14,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "fd9ad849e433068dc8396907632498890ca054ec753776d10384cd67e51448be"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "6bd60348831052e1f83ecea1d520ec7286197e070277f02db268be6f2271daa7"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "a331c336ace579b9efa0b96a39bd3936df7be41a058f431c66d1a4d081c23a10"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "bf0b5262097a4f1d9039950bf2780a81d72180e9a7f20eda5f7c09c1d1ddbb5a"
+        },
+        {
+          "path": "tests/test_event_feed.py",
+          "sha256": "d92b5b56fd45b8649f9b7943ce717f64dbc8a002e7e07860ebd9a6c136cb07bc"
+        }
+      ]
     },
     {
       "id": "salmon",
@@ -4188,7 +6072,212 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 15
+      "sort_order": 15,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "6338a99903ecb70c036ecfb4d5dd380cabf49aea477eac0dba9c6294dd4f4d0f"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "24eec2b4e3ef60c809f6161f593fa6d7f614b50effae8c20a52af4a186e5aa98"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "fe93cb0b273f93010f7784fbe60926a96fef07154cab5ab9edb71bfcbdb5b1ca"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "0aae53bfe71c6a9378931ba4db8759b2326c00e9bf24690914a4edbf7746d888"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "1ff8cf7d3309e357dcdda6dd1a59856448ae376d3c17291212f93acc41ff552c"
+        },
+        {
+          "path": "tests/test_salmon.py",
+          "sha256": "1661042c7cb4a6b4f7d9e879515e941644b5533b60f5c06e8a06dbe573e1dd0b"
+        }
+      ]
+    },
+    {
+      "id": "snapback",
+      "name": "Snapback — Volatility-Regime Fade",
+      "emoji": "🪃",
+      "varies": null,
+      "tagline": "Fades sharp one-hour stretches across 81 liquid crypto and stock perps, but only while the whole market is more volatile than usual: when a market's hourly close lands far from its four-hour average price, it bets on the snap back, short above it, long below it. Up to four positions at 2x, a stop 3% of price away, profit locks from +2.5%. It lost money in our replay, so treat it as an experiment.",
+      "belief_plain": "The bet: when markets are nervous, a sudden one-hour spike gives part of it back. Snapback checks once an hour and acts only while volatility across its 81 markets runs above its own recent norm: then it can take several trades a week, and in calm stretches it goes days without one. When it acts, it takes the other side of any market that just stretched far from its recent average price, holds up to four trades at once and never more than three in one direction, and lets a fixed stop or a profit lock close each one. Nothing closes a trade on a clock, so a position in a quiet market can sit for days or weeks.",
+      "version": "1.0.0",
+      "thesis": "You want to fade overreactions with rules, and only when the whole market is jumpy, which is when one-hour spikes are most often noise rather than news. Know its limits before you fund it: it lost money when replayed on June to December 2026 data, so it is offered as an experiment to simulate, not a proven edge. In a strong trend the stretch keeps stretching and the 3% stop takes the loss, sometimes on several markets at once. Each trade uses 16.67% of the free balance, so later trades are smaller while earlier ones are open. Some of its markets are thin stock and pre-IPO perps where fills can slip.",
+      "tags": [
+        "volatility",
+        "high-volatility",
+        "volatility-regime",
+        "vol-gate",
+        "mean-reversion",
+        "fade",
+        "fade-the-spike",
+        "snap-back",
+        "snapback",
+        "overextended",
+        "overreaction",
+        "stretch",
+        "vwap",
+        "atr",
+        "reversal",
+        "contrarian",
+        "hourly",
+        "long-short",
+        "crypto",
+        "xyz",
+        "equities",
+        "stocks",
+        "commodities",
+        "indices",
+        "fx",
+        "pre-ipo",
+        "universe",
+        "four-positions",
+        "dsl-only",
+        "no-time-cut",
+        "experimental"
+      ],
+      "group": "multi-asset-universe",
+      "archetype": "contrarian_fade",
+      "archetype_label": "Contrarian / Fade",
+      "sub_style": "mean_reversion",
+      "sub_style_label": "Buys oversold / sells overbought, betting price reverts to its mean (works in chop, not just trends).",
+      "asset_classes": [
+        "btc_eth",
+        "major_alts",
+        "xyz_equities",
+        "commodities",
+        "fx",
+        "indices",
+        "pre_ipo"
+      ],
+      "asset_scope": "universe",
+      "assets": [
+        "BTC",
+        "ETH",
+        "ZEC",
+        "HYPE",
+        "xyz:XYZ100",
+        "xyz:ANT",
+        "xyz:SP500",
+        "xyz:SKHX",
+        "SOL",
+        "xyz:NVDA",
+        "xyz:SOXL",
+        "xyz:SNDK",
+        "xyz:SILVER",
+        "xyz:MU",
+        "NEAR",
+        "xyz:GOLD",
+        "xyz:DRAM",
+        "STRK",
+        "XRP",
+        "xyz:SKHY",
+        "xyz:KORU",
+        "xyz:SPCX",
+        "xyz:GOOGL",
+        "xyz:BRENTOIL",
+        "xyz:NBIS",
+        "xyz:SMSN",
+        "xyz:CL",
+        "xyz:MSTR",
+        "XMR",
+        "xyz:CRCL",
+        "xyz:AAPL",
+        "xyz:EWY",
+        "xyz:META",
+        "xyz:KIOXIA",
+        "xyz:TSLA",
+        "xyz:SNXX",
+        "xyz:NET",
+        "xyz:AMZN",
+        "TRUMP",
+        "xyz:MINIMAX",
+        "xyz:NATGAS",
+        "LIT",
+        "xyz:INTC",
+        "xyz:CXMT",
+        "xyz:AMD",
+        "PUMP",
+        "BNB",
+        "xyz:CRWV",
+        "xyz:SOXS",
+        "DOGE",
+        "xyz:ORCL",
+        "xyz:UNITREE",
+        "ENA",
+        "xyz:MSFT",
+        "UNI",
+        "xyz:ZHIPU",
+        "ALGO",
+        "xyz:CBRS",
+        "VVV",
+        "ADA",
+        "xyz:IREN",
+        "SUI",
+        "xyz:BE",
+        "xyz:COIN",
+        "kPEPE",
+        "xyz:MRVL",
+        "xyz:ARM",
+        "xyz:STRC",
+        "xyz:EUR",
+        "AAVE",
+        "AVAX",
+        "xyz:PURRDAT",
+        "WLFI",
+        "XPL",
+        "LTC",
+        "FARTCOIN",
+        "xyz:TSM",
+        "TAO",
+        "LINK",
+        "xyz:COPPER",
+        "ASTER"
+      ],
+      "direction": "long_short",
+      "risk_level": "moderate",
+      "tier": "advanced",
+      "leverage_max": 2,
+      "time_horizon": "swing",
+      "cadence_seconds": 300,
+      "min_budget": 75,
+      "wallet_count": 1,
+      "min_budget_binding_wallet": "main",
+      "instance_count": 1,
+      "funding_split": [
+        1.0
+      ],
+      "max_slots": 4,
+      "branch": "main",
+      "sort_order": 16,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "821b12c39383a68742a22eea6b074541c6d14745dd1557a41b06a2d0639b4110"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "93da9fabc0c4c8171faeff62c442c221b3151e060cbf0ae5de92d477adf70b28"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "60af648c721ebe7335324a0a2f649f571de17725b548f08f864305e6e0300778"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "f97e5d198dbeeb6e05848fa61ab5746c6ee78d128b4bb5ebcf67e345c225ce82"
+        },
+        {
+          "path": "tests/test_snapback.py",
+          "sha256": "eff3682bd62aa61c599ae29eca2c54a1475e95c530c153c3732e76f48717032a"
+        }
+      ]
     },
     {
       "id": "starling",
@@ -4239,7 +6328,37 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 16
+      "sort_order": 17,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "b4b0990c5940c733487b56d8bff2e3e3401b5db16c7a198507c7aab789cfe551"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "00489051ee18780c35bb9cc125f1ff2f7b3ae718cadc370d22deb32b3060211c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "b7f036a7126471f489278de84eeaded9fece2276a67aa4c83a5cc85e99da8325"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "454f8ae4b41047e48be0f16616dfe1db4f01f395927382af2590f7818149a9de"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "7f8abe3a1a303d9146fe7db29062b4a604f8b6e09fbced74ce42f06a69e64e00"
+        },
+        {
+          "path": "tests/test_engine_verbatim.py",
+          "sha256": "d4088622182f586d35b5c8bda7cbde84394f4385d14b7c15218b6f524740cf1d"
+        },
+        {
+          "path": "tests/test_partial_headcount.py",
+          "sha256": "98d9c6d9d2aefd9d5ce580411db291ca603d25b4303e5737be654848215f5702"
+        }
+      ]
     },
     {
       "id": "swift",
@@ -4291,7 +6410,29 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 17
+      "sort_order": 18,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "f523a0207c8d195cd15eecf3d2c9b2c9f0f95f23a62c80a64c5f2287f8be3534"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "603d9ba604eae10e11eebc5641c0c34d93a36837e80d17fed7874303d1a1429b"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "ee019c9d3989678883d4c1971ab9afb033677c502bcc10a9a7e608a7ecaa7e97"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "275d45c276f80834bb94b09c53f6af6d1f5f50d7ddcea892234f73e943ea3647"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "8551ec28783c624dbb9765bdfcb1dde01455f82d8114325896ab9485e44686b7"
+        }
+      ]
     },
     {
       "id": "viper",
@@ -4340,7 +6481,182 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 18
+      "sort_order": 19,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "de49e055f856c58ac7f8d27e22fe3766e7b98e7c6f1a536d028712622f8644db"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "3c7e86e8202afb748b09e37c21f9b9226639306879501f50dda1e2941a4a9653"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "1c4494e910072ecf1d4d291b19d965f642e85add8770846b57c7447704196d73"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "ef3fcdce95ce8ac60c5cefde07eb083297f7e72366463e8235c8bc7fbc4ac599"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "ccdffdf24e27c8aa5d63dbadf21572787ac1b692280a391aab7deb6ae139ee43"
+        }
+      ]
+    },
+    {
+      "id": "volcano",
+      "name": "Volcano — 4h Squeeze Breakout",
+      "emoji": "🌋",
+      "varies": null,
+      "tagline": "Waits for a market to go unusually quiet on the 4-hour chart, then trades the breakout that follows, long or short, across 61 of Hyperliquid's busiest markets: crypto, US stocks, commodities and indices. It decides once every four hours, holds up to four positions at 3x with a stop 5% of price away, and lets winners run behind profit locks that only ever tighten.",
+      "belief_plain": "Quiet stretches in a market tend to end in a big move. Every four hours Volcano asks each of its 61 markets two questions: are its price swings near their narrowest of the past week, and is its typical 4-hour range well below its usual size over the last 25 days? While both are true, and for three 4-hour candles after they last were, it watches for a 4-hour close above the previous day's high (it buys) or below the previous day's low (it sells short). Every trade risks about 1% of the account at its stop. Across all its markets that has usually meant a few new trades a week. It does nothing when no market has gone quiet, when four positions are already open, when three are already on the same side, and on a market it already holds.",
+      "version": "1.0.0",
+      "thesis": "Volatility comes in waves: a quiet spell is followed by a bigger move, and the first decisive close out of a tight range shows which way. Volcano measures the quiet against each market's own recent history with two separate tests (Bollinger band width within 5% of its 7-day low, and the 14-candle average true range at most 0.8 times its 25-day median), so a market that is merely drifting does not qualify, and it acts only on a breakout while the market is still quiet or within three 4-hour candles after it last was, so a quiet spell that lasts keeps the window open. It runs the same rule on crypto, xyz stocks, commodities and indices at 3x, and the DSL decides every exit: a stop 5% of price from entry (15% of margin) and a let-winners-run ladder that first locks a gain at +20% of margin. No clock closes anything, so a trade that goes nowhere keeps its slot until the stop or a lock ends it. Know the limits before funding it: the 5% stop and 3x leverage were chosen by comparing a few settings on 2026 data, so they fit that history and may not fit what comes next; many trades end at the stop, so the result rests on the winners that run; the market list is fixed to the busiest names on 4 Dec 2026; and a stock perp is skipped for 28 days after a split.",
+      "tags": [
+        "volatility",
+        "volatility-squeeze",
+        "squeeze",
+        "bollinger",
+        "bollinger-squeeze",
+        "bollinger-bands",
+        "atr",
+        "quiet",
+        "compression",
+        "expansion",
+        "breakout",
+        "squeeze-breakout",
+        "range-break",
+        "4h",
+        "four-hour",
+        "long-short",
+        "crypto",
+        "stocks",
+        "us-stocks",
+        "xyz",
+        "commodities",
+        "indices",
+        "multi-asset",
+        "equal-risk",
+        "let-winners-run",
+        "dsl-only",
+        "no-time-exit"
+      ],
+      "group": "multi-asset-universe",
+      "archetype": "breakout_momentum",
+      "archetype_label": "Breakout / Momentum",
+      "sub_style": "volatility_squeeze",
+      "sub_style_label": "Waits for volatility to compress relative to the asset's OWN history, then trades the expansion when it releases.",
+      "asset_classes": [
+        "btc_eth",
+        "major_alts",
+        "xyz_equities",
+        "commodities",
+        "indices"
+      ],
+      "asset_scope": "universe",
+      "assets": [
+        "BTC",
+        "ETH",
+        "ZEC",
+        "HYPE",
+        "xyz:XYZ100",
+        "xyz:ANT",
+        "xyz:SP500",
+        "xyz:SKHX",
+        "SOL",
+        "xyz:NVDA",
+        "xyz:SOXL",
+        "xyz:SNDK",
+        "xyz:SILVER",
+        "xyz:MU",
+        "NEAR",
+        "xyz:GOLD",
+        "xyz:DRAM",
+        "STRK",
+        "XRP",
+        "xyz:SKHY",
+        "xyz:KORU",
+        "xyz:SPCX",
+        "xyz:GOOGL",
+        "xyz:BRENTOIL",
+        "xyz:NBIS",
+        "xyz:SMSN",
+        "xyz:CL",
+        "xyz:MSTR",
+        "XMR",
+        "xyz:CRCL",
+        "xyz:AAPL",
+        "xyz:EWY",
+        "xyz:META",
+        "xyz:KIOXIA",
+        "xyz:TSLA",
+        "xyz:SNXX",
+        "xyz:NET",
+        "xyz:AMZN",
+        "TRUMP",
+        "xyz:MINIMAX",
+        "xyz:NATGAS",
+        "LIT",
+        "xyz:INTC",
+        "xyz:CXMT",
+        "xyz:AMD",
+        "PUMP",
+        "BNB",
+        "xyz:CRWV",
+        "xyz:SOXS",
+        "DOGE",
+        "xyz:ORCL",
+        "xyz:UNITREE",
+        "ENA",
+        "xyz:MSFT",
+        "UNI",
+        "xyz:ZHIPU",
+        "ALGO",
+        "xyz:CBRS",
+        "VVV",
+        "ADA",
+        "xyz:IREN"
+      ],
+      "direction": "long_short",
+      "risk_level": "moderate",
+      "tier": "advanced",
+      "leverage_max": 3,
+      "time_horizon": "swing",
+      "cadence_seconds": 300,
+      "min_budget": 75,
+      "wallet_count": 1,
+      "min_budget_binding_wallet": "main",
+      "instance_count": 1,
+      "funding_split": [
+        1.0
+      ],
+      "max_slots": 4,
+      "branch": "main",
+      "sort_order": 20,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "e7d52d384ed5904de68e2d632dcc5d9b468511fe5f1d3bb154d6deb9263e30b0"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "9b9b92a6523316345db58b56192db7b2c81c57fedf8f7820be49c45443d9d06c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "c07fa7e8350f7d56cb8a83c410f01fdfbd84bfe806e85593fd69ea1d86413df3"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "9c52dd224f62279b6aa7faed951a7cb7542928b759cb1111b788b5cc6536f57d"
+        },
+        {
+          "path": "tests/test_volcano.py",
+          "sha256": "3f70d71db693ff2235e3a1307ae9c0f2fa0312d675dc515311736566371a8b9a"
+        }
+      ]
     },
     {
       "id": "weaver",
@@ -4393,7 +6709,29 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 19
+      "sort_order": 21,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "598ab0a181e8c60659e4d4b955c9f5364584e3bf11c93cf5739c51e7db94cdbe"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "b7e508dd13eae73767915c6762ae1fb44cdfa24d5d8a3f0c02da9da7f88847cd"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "defb95f0b09be23f13d0651e96243620dd2550572e80d4fb0fb973e292a22aa7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5c106846ffef9ff84f1072035700e8e20bf3d5e31c1744e9faeacd5692f12e20"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "59a4eac55342ba506d76b2c41844fe9fcc92c158079df9d30067c910a5501ac0"
+        }
+      ]
     },
     {
       "id": "asia-ai",
@@ -4449,7 +6787,41 @@
       ],
       "max_slots": 7,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "hedge/runtime.yaml",
+          "sha256": "ef79a10d4f34ae878dfc0788cbcb3d447f74930d03f9d6035d55ebb6f570fd63"
+        },
+        {
+          "path": "hedge/scanners/scan.py",
+          "sha256": "9f257a306407af83875609e41c130b854d1477627c474b8185e38c3aa7857678"
+        },
+        {
+          "path": "hedge/scanners/scoring.py",
+          "sha256": "24e2f668cfb54cf95f2d56d5e669f5c7ad6ecbc98e25babaa1b7a9a4f463dd5f"
+        },
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "be1f6612bdd693a1633656fccef7a13bf3169d27f00ce0bba4f0d6307bba2774"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "9f257a306407af83875609e41c130b854d1477627c474b8185e38c3aa7857678"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "24e2f668cfb54cf95f2d56d5e669f5c7ad6ecbc98e25babaa1b7a9a4f463dd5f"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "8616f248f477f9f95e05332c85a6a7465cccb87b3f41b74d24515976aaa7247f"
+        },
+        {
+          "path": "tests/test_margin_pct.py",
+          "sha256": "6a2752a84456f6640eff3f84839e517a319a3520e63c6fba9379102eb0c06fe8"
+        }
+      ]
     },
     {
       "id": "boar",
@@ -4514,7 +6886,37 @@
       ],
       "max_slots": 8,
       "branch": "main",
-      "sort_order": 2
+      "sort_order": 2,
+      "files": [
+        {
+          "path": "long/runtime.yaml",
+          "sha256": "8a8b7cf16bd1b755220e989fa330a7c869cf54be021378f7852b08f6d10a343c"
+        },
+        {
+          "path": "long/scanners/scan.py",
+          "sha256": "bc2337911d116957a18ee00ba4e09627ec51b06a63d17201532176d6e39cbd1d"
+        },
+        {
+          "path": "long/scanners/scoring.py",
+          "sha256": "1cefaaef101958fa515508bccf1cd6aeadfd8498a24d1cdcfe539704ced2fb13"
+        },
+        {
+          "path": "short/runtime.yaml",
+          "sha256": "8bf4152788b35a4bc709a328e13460c101314e917141c27614dc3d2524617e9a"
+        },
+        {
+          "path": "short/scanners/scan.py",
+          "sha256": "bc2337911d116957a18ee00ba4e09627ec51b06a63d17201532176d6e39cbd1d"
+        },
+        {
+          "path": "short/scanners/scoring.py",
+          "sha256": "1cefaaef101958fa515508bccf1cd6aeadfd8498a24d1cdcfe539704ced2fb13"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "b0d468f03f7503ed8715932729648e0e3d0923dbf5466ffb0b60051cdc417ee7"
+        }
+      ]
     },
     {
       "id": "caribou",
@@ -4566,7 +6968,37 @@
       ],
       "max_slots": 8,
       "branch": "main",
-      "sort_order": 3
+      "sort_order": 3,
+      "files": [
+        {
+          "path": "long/runtime.yaml",
+          "sha256": "a7791717f10c417f9e1ee6c2bba35f535ed755763f98d71c20c34d30e22c4b40"
+        },
+        {
+          "path": "long/scanners/scan.py",
+          "sha256": "de5136ed3540acc98a15f13acd41e4d7fb6c640b01a265a157e5cd672c8c3deb"
+        },
+        {
+          "path": "long/scanners/scoring.py",
+          "sha256": "ae7be3fa1acdada898c6a257e186e682176e54c3e60e2fc9e14746ec1131562f"
+        },
+        {
+          "path": "short/runtime.yaml",
+          "sha256": "e50a5ca22c719221a327094e31ac8b3f25214c25c9f88a0ff0d9daca2dbe1a54"
+        },
+        {
+          "path": "short/scanners/scan.py",
+          "sha256": "de5136ed3540acc98a15f13acd41e4d7fb6c640b01a265a157e5cd672c8c3deb"
+        },
+        {
+          "path": "short/scanners/scoring.py",
+          "sha256": "ae7be3fa1acdada898c6a257e186e682176e54c3e60e2fc9e14746ec1131562f"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "4b3d412d51377242fbc3508d9108040baa5f5cd3e12739aba8d4d417b60196a8"
+        }
+      ]
     },
     {
       "id": "cougar",
@@ -4632,7 +7064,41 @@
       ],
       "max_slots": 8,
       "branch": "main",
-      "sort_order": 4
+      "sort_order": 4,
+      "files": [
+        {
+          "path": "long/runtime.yaml",
+          "sha256": "cc774f594114f07f68bf8f64e6f3291b0623edd108c2291c4e286952429d9951"
+        },
+        {
+          "path": "long/scanners/scan.py",
+          "sha256": "9e7b7291d727e8ddd478a6ceccb9f62b981e1eae813ddf03ce3eef50144dc985"
+        },
+        {
+          "path": "long/scanners/scoring.py",
+          "sha256": "152eacf7e1e410d697494da30fef4b36f7aeac48c41dbcc755ef08f6eb06f4ad"
+        },
+        {
+          "path": "short/runtime.yaml",
+          "sha256": "01c791b90a59cbc890128a2ef35e5549181e4c85d10dc20b66924ddb595fbc4d"
+        },
+        {
+          "path": "short/scanners/scan.py",
+          "sha256": "9e7b7291d727e8ddd478a6ceccb9f62b981e1eae813ddf03ce3eef50144dc985"
+        },
+        {
+          "path": "short/scanners/scoring.py",
+          "sha256": "152eacf7e1e410d697494da30fef4b36f7aeac48c41dbcc755ef08f6eb06f4ad"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "4e4353840654ff8abdaede938fb533baa1fdc51db8318cafffc21fc83bf7e2fa"
+        },
+        {
+          "path": "tests/test_margin_pct.py",
+          "sha256": "63d91a11c303348aa81fd0265e1ad41b219c36bcea0adc57dc53cd85cb90ba8a"
+        }
+      ]
     },
     {
       "id": "dragonfly",
@@ -4683,7 +7149,37 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 5
+      "sort_order": 5,
+      "files": [
+        {
+          "path": "btc/runtime.yaml",
+          "sha256": "38655a0fe1c39c4fa78b08032dbe5f422e2ceb5580860c8051d9b44323d5533e"
+        },
+        {
+          "path": "btc/scanners/scan.py",
+          "sha256": "2a4772fb40716cc3220d44aaa6dcfe6da48842c1c420de6302d270bdf7f13827"
+        },
+        {
+          "path": "btc/scanners/scoring.py",
+          "sha256": "a94784addfe087c17b7be99eeaf0bb242cf07d21ff5d4d88ffba56a2d7e61918"
+        },
+        {
+          "path": "hype/runtime.yaml",
+          "sha256": "c687476636dd34aa98a827bd4d139704e1e760f5c0a326655b2cfbe74fa44b73"
+        },
+        {
+          "path": "hype/scanners/scan.py",
+          "sha256": "2a4772fb40716cc3220d44aaa6dcfe6da48842c1c420de6302d270bdf7f13827"
+        },
+        {
+          "path": "hype/scanners/scoring.py",
+          "sha256": "a94784addfe087c17b7be99eeaf0bb242cf07d21ff5d4d88ffba56a2d7e61918"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "dc731cb177f0172e5ce4a3aa5baf10ea0652e48b27ec485982256be977b8cd50"
+        }
+      ]
     },
     {
       "id": "dugong",
@@ -4743,7 +7239,29 @@
       ],
       "max_slots": 10,
       "branch": "main",
-      "sort_order": 6
+      "sort_order": 6,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "130336422c93a4318bff798c9c1745144094179d626801fb919231ba4ad5a335"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "25bcbc349fa0861049773cc462e6b46bef1f7337b40e43745074cea474e9e40c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "5e83e2b4a8749a2b00f50f3a5bca01b8a7d032435fac9b5950e7b76a51528675"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "75732d11f2cd2620ad89cc28040f89eb3738f89912a00590cf32c11c0e23e58c"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "408894aee164ca594f26ca208b38121cd1ad958d63bdf0c0a7f7be8756f9bb7f"
+        }
+      ]
     },
     {
       "id": "eel",
@@ -4802,7 +7320,37 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 7
+      "sort_order": 7,
+      "files": [
+        {
+          "path": "long/runtime.yaml",
+          "sha256": "fbc7b2073a490afd6d8e566d58457896f8212de50bd06886534a30ca1dcabe26"
+        },
+        {
+          "path": "long/scanners/scan.py",
+          "sha256": "861ce90195b752b9ce181a1c5dc9c606573cc6a59958b69651e948cb137903c3"
+        },
+        {
+          "path": "long/scanners/scoring.py",
+          "sha256": "3c3dbb31937fc271283f52b813f01e44e6f69ff6e4e23417e9d8e7583986cc95"
+        },
+        {
+          "path": "short/runtime.yaml",
+          "sha256": "c03fe20658187846a52df3815669b59c911c222a56eac3b9a89d9593afc20d89"
+        },
+        {
+          "path": "short/scanners/scan.py",
+          "sha256": "861ce90195b752b9ce181a1c5dc9c606573cc6a59958b69651e948cb137903c3"
+        },
+        {
+          "path": "short/scanners/scoring.py",
+          "sha256": "3c3dbb31937fc271283f52b813f01e44e6f69ff6e4e23417e9d8e7583986cc95"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "f90beade434a94f602e2ea4f174a1930a7dc446ac860ea43e7391ced06c2efa5"
+        }
+      ]
     },
     {
       "id": "gannet-duo",
@@ -4873,7 +7421,33 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 8
+      "sort_order": 8,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "16842a4bcf19c7b4024f9aa41b197cd4d75b54e6b2f5900dbebc2e34415a17e0"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "4eb94dd4cfd30609a21404a54939e9aec61a0dc867d606169d402b05ef251a96"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "1ecc62a09440540fccc2413921590c4f7e5a2e8e2017e459826ea767d16cd0e8"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "a91073ad4d6f11bfe5101db98fd808e69ad669bf43013a68201132c0c360bd6c"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "dc9e3a355603926e1f79ded96edcf2956703a70704062b474a6d7aef4f0b6c1e"
+        },
+        {
+          "path": "tests/test_gannet_duo.py",
+          "sha256": "312253a6b0ea0a822764481a9790f29694d3ccf5ebc18ded55ebbffe6d7614f7"
+        }
+      ]
     },
     {
       "id": "gannet",
@@ -4947,7 +7521,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 9
+      "sort_order": 9,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "062b82de5fb46f528a6ae72c923f6903c49dadec193e6815fccb2d7d1fd1a6d0"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "4eb94dd4cfd30609a21404a54939e9aec61a0dc867d606169d402b05ef251a96"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "1ecc62a09440540fccc2413921590c4f7e5a2e8e2017e459826ea767d16cd0e8"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "391228b3c5e7898c26f1bc9f933c3068d4f5c82c9ec176c6ace44bc5fa168ad6"
+        },
+        {
+          "path": "tests/test_gannet.py",
+          "sha256": "9d96602c18a905212a2ac1b63c7df15a0bd47198dbdd2ac019a6e20e91984df4"
+        }
+      ]
     },
     {
       "id": "kestrel",
@@ -5010,7 +7606,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 10
+      "sort_order": 10,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "d8c634ef75c7ba9031c0aad14fe288607b66ad5a1a7b11bbd2268c1c835d82e4"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "24076ecd99317e5e7668e88c20142d8ffbd997ca557304e5ff034a224dc8ac35"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "c5e9a3554cf19578bb0d73b45bc13bd7803a5a6c147e1e022504f01a7dd80b7d"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "bda365e42a8512bd91d6bfc81e5e1d83f71e968f6bdab0376a2d0d88991d0cfc"
+        }
+      ]
     },
     {
       "id": "kinkajou",
@@ -5081,7 +7695,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 11
+      "sort_order": 11,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "e64be2e89193ac3cf300adb254bb617510bee23c476902414fc7a290c412a95c"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "59a2ec776a36e8d8cd847103a78f39dffdfa0bb6f664d872a9350061b4b8111e"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "5e4a625e1611f5e1c256b109653b6e12e97911812eefd793b7853d69c9cba131"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "8e641e58d52a69fc76cf1adc12d1675ad30e66045d68c5b3eecfb99da6c69720"
+        },
+        {
+          "path": "tests/test_kinkajou.py",
+          "sha256": "fa1727737f3717a89be2a32943635d93674aa3bb74abef8bda8d9e112778531c"
+        }
+      ]
     },
     {
       "id": "kite",
@@ -5137,7 +7773,25 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 12
+      "sort_order": 12,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "6a8880b17dbbeee0172b37a32c2afc92a207cc4dec9ae78ec3042290cf95e505"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "0b26796d0091b775adcc14f6bcf798d69aff85f577355388e069ba292346f0d7"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "81eb18e1084b904076100c7db582dd4e9fe070431e74ddcffe526532189f1b81"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "e28f858f2f04e9eca19fb20d717b106f65cf742eb1378e5e5cf49fc2eda0bbab"
+        }
+      ]
     },
     {
       "id": "kudu",
@@ -5223,7 +7877,29 @@
       ],
       "max_slots": 11,
       "branch": "main",
-      "sort_order": 13
+      "sort_order": 13,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "805ba9c3baa6052465e111431a05b78cd9b96a726a344969b4cc66a66293b526"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "40170a7d5bbe176c0c2246a1f9d506f187b824ff3b769bbab24bb7769ed45239"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "736d0018235298b63eb804f41c2e071c2c318554ee1adb5c76090cb0dd6cb11c"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "b41e569c19087410c85102704ca6584fa223414585f8a50290261d3b27ad0936"
+        },
+        {
+          "path": "tests/test_kudu.py",
+          "sha256": "c10887f429df5c956b3dc4f9391ea23809d8fb46971cca43a925e17879c99315"
+        }
+      ]
     },
     {
       "id": "lion",
@@ -5314,7 +7990,37 @@
       ],
       "max_slots": 9,
       "branch": "main",
-      "sort_order": 14
+      "sort_order": 14,
+      "files": [
+        {
+          "path": "long/runtime.yaml",
+          "sha256": "f7bfbfede4465069731e276f2b650f259a1528c292fa556f4956691f6f4ef388"
+        },
+        {
+          "path": "long/scanners/scan.py",
+          "sha256": "eccd82721491a53bdcfd1160db4d5d81ebbb9998fa6d95e40dea9964d80bb665"
+        },
+        {
+          "path": "long/scanners/scoring.py",
+          "sha256": "a4a01c3fd96421748dc6f69f256cba6f837b60d9050100b9f095b9e670c191fd"
+        },
+        {
+          "path": "short/runtime.yaml",
+          "sha256": "8a6ffc24b19d92bacfe6cf7f9784e32cf7211f0047a52e33876605768a1d738b"
+        },
+        {
+          "path": "short/scanners/scan.py",
+          "sha256": "eccd82721491a53bdcfd1160db4d5d81ebbb9998fa6d95e40dea9964d80bb665"
+        },
+        {
+          "path": "short/scanners/scoring.py",
+          "sha256": "a4a01c3fd96421748dc6f69f256cba6f837b60d9050100b9f095b9e670c191fd"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "cc2c01639c135c565e437cff994c68a772891f7236d4e88e5bffaba8e71258ba"
+        }
+      ]
     },
     {
       "id": "manatee",
@@ -5373,7 +8079,29 @@
       ],
       "max_slots": 10,
       "branch": "main",
-      "sort_order": 15
+      "sort_order": 15,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "661b7df4ec28795b18e18c07a9153b14b630101885e07d3a2f0d76f51904c9ea"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "2d3c24dfe8e2daf518beeb1c38f08bf06b26993e6012b8a7c824dff08850d8bd"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "d67c1b05969c5f18da87f513529bdcfe9330bea235f919b33ad109077e83bd88"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "d2abb2ad9ea2577b3bd80cd92b807aea6601f0dbee741082dfbc6a8475100072"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "9beb5de586809ff22cc161aab75a5caf007883a610b6340aa81112a3442af3c7"
+        }
+      ]
     },
     {
       "id": "mandate",
@@ -5438,7 +8166,25 @@
       ],
       "max_slots": 8,
       "branch": "main",
-      "sort_order": 16
+      "sort_order": 16,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "ede5b8c2b4948526445ae60be2fc61d6df8391f7c2a8d9ed14c8eb911cffffce"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "7e8f9f89cec827ab49ece026780a4ce899b438b40675aab2a58d865582ad078e"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "d744d614554251dbb738f4f2018643e1fd3fecdea611f7bdb5d81c4bc1aab0e6"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "e79e5221dafcd2680ab69a00e008d3333c55338bda48812f48333000b6df0c56"
+        }
+      ]
     },
     {
       "id": "mongoose",
@@ -5498,7 +8244,37 @@
       ],
       "max_slots": 7,
       "branch": "main",
-      "sort_order": 17
+      "sort_order": 17,
+      "files": [
+        {
+          "path": "long/runtime.yaml",
+          "sha256": "38e5b2364bb70109fbf9301773dc26a9aad926e7fbed3ae9a6b5d4f6755d60da"
+        },
+        {
+          "path": "long/scanners/scan.py",
+          "sha256": "7583817dc27e6330292e37c82bdf42b04931cfbefce7e482865207edb41b6be8"
+        },
+        {
+          "path": "long/scanners/scoring.py",
+          "sha256": "191103fbeeca2baa63dc271d48642b7c4f59476fa64bd2c99f6175cfd03d7441"
+        },
+        {
+          "path": "short/runtime.yaml",
+          "sha256": "545fa2d4235da986bc9d269070f1976cd2ce6cc7252009b59393b5a207cc2078"
+        },
+        {
+          "path": "short/scanners/scan.py",
+          "sha256": "7583817dc27e6330292e37c82bdf42b04931cfbefce7e482865207edb41b6be8"
+        },
+        {
+          "path": "short/scanners/scoring.py",
+          "sha256": "191103fbeeca2baa63dc271d48642b7c4f59476fa64bd2c99f6175cfd03d7441"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "832011896dea68a70cfae6178e8f398aedc4a553aa089a629e69f4e67783badc"
+        }
+      ]
     },
     {
       "id": "ocelot",
@@ -5565,7 +8341,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 18
+      "sort_order": 18,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "c3bbc1f773a32d874a04fac0ebcb0cc64ff983ab1891ab7933297da0ca489cd8"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "19893ad21421fc28432848cd586018b043a5cb93fc8cf04ba1bf6a23e07f7e8b"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "438521d2de47b4313c68d2a6b5ec006f73d57d6b895ab968d9f740a5b6bc9ac5"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "ca7c3a7614fb1989499f95b49da4f597803034783909020480d31b44a642036e"
+        },
+        {
+          "path": "tests/test_ocelot.py",
+          "sha256": "e3fd9237fd589b84121862794e2583018e588d735126ae24b2fbef2e5e32d792"
+        }
+      ]
     },
     {
       "id": "ox",
@@ -5627,7 +8425,41 @@
       ],
       "max_slots": 14,
       "branch": "main",
-      "sort_order": 19
+      "sort_order": 19,
+      "files": [
+        {
+          "path": "ballast/runtime.yaml",
+          "sha256": "71d0b57ef045348d082438680c86b05af7bb8b153e4456b3869c549a74c01dc8"
+        },
+        {
+          "path": "ballast/scanners/scan.py",
+          "sha256": "75ebefd2014767f62bd4df54585b266d35bc479dd4633b48eb107a2be60a28f4"
+        },
+        {
+          "path": "ballast/scanners/scoring.py",
+          "sha256": "1993ca16a4fa66d1c8c7b2d87b3b27a686e4d58813ba7298c707810b7cc0a484"
+        },
+        {
+          "path": "core/runtime.yaml",
+          "sha256": "87556d3ec8072045c8f05dedc45dc296dbe6bce69ebf4bc5d00c4ad973894421"
+        },
+        {
+          "path": "core/scanners/scan.py",
+          "sha256": "75ebefd2014767f62bd4df54585b266d35bc479dd4633b48eb107a2be60a28f4"
+        },
+        {
+          "path": "core/scanners/scoring.py",
+          "sha256": "1993ca16a4fa66d1c8c7b2d87b3b27a686e4d58813ba7298c707810b7cc0a484"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "250f56e0a7a1a6b4dd14600e99ccca8fe534e3bd2cab7044e841e9cc3c9e2438"
+        },
+        {
+          "path": "tests/test_margin_pct.py",
+          "sha256": "cde1b15216387d24764d03567eff62ee583a7d3cd5fd9efbbf6bf05299a84911"
+        }
+      ]
     },
     {
       "id": "rhino",
@@ -5692,7 +8524,41 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 20
+      "sort_order": 20,
+      "files": [
+        {
+          "path": "escalation/runtime.yaml",
+          "sha256": "731596eb12189c9fec8beb4357e71c42bc5ca0db1310c5cc46fba803cb5e06dc"
+        },
+        {
+          "path": "escalation/scanners/scan.py",
+          "sha256": "677fb0a55b04765b98fd19b562e3c15524907c937d36115dc57b9dd441a25d1c"
+        },
+        {
+          "path": "escalation/scanners/scoring.py",
+          "sha256": "f026b42608710853aa8df951b50e9e048512aa9cb001cc06959a54653e5d7d1b"
+        },
+        {
+          "path": "hedge/runtime.yaml",
+          "sha256": "701b84bc5716953a479eadbded662e19d3c57517277987ba3b17631a5a3c52ad"
+        },
+        {
+          "path": "hedge/scanners/scan.py",
+          "sha256": "677fb0a55b04765b98fd19b562e3c15524907c937d36115dc57b9dd441a25d1c"
+        },
+        {
+          "path": "hedge/scanners/scoring.py",
+          "sha256": "f026b42608710853aa8df951b50e9e048512aa9cb001cc06959a54653e5d7d1b"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "73c307beb3858eb449cf848ecb9366dc95b0cb8a5a572aa7ce589edd5d6dbf69"
+        },
+        {
+          "path": "tests/test_margin_pct.py",
+          "sha256": "1082f0c0128cbbfaa3e44f7ef2538e4d88da8738ef5220175f1157d6e4389580"
+        }
+      ]
     },
     {
       "id": "scorpion",
@@ -5762,7 +8628,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 21
+      "sort_order": 21,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "503c439cfe183c288bd61dfdc20ce0b58ad6323609c740153f97701b9a9c8565"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "83f8689ace982b7cbc610dc4966b081305cce4f5049ade8f8c95f2874230dde9"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "dff03604cae64cbb0d279662b48ed02d4a697923ee742e9702edfa36eeba3ae1"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "4335f4e9577c17044b74ea41c40d52c2de36f0f4ab8feaa6d78f26f54004a856"
+        }
+      ]
     },
     {
       "id": "spider",
@@ -5828,7 +8712,41 @@
       ],
       "max_slots": 7,
       "branch": "main",
-      "sort_order": 22
+      "sort_order": 22,
+      "files": [
+        {
+          "path": "scalp/runtime.yaml",
+          "sha256": "b1b73c9535c88a6011c3e550fc8bbb65f87fb8afb9ec6fc78f375ad68d6d596b"
+        },
+        {
+          "path": "scalp/scanners/scan.py",
+          "sha256": "9e01dab640d2775df2fb91cb84c1816f525036073114af3022307a95b1834ad7"
+        },
+        {
+          "path": "scalp/scanners/scoring.py",
+          "sha256": "45a141b2431a64bd3865fc2e1843d32900bb34f80cea934af1e6798a4724d4fe"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "05f8b28f9cd1966aef3f1b8df94c408584ae6106b01a44529238bd2ecf24f8d3"
+        },
+        {
+          "path": "swing/runtime.yaml",
+          "sha256": "72fed69cae35622b174babdfb7cd5085dc9949cf4f5002153687092ae1d980f2"
+        },
+        {
+          "path": "swing/scanners/scan.py",
+          "sha256": "9598aeaa168c20d3f5312053d038b39542d09270acce9e534a854eb1f35854af"
+        },
+        {
+          "path": "swing/scanners/scoring.py",
+          "sha256": "27e0a94a1b29b36b15f77d8a7c895ff496d15f8f4584410a72da6033127b5788"
+        },
+        {
+          "path": "tests/test_swing_xyz_key.py",
+          "sha256": "c0b3e781230da4c3d3f348477e29892ce20151f5333766004a286efddd78119a"
+        }
+      ]
     },
     {
       "id": "thesis-fund",
@@ -5888,7 +8806,29 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 23
+      "sort_order": 23,
+      "files": [
+        {
+          "path": "main/presets.md",
+          "sha256": "4549c2f6ee3acf531d61d3a12ab099674fecf76bfb4044c62ed5f6e0817446a3"
+        },
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "fe6b905f0f155324124742e419da5ff4e1b27624f84398abc86680798b2dbb5e"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "21bb71b024c0e561d5706e2ea5387a34515bf57692b7e95d209a06d731236d36"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "e65b0d37fe1b2bf344a0e7dfef33efa636a4c9f88f5306bd346d4a968ccff8b7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "fc077d71fed8db3592a82c3569e9e482ad2577c012d2976ae651dee07ff36a50"
+        }
+      ]
     },
     {
       "id": "wolf",
@@ -5951,7 +8891,45 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 24
+      "sort_order": 24,
+      "files": [
+        {
+          "path": "risk_off/runtime.yaml",
+          "sha256": "92fa38995af1482fada324164540a77ff212542947c3356d4d72059c1c297c09"
+        },
+        {
+          "path": "risk_off/scanners/scan.py",
+          "sha256": "df9ba8b27a6a3eb81016944e43971056ca87b701113dd2495cc5df6155781cfd"
+        },
+        {
+          "path": "risk_off/scanners/scoring.py",
+          "sha256": "36d6b7bcfc1e85ccc3b3da4496a1d6d8bb1836bfbcff1fa2210986e7bbda64ba"
+        },
+        {
+          "path": "risk_on/runtime.yaml",
+          "sha256": "af492e4e408bc7e5ddbd244c72fbb2ef84f6c33c469601261a9d2f1b290a4ada"
+        },
+        {
+          "path": "risk_on/scanners/scan.py",
+          "sha256": "0a0902ae03039703d59d2757d8ff8b5788992a1ef33cec9d1dfa798946373595"
+        },
+        {
+          "path": "risk_on/scanners/scoring.py",
+          "sha256": "36d6b7bcfc1e85ccc3b3da4496a1d6d8bb1836bfbcff1fa2210986e7bbda64ba"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "f9d16730588571cd8834c87daa1cdf84a810ce0ad202de4567165b96deb3be50"
+        },
+        {
+          "path": "tests/test_margin_pct.py",
+          "sha256": "4505e632c6ce8ea189b86a826cc8740793fb3abd3833a9140225479da6be931d"
+        },
+        {
+          "path": "tests/test_regime_and_scoring.py",
+          "sha256": "c1a1a285410a235f18ce421e6669d089033bc564941d15d579c2a88ef7f8370c"
+        }
+      ]
     },
     {
       "id": "yak",
@@ -6022,7 +9000,29 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 25
+      "sort_order": 25,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "7aeecc92548e2e02b08bfe8c455df8080f4e7e87297e0cc58b2a90ce039f2357"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "717192c7d7cb2f1a4a395d9e16493f5e058c9104fa20d5bb7ad49b7499373939"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "5487548c309b9fec2e35242e30a4ad6ef9c4d65d05cf62a85782454e2e25b6de"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "2e4fb1b4aed50cf900fd7143bd14c21ef419d83864644d670adeda8b1999b94d"
+        },
+        {
+          "path": "tests/test_yak.py",
+          "sha256": "84b29bfd4d8c9ea620e493b22f8cd97d0142ea14cbe1a1c8d6801d68ffedd411"
+        }
+      ]
     },
     {
       "id": "aegis",
@@ -6088,7 +9088,33 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "dbfdb567df094d7bdc464ad1ae09b1c321e6cf5a2b044df01279aa503c096262"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "111e209cd4121f3536792107f4900479860f4b11149995e229aa8ce2994dc9a1"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "15501fa991be06c448942a737752cae71015ac98cd4247b9e8aa3a767c1950fc"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "4a38b91187f7abe0ac9c9c1eb7e6885d99429edbc78c76d8b6c5e73a1e77daa2"
+        },
+        {
+          "path": "tests/test_scan.py",
+          "sha256": "ee6e1af3d78e4acfca9270b30c48de048ba2734f4c78022f6082e28b26566eeb"
+        },
+        {
+          "path": "tests/test_scoring.py",
+          "sha256": "cd22e6b17a1dd8ec934a3dc27a0849977411ef8bef63fef08b562e4cbb1c8ad1"
+        }
+      ]
     },
     {
       "id": "coyote",
@@ -6137,7 +9163,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 2
+      "sort_order": 2,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "5281161724c7037a12ba421f18c27b802c02fbc6a673a036db9c79100c5b3250"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "2fa3250cbf65a5a169205e2ee5da45eeb2718f8e2101358a7aa8eb3999f40924"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "af1b080d7ed7f5da8ae0ab6b21cf01d8de7925c76a7f0674786523f0a04254e4"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6bfc69bda1d3e52ed12eb7f114a951c3e6f7c6e272e56317f683ef59559de644"
+        }
+      ]
     },
     {
       "id": "chameleon",
@@ -6189,7 +9233,33 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "d5a6d31dd4c3080e358df8c8855535090246d42af463c65f3055bce973ad9b7a"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "99de2d3cb2ae94af37030f5a10631a61c75dce48bec7f38c7c19d0acbe809f2c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "73c75a195b6734874b938a9bc526f33faadc5efdebfe0da6ca5edf53030fb493"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "73fe6440a6d6dc6a240e6f983e96cb98a4869d18534cabc7e71c303c56af0243"
+        },
+        {
+          "path": "tests/test_lookback.py",
+          "sha256": "35585fbf2d56bab95be5560a6bc66b7b7549c49e6e1d9279682f003877b5dace"
+        },
+        {
+          "path": "tests/test_turning_required.py",
+          "sha256": "9ed1f27dfc260d70078aeb365a32014bf8614a8fb0b0b1c08971390a16513c72"
+        }
+      ]
     },
     {
       "id": "beaver",
@@ -6236,7 +9306,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "c9204ace41812453a3a656c603534815b7541bbe243e47fb71bc511d5496b127"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "4147031236ae1402f82694165a073810bf06f904150065eba6b1faba6927032e"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "2f367aeac025a51fdd9edec8113adfadaae4b48d96abcfd614e290f8a18efd11"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "079ac75e1ae863eb9932b32ac379b2f2562e61a2505f01562aa8eb2d3b5250e2"
+        }
+      ]
     },
     {
       "id": "bobcat",
@@ -6298,7 +9386,25 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 2
+      "sort_order": 2,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "a06dc1f8787b13e69d56482c722fa9adc9c3b401e26675557dbdab211b52a876"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "9339bd622bf5c028eb72edb9bbbcd98120de73c389a07f0a5f9c04b3a252f5d5"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "f86d429e9e0b938efd27abc1a31a31ed5dca992cacc322ed5f530284284b060a"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "ec63607d7e23382c9954e5dfa4d8ccd2c7e5c5e18efa93fae6222017da5932d5"
+        }
+      ]
     },
     {
       "id": "dire",
@@ -6347,7 +9453,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 3
+      "sort_order": 3,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "7b6c19c480954c4c632bb14e630bd91afc6aba7cbeb957efbca62d16e08021e5"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "181da8b294723b1f4e42ca2342886077a09d231f4856c784744a76dce3969883"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "e54365ad111eaec7c6d5d324704a31b9cf9a9451bb955707249ab5bd36739ee5"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "3c9c6c44eccd73ef269fbf2add0ae1ce00c55361466593c3ef515afb36b75c5b"
+        }
+      ]
     },
     {
       "id": "gecko",
@@ -6395,7 +9519,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 4
+      "sort_order": 4,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "35caa7056a8097aa0a1040eb5c3fb409f5abb3167c72f007dc9b9bcc7cf94a74"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "415f840bc060199c29520148595e83b3016170bae02ffdfa0189f579625d9c96"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "9a8647f9e4cff7762dffa0707cf15213c809ef1619f1ec4fca6c347bd7f63931"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "84d0f2e056912c881cb76bf2737481db292567f7fc9fe2e875611dc5622df037"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "e94cc81ca8e8f6dba6037bc886ef89d21805d69a90365c2c59872f7e75380d86"
+        }
+      ]
     },
     {
       "id": "grizzly",
@@ -6442,7 +9588,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 5
+      "sort_order": 5,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "bca8cea9af4285cdeda7a48d2f3c191385f4fd510c9428b6725579530404711c"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "adb4fd4b462f63daf37aa3c41cd27f118b1737797ba4ad8c2415d560fad7ab75"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "4e67dbc5e9bf64591e0883bbbc63e69ce7b6be2844b13111ee456f0e37cb6b9a"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6d180315dbacb70079380128265af5c686d9340b71b465ea90df28a86ffe77e9"
+        }
+      ]
     },
     {
       "id": "grizzly-wild",
@@ -6494,7 +9658,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 6
+      "sort_order": 6,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "595ace7cbea8307d9527ee425c32f40ee6e38f22fb3677bd71647c11125c64ac"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "adb4fd4b462f63daf37aa3c41cd27f118b1737797ba4ad8c2415d560fad7ab75"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "4e67dbc5e9bf64591e0883bbbc63e69ce7b6be2844b13111ee456f0e37cb6b9a"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "8a63c9100c0d730ddc5cc21de0f5414b3e0c1d17e8a7cf157ee2ad842fb6f935"
+        }
+      ]
     },
     {
       "id": "heron",
@@ -6540,7 +9722,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 7
+      "sort_order": 7,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "72d6c7da42f6aeb0d5cb7ed4d2c4d1c489b98534eef49bd7488fa5da36819634"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "51922a08ed6ccee6a36ff507fcd77966fb125d1d8eec0398519a97789bc8f76e"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "8054ca9d40aea25806758069102125c2ca565d21ae17343375b574179a528eb0"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "107eb6989255f5107cc3bbd96c1337e99627b72a468852b23508307cc6554551"
+        }
+      ]
     },
     {
       "id": "hummingbird",
@@ -6586,7 +9786,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 8
+      "sort_order": 8,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "eb235213039b624d3f4a19a5bcc01665695603dd8609ac213d1f1e6d50f4d4f3"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "6267f84d1b7e26bf753108a820bcd08323e70c0412826645ecdba2ef15ec34af"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "0f3a817d091c9dff5b305240936ba8f09587e31fae5a45965f095ccebe4851f5"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "2dfb0072431a99d86d90364c99222fa3c7d05bd1aafe5426fdbe26ef03cca700"
+        }
+      ]
     },
     {
       "id": "ibex",
@@ -6650,7 +9868,33 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 9
+      "sort_order": 9,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "05dc5b15cc18b14a5cbffe574e446d4df3ef87a22be7c7693383cddf92c5d9d3"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "b8179ddb3739b07f16a21659d4070cce608ed2fa5cf529c84d1af8751331efd3"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "7fb624b56b7df8ca65a2aed1ae871c6f56ac5c214b1d3da09492ec859f8b89d7"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "c8b450118213d597bc4233b8f08719e41b30db7874e5cab363c2c8e8f34ffba9"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "9a752a71bc7e3a1531895e905b3532b6e9cc2949328fcef41992dafa1b003125"
+        },
+        {
+          "path": "tests/test_ibex.py",
+          "sha256": "abc18a2b997542c2f7d437627171d086493afb24ad92f55e73d9d57e2fbfebe6"
+        }
+      ]
     },
     {
       "id": "iguana",
@@ -6701,7 +9945,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 10
+      "sort_order": 10,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "7b3b15bb9397234962e41954fe4048fbcfc657e9defda3934ae351afe31aa959"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "776a29d031ecccca769c062961386b64ef1ee62c2592f9d7c4afe07b1a438f7f"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "bdd5f6889d3c394207b61ba6fc57b7921b7540088d01499170d2742ba941bcc5"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "ac62ffef2a3120f99f3a7a7df75280e1108773339039ccb940f7527c6acf92be"
+        }
+      ]
     },
     {
       "id": "koala",
@@ -6752,7 +10014,33 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 11
+      "sort_order": 11,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "74006cf38b2671673617b1d8bd378d63cb8b6ff6e55b342f4b07a890b1586fde"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "6a572710ccf6f036694e2609717085f736507589aa757f0865e837df01ce860e"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "3ec8c2a26dfd807ef58b0ded7c05de826b18bfc5d50923649fd883f24e611b84"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "1704e075e7e304008e5e8797f67ebaa030f21aed7c8e764aa866309d8d9920b3"
+        },
+        {
+          "path": "tests/test_asset_case.py",
+          "sha256": "80f2cd6194b90e54095702433bce294cc2cc715077bd44032a108f74d4dea70a"
+        },
+        {
+          "path": "tests/test_koala.py",
+          "sha256": "848ff72eee57603bf84d7b9b1015bb125d1a07a85189a0541ca6ce76cfe1c375"
+        }
+      ]
     },
     {
       "id": "kodiak",
@@ -6798,7 +10086,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 12
+      "sort_order": 12,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "6cd93eb874007bcd1d0e8153dcee863f0be6d24019c7339a57f5c71dcd536be1"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "bd305086e3af564bd2bda1a0f24a508151191b6e45748e909044678121ce5550"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "b0a0dfb64887de72df141d4fc30f24ae1d6aba8e8a897e35f8c10e491f1a6ed5"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6e5ef043c1eb3d98bb7fc0bca52904dcfa9121935f30d16976a1997a1ddb459b"
+        }
+      ]
     },
     {
       "id": "manta",
@@ -6854,7 +10160,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 13
+      "sort_order": 13,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "b26da0ba2904c2619864c4528190fa4fa3426152f9d655ec921ffdc63f663016"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "4bcab85bed6d7915bbbc3d0445090b36d312ad9e3264c05d27f009e9bef4344e"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "6e009967041a84e433d51bfd6e08a289b9ba87610acebab40493b3a863b79960"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "43da8512aa654bb54d30e1ac684b585fa8af81e9b3949467abad33f875edd53d"
+        }
+      ]
     },
     {
       "id": "mustang-sp500",
@@ -6921,7 +10245,33 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 14
+      "sort_order": 14,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "fa6251ea23e734730cb37364d8152e139e3d8c615ea54f9e15f2a8b4feca9e69"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "ad0d08e4666e45776fafbb6ce69200c493145300fdc12cf6d3f9a42d84751ef2"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "e5665806b1ea3abb79a56322de851ad496028e4d1be88e7c54feac4514d4a956"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "2eab4b5c6e8ab682df5ce3f9360da93c88d560dd8ed7fbdb999ec509a526b900"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "8e577e958731f19ad58157704e506317718d027f1dabfb243c479a289f689974"
+        },
+        {
+          "path": "tests/test_mustang_sp500.py",
+          "sha256": "81c81c1fb991d3af2ce0d636096408a6dd3da342eb21aad6d74c6a88b03a7b24"
+        }
+      ]
     },
     {
       "id": "mustang-semis",
@@ -6981,7 +10331,33 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 15
+      "sort_order": 15,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "38ba0e1f2a843a6c8008df3664b931e510c3f039cc699f7dee1b29cd342c96da"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "ad0d08e4666e45776fafbb6ce69200c493145300fdc12cf6d3f9a42d84751ef2"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "e5665806b1ea3abb79a56322de851ad496028e4d1be88e7c54feac4514d4a956"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "4dfecc33d14e284202aaa40a23afb208980ae19245521fe494e4bbb13e945a85"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "286d0a68125dcc9bd2309eff424f5b7e284d6b8108cd3f04679ea3b0f8c24dd1"
+        },
+        {
+          "path": "tests/test_mustang_semis.py",
+          "sha256": "f9bf08668ca844f5d82e41673b6cd6a7edfb3a8c326d2aa72ac5975cacde2edf"
+        }
+      ]
     },
     {
       "id": "mustang",
@@ -7050,7 +10426,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 16
+      "sort_order": 16,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "f69b759447cf929ed5d63852ed693dad9e9b8c9f44b3ff55599ab3952c1b2b30"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "ad0d08e4666e45776fafbb6ce69200c493145300fdc12cf6d3f9a42d84751ef2"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "e5665806b1ea3abb79a56322de851ad496028e4d1be88e7c54feac4514d4a956"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5b30961eb6a07509bd058c2690d64a7c7d12e3e9d806680720877f06c46e4a10"
+        },
+        {
+          "path": "tests/test_mustang.py",
+          "sha256": "131a0374b76f7b6385a3afb6cc2f01453ca8c36e48af0dbdad3b62043e0c61ed"
+        }
+      ]
     },
     {
       "id": "polar",
@@ -7097,7 +10495,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 17
+      "sort_order": 17,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "4f74544470860d4b95cf6aeb6f4161b5daeb8789481e331f620ef2b4e5b80511"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "9b410cf5a4a6ef339e4f88a45eac3e563388923db42a3d6178559052696ca74a"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "c4abbe28e5e50f522050815141eae51724f26102fe0d5a50d76865998763500c"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "53b96ad9855c404358f32e0918758db39c51afcf6ba259d025a76085a8b2f6af"
+        }
+      ]
     },
     {
       "id": "ram",
@@ -7144,7 +10560,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 18
+      "sort_order": 18,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "eea2d74cab1710b14a9df3de67c10815b4dbea13a50581a49ee7948b609a49f8"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "3486cb1644a44091ce24cecfaaab7101a192f46f9379d005bcef55a831b92d2e"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "3c0c8f4e0d2dd0fde11fcf7a1fba6f3701f6ba7e92d17b49562c38deb8675b7e"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "65d9a6925f18389000f83e19817ccfee45940ec8deb33b56663d11f8b10aa48c"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "86daa99df26ebe00bc6b01a1e96574a2b946efdc3d01f6d5f593d6e92b50f2a8"
+        }
+      ]
     },
     {
       "id": "stag",
@@ -7195,7 +10633,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 19
+      "sort_order": 19,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "5e14622e4b8af711d5bc0216beeeb8f0096ebca548bd1d80b2e4a6348711e122"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "7b754d403534f20fd0661738adca63edaee16e8511ca56300852fe11ac5a8f7f"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "97ef5963f789eab701be00ca709ab97ea7f77716f9b6bbcb04d8eb45ccf1b1d0"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "3aceefbf7108c055c3424c4db62d1e9402091c4998e4a737bedd7722fd482387"
+        }
+      ]
     },
     {
       "id": "terrapin",
@@ -7249,7 +10705,65 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 20
+      "sort_order": 20,
+      "files": [
+        {
+          "path": "strategy.yaml",
+          "sha256": "160cbfe68a3db90b584eaa6be65c61f9292699c7391450cdd810a0c9419272b2"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "0a91add57f8807a6c1b15d1e2940382c22b2603282f0a1820f8ba5deb21f6c18"
+        },
+        {
+          "path": "u1/runtime.yaml",
+          "sha256": "896f0c5945fddda0feba60ba22cc0059dec97e68b8f36f0e281fc66a698f2b34"
+        },
+        {
+          "path": "u1/scanners/scan.py",
+          "sha256": "9852d190f7b2c46d5517076666a4a83601d048f91c0e73d72345ed2b61711221"
+        },
+        {
+          "path": "u1/scanners/scoring.py",
+          "sha256": "69c291b0f111ce8c3e2a486eac144cfa6503f153f6ca53ad2406a0110d8454e8"
+        },
+        {
+          "path": "u2/runtime.yaml",
+          "sha256": "d912ff21a97d3ea35774ccff3a2db68400c009cc407c0c56353828a0344ad02e"
+        },
+        {
+          "path": "u2/scanners/scan.py",
+          "sha256": "9852d190f7b2c46d5517076666a4a83601d048f91c0e73d72345ed2b61711221"
+        },
+        {
+          "path": "u2/scanners/scoring.py",
+          "sha256": "69c291b0f111ce8c3e2a486eac144cfa6503f153f6ca53ad2406a0110d8454e8"
+        },
+        {
+          "path": "u3/runtime.yaml",
+          "sha256": "f6e2c17b6b8e2c3032e73fbd330eb2fc0b9889cf08d7ebc5bc00388178cecb83"
+        },
+        {
+          "path": "u3/scanners/scan.py",
+          "sha256": "9852d190f7b2c46d5517076666a4a83601d048f91c0e73d72345ed2b61711221"
+        },
+        {
+          "path": "u3/scanners/scoring.py",
+          "sha256": "69c291b0f111ce8c3e2a486eac144cfa6503f153f6ca53ad2406a0110d8454e8"
+        },
+        {
+          "path": "u4/runtime.yaml",
+          "sha256": "c43c9036c8410c771c39ea76d39294f1cd4dc61df8f0e18e1b5d1f3de8c0ab72"
+        },
+        {
+          "path": "u4/scanners/scan.py",
+          "sha256": "9852d190f7b2c46d5517076666a4a83601d048f91c0e73d72345ed2b61711221"
+        },
+        {
+          "path": "u4/scanners/scoring.py",
+          "sha256": "69c291b0f111ce8c3e2a486eac144cfa6503f153f6ca53ad2406a0110d8454e8"
+        }
+      ]
     },
     {
       "id": "wolverine",
@@ -7297,7 +10811,25 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 21
+      "sort_order": 21,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "6ddd846f38eeac0041a90202cfb279319450d67a6015b403aa8ea70e19de6609"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "5ad328f92e62a7b4266c27b1d1b30cd44352ac4757c6187a717b6314a583c610"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "ae22707a283d3c2a990767358d924085d1c0cc9066ef792fb26f21804fad7019"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "6d75ab68a29b7a0ea8285ec49580d69be7631f9bb8e3833bc4dba175d858e73c"
+        }
+      ]
     },
     {
       "id": "hydra",
@@ -7357,7 +10889,53 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "core/runtime.yaml",
+          "sha256": "daf66223bb092bf4e9063fd32cbc540c211ac8759e3936b18757b661d20db02e"
+        },
+        {
+          "path": "core/scanners/scan.py",
+          "sha256": "e044b950b03b858657849e14998f91e3169ffc780ffe060b2d87bc9f6af995e3"
+        },
+        {
+          "path": "core/scanners/scoring.py",
+          "sha256": "7fc521e1e29c10bcb4c3fb87a5bd06e5051b35e7db79a2f105318e9262ae0b14"
+        },
+        {
+          "path": "dip/runtime.yaml",
+          "sha256": "5ec935361ddf5ace676a9204141311afb25377a2b0237446d2deed63621cc77c"
+        },
+        {
+          "path": "dip/scanners/scan.py",
+          "sha256": "2c0a5470a3b7e7b96a7df29e81006106b4570c422e201948273734d8b4ff7a77"
+        },
+        {
+          "path": "dip/scanners/scoring.py",
+          "sha256": "e81d53c823ba06a7077b4c004a021d1973dfa789fc537778692019bdf191f11b"
+        },
+        {
+          "path": "hedge/runtime.yaml",
+          "sha256": "b8f65eb9433ed6ddbc98c353dae9c8fd5e1a2e829596b75a65360f381a48f608"
+        },
+        {
+          "path": "hedge/scanners/scan.py",
+          "sha256": "bc43cfb5c6ab4b79b93352b2f62354232525f6b91ca4a5514e66012962d6264d"
+        },
+        {
+          "path": "hedge/scanners/scoring.py",
+          "sha256": "61bc5b727eede6fde7e37b45d9aca945eab1cfdab87832d762fb953a5679348f"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "139f39206f5279e151ff4741e3dda493d9d587024be66cb2cdae508d150275e9"
+        },
+        {
+          "path": "tests/test_hydra.py",
+          "sha256": "44f98e88fa5bb08f2daef80c4c93b5c0d99f807947f35dbb36935285e35b8d39"
+        }
+      ]
     },
     {
       "id": "athena",
@@ -7414,7 +10992,53 @@
       ],
       "max_slots": 4,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "aegis/runtime.yaml",
+          "sha256": "6b58331d1032693303c294485ab25a45520cf2b34fa00e55ed0d911be909e1fc"
+        },
+        {
+          "path": "aegis/scanners/scan.py",
+          "sha256": "d4260316ba98688fb1a465d9be797630546acf86e79d1cc558eefa7ff5b5d857"
+        },
+        {
+          "path": "aegis/scanners/scoring.py",
+          "sha256": "343a9daba949f881b3b9d0d6df64a12160bd3e399ff6f659b82e3ae3ea485515"
+        },
+        {
+          "path": "phalanx/runtime.yaml",
+          "sha256": "55f4985ecacade7d62732cbecd3a83e16609590952890d6e04a96e37c5ceae82"
+        },
+        {
+          "path": "phalanx/scanners/scan.py",
+          "sha256": "6773d7a77afab011309743de0e8791b0630a1e0d0f38a511e7803821fd96982f"
+        },
+        {
+          "path": "phalanx/scanners/scoring.py",
+          "sha256": "8f2a35c58e182d6a0e24f5d5f7bbf60774ed3a5c248096a9b47fd1cd2a1b7b11"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "548de2136237444e74660d3cafc8b90910edda0fb3ab478358dea0c3d2300bde"
+        },
+        {
+          "path": "tests/test_arm_sizing.py",
+          "sha256": "a611e6f5a33754c5e332edcf7fada1567f5628a5feb85ff20f160ab9938828a3"
+        },
+        {
+          "path": "tests/test_entry_gates.py",
+          "sha256": "aca793fbc1bbbdbe55f5c9a12fe4d0641c65fb8e1e4e10633329650f600abda2"
+        },
+        {
+          "path": "tests/test_hedge_exits.py",
+          "sha256": "d005b44605eeeec8e1c70ff25ed6d964289e17b99537b4387c5c92cdddbf8fc6"
+        },
+        {
+          "path": "tests/test_legs_verbatim.py",
+          "sha256": "533fab3213e904a377f24b7d089fd949b949b94d9f7e3335f6b6d571ce3b4574"
+        }
+      ]
     },
     {
       "id": "cuckoo",
@@ -7459,7 +11083,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 2
+      "sort_order": 2,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "dc4eb9a099bad3a6b12292c8685a07065b9d57f5a3e6a00f65753d73c5a15e58"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "6395aa12c2dc5bebfd245e213643b0e5c2044a190bfeb3c898e6fca71e27e81c"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "93d3678dcef053dcaa34009fe7dc936a6f3237ee6cd12ca370caadb70a0201d2"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "220d560e00e7b23175e509fd3189f0715a165ec0a0b6667d4fff668ff7383fe0"
+        },
+        {
+          "path": "tests/test_asset_case.py",
+          "sha256": "47fae0a9a4ba4835043c4665fef1d508064563c9e1bfa7de508fe88073eb1de2"
+        }
+      ]
     },
     {
       "id": "oxpecker",
@@ -7507,7 +11153,25 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 3
+      "sort_order": 3,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "3a4f109cf65da2c0caa03c53c231b7efb98699379670e4d8b1f4aad8d2a9bc6a"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "b44c6c910e5695f07a7a9df1905ec2e868d71c5e0faea21919571c9b318bedcb"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "840789226d98ec234d95e6a473308cf67ff148643e3cb325e529288f9c836e51"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "ad460ca9df51809cc4b0d47412908ca012ea96b622aefa7f0a9e5834a7ce2950"
+        }
+      ]
     },
     {
       "id": "phalanx",
@@ -7558,7 +11222,61 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 4
+      "sort_order": 4,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "1628ffd4f7fabb387d73dd729ebe7d48da630e16bb5184d75461ad76c99a889f"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "17227f52fbca423990580515dfc7caa4fa36e4ce94221472cc75a9be2738b8f1"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "b7f036a7126471f489278de84eeaded9fece2276a67aa4c83a5cc85e99da8325"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "7cd17743fdfd0015e7b3b643d6ad9533cd8b33bf570a812f201f52b6833981d8"
+        },
+        {
+          "path": "tests/test_baseline_and_offboard.py",
+          "sha256": "ff22e4403d4d02216189bf3d57282ac61102aa597b97dcbd5b1536c65c049fad"
+        },
+        {
+          "path": "tests/test_cohort_freshness.py",
+          "sha256": "178224cf8d774f22573697512eb09e397e7fc98b857e30f23b7aebb9fdd36247"
+        },
+        {
+          "path": "tests/test_crowd_lean.py",
+          "sha256": "d9f1f953846b59a7ee9a58dce915c61216ebb8004811c1566cd13feb16f0b16e"
+        },
+        {
+          "path": "tests/test_gate_attribution.py",
+          "sha256": "939a1464d204a7a12b0d8767afc232fbead730760a0725eb5de1d233660bf416"
+        },
+        {
+          "path": "tests/test_ledger_totals.py",
+          "sha256": "8b87e76d8556b58bf2faa4d6aac9a64d1db13af083fc07919e29afc69c7db0c5"
+        },
+        {
+          "path": "tests/test_partial_headcount.py",
+          "sha256": "98d9c6d9d2aefd9d5ce580411db291ca603d25b4303e5737be654848215f5702"
+        },
+        {
+          "path": "tests/test_scan_no_account.py",
+          "sha256": "de1202c2600696413d5589e4e7eacd4524da4680d57dbc753184455dbf526d1e"
+        },
+        {
+          "path": "tests/test_scoring.py",
+          "sha256": "1bcec4c86c3599c3a3fb3a6cc276d4850253cb8f38d994be545f4ac758eaa52e"
+        },
+        {
+          "path": "tests/test_standing_consensus.py",
+          "sha256": "59be8639996bd4940df98a5d32739275a15dc61ea09501f05f346a493fd38608"
+        }
+      ]
     },
     {
       "id": "puffin-duo",
@@ -7620,7 +11338,45 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 5
+      "sort_order": 5,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "d5fe6a382cc65b8ebff6640c5ae543a73ceeea56871c22f37eb56bde49368f29"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "f1da2bef3d59fe1605043c7be08c5763b9857fa233a8614d4241248db605a8a4"
+        },
+        {
+          "path": "main/scanners/score.py",
+          "sha256": "2c8bbc8f842ff1ccbfa7758488f8a5607a66765ea38e032e43ecdc8e2eede42d"
+        },
+        {
+          "path": "main/scanners/smartmoney.py",
+          "sha256": "bb22ab517d5cfc59f4dad16822bad6a06497727c0dff67b30140c84792f317b1"
+        },
+        {
+          "path": "main/scanners/sweep.py",
+          "sha256": "507d3d09d2449fa39cc47abe7ccf447f37fd8b4053c062b170ac49e9423ecf7e"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "eea613750eb040a3660b6f3baeb9b5cd2510618b689a47bc9013ec360985afc4"
+        },
+        {
+          "path": "tests/test_concentration.py",
+          "sha256": "a70696b265c5ddb14ec490011964fd9cd5989efb53cfb261cb16d64ca1b05cce"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "b9b71dc33776d151cc695f94f39ca2cdd55037d33ff14d2b9115be714c259df4"
+        },
+        {
+          "path": "tests/test_scan_behaviour.py",
+          "sha256": "54ac46821be78cb6e305d3dd14272a0d6492bae07b7af0c8d48df9580107a0c1"
+        }
+      ]
     },
     {
       "id": "puffin",
@@ -7679,7 +11435,45 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 6
+      "sort_order": 6,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "ed81625cbe271f09f02c59f1619568d23ea66ed0a4699a8b2567ca241f92ed96"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "6582624c960062a8e45d3f2a592d26dbfdfe626503c082e3561a3f6de3e83308"
+        },
+        {
+          "path": "main/scanners/score.py",
+          "sha256": "2c8bbc8f842ff1ccbfa7758488f8a5607a66765ea38e032e43ecdc8e2eede42d"
+        },
+        {
+          "path": "main/scanners/smartmoney.py",
+          "sha256": "bb22ab517d5cfc59f4dad16822bad6a06497727c0dff67b30140c84792f317b1"
+        },
+        {
+          "path": "main/scanners/sweep.py",
+          "sha256": "507d3d09d2449fa39cc47abe7ccf447f37fd8b4053c062b170ac49e9423ecf7e"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "3b3889ac8dda887765bb515b9f7a55b934cc47168605e1baaeccab64dc7a39ca"
+        },
+        {
+          "path": "tests/test_concentration.py",
+          "sha256": "831efbf9c6007b68376bfc509d7dc1b3cea6bf02018be967558852d24e0777d0"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "b9b71dc33776d151cc695f94f39ca2cdd55037d33ff14d2b9115be714c259df4"
+        },
+        {
+          "path": "tests/test_scan_behaviour.py",
+          "sha256": "bec4cc2fe9d663e49a60a62da9c4d3cf9f530fa86585d787a343a9fc84315ced"
+        }
+      ]
     },
     {
       "id": "remora",
@@ -7726,7 +11520,33 @@
       ],
       "max_slots": 2,
       "branch": "main",
-      "sort_order": 7
+      "sort_order": 7,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "853049aa495766909a1e9dd63a6b65553cf1a52be66313002845b95ad4c23ec9"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "f77267249774f296803b8fd19dd23ceba81627a77e00ac33d4d924539e02a825"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "108ae32a42f08b3e618c27cd5afa8d17e6a79f6e7ea71e8f40646e08fa903375"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "5e0693c1f570fdd2695f935fae69faedb9bca8cf8b4f1c82605698001037f05b"
+        },
+        {
+          "path": "tests/test_new_or_added.py",
+          "sha256": "efa43a2fb4fe13fcee33626d2edb27e3c4dcb041e4940bc2dc14e297bd73bf61"
+        },
+        {
+          "path": "tests/test_tier_read.py",
+          "sha256": "b146c05e9d185d0079566ef0bc15484a51253d216acc836cb6b694e547ec87c8"
+        }
+      ]
     },
     {
       "id": "signals-hunter",
@@ -7782,7 +11602,41 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 8
+      "sort_order": 8,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "1f4d294d88cb5eef0cdbea1ee2387da8f5a72d246dce27c5d7d48b189bf7052e"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "b6188353ad3e83812614e9283834c6d32f042e9e184107db2501639ef9865124"
+        },
+        {
+          "path": "main/scanners/score.py",
+          "sha256": "2c8bbc8f842ff1ccbfa7758488f8a5607a66765ea38e032e43ecdc8e2eede42d"
+        },
+        {
+          "path": "main/scanners/smartmoney.py",
+          "sha256": "bb22ab517d5cfc59f4dad16822bad6a06497727c0dff67b30140c84792f317b1"
+        },
+        {
+          "path": "main/scanners/sweep.py",
+          "sha256": "507d3d09d2449fa39cc47abe7ccf447f37fd8b4053c062b170ac49e9423ecf7e"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "ee5cfe898e14349070c156f723f6e9ad77b97d1b53bc89be38366dd9b0196554"
+        },
+        {
+          "path": "tests/test_engine_parity.py",
+          "sha256": "fe51c2ab685ad9c75bd2f9f6ca022a93a24a377f30caddb93ea366d6c9115c5f"
+        },
+        {
+          "path": "tests/test_scan_behaviour.py",
+          "sha256": "d17e2513c34a86a44e8ae1f131a24fd4e5c1e29ef392f9e7ce694022519c9627"
+        }
+      ]
     },
     {
       "id": "squid",
@@ -7832,7 +11686,41 @@
       ],
       "max_slots": 5,
       "branch": "main",
-      "sort_order": 9
+      "sort_order": 9,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "cec0d27567d61a8038e1ad2ccb7300997557525f52c673c7936b3b17f3eb92f2"
+        },
+        {
+          "path": "main/scanners/blacklist.py",
+          "sha256": "d1325e8169988de0ee1312ca09bc3942653cd8b684f1b1a0574fca18d48d0ca9"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "ad0a966fce631a4b67e81b37132bee8a547b949ae173e3beab867c98e2340aba"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "58fe9fd873ea7fe98d10cfe71c67e5a76cfa053126fae2f09a3e6f56745570e6"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "1840b30e52911cd10791537195eef54676d3101ad33ff0d8675671bf8e71af82"
+        },
+        {
+          "path": "tests/test_active_cohort.py",
+          "sha256": "b56694de035293b507c843c9cf3905ba4d9c5c7011cf59baf45c5751da97540d"
+        },
+        {
+          "path": "tests/test_blacklist_vendor_parity.py",
+          "sha256": "147b22ff5113698dc805dec2921f0834fc9f229dc124db188f752c49cf3a1497"
+        },
+        {
+          "path": "tests/test_fresh_mirror.py",
+          "sha256": "7cdd0910f1577500d87a57657d26e47a6345303a2b9c8e1c5812de7588f2e457"
+        }
+      ]
     },
     {
       "id": "whalehunter",
@@ -7878,7 +11766,53 @@
       ],
       "max_slots": 6,
       "branch": "main",
-      "sort_order": 10
+      "sort_order": 10,
+      "files": [
+        {
+          "path": "long/runtime.yaml",
+          "sha256": "b27b3deb358bef0768a82de5e77438ffad038422ac21f5d986291d54e8534007"
+        },
+        {
+          "path": "long/scanners/scan.py",
+          "sha256": "1fbb4146371934f7560c3afd82799107b4429562bfef83d197b9b92ddffdff72"
+        },
+        {
+          "path": "long/scanners/scoring.py",
+          "sha256": "b7f036a7126471f489278de84eeaded9fece2276a67aa4c83a5cc85e99da8325"
+        },
+        {
+          "path": "short/runtime.yaml",
+          "sha256": "ed129f6e24c83f217239353494ce8f87f6c71f5069ddc19b532557a1cb38071c"
+        },
+        {
+          "path": "short/scanners/scan.py",
+          "sha256": "1fbb4146371934f7560c3afd82799107b4429562bfef83d197b9b92ddffdff72"
+        },
+        {
+          "path": "short/scanners/scoring.py",
+          "sha256": "b7f036a7126471f489278de84eeaded9fece2276a67aa4c83a5cc85e99da8325"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "8aadad0001976e50520f3392446184fca315cd413664ed2966f4f961cbb0cb9c"
+        },
+        {
+          "path": "tests/test_cohort_build.py",
+          "sha256": "241bd39149c382ef8476b809b067903cb59f04e33cbd28e51b28a688c9b62a97"
+        },
+        {
+          "path": "tests/test_engine.py",
+          "sha256": "416b86e5389c8d18bc3e1e10f6dd50ac11b2acdc312ac78eb1619481b4e485c4"
+        },
+        {
+          "path": "tests/test_engine_verbatim.py",
+          "sha256": "a5e79440b02d24bd654975e0f7677f23ea9c3e94793149b8b31f4751ecdf90d6"
+        },
+        {
+          "path": "tests/test_partial_headcount.py",
+          "sha256": "67f2a6072a4f47a23bf7a453177a62ad85c69a5ef8ea4f35f82baaff021cf37b"
+        }
+      ]
     },
     {
       "id": "osprey",
@@ -7928,7 +11862,29 @@
       ],
       "max_slots": 1,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "9f496bee9a60acb1b4c134f7329e8e0c887ef7aa2710d208964d2d5e336a0720"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "749406a8a8ce993d7ed780639faf7c14fe2cdbb1912ada7123c19dcc62740971"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "cd5e30ef4af72ed258301a48616243eba6bb3e39dcd7fca18e15cf77dabc454d"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "f1b6f7948763835401cc2a0c7b3d9a0e108731bf50e82cd6be5fef72fba12f20"
+        },
+        {
+          "path": "tests/test_beta_calibration.py",
+          "sha256": "ef4f6600e67ff9896f74db32f0dcf328b69407b2bca1e0940398b353c74c269f"
+        }
+      ]
     },
     {
       "id": "raccoon",
@@ -7977,7 +11933,29 @@
       ],
       "max_slots": 3,
       "branch": "main",
-      "sort_order": 1
+      "sort_order": 1,
+      "files": [
+        {
+          "path": "main/runtime.yaml",
+          "sha256": "7cc9167132c58d54ee0f30cb328b9810b4d3ba18a099b7a8b4e5790e3ff4db64"
+        },
+        {
+          "path": "main/scanners/scan.py",
+          "sha256": "4b78eb6e3b073c8db0945975dfa4a894de30cb2ae74a2e4f4a6482a269434962"
+        },
+        {
+          "path": "main/scanners/scoring.py",
+          "sha256": "fcd62283f30074db2b463f8a7589ba3037488c3a7546729d374b05b525dabea5"
+        },
+        {
+          "path": "strategy.yaml",
+          "sha256": "f93116b7c277251e3cc091fccbbf12460ff17d5d8b6cd5f3896eab388407c45d"
+        },
+        {
+          "path": "tests/test_xyz_key.py",
+          "sha256": "f11b159a82d91ed675c971addd09e05c147618aaebb0a54f7b2da7efddd001b9"
+        }
+      ]
     }
   ]
 }

@@ -31,6 +31,7 @@ import calendar
 import json
 import math
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -52,18 +53,63 @@ QUIET_AFTER_HOURS = 48      # a strategy whose newest CLOSE is older than this i
 #   catalog  (templates only, our packages)                      →  extra facets when present
 # Neither is agent memory; the runtime outranks the catalog.
 
-# The `openclaw senpi …` verbs wrap one gateway method each, but on OpenClaw 10.x every verb first
-# copies and hashes the runtime's dependency tree (30-160 s). `gateway call` loads no plugins and takes
-# about 1 s. Vendored from senpi-strategy-ops/scripts/_cli.py (test_name_reader_parity.py pins the copy).
+# Runtime reads go through `senpi call` (the runtime daemon's CLI: answers while OpenClaw sleeps), and
+# through `openclaw gateway call` only when senpi provably sent nothing (no daemon on this box). The
+# `openclaw senpi …` verbs are avoided: on OpenClaw 10.x each one first copies and hashes the runtime's
+# dependency tree (30-160 s). Vendored from senpi-strategy-ops/scripts/_cli.py
+# (test_name_reader_parity.py pins the copy).
 READ_RPC_MS = 15000
 
 
 def gateway_argv(method, params=None, rpc_timeout_ms=READ_RPC_MS):
-    """The exact `openclaw gateway call` argv for one method (also what `--dry-run` prints). Every
-    call passes its own `--timeout`: the CLI default is 10 s on 5.7, 5.12 and 10.x. Params are JSON
+    """The exact `senpi call` argv for one runtime method (also what `--dry-run` prints). `senpi` is
+    the runtime daemon's CLI: it answers with the gateway's own payload and error envelope (plus
+    `sent`), with OpenClaw asleep or awake. Every call passes its own `--timeout`. Params are JSON
     with `allow_nan=False`, so a non-finite number raises ValueError here, before anything runs."""
+    return ["senpi", "call", method, "--json", "--timeout", str(int(rpc_timeout_ms)),
+            "--params", json.dumps(params or {}, allow_nan=False)]
+
+
+def openclaw_gateway_argv(method, params=None, rpc_timeout_ms=READ_RPC_MS):
+    """The `openclaw gateway call` argv for the same call: the fallback on a box without the runtime
+    daemon (see `senpi_sent_nothing`). The OpenClaw CLI default timeout is 10 s, so it is always passed."""
     return ["openclaw", "gateway", "call", method, "--json", "--timeout", str(int(rpc_timeout_ms)),
             "--params", json.dumps(params or {}, allow_nan=False)]
+
+
+# `senpi` speaking for itself before anything reached the runtime: the box launcher on a box without
+# the daemon, the CLI's API-version check, or its own command-line parser (an older `senpi`).
+_SENPI_SENT_NOTHING = re.compile(
+    r"not installed on this box yet|^senpi: this CLI speaks runtime API|"
+    r"^senpi: the runtime daemon did not report an API version|"
+    r"^\s*error: (?:unknown command|unknown option|too many arguments|required option|"
+    r"missing required argument|option '[^']*' argument missing)", re.M)
+
+
+def senpi_sent_nothing(rc, out, err, spawn_error=None):
+    """True ONLY when a `senpi call` provably reached no runtime handler: `senpi` never ran, it
+    refused before calling (`_SENPI_SENT_NOTHING`), or its envelope says `"sent": "nothing"` for no
+    answer (daemon unreachable), a command-line error, or `unknown method`. This is the one gate for
+    falling back to `openclaw gateway call`. An answered refusal is THE answer even though the daemon
+    marks it `sent: nothing` (nothing applied): a fallback would swap it for whatever a sleeping
+    gateway says. Everything else — a timeout, a kill, an envelope without `sent`, unreadable output —
+    may have reached the runtime, and a fallback then could send a write (a deploy START) twice."""
+    if spawn_error is not None:
+        return True
+    if not isinstance(rc, int) or rc <= 0:
+        return False
+    try:
+        doc = json.loads((out or "").strip())
+    except ValueError:
+        doc = None
+    if isinstance(doc, dict) and doc.get("ok") is False and isinstance(doc.get("error"), dict):
+        e = doc["error"]
+        if e.get("sent") != "nothing":
+            return False
+        if e.get("type") == "gateway_request_error":
+            return str(e.get("message") or "").startswith("unknown method: ")
+        return e.get("type") in ("gateway_transport_error", "cli_error")
+    return bool(_SENPI_SENT_NOTHING.search(err or ""))
 
 
 # ASK THE RUNTIME, don't guess at its files. Every registry-derived field on this surface comes from
@@ -205,6 +251,24 @@ def _run_cli(args, timeout=60):
     if timed_out:
         return -1, "", f"timed out after {timeout}s: {' '.join(args)}"
     return rc, out, err
+
+
+def _run_gateway(method, params=None, timeout=30, rpc_timeout_ms=READ_RPC_MS):
+    """One runtime read → (rc, stdout, stderr), as `_run_cli`: `senpi call` first, `openclaw gateway
+    call` within the same wall clock ONLY when `senpi_sent_nothing` (no daemon here, daemon down,
+    unknown method). With openclaw missing too, senpi's own answer stands unless senpi never ran."""
+    t0 = time.monotonic()
+    rc, out, err = _run_cli(gateway_argv(method, params, rpc_timeout_ms), timeout)
+    never_ran = rc == -1 and err.startswith(SPAWN_FAILED_PREFIX)
+    if not (never_ran or senpi_sent_nothing(rc, out, err)):
+        return rc, out, err
+    left = timeout - (time.monotonic() - t0)
+    if left < 1:
+        return rc, out, err
+    rc2, out2, err2 = _run_cli(openclaw_gateway_argv(method, params, rpc_timeout_ms), left)
+    if rc2 == -1 and err2.startswith(SPAWN_FAILED_PREFIX) and not never_ran:
+        return rc, out, err
+    return rc2, out2, err2
 
 
 def _extract_json(text):
@@ -405,7 +469,7 @@ def load_runtime_registry(meta):
         except Exception as e:  # noqa — a bad fixture is a failed read like any other, never an empty one
             return _runtime_read_failed(meta, f"fixture {fixture} unreadable ({e})")
     else:
-        rc, out, err = _run_cli(RUNTIME_LIST_CMD, timeout=30)
+        rc, out, err = _run_gateway("senpi.listRuntimes", timeout=30)
         payload = _extract_json(out)          # stdout carries `[plugins]` banners on a real box
         if payload is None:                   # spawn failure, timeout, or nothing parseable on stdout
             if rc < -1:                       # killed: any further read would be too
@@ -502,7 +566,7 @@ def _fleet_statuses(meta):
         return None
     print("reading runtime health (one status call for the whole fleet)…", file=sys.stderr, flush=True)
     for _ in range(2):
-        rc, out, err = _run_cli(FLEET_STATUS_CMD, timeout=30)
+        rc, out, err = _run_gateway("senpi.getHealthStatus", timeout=30)
         if rc < -1:                                # killed: the per-id reads would be too
             meta["_telemetry_dead"] = True
             _note_telemetry_unavailable(meta, f"runtime status read {_killed_read(rc)}; liveness unverified",
@@ -578,7 +642,7 @@ def _fetch_runtime_status(runtime_id, meta):
         # fleet document does not list gets an EMPTY `statuses` — the same answer the per-id call
         # gives for a runtime that is registered but not running — which maps to 'unknown'.
         return {"ok": True, "statuses": [r for r in fleet if _record_is(r, runtime_id)]}
-    rc, out, err = _run_cli(gateway_argv("senpi.getHealthStatus", {"runtimeId": str(runtime_id)}), timeout=20)
+    rc, out, err = _run_gateway("senpi.getHealthStatus", {"runtimeId": str(runtime_id)}, timeout=20)
     if rc != 0:
         err = (err or out or "")[:200]            # 10.x writes a gateway error to stdout, 5.x to stderr
         if rc < -1:                               # killed: the next id would be too
@@ -587,7 +651,7 @@ def _fetch_runtime_status(runtime_id, meta):
                                         always=True)
         elif err.startswith(SPAWN_FAILED_PREFIX):   # not a runtime host → every call fails; stop shelling out
             meta["_telemetry_dead"] = True
-            _note_telemetry_unavailable(meta, "openclaw CLI not found — runtime liveness unverified")
+            _note_telemetry_unavailable(meta, "runtime CLI (senpi/openclaw) not found — runtime liveness unverified")
         elif "unknown method" in err.lower():
             meta["_telemetry_dead"] = True
             _note_telemetry_unavailable(meta, "runtime build predates the status RPC — liveness unverified")
@@ -902,6 +966,8 @@ class _FixtureClient:
         self._r = recorded
 
     def mcp_call(self, tool, timeout=12, **kw):
+        if kw.get("simulation") is True:
+            return self._r.get(f"{tool}::simulation")
         for keyer in ("strategy_wallet", "strategy_wallet_address", "trader_address", "strategyId", "asset"):
             if kw.get(keyer):
                 k = f"{tool}::{str(kw[keyer]).lower()}"
@@ -1352,6 +1418,73 @@ def build_book(embedded, strategies, saved, totals, groups=None, strategies_unre
 
 
 
+def _strategy_rows_of(sl):
+    return sl if isinstance(sl, list) else _field(sl, "strategies", "data", default=[])
+
+
+def _live_rows(sl):
+    """The live `strategy_list` rows, never a simulation's: a row marked `simulation: true` belongs to the
+    simulations section, and its money is never live money."""
+    return [s for s in (_strategy_rows_of(sl) or []) if not (isinstance(s, dict) and s.get("simulation") is True)]
+
+
+def _sim_label(s):
+    """The name the user knows a simulation by, as Your strategies shows it: "hawk aggressive" from its
+    `identity` (group name, variation label), or None when it carries neither."""
+    ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
+    group = (ident.get("group") or {}).get("name") if isinstance(ident.get("group"), dict) else None
+    label = (ident.get("variant") or {}).get("label") if isinstance(ident.get("variant"), dict) else None
+    return " ".join(str(p).strip() for p in (group, label) if isinstance(p, str) and p.strip()) or None
+
+
+def fetch_simulations(client):
+    """Simulations, read with their OWN `strategy_list {simulation: true}` call and kept apart from live:
+    never in `strategies`, the book, the totals or any reconcile. `status` says what the read proved:
+      ok          — the MCP routes simulations; `strategies` holds the rows marked `simulation: true`
+      unproven    — the reply carried no `simulation_routing: true` (an MCP with no simulation router answers
+                    with live rows), so nothing from it is shown
+      unavailable — the call failed (`SIMULATION_UNAVAILABLE`, transport); `reason` quotes it
+    Neither failure touches the live part. Each simulation's simulated money comes from its own
+    `strategy_get_clearinghouse_state`, which the MCP routes by the simulation wallet address."""
+    try:
+        raw = client.mcp_call("strategy_list", status=["ACTIVE"], simulation=True, timeout=20)
+    except Exception as e:  # noqa — a failed simulation read leaves the live part intact
+        return {"status": "unavailable", "strategies": [], "reason": str(e), "warnings": []}
+    if isinstance(raw, dict) and raw.get("success") is False:
+        err = raw.get("error") or {}
+        reason = f"{err.get('code')}: {err.get('message')}" if isinstance(err, dict) else str(err)
+        return {"status": "unavailable", "strategies": [], "reason": reason, "warnings": []}
+    data = _ok(raw)
+    if not (isinstance(data, dict) and data.get("simulation_routing") is True):
+        return {"status": "unproven", "strategies": [], "warnings": [],
+                "reason": "strategy_list {simulation: true} was answered without simulation_routing: true"}
+    sims, local = [], {"warnings": []}
+    for s in (_field(data, "strategies", default=[]) or []):
+        if not (isinstance(s, dict) and s.get("simulation") is True):
+            continue
+        wallet = _field(s, "strategyWalletAddress", "strategy_wallet_address", "walletAddress")
+        if not wallet:
+            continue
+        name, name_source = _strategy_name_and_source(s)
+        meta_obj = _field(s, "strategyMetadata", "metadata")
+        skill_name = _field(meta_obj, "skillName", "skill_name") if isinstance(meta_obj, dict) else None
+        sims.append({"name": name, "name_source": name_source, "label": _sim_label(s),
+                     "skill_name": skill_name or _field(s, "skillName", "skill_name", "skill"),
+                     "wallet": wallet, "strategy_id": _field(s, "id", "strategyId", "strategy_id"),
+                     "status": _field(s, "status", default="ACTIVE"),
+                     "budget": _f(s, "totalFunded", "total_funded", "initialBudget", default=None)})
+    sims = [_hydrate_money(client, s, local) for s in sims]
+    return {"status": "ok", "strategies": sims, "warnings": sorted(local["warnings"])}
+
+
+def _simulations_from_state(client, state):
+    sims = state.get("simulations")
+    if not (isinstance(sims, dict) and "status" in sims):
+        sims = fetch_simulations(client)
+        state["simulations"] = sims
+    return sims
+
+
 def fetch_strategies(client, meta):
     """Live per-strategy state: enumerate strategies, then clearinghouse state per wallet (real-time,
     both DEXes). withdrawable = free margin idle IN that strategy; positions = deployed."""
@@ -1361,7 +1494,7 @@ def fetch_strategies(client, meta):
         meta.setdefault("warnings", []).append(f"strategy_list failed: {e}")
         meta["strategy_list_failed"] = True     # unknown, never "no strategies" (no_strategy_path, book)
         return []
-    rows = sl if isinstance(sl, list) else _field(sl, "strategies", "data", default=[])
+    rows = _live_rows(sl)
     # UNIVERSAL source of "what it does / how it works": the descriptor the RUNTIME renders for each
     # runtime it has, keyed by wallet — works for user-authored strategies, not just catalog templates.
     # THREE NONES when the read failed: every field below then reports null, never a reassuring value.
@@ -1634,7 +1767,7 @@ def fetch_strategies(client, meta):
         meta.setdefault("warnings", []).append(
             f"{len(degraded)} strategy(ies) have a runtime the engine reports UNHEALTHY (degraded) — two or more "
             f"consecutive scan errors, not a blip. Confirm the cause with senpi-strategy-ops "
-            f"`status.py <id>` (runtime verdict + position count; `openclaw senpi scanner -r <rt>` for health/alive/errors): "
+            f"`status.py <id>` (runtime verdict + position count; `senpi scanner -r <rt>` for health/alive/errors): "
             f"{degraded_text}. A reason in parentheses is the runtime's own words (a crash-loop cause or the scanner's "
             f"last tick error) — tell the user that, in those words, before anything else; call it a crash loop "
             f"only when it says crashes.")
@@ -2344,6 +2477,7 @@ def run(client, want_market=True):
     # per-wallet reads run in a thread pool, so warnings land in completion order; sort them so two runs
     # over the same data are byte-identical (the `all` step is compared to run() that way)
     meta["warnings"] = sorted(meta["warnings"])
+    simulations = fetch_simulations(client)
     return {
         "as_of": "live",
         # EVERY wallet in ONE list by value (kind = managed / read-only) + the one book total — present
@@ -2361,6 +2495,7 @@ def run(client, want_market=True):
         "exposure": exposure,
         "signals": signals,
         "meta": meta,
+        "simulations": simulations,
     }
 
 
@@ -2468,7 +2603,7 @@ def fetch_strategy_money(client, meta):
         meta.setdefault("warnings", []).append(f"strategy_list failed: {e}")
         meta["strategy_list_failed"] = True     # unknown, never "no strategies" (no_strategy_path, book)
         return []
-    rows = sl if isinstance(sl, list) else _field(sl, "strategies", "data", default=[])
+    rows = _live_rows(sl)
     strategies = []
     for s in (rows or []):
         wallet = _field(s, "strategyWalletAddress", "strategy_wallet_address", "walletAddress")
@@ -2633,11 +2768,13 @@ def step_money(client, want_market=True, state_path=None):
     state["totals"] = totals
     state["strategy_list_failed"] = bool(meta.get("strategy_list_failed"))
     state["meta_warnings"] = meta.get("warnings", [])
+    state["simulations"] = simulations = fetch_simulations(client)
     _save_state(state_path, state)
     return {"book": build_book(embedded, strategies, saved, totals,
                                strategies_unreadable=bool(meta.get("strategy_list_failed"))),
             "totals": totals,
-            "embedded_wallet": embedded, "external_wallets": saved, "strategies": strategies, "meta": meta}
+            "embedded_wallet": embedded, "external_wallets": saved, "strategies": strategies, "meta": meta,
+            "simulations": simulations}
 
 
 def step_strategies(client, want_market=True, state_path=None):
@@ -2670,9 +2807,10 @@ def step_strategies(client, want_market=True, state_path=None):
     state["strategy_groups"] = strategy_groups
     state["meta_warnings"] = meta.get("warnings", [])
     state["has_multi_wallet_strategy"] = meta.get("has_multi_wallet_strategy", False)
+    simulations = _simulations_from_state(client, state)
     _save_state(state_path, state)
     return {"book": book, "strategies": strategies, "strategy_groups": strategy_groups,
-            "external_wallets": saved, "meta": meta}
+            "external_wallets": saved, "meta": meta, "simulations": simulations}
 
 
 def step_positions(client, want_market=True, state_path=None):
@@ -2710,11 +2848,13 @@ def step_positions(client, want_market=True, state_path=None):
     state["totals"] = totals            # the full totals (incl. unrealized_pnl from positions)
     state["meta_warnings"] = meta.get("warnings", [])
     state["has_multi_wallet_strategy"] = meta.get("has_multi_wallet_strategy", False)
+    simulations = _simulations_from_state(client, state)
     _save_state(state_path, state)
     return {"book": build_book(embedded, strategies, saved, totals, strategy_groups,
                                strategies_unreadable=bool(meta.get("strategy_list_failed"))),
             "strategies": strategies, "strategy_groups": strategy_groups, "external_wallets": saved,
-            "exposure": exposure, "signals": signals, "totals": totals, "meta": meta}
+            "exposure": exposure, "signals": signals, "totals": totals, "meta": meta,
+            "simulations": simulations}
 
 
 # ──────────────────────────────────────────────────────────────── CLI
@@ -2755,6 +2895,7 @@ def _all_and_persist(client, want_market, state_path):
         "profile_source": (result.get("meta") or {}).get("profile_source"),
         "has_multi_wallet_strategy": (result.get("meta") or {}).get("has_multi_wallet_strategy", False),
         "strategy_list_failed": bool((result.get("meta") or {}).get("strategy_list_failed")),
+        "simulations": result.get("simulations"),
     }
     _save_state(state_path, state)
     return result
@@ -2814,8 +2955,18 @@ def main(argv=None):
     except Exception as e:  # noqa
         print(json.dumps({"strategies": [], "meta": {"error": f"engine failure: {e}"}}))
         return 1
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(_shown(result), ensure_ascii=False))
     return 0
+
+
+def _shown(result):
+    """The printed result carries `simulations` only when the read proved them (`ok`). Until the skill
+    text documents simulations, a failed or unproven read must not name the simulation parameter to the
+    agent: on an MCP with no simulation router that parameter is dropped and the call acts on live money."""
+    sims = result.get("simulations") if isinstance(result, dict) else None
+    if isinstance(sims, dict) and sims.get("status") != "ok":
+        return {k: v for k, v in result.items() if k != "simulations"}
+    return result
 
 
 if __name__ == "__main__":

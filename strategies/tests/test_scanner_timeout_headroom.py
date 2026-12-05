@@ -107,7 +107,5 @@ def test_known_untuned_list_has_no_stale_entries():
     actual = {(p, i, s) for p, i, s, ivl, tmo in _CADENCES if tmo >= ivl}
     stale = sorted(KNOWN_UNTUNED - actual)
     assert not stale, f"these now comply and must be removed from KNOWN_UNTUNED: {stale}"
-
-
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

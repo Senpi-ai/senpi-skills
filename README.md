@@ -6,7 +6,7 @@ It's for pro traders who code, and for their AI agents: read exactly what a stra
 
 **In use:** 252 strategy runtimes ran on Senpi agents in the 7 days to 23 Nov 2026, and 2,122 machines cloned this repo 25,104 times in the 14 days to 22 Nov (GitHub's count; most are Senpi agent boxes updating their skills). Runtimes are counted from Senpi's production telemetry, with Senpi team and test accounts left out.
 
-**Try it:** deploy a template from [senpi.ai/strategies](https://senpi.ai/strategies) · browse all of them in [STRATEGIES.md](STRATEGIES.md) · ask Claude, ChatGPT, Codex or Cursor about any of them with the [Senpi plugin](https://github.com/Senpi-ai/senpi-plugin)
+**Try it:** pick a template on [senpi.ai/strategies](https://senpi.ai/strategies) and simulate it in [HyperSim](https://senpi.ai/resources/learn/how-hypersim-works) before it trades real money · browse all of them in [STRATEGIES.md](STRATEGIES.md) · research, code and simulate them from Claude, ChatGPT, Codex or Cursor with the [Senpi plugin](https://github.com/Senpi-ai/senpi-plugin)
 
 ---
 
@@ -17,16 +17,17 @@ A Senpi strategy is a small Python module that exports `scan(inputs, ctx)` and r
 1. Start from the template in [`strategies/`](strategies/) closest to your idea (each folder is a complete package), or describe the strategy in plain English to your Senpi agent at [senpi.ai](https://senpi.ai) and it writes the package with [`senpi-strategy-author`](senpi-strategy-author/).
 2. Put the thesis in `scanners/scoring.py` (pure functions you can unit-test) and the market reads in `scanners/scan.py`.
 3. Set the exits and risk limits in `runtime.yaml`. Every position gets a stop from the moment it opens.
+4. Simulate it before it trades real money. Your Senpi agent runs the package, and versions of it, in [HyperSim](https://senpi.ai/resources/learn/how-hypersim-works), Senpi's simulated Hyperliquid exchange: your own code on the same runtime that trades live, with virtual money, against Hyperliquid's live order book. Then take the best one live.
 
 The contract is in [`senpi-trading-runtime`](senpi-trading-runtime/). Guide: [How to code a trading strategy on Hyperliquid](https://senpi.ai/resources/learn/how-to-code-a-trading-strategy-on-hyperliquid).
 
 ## How do I use Claude or ChatGPT to trade on Hyperliquid?
 
-Add Senpi to Claude, ChatGPT, Grok or Hermes, and your own Senpi agent places, changes and closes Hyperliquid trades for you, with your approval: see [Senpi for Claude](https://senpi.ai/senpi-for-claude). In Claude Code, Codex and Cursor, the [Senpi plugin](https://github.com/Senpi-ai/senpi-plugin) adds Senpi's research tools: the market, smart money, top traders, your own portfolio and this repo's strategy catalog.
+Add Senpi to Claude, ChatGPT, Grok, Hermes or Muse, and your own Senpi agent places, changes and closes Hyperliquid trades for you, with your approval: see [Senpi for Claude](https://senpi.ai/senpi-for-claude). In Claude Code, Codex and Cursor, the [Senpi plugin](https://github.com/Senpi-ai/senpi-plugin) adds Senpi's research tools (the market, smart money, top traders, your own portfolio and this repo's strategy catalog) and HyperSim: your AI codes a strategy and simulates versions of it on virtual money, and taking one live happens in Senpi.
 
 ## How can I automate a trading strategy on Hyperliquid without coding?
 
-Describe it to your Senpi agent in plain English ("go long SOL when it breaks its 7-day high and the top traders are net long; cut it at 8%") and it builds, checks and deploys the strategy. Or pick a ready-made template on [senpi.ai/strategies](https://senpi.ai/strategies). Every one is open source here, so you can read its rules first. More: [How to automate a crypto trading strategy without coding](https://senpi.ai/resources/learn/automate-a-crypto-strategy-without-code).
+Describe it to your Senpi agent in plain English ("go long SOL when it breaks its 7-day high and the top traders are net long; cut it at 8%") and it builds and checks the strategy, simulates a few versions of it in HyperSim on virtual money, and runs the one you pick live. Or pick a ready-made template on [senpi.ai/strategies](https://senpi.ai/strategies). Every one is open source here, so you can read its rules first. More: [How to automate a crypto trading strategy without coding](https://senpi.ai/resources/learn/automate-a-crypto-strategy-without-code).
 
 ## How do I follow smart money or copy trade on Hyperliquid?
 
@@ -50,23 +51,23 @@ A Senpi agent's abilities are **skills**. Each one packages a tested multi-step 
 | Skill | Ver | Role |
 |---|---|---|
 | **Analyze** | | |
-| [`senpi-portfolio`](senpi-portfolio/) | 1.38.0 | Every wallet in one list by value (Senpi strategy wallets and the wallets you added), with positions, stop protection, each strategy's mandate, and managed and read-only subtotals |
-| [`senpi-market-pulse`](senpi-market-pulse/) | 1.11.0 | The day's cross-asset read: crypto, stocks, commodities, macro and the funding regime; the positions check includes your saved wallets, read-only |
-| [`senpi-smart-money`](senpi-smart-money/) | 1.8.0 | Where the most profitable wallets are positioned against the crowd, and what they just did; the alignment check includes your saved wallets, read-only |
-| [`senpi-signals`](senpi-signals/) | 2.12.0 | Non-obvious market developments (funding extremes, the proven cohort against the 4h crowd, momentum events, cross-asset laggards), ranked through a trade lens and a news lens, from the same Senpi Signals the app and the browser extension show |
-| [`senpi-trader-research`](senpi-trader-research/) | 1.8.0 | Ranks and vets Hyperliquid traders before you copy them: copyability, minimum budget, the live book; your saved wallets go to the Quant Desk, never the copy shortlist |
-| [`senpi-improve-trades`](senpi-improve-trades/) | 1.25.0 | Reviews your trading from the telemetry event log: P&L net of fees, exit quality, give-back from the peak, missed signals, leaks and crashes; saved wallets are reviewed read-only as manual trades, in one book with your Senpi strategies |
-| [`quant-desk`](quant-desk/) | 1.50.0 | **Quant Desk**: "run quant desk" on any Hyperliquid address reads 90 days of fills, fees and funding, scores six 0-100 dimensions and an overall quant score, prices each leak, audits protection, and compares the wallet with the proven and hot cohorts. With no address it finds candidates by account size; `--book` reads a Senpi user's whole book. Public data, read-only |
-| [`senpi-account-status`](senpi-account-status/) | 1.10.0 | Points and rank, the Senpi trading fee (none on a paid plan), referrals, and the AI credits meter (chat and tool turns spend plan credits, never trading money); the plan catalog and what a lapsed plan pauses |
+| [`senpi-portfolio`](senpi-portfolio/) | 1.40.6 | Every wallet in one list by value (Senpi strategy wallets and the wallets you added), with positions, stop protection, each strategy's mandate, and managed and read-only subtotals |
+| [`senpi-market-pulse`](senpi-market-pulse/) | 1.11.1 | The day's cross-asset read: crypto, stocks, commodities, macro and the funding regime; the positions check includes your saved wallets, read-only |
+| [`senpi-smart-money`](senpi-smart-money/) | 1.8.1 | Where the most profitable wallets are positioned against the crowd, and what they just did; the alignment check includes your saved wallets, read-only |
+| [`senpi-signals`](senpi-signals/) | 2.12.2 | Non-obvious market developments (funding extremes, the proven cohort against the 4h crowd, momentum events, cross-asset laggards), ranked through a trade lens and a news lens, from the same Senpi Signals the app and the browser extension show |
+| [`senpi-trader-research`](senpi-trader-research/) | 1.9.0 | Ranks and vets Hyperliquid traders before you copy them: copyability, minimum budget, the live book; your saved wallets go to the Quant Desk, never the copy shortlist |
+| [`senpi-improve-trades`](senpi-improve-trades/) | 1.26.2 | Reviews your trading from the telemetry event log: P&L net of fees, exit quality, give-back from the peak, missed signals, leaks and crashes; saved wallets are reviewed read-only as manual trades, in one book with your Senpi strategies |
+| [`quant-desk`](quant-desk/) | 1.51.0 | **Quant Desk**: "run quant desk" on any Hyperliquid address reads 90 days of fills, fees and funding, scores six 0-100 dimensions and an overall quant score, prices each leak, audits protection, and compares the wallet with the proven and hot cohorts. With no address it finds candidates by account size; `--book` reads a Senpi user's whole book. Public data, read-only |
+| [`senpi-account-status`](senpi-account-status/) | 1.11.15 | Points and rank, the Senpi trading fee (none on a paid plan or with credits), referrals, and the AI credits meter with the live credit balance and what was used this cycle on simulations and AI chat (chat and tool turns spend plan credits, never trading money); the plan catalog, what running out of credits stops (AI chat and simulations; on an active plan an agent with money on it keeps trading, one with none pauses within the hour until credits are added; with no plan the agent and its strategies pause) and what a lapsed plan pauses |
 | **Run a strategy** | | |
-| [`senpi-strategy-discover`](senpi-strategy-discover/) | 2.58.1 | Picks strategies for you: ranks the catalog against your view of the market and quotes each pick's exits and position size from its card; your holdings are context (saved wallets read-only, never a budget) |
-| [`senpi-strategy-author`](senpi-strategy-author/) | 3.17.0 | Builds or edits a strategy package with DSL exits, one decision at a time |
-| [`senpi-strategy-ops`](senpi-strategy-ops/) | 3.34.0 | Deploys, monitors and closes a named strategy (`deploy.py`, `close.py`) |
-| [`senpi-trade`](senpi-trade/) | 1.12.0 | Direct trades, and copy trading of a specific trader, one decision at a time |
-| [`senpi-trading-runtime`](senpi-trading-runtime/) | 4.1.16 | The runtime contract: `scan(inputs, ctx)`, `runtime.yaml` and the DSL |
+| [`senpi-strategy-discover`](senpi-strategy-discover/) | 2.62.0 | Picks strategies for you: ranks the catalog against your view of the market and quotes each pick's exits and position size from its card; your holdings are context (saved wallets read-only, never a budget) |
+| [`senpi-strategy-author`](senpi-strategy-author/) | 3.28.0 | Builds or edits a strategy package with DSL exits, one decision at a time |
+| [`senpi-strategy-ops`](senpi-strategy-ops/) | 3.43.62 | Deploys, monitors and closes a named strategy (`deploy.py`, `close.py`) |
+| [`senpi-trade`](senpi-trade/) | 1.13.0 | Direct trades, and copy trading of a specific trader, one decision at a time |
+| [`senpi-trading-runtime`](senpi-trading-runtime/) | 4.2.4 | The runtime contract: `scan(inputs, ctx)`, `runtime.yaml` and the DSL |
 | **Move money / positioning** | | |
-| [`senpi-deposit-withdraw-transfer`](senpi-deposit-withdraw-transfer/) | 1.6.4 | Moving money: funds in through the funding card (a deposit address or an in-card USDC purchase), out through the app; top-ups checked against perps first, withdrawals at the exact available amount, fees stated before money moves |
-| [`senpi-why`](senpi-why/) | 1.7.0 | What makes Senpi different: your AI quant reads the market, reviews your trading and runs your strategy 24/7, wherever you trade |
+| [`senpi-deposit-withdraw-transfer`](senpi-deposit-withdraw-transfer/) | 1.6.5 | Moving money: funds in through the funding card (a deposit address or an in-card USDC purchase), out through the app; top-ups checked against perps first, withdrawals at the exact available amount, fees stated before money moves |
+| [`senpi-why`](senpi-why/) | 1.7.1 | What makes Senpi different: your AI quant reads the market, reviews your trading and runs your strategy 24/7, wherever you trade |
 
 Skills compose: `improve-trades` pulls in `market-pulse`, `smart-money` and `portfolio`; `discover` hands a chosen package to `ops`; `author` hands a built package to `ops`. The agent routes by intent, and no skill re-implements another.
 

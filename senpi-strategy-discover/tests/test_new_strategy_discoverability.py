@@ -115,6 +115,22 @@ _CASES = [
     # ── the same ladder buying only above the 40-week average; roughly half the budget or more in USDC (2026-11-16) ──
     ("chipmunk", _intent(), "conservative dip buyer keep cash"),
     ("chipmunk", _intent(), "buy dips but keep half in usdc"),
+    # ── the volatility-regime fade (2026-12-04): fade 1h stretches from the 4h VWAP while market-wide vol runs hot ──
+    ("snapback", _intent(), "fade sharp hourly spikes when the market is volatile"),
+    ("snapback", _intent(), "mean reversion that only trades when volatility is high"),
+    ("snapback", _intent(), "fade overreactions when the whole market is jumpy"),
+    # ── the 4h squeeze breakout (2026-12-04): a quiet spell on 61 crypto / xyz markets, then the break ──
+    ("volcano", _intent(), "trade the breakout after a market goes quiet"),
+    ("volcano", _intent(), "bollinger band squeeze breakout"),
+    ("volcano", _intent(), "4 hour squeeze breakout across crypto stocks and commodities"),
+    # ── the storm sweep fade (2026-12-04): fade a failed 24-hour breakout in a volatility storm, while its
+    #    own recent signals are paying ──
+    ("petrel", _intent(), "a strategy that thrives on volatility"),
+    ("petrel", _intent(), "fade failed breakouts when volatility spikes"),
+    ("petrel", _intent(), "liquidity sweep stop hunt reversal"),
+    # its 81 markets are declared in catalog.assets, so a named market keeps it (it was filtered out with [])
+    ("petrel", _intent(assets=[("named", "BTC")]), "fade failed breakouts when volatility spikes"),
+    ("petrel", _intent(assets=[("named", "GOLD")]), "liquidity sweep stop hunt reversal"),
 ]
 
 
@@ -139,6 +155,14 @@ def test_gecko_survives_any_named_asset():
         res = discover.match(_intent(assets=[("named", coin)]), _RECORDS)
         ids = [c["id"] for c in res.get("candidates", [])]
         assert "gecko" in ids, f"gecko filtered out for named {coin} — configurability broken"
+
+
+def test_a_universe_template_survives_a_named_market_it_trades():
+    # snapback trades a fixed list of 81 markets and declares it in catalog.assets, so naming one of them
+    # keeps it in the answer; with `assets: []` a named BTC filtered it out (review of #1243, 4 Dec 2026).
+    for coin in ("BTC", "xyz:NVDA", "LINK"):
+        rank = _rank("snapback", _intent(assets=[("named", coin)]), "fade sharp hourly spikes when the market is volatile")
+        assert rank is not None and rank <= 3, f"snapback ranked {rank} for a named {coin} it trades"
 
 
 def test_gold_resolves_from_gold_and_xauusd():

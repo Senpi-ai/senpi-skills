@@ -7,7 +7,8 @@ The DSL (Dynamic Stop-Loss) manages exit logic for open perpetual positions. It 
 ## Presets
 
 **Presets live in [`dsl-presets.yaml`](dsl-presets.yaml) — that file is the only copy.** Copy the
-chosen preset's `dsl_preset:` block verbatim; never hand-roll a ladder. Which preset suits which
+chosen preset's `dsl_preset:` block for its fields and structure, then fit its numbers to the strategy's
+leverage and markets ([`fitting-the-exit.md`](fitting-the-exit.md)); never invent a field. Which preset suits which
 thesis, and how to explain the result to the user, is in
 [`explaining-the-exit.md`](explaining-the-exit.md).
 
@@ -59,7 +60,7 @@ The `dsl_preset` object contains time-based cuts (at preset level), Phase 1, and
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `hard_timeout` | object | No | Time-based cut: close after N minutes since open. Evaluates in **both phases** as an outer-bound protection. |
+| `hard_timeout` | object | No | Time-based cut: close after N minutes since open, in either phase, winner or not. |
 | `weak_peak_cut` | object | No | Time-based cut: close if peak ROE stayed weak. Evaluates in both phases, but practically only fires in Phase 1 when `min_value` < first tier `trigger_pct` (entering Phase 2 implies `peakROE ≥ trigger_pct`, so the `peakROE < min_value` guard becomes unsatisfiable). Set `min_value` above the first tier if you want it active in Phase 2. |
 | `dead_weight_cut` | object | No | Time-based cut: close after interval with `currentROE ≤ 0` since last tick with `currentROE > 0`. Evaluates in both phases. |
 | `phase1` | object | Yes | Phase 1 config (see below). |
@@ -79,7 +80,7 @@ Active from entry until the first tier is reached.
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `enabled` | boolean | No | `true` | `false` = turn off only the Phase 1 trailing retrace/breach logic; `max_loss_pct` still applies from entry as an exchange stop-loss, and the position starts in Phase 2 behavior. |
+| `enabled` | boolean | No | `true` | `false` = turn off only the Phase 1 trailing retrace/breach logic (`retrace_threshold` and `consecutive_breaches_required` then do nothing); `max_loss_pct` still applies from entry as an exchange stop-loss, and the position starts in Phase 2 behavior. |
 | `max_loss_pct` | number | Yes | — | Max loss as **ROE %** (margin), not price %. Range: (0, 100]. Converted to a price floor by dividing by leverage. `15` = cut at −15% of margin. Sets the absolute floor. |
 | `retrace_threshold` | number | Yes* | — | ROE % retrace from high-water mark. Must be > 0. *Required when phase1 enabled. |
 | `consecutive_breaches_required` | integer | Yes* | — | Consecutive ticks below floor before exit (>= 1). *Required when phase1 enabled. |
@@ -105,7 +106,7 @@ Time-cut intervals are clamped to at least the DSL cron interval (e.g. `interval
 
 ### hard_timeout
 
-Close when position has been open for at least N minutes. Fires in both Phase 1 and Phase 2 — this is an outer-bound protection against capital being tied up indefinitely, not a Phase 1 patience knob.
+Close when position has been open for at least N minutes, in either phase, winner or not: it reads the clock, not the trade.
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
@@ -184,9 +185,9 @@ Example: `{ trigger_pct: 7, lock_hw_pct: 40 }` means: when ROE reaches 7% from e
 
 **While a tier is active:**
 1. **Tier floor** = `lock_hw_pct`% of `highWaterRoe`, converted to price. Moves up as high water rises. A lower lock at a later tier never raises it.
-2. **Effective floor** = stricter of tier floor and any phase-level trailing floor.
+2. **Effective floor** = in Phase 2, the tier floor alone. Only while still in Phase 1 (`phase2.enabled: false`) is it the stricter of the tier floor and the Phase 1 floor.
 
-**Phase transition:** Phase becomes 2 when the first tier is reached (tier index 0) and `phase2.enabled` is not false. Tiers can be active in Phase 1 before the transition.
+**Phase transition:** Phase becomes 2 when the first tier is reached (tier index 0) and `phase2.enabled` is not false, as in every preset. The Phase 1 trail ends there: if it was tighter than the first lock, the stop loosens at that tick.
 
 **On each tick:**
 1. Update high water -> recompute floors.
@@ -219,7 +220,7 @@ DSL floor and exchange stop can intentionally diverge in Phase 1.
 
 Breaches are **tick-based, not time-based**. Each monitor tick (every `interval_seconds`), if price violates the floor, the breach counter increments. If price recovers, the counter resets.
 
-Example: `interval_seconds: 30` and `consecutive_breaches_required: 1` means a single tick with price below floor triggers a close. With value `3`, three consecutive ticks (~60+ seconds) must all breach.
+Example: at `interval_seconds: 30`, `1` closes on the first tick below the floor; `3` needs three in a row (~60+ seconds).
 
 ---
 

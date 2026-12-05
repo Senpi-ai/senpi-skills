@@ -6,7 +6,7 @@ description: >-
   dump. Leads at the STRATEGY level: each strategy judged against its OWN mandate (is it doing its job?),
   with positions as evidence. Use this skill FIRST for ANY portfolio / strategies / positions / balances
   / PnL / trade-history question, BEFORE any raw strategy_get_clearinghouse_state / account_get_portfolio
-  / strategy_list MCP call. Use for "analyze my strategies", "how are my strategies doing", "analyze my
+  / strategy_list MCP call. "How many simulations": simulation_counts. Use for "analyze my strategies", "how are my strategies doing", "analyze my
   portfolio", "how am I doing", "show my positions", "balance across all wallets", "how much is idle", and
   "are my open positions protected? / do they have a stop-loss?", "my saved wallet", "the wallets I added", "my MetaMask
   wallet" (read-only balances and positions of a wallet the user added in Your wallets), and "tell me about my strategies and
@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.38.0"
+  version: "1.40.6"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -46,9 +46,9 @@ book total, or verdicts and figures already shown unless the user asks for them 
 | *"analyze my positions / my positions vs the market / net exposure / concentration / idle drag"* | `positions` | `references/analysis-framework.md` |
 | *"analyze my portfolio / how am I doing"* (the full read) | `money` → `strategies` → `positions`, narrating between | `references/output-contract.md`, `references/runtime-health.md` (liveness) |
 | "what happened to my closed X / did my trade go through / do I still hold X" | `strategies` (`closed`), `positions` | "Source of truth" below |
-| "go deeper on X" (the deep-dive answer) | a strategy: `strategies`; a wallet they added: its row; the Senpi main wallet: `embedded_wallet` | — |
+| "go deeper on X" | a strategy: `strategies`; a wallet they added: its row; the Senpi main wallet: `embedded_wallet` | — |
 | add / change / remove a stop or DSL | nothing here — this skill reads; offer it, then `senpi-trade` | "This skill reads" below |
-| score / rate / grade my trading | `quant-desk` on these wallets | — |
+| score / rate / grade my trading | `quant-desk` | — |
 | "where am I leaking / did a stop fail / exit quality", trade history | `senpi-improve-trades` | — |
 | what a JSON field means | — | `references/output-fields.md` |
 | a read failed: `meta.degraded`, `meta.warnings`, `reconciles: false`, a `null` figure | re-run that step | `references/output-contract.md` ("Resilience") |
@@ -56,15 +56,16 @@ book total, or verdicts and figures already shown unless the user asks for them 
 | close / pause / keep / top up ONE wallet of a strategy | — | the no-no below: whole strategy only |
 | a yes to CTA 1 / CTA 2, or a digit after the CTAs | the levers / build for the idle (author) | `references/output-contract.md` |
 
-**Still true on every follow-up** (in full further down):
+**Still true on every follow-up**:
 - **A failed read is not $0 or flat.** App-scoped token → can't read the account; failed clearinghouse
   read → positions may be incomplete; realized PnL that didn't load → *unavailable*, never `$0`;
   `totals.reconciles == false` → stop, re-run, then trust per-wallet figures. A full read never skips a
   wallet or the CTAs. A `timeout` open may have filled: check positions, never suggest a retry.
   ("Resilience")
 - **Acting on a CTA:** Confirm before any change; never trade unprompted. Propose; never deploy without
-  confirmation. CTA 2: build their own (author, forking the closest template when one fits); name none here.
+  confirmation. CTA 2: build their own (author: from scratch or a template that fits, simulated first); name none here.
 - **There is no restart verb; close → redeploy is a last resort, asked first.** ("Liveness")
+- **Simulations: "running", never "live"; "best" or any status ranks by return** unless a measure is named; return/Sharpe/drawdown: quote `simulation_metrics` from `strategy_get_pnl_and_account_value_history`, never compute one.
 
 > **Source of truth for position facts — read before you answer, even mid-trade.** This engine is the
 > authoritative read for what the user holds and what closed. **Before any statement about a position —
@@ -116,7 +117,7 @@ wallet appended after the money map. Origin is the kind column (`kind`: `managed
 The rest of this section is about the **read-only rows** — the user's **saved wallets**, Hyperliquid
 wallets they added in Your wallets by pasting the address, and trade by hand. A saved wallet is their
 claim: call them "your wallets" or "the wallets you added", and never imply Senpi checked who controls
-them. Their raw reads: "row details" below.
+them.
 
 - **Quote the access line verbatim** — every wallet carries it as `access`, and it is the whole answer to
   "can you trade it / close it / set a stop on it":
@@ -135,7 +136,7 @@ them. Their raw reads: "row details" below.
   this replaces CTA 1 and CTA 2:
   > **Want me to review the trades on it, or score it on the quant desk?**
 
-**Closing — the deep-dive question comes first** (the two CTAs follow, in "Mandatory closing").
+**Closing — the deep-dive question comes first.**
 
 **First, when `book.deep_dive.offer` is true** (more than one wallet with something to go deeper on —
 any user, with or without a Senpi strategy), ask the deep-dive question and name the wallets in
@@ -192,8 +193,8 @@ positions.** Each strategy is an isolated sub-wallet; **no strategy trades from 
 
 `total_withdrawable` from the portfolio API is **idle-in-strategies** (bucket 2) — the unused margin
 summed across strategy wallets. **It is NOT idle cash in the embedded wallet.** When you say "$X is
-idle," **always say *where*** — "$X idle in the embedded wallet, ready to deploy or withdraw" vs. "$Y
-sitting in strategy wallets waiting for signals."
+idle," **always say *where*** — "$X idle in the embedded wallet" vs. "$Y in strategy wallets."
+Withdrawable: `embedded_wallet.idle_hl_usdc`.
 
 ### Cross-DEX: main and xyz are ONE wallet, not two
 
@@ -209,7 +210,7 @@ Every dollar is in exactly one of **three buckets** — and the #1 mistake is co
 
 | Bucket | What it is | Engine field |
 |---|---|---|
-| **Idle in embedded** | Truly free cash in the main wallet — HL perps USDC + HL spot USDC + EVM USDC (all three legs). Only the Hyperliquid legs can fund strategies — EVM USDC does not bridge in (deposit via the funding card lands on Hyperliquid). Withdraw any of it to your bank. | `totals.idle_in_embedded` |
+| **Idle in embedded** | Truly free cash in the main wallet — HL perps USDC + HL spot USDC + EVM USDC (all three legs). Only the Hyperliquid legs can fund strategies — EVM USDC does not bridge in (deposit via the funding card lands on Hyperliquid). Only `idle_hl_usdc` is withdrawable in the app. | `totals.idle_in_embedded` |
 | **Idle in strategies** | Free margin sitting *inside* a strategy wallet, not yet in a position — waiting for a signal. | `totals.idle_in_strategies` |
 | **Deployed in positions** | Margin actively backing open trades. | `totals.deployed_in_positions` |
 
@@ -269,7 +270,7 @@ question needs before you answer. These hold always:
   honest bar: **only `live` means "confirmed working."** `unverified` (the registry read itself failed):
   Say **"could not verify on this host"** — never "protected," "not protected," "running," or "not
   running." **`null` is not `false`.**
-- Every runtime field `null` on every strategy, with a `meta.warnings` line naming `openclaw senpi runtime
+- Every runtime field `null` on every strategy, with a `meta.warnings` line naming `senpi runtime
   list --json`: **That whole-fleet pattern means the runtime on this box is too old for this skill's
   registry read, not that the strategies are broken.** Say so in those words, quote the warning, and do
   not diagnose the strategies from it: no strategy may be called running, not-running, protected or
@@ -316,7 +317,7 @@ question needs before you answer. These hold always:
   runtime gave none — never invent one; the ladder finds it.
 - **When it IS genuinely broken, act — don't hand the user a to-do.** For `degraded` corroborated by no
   activity, or `not_running`, work the ladder yourself and report what you found (the ladder:
-  `references/runtime-health.md`). Its step 3: **Re-run the deploy** — a deploy interrupted by a gateway
+  `references/runtime-health.md`). Its step 3: **Re-run the deploy** — a deploy interrupted by a runtime
   restart does not resume on its own, and re-running reconciles rather than duplicating. This is the fix
   for `not_running` after a broken deploy. Only the last step touches their money, and only that one needs
   their consent: **`close.py` → redeploy** — **last resort, and ask first.** It is a market exit of every open
@@ -325,6 +326,7 @@ question needs before you answer. These hold always:
 - No signals, scanner healthy: **Nothing qualified.** The entry bar has not been met — name it, never
   "being selective": the binding gate, its threshold and the universe count from its `runtime.yaml`
   (`senpi-strategy-ops` `references/liveness-verification.md`, "Healthy, live — and it has never traded").
+  **Always say when it last looked and what it saw:** `deploy.py call senpi.getScanners` (the call: `references/why-not-trading.md`), then the signal scanner's `lastCheckAt` in UTC with how long ago, and the newest `summary` quoted. A bare "Scan found no signals" carries no values: say so, never present its rulebook as what it saw.
 - **Do not offer "close and relaunch" for `withdrawable_unavailable`.** Wait, then support. Do not send
   anyone to redeploy over a row marked "no". ("do they act?" in `references/why-not-trading.md`.)
 - `position_open_failed` (the exchange rejected the order): Give the exchange's own message, which rides
@@ -352,7 +354,20 @@ from memory. If the fee read fails, say the number is gross and why.
 
 **Paper is not live.** A `senpi validate` tick, a scanner signal, a simulation or an estimate is not a
 trade; only a fill on the strategy wallet (`positions`, `closed`) is. Never narrate a shadow run as
-"live", "running" or "a trade".
+"live", "running" or "a trade". A simulation (virtual money, run by the runtime) is the exception for
+one word: while it runs it is "running", never "live" ("live" means real money), in a status column too.
+"Show my best simulations" ranks them by return unless the user names another measure (Sharpe ratio,
+drawdown, win rate, trade count); say which measure ranks them.
+"How are my simulations doing?" and any status of several rank the same way, best first, by
+`simulation_metrics.return_pct` (below), never worked out from account value; a null one goes last with its `not_available` reason.
+**A simulation's return, Sharpe, max drawdown, win rate, profit factor or trades** come
+from Senpi, not from you: call `strategy_get_pnl_and_account_value_history` with `strategy_wallet` = its wallet and
+quote its `simulation_metrics` as written (the figures the app shows, over the simulation's whole life). Never
+compute Sharpe or drawdown from the history or `today_snapshot` (today only). A null figure: say Senpi doesn't
+have it yet and give the reason in `not_available` (e.g. too few closed trades). **How many simulations**
+(running, paused, stopped, in total): call `simulation_counts` and quote its `counts`; never count rows
+from `strategy_list`, which holds only some of them.
+**A simulation the user names** ("my aggressive sim"): match their words against each simulation's `label` ("hawk aggressive"), never only its `name` (`hawk-c9a7fb-1`).
 
 ## Judge each strategy against its OWN mandate — not a momentum benchmark
 
@@ -483,14 +498,11 @@ directly.)
 - **A flat strategy that still holds idle margin (`account_value > 0`, no positions) is NOT empty** — it's
   funded and waiting for a signal (or the flat sleeve of a multi-wallet pair); report it as **live**. Only
   `empty: true` (a genuinely $0 wallet) means closed/drained. Don't conflate "flat but funded" with "closed."
-- **Present active strategies as known state, not a fresh discovery.** Pull the data quietly and state
-  what's running as established fact ("Your two active strategies are…"). Don't narrate the lookup
-  ("let me check… oh, I see you have…") — that reads like you didn't already know your own book.
-- **Deployed strategies are already risk-managed — don't prescribe a stop-loss they already have.** Never tell a user to "add a 10–15% SL via `strategy_update`" on a deployed
-  strategy — it already has one. To *verify* protection, read `profile.dsl` (the ladder) + each
-  `positions[].dsl` (the live tier) — see "DSL — how it works per strategy, and which position is in
-  which tier"; never infer "no stop" from the absence of a resting stop order (DSL exits are
-  runtime-managed, not resting orders) or from a missing or tier -1 ratchet record.
+- **Present active strategies as known state** ("Your two active strategies are…"), never as a
+  discovery ("let me check… oh, I see you have…").
+- **Deployed strategies are already risk-managed — don't prescribe a stop-loss they already have.** To
+  verify protection read `profile.dsl` and each `positions[].dsl` (the DSL section below); never infer
+  "no stop" from no resting stop order or a missing or tier -1 ratchet record.
 - **Always end with the closing** (below), verbatim — the deep-dive question when offered, then the two
   CTAs.
 
@@ -590,7 +602,7 @@ wallet, its cash legs (`embedded_wallet`).
 
 ## Run it in steps — narrate as you go
 
-**Asked to run this on a schedule? Say the cost first.** An `openclaw cron` job is an agent turn — every firing is a full model call over the whole conversation, so "every hour" is 24 model calls a day and "every 5 minutes" is 288. Offer at most once or twice a day, state the cost, and get a yes before creating it. Never a cron to watch a strategy: the runtime supervises it at zero model cost, and this skill reads it on demand.
+**Asked to run this on a schedule? Say the cost first.** Each `openclaw cron` firing is a full model call ("every hour" is 24 a day): offer at most once or twice a day, state the cost, get a yes first. Never a cron to watch a strategy: the runtime supervises it for free.
 
 Run the read as **fast, resumable STEPS** (`money` → `strategies` → `positions`; what each returns:
 `references/output-contract.md`) and **narrate each slice the moment it returns** — each step a
