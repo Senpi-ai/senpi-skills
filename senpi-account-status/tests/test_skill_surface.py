@@ -227,6 +227,8 @@ class PlansAndFreeCreditsArePublished(unittest.TestCase):
             "when `credits.remaining` is 0",
         ):
             self.assertIn(needle, text, needle)
+        if README.is_file():  # the row people and the skill listing read says the same
+            self.assertNotIn("the agent and its strategies keep trading", README.read_text(encoding="utf-8"))
 
     def test_the_keep_trading_assurance_is_only_for_an_active_plan(self):
         # an account with no plan that runs out of bought credits lapses: the agent and its strategies
