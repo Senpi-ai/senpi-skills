@@ -203,7 +203,7 @@ class AVariationStartNeedsItsPlan(Rig):
         self.assertEqual((self.started, self._starts()), ([], []))
 
     def test_a_catalog_plans_labels_never_start_a_fork(self):
-        self._plan("barracuda", "--design", "d", "--trades", "t",
+        self._plan("hawk", "--design", "d", "--trades", "t",
                    "--variant", "Cautious-3x|strategy.default_leverage=2|less",
                    "--variant", "Aggressive-10x|strategy.default_leverage=10|more")
         fork = _write_pkg(self.root, "aggressive-10x", leverage=10)
@@ -219,25 +219,25 @@ class TheQuoteIsThePlan(Rig):
         self.assertNotIn("deploy.py plan", err)
 
     def test_a_catalog_dry_run_through_call_is_sent_to_plan(self):
-        body = {"requestId": "q-1", "strategy": "barracuda", "budgetUsd": 500, "dryRun": True,
+        body = {"requestId": "q-1", "strategy": "hawk", "budgetUsd": 500, "dryRun": True,
                 "variants": [{"label": "lev3", "settings": {"strategy.default_leverage": 3}}]}
         code, _out, err = self._main("call", BATCH, "--params", json.dumps(body))
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("deploy.py plan barracuda --budget 500", err)
+        self.assertIn("deploy.py plan hawk --budget 500", err)
         self.assertEqual(self.calls, [])
 
     def test_one_budget_written_on_every_variant_is_sent_to_plan(self):
-        body = {"requestId": "q-1", "strategy": "barracuda", "dryRun": True,
+        body = {"requestId": "q-1", "strategy": "hawk", "dryRun": True,
                 "variants": [{"label": "a", "budgetUsd": 500, "settings": {"strategy.default_leverage": 3}},
                              {"label": "b", "budgetUsd": 500, "settings": {"strategy.default_leverage": 10}}]}
         code, _out, err = self._main("call", BATCH, "--params", json.dumps(body))
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("deploy.py plan barracuda --budget 500", err)
+        self.assertIn("deploy.py plan hawk --budget 500", err)
 
     def test_what_plan_cannot_quote_is_still_quoted_through_call(self):
         for body in ({"requestId": "q-2", "parentId": PARENT, "budgetUsd": 500, "dryRun": True,
                       "variants": [{"label": "lev5", "settings": {"strategy.default_leverage": 5}}]},
-                     {"requestId": "q-3", "strategy": "barracuda", "budgetUsd": 500, "dryRun": True,
+                     {"requestId": "q-3", "strategy": "hawk", "budgetUsd": 500, "dryRun": True,
                       "variants": [{"label": "a", "budgetUsd": 60, "settings": {}},
                                    {"label": "b", "budgetUsd": 80, "settings": {"strategy.default_leverage": 5}}]}):
             code, _out, err = self._main("call", BATCH, "--params", json.dumps(body))
@@ -251,11 +251,11 @@ class TheDesignRowIsTheUsersStandard(Rig):
              "--variant", "Aggressive-10x|strategy.default_leverage=10|more leverage")
 
     def test_three_asked_with_standard_are_three_quoted_and_three_started(self):
-        out = self._plan("barracuda", "--budget", "500", *self.THREE)
+        out = self._plan("hawk", "--budget", "500", *self.THREE)
         self.assertIn("1. Standard (as designed)", out)
         self.assertIn("All 3:", out)
         self.assertNotIn("4.", out)
-        code, _out, err = self._main("start-plan", "barracuda", "--budget", "500", "--user-said-yes")
+        code, _out, err = self._main("start-plan", "hawk", "--budget", "500", "--user-said-yes")
         self.assertEqual(code, 0, err)
         [start] = self._starts()
         self.assertEqual([(v["label"], v["settings"]) for v in start["variants"]],
@@ -263,14 +263,14 @@ class TheDesignRowIsTheUsersStandard(Rig):
                           ("Aggressive-10x", {"strategy.default_leverage": 10})])
 
     def test_the_design_and_one_variation_are_a_plan_of_two(self):
-        out = self._plan("barracuda", "--design", "d", "--trades", "t",
+        out = self._plan("hawk", "--design", "d", "--trades", "t",
                          "--variant", "Standard|-|as it is", "--variant", "lev10|strategy.default_leverage=10|more")
         self.assertIn("1. Standard (as designed)", out)
         self.assertIn("2. lev10", out)
         self.assertIn("All 2:", out)
 
     def test_two_design_rows_are_refused(self):
-        code, _out, err = self._main("plan", "barracuda", "--design", "d", "--trades", "t",
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
                                      "--variant", "Standard|-|as it is", "--variant", "base|-|as it is",
                                      "--variant", "lev10|strategy.default_leverage=10|more")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
@@ -278,7 +278,7 @@ class TheDesignRowIsTheUsersStandard(Rig):
         self.assertEqual(self.calls, [])
 
     def test_a_setting_at_the_designs_value_points_at_the_design_row_not_another_change(self):
-        pkg = _write_pkg(self.root, "barracuda", leverage=5)
+        pkg = _write_pkg(self.root, "hawk", leverage=5)
         code, _out, err = self._main("plan", str(pkg), "--design", "d", "--trades", "t",
                                      "--variant", "Standard-5x|strategy.default_leverage=5|as it is",
                                      "--variant", "lev10|strategy.default_leverage=10|more")

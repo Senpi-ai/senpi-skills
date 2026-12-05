@@ -248,7 +248,7 @@ risk:   { guard_rails: { drawdown_halt_pct: 25, daily_loss_limit_pct: 15, cooldo
 **Closing from a signal.** A close is not a direction. The runtime routes a signal only to the actions whose
 `scanners:` name its scanner, and the open action refuses any direction but `LONG`/`SHORT`
 (`invalid_direction`): a "force-flat" signal with `direction: CLOSE` is refused, and one from a scanner no
-action lists is dropped without a log line. The shipped pattern is Barracuda's `close_all`: a **dedicated
+action lists is dropped without a log line. The working pattern is a **dedicated
 scanner** that emits each open position's `asset` and its side (`LONG`/`SHORT`, the reason in `data{}`),
 consumed by its own action:
 ```yaml
@@ -276,11 +276,13 @@ Multi-instance only (§2's exception): add `instances:` with one entry per leg �
 `- { name: <leg>, runtime: <leg>/runtime.yaml, wallet_env: <ID>_<LEG>_WALLET, funding_share: 0.5 }` —
 each a distinct `wallet_env`, `funding_share` summing to 1.0.
 
-## 7. Exits — name a DSL preset, don't hand-roll
+## 7. Exits — start from a DSL preset, fit its numbers
 
 Pick one of five validated presets from `senpi-strategy-author/references/dsl-presets.yaml`, **copy its `dsl_preset:` block** into `exit:` for the fields and structure, then fit its numbers to the strategy ([`fitting-the-exit.md`](fitting-the-exit.md)). `default: balanced`. Tiers are **uncapped** in 3.0.
 
 Pick by how long the thesis needs to hold, from the table in SKILL.md decision 7 (each preset's stop, first lock and clocks), never by the file's `default: balanced`: a clock closes a position on time, not on the trade, so a strategy meant to hold carries none ([`time-cuts-by-horizon.md`](time-cuts-by-horizon.md)).
+
+Each preset's numbers (stop, rungs, time cuts) are in `dsl-presets.yaml`: read them there, then fit them.
 
 `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %** (the engine divides by leverage). `parabolic_runner` is a scalpel — only when you've *already* identified the setup.
 

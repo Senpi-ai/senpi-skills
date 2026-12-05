@@ -41,10 +41,6 @@
       "behaviour": "21053f778453a700",
       "version": "1.2.3"
     },
-    "barracuda": {
-      "behaviour": "866b186c61b25135",
-      "version": "1.2.1"
-    },
     "beaver": {
       "behaviour": "aa99e61a04c37f2b",
       "version": "1.1.2"
@@ -429,6 +425,10 @@
       "behaviour": "43b99e4d2cd8198a",
       "version": "1.0.2"
     },
+    "petrel": {
+      "behaviour": "c8eff070dbd5d08f",
+      "version": "1.0.0"
+    },
     "phalanx": {
       "behaviour": "16339676f63f78f3",
       "version": "1.6.0"
@@ -533,6 +533,10 @@
       "behaviour": "aeeea29548d7a15a",
       "version": "1.2.3"
     },
+    "snapback": {
+      "behaviour": "033dcbbc950d6953",
+      "version": "1.0.0"
+    },
     "spider": {
       "behaviour": "7d6f8495e008124c",
       "version": "6.2.1"
@@ -572,6 +576,10 @@
     "viper": {
       "behaviour": "6df37315776b09ff",
       "version": "1.2.1"
+    },
+    "volcano": {
+      "behaviour": "1862937c05c41f0d",
+      "version": "1.0.0"
     },
     "vulture": {
       "behaviour": "ec3c16505e565e72",
