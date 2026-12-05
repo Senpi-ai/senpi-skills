@@ -1,12 +1,12 @@
 # Senpi strategy templates for Hyperliquid
 
-Every strategy template in senpi-skills, the open-source library every Senpi agent runs: 144 templates for trading Hyperliquid perps across crypto, stocks, commodities and indices. Each one is a package you can read here, and each has a page on [senpi.ai/strategies](https://senpi.ai/strategies) where your Senpi agent can run it 24/7 on its own strategy wallet, with a stop on every position.
+Every strategy template in senpi-skills, the open-source library every Senpi agent runs: 145 templates for trading Hyperliquid perps across crypto, stocks, commodities and indices. Each one is a package you can read here, and each has a page on [senpi.ai/strategies](https://senpi.ai/strategies) where your Senpi agent can run it 24/7 on its own strategy wallet, with a stop on every position.
 
-Catalog as of 2026-12-03. Generated from [`strategies/catalog.json`](strategies/catalog.json) by `scripts/gen_strategies_md.py`: don't edit this file by hand.
+Catalog as of 2026-12-04. Generated from [`strategies/catalog.json`](strategies/catalog.json) by `scripts/gen_strategies_md.py`: don't edit this file by hand.
 
 | Style | Templates |
 |---|---|
-| [Breakout / Momentum](#breakout--momentum) | 40 |
+| [Breakout / Momentum](#breakout--momentum) | 41 |
 | [Trend-Follower](#trend-follower) | 33 |
 | [Single-Market Specialist](#single-market-specialist) | 20 |
 | [Contrarian / Fade](#contrarian--fade) | 17 |
@@ -59,6 +59,7 @@ Catalog as of 2026-12-03. Generated from [`strategies/catalog.json`](strategies/
 | [Swift](strategies/swift/) ([page](https://senpi.ai/strategies/swift)) | Short bursts of momentum on big crypto names are tradeable, but at this speed you pay a fee every single time you go in and out, so the only setups worth taking are the ones moving enough to cover that cost several times over. | BTC and ETH, major alts, any crypto perp | Long and short | Aggressive |
 | [Terrapin](strategies/terrapin/) ([page](https://senpi.ai/strategies/terrapin)) | This is the classic Turtle trading system with a modern exit. It waits for a real breakout, price pushing past its highest level in 20 days, and only takes it if momentum (MACD) agrees, which filters out the false breaks that trap breakout buyers. | BTC | Long and short | Aggressive |
 | [Viper](strategies/viper/) ([page](https://senpi.ai/strategies/viper)) | Markets move from one pool of resting stop orders to the next, and the honest tell is structure: a 'Break of Structure' is price closing past the last swing high or low in the trend's direction (it's continuing), and a 'Change of Character' is the first close through the OPPOSITE swing (the trend may be flipping). | BTC and ETH, major alts, stocks, commodities | Long and short | Moderate |
+| [Volcano](strategies/volcano/) ([page](https://senpi.ai/strategies/volcano)) | Quiet stretches in a market tend to end in a big move. Every four hours Volcano asks each of its 61 markets two questions: are its price swings near their narrowest of the past week, and is its typical 4-hour range well below its usual size over the last 25 days? | BTC and ETH, major alts, stocks, commodities, indices | Long and short | Moderate |
 | [Wild Cheetah](strategies/wild-cheetah/) ([page](https://senpi.ai/strategies/wild-cheetah)) | Cheetah with a higher bar and a larger size. Cheetah already does nothing most of the time, waiting for a setup where the traders winning the last four hours, the velocity, the acceleration and the price on two timeframes all agree. | any crypto perp | Long and short | Aggressive |
 | [Wild Condor](strategies/wild-condor/) ([page](https://senpi.ai/strategies/wild-condor)) | Condor with a higher bar and a larger size. Condor waits, doing nothing until one setup has trend, momentum and the proven cohort (>= $1M lifetime realized PnL) all pointing the same way, then takes a single position. | any crypto perp | Long and short | Aggressive |
 
