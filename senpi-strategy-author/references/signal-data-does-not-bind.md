@@ -12,7 +12,8 @@ computing a retest low at 1.1% under entry on a 3× sleeve is authoring a 3.4% R
 preset gives the position 6% — nearly double the intended risk, with nothing in the logs saying so.
 
 **Express the intended stop as the preset.** Convert the level to ROE at the instance's leverage and set
-the preset's `max_loss_pct` to it — the one field you change (shipped presets run 5–18, so none matches as-is):
+the preset's `max_loss_pct` to it (shipped presets run 5–18, so none matches as-is), then size from it
+([`fitting-the-exit.md`](fitting-the-exit.md), step 3):
 
 ```
 max_loss_pct = (1 - stop_price / entry_price) × leverage × 100     # LONG
