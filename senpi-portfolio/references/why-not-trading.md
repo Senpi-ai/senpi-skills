@@ -57,6 +57,12 @@ re-derive.
   gate, its threshold and the universe count from its `runtime.yaml` (`senpi-strategy-ops`
   `references/liveness-verification.md`, "Healthy, live — and it has never traded"). Then judge against the
   mandate: a slow, high-conviction design is *supposed* to sit; a gate no readable value can meet is broken.
+  **Every such answer states when it last checked and what that check saw.** Read
+  `deploy.py call senpi.getScanners --params '{"runtimeId":"<runtime>","limit":3}'` (senpi-strategy-ops
+  scripts): give the signal scanner's `lastCheckAt` in UTC and how long ago, and quote the newest
+  `scanner.empty_scan` record's `summary`, e.g. "last checked 22:19 UTC, 3 minutes ago: nothing qualified
+  (Scan found no signals)". When the summary is only "Scan found no signals", the strategy does not record
+  the values it compared: say so, and never present the rulebook as what it saw.
 - **The scanner is blind.** Its market-data connection broke and every read has failed since, while it
   kept reporting healthy. The tell is a scanner that **used to** produce signals and has produced none
   for hours with no errors.

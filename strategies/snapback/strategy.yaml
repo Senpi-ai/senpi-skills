@@ -1,0 +1,62 @@
+# Snapback — a volatility-regime fade. A single-instance PACKAGE: this manifest + one self-contained
+# runtime.yaml + scanners/. While the whole market is more volatile than usual (the average 4h ATR as a
+# share of price across its 81 markets, on the last closed 4h bar, above its median of the 150 4h bars
+# before), it fades any of those markets whose last 1h close finished 2.5 or more 1h ATRs from the
+# volume-weighted average price of the last four 1h bars: short above it, long below it. Up to four
+# positions at 2x, at most three on one side, DSL-only exits. Install/teardown via senpi-strategy-ops.
+#
+# It LOST money in its replay (Jun-Dec 2026, the 4h-gate version this scanner matches signal for signal:
+# 152 trades, -0.01R a trade, -2.1% of the account at 1% risk a trade, worst drawdown -13.7%). It ships
+# as an experiment to simulate and watch, not as a proven edge; the card says so. The measurement is in
+# the PR that added it. The agent design it comes from closed every trade after 48 hours; that cut is
+# removed (the DSL decides every exit).
+schema_version: 1
+
+id: snapback
+version: "1.0.0"
+
+catalog:
+  name: "Snapback — Volatility-Regime Fade"
+  emoji: "🪃"
+  tagline: "Fades sharp one-hour stretches across 81 liquid crypto and stock perps, but only while the whole market is more volatile than usual: when a market's hourly close lands far from its four-hour average price, it bets on the snap back, short above it, long below it. Up to four positions at 2x, a stop 3% of price away, profit locks from +2.5%. It lost money in our replay, so treat it as an experiment."
+  belief_plain: "The bet: when markets are nervous, a sudden one-hour spike gives part of it back. Snapback checks once an hour and acts only while volatility across its 81 markets runs above its own recent norm: then it can take several trades a week, and in calm stretches it goes days without one. When it acts, it takes the other side of any market that just stretched far from its recent average price, holds up to four trades at once and never more than three in one direction, and lets a fixed stop or a profit lock close each one. Nothing closes a trade on a clock, so a position in a quiet market can sit for days or weeks."
+  thesis: "You want to fade overreactions with rules, and only when the whole market is jumpy, which is when one-hour spikes are most often noise rather than news. Know its limits before you fund it: it lost money when replayed on June to December 2026 data, so it is offered as an experiment to simulate, not a proven edge. In a strong trend the stretch keeps stretching and the 3% stop takes the loss, sometimes on several markets at once. Each trade uses 16.67% of the free balance, so later trades are smaller while earlier ones are open. Some of its markets are thin stock and pre-IPO perps where fills can slip."
+  group: multi-asset-universe
+  archetype: contrarian_fade
+  sub_style: mean_reversion
+  asset_classes: [btc_eth, major_alts, xyz_equities, commodities, fx, indices, pre_ipo]
+  asset_scope: universe
+  direction: long_short
+  risk_level: moderate
+  tier: advanced
+  time_horizon: swing
+  leverage_max: 2
+  max_slots: 4
+  min_budget_floor: 75      # each trade is 16.67% of the FREE balance, so the 4th of 4 positions gets
+                            # 16.67% x (1 - 16.67%)^3 = 9.6% of the account, 19.3% notional at 2x: it clears
+                            # the venue's $12 minimum from $62 (the first slot alone computes to $40)
+  assets: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA",
+           "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP",
+           "xyz:SKHY", "xyz:KORU", "xyz:SPCX", "xyz:GOOGL", "xyz:BRENTOIL", "xyz:NBIS", "xyz:SMSN", "xyz:CL",
+           "xyz:MSTR", "XMR", "xyz:CRCL", "xyz:AAPL", "xyz:EWY", "xyz:META", "xyz:KIOXIA", "xyz:TSLA",
+           "xyz:SNXX", "xyz:NET", "xyz:AMZN", "TRUMP", "xyz:MINIMAX", "xyz:NATGAS", "LIT", "xyz:INTC",
+           "xyz:CXMT", "xyz:AMD", "PUMP", "BNB", "xyz:CRWV", "xyz:SOXS", "DOGE", "xyz:ORCL", "xyz:UNITREE",
+           "ENA", "xyz:MSFT", "UNI", "xyz:ZHIPU", "ALGO", "xyz:CBRS", "VVV", "ADA", "xyz:IREN", "SUI",
+           "xyz:BE", "xyz:COIN", "kPEPE", "xyz:MRVL", "xyz:ARM", "xyz:STRC", "xyz:EUR", "AAVE", "AVAX",
+           "xyz:PURRDAT", "WLFI", "XPL", "LTC", "FARTCOIN", "xyz:TSM", "TAO", "LINK", "xyz:COPPER", "ASTER"]
+  tags: [volatility, high-volatility, volatility-regime, vol-gate, mean-reversion, fade, fade-the-spike,
+         snap-back, snapback, overextended, overreaction, stretch, vwap, atr, reversal, contrarian, hourly,
+         long-short, crypto, xyz, equities, stocks, commodities, indices, fx, pre-ipo, universe,
+         four-positions, dsl-only, no-time-cut, experimental]
+
+requires:
+  runtime: ">=3.0.0"
+
+defaults:
+  auth_token_env: SENPI_AUTH_TOKEN
+
+instances:
+  - name: main
+    runtime: main/runtime.yaml
+    wallet_env: SNAPBACK_WALLET
+    funding_share: 1.0

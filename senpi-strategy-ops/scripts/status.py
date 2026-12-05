@@ -4,13 +4,15 @@
   python3 status.py            # every open strategy, grouped by package
   python3 status.py <id>       # only the <id> package
   python3 status.py --json
+  python3 status.py --simulation  # simulations only (`strategy_list {simulation: true}`); without it, live only
+  python3 status.py --recent      # how their recent strategies started: straight live, or from a simulation
 
-Reads live truth (MCP strategy_list ∪ openclaw runtime list) — NOT the ephemeral deploy state. If that
+Reads live truth (MCP strategy_list ∪ the runtime list) — NOT the ephemeral deploy state. If that
 strategy read cannot be made, this REFUSES (non-zero) instead of printing "No open strategies." — an
 unread list is not an empty one, and this is the surface money decisions are checked against. For each
 OPEN strategy it classifies the runtime:
   healthy/degraded/unhealthy — ACTIVE strategy + live runtime, upgraded from process-level "running" to
-                               the runtime's OWN verdict via `openclaw senpi status -r <id>` (+ position
+                               the runtime's OWN verdict via `senpi status -r <id>` (+ position
                                count). `--fast` skips this per-runtime call and just reports `running`.
   unknown          — live runtime whose scanner has not yet PROVEN itself with a tick (the runtime's
                      fail-closed verdict), or whose health read failed (its cause is printed; 9 if
@@ -20,7 +22,7 @@ OPEN strategy it classifies the runtime:
   runtime-stopped  — ACTIVE strategy + runtime exists but not running
   no-runtime       — autonomous PACKAGE strategy (skillName, no trader) with NO runtime → funded but not
                      running (likely an interrupted deploy); the only no-runtime case that's an anomaly
-  runtime-unknown  — the runtime registry can't be read from THIS host (no openclaw, or the
+  runtime-unknown  — the runtime registry can't be read from THIS host (no runtime CLI, or the
                      `senpi.listRuntimes` read failed or timed out); NOT a diagnosis (re-run, or run
                      status.py on the runtime host). The run then exits 1, never 0
   copy             — copy-trading strategy (follows a traderAddress) — run by Senpi's copy engine, no runtime
@@ -34,7 +36,7 @@ Two more facts ride every deep row, because health alone misleads on both:
 and separately flags orphan runtimes (a runtime with no open strategy). A strategy off the runtime is NOT
 broken — it's just not autonomous; status.py says how it's managed. Scanner health is fail-closed: an
 external scanner never proven by a tick reads `unknown`, not `healthy` — prove it on a READ-ONLY surface
-(`openclaw senpi scanner -r <rt>`, `openclaw senpi status|state -r <rt>`, `python3 deploy.py status`
+(`senpi scanner -r <rt>`, `senpi status|state -r <rt>`, `python3 deploy.py status`
 for the last deploy's verdict, `deploy.py verify <id>` for the per-instance verdict over the same
 surfaces). Everything this script prints is read-only. The RESUME — `deploy.py runtime <id>` — is the
 one money path near this surface: it runs the deploy verb and can install, start trading, and fund a
@@ -49,6 +51,7 @@ import argparse
 import json
 import sys
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -82,7 +85,8 @@ def _name_cell(r):
     instance) is marked `*` and explained once below the table, instead of being presented as a name
     this wallet proved."""
     n = str(r.get("name") or "strategy")
-    return n if r.get("name_source") == "strategyName" else n + "*"
+    n = n if r.get("name_source") == "strategyName" else n + "*"
+    return f"{n} ({r['label']})" if r.get("label") else n
 
 
 def _funded(r):
@@ -92,13 +96,55 @@ def _funded(r):
     return r["funded"] or "unknown"
 
 
-def _openclaw_available(why=None):
-    """`openclaw --version` answered. A SIGKILLed probe is out of memory, never "no openclaw": `why`
-    receives its `Cause` (see `_cli.openclaw_available`)."""
-    return _cli.openclaw_available(why=why)
+def _runtime_cli_available(why=None):
+    """`senpi --version` (or, without the runtime daemon, `openclaw --version`) answered. A SIGKILLed
+    probe is out of memory, never "no CLI": `why` receives its `Cause` (see `_cli.runtime_cli_available`)."""
+    return _cli.runtime_cli_available(why=why)
 
 
-def _read_or_refuse(rows, why):
+# The day simulations reached users: a live start before it had no simulation to come from, so it says
+# nothing about how this user likes to start. Set to the prod launch day when simulations ship.
+SIMULATIONS_SINCE = "2026-12-01"
+
+
+def _created(o):
+    """A strategy's `createdAt` as an aware UTC datetime, or None when it is missing or unreadable."""
+    v = o.get("createdAt") if isinstance(o, dict) else None
+    try:
+        ts = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
+def recent(mcp, days=30, now=None, why=None):
+    """How the user's recent strategies started, for the sim-or-live question: `{"since", "live_started",
+    "from_simulation"}`, or None when the strategy list could not be read.
+
+    Counts the package strategies (a `skillName`, no trader: copy-trading and manual wallets are not a
+    strategy someone started) created live since the later of `days` ago and SIMULATIONS_SINCE, and how
+    many of them were taken live from a simulation (`identity.fromSimulationId`). Every status counts: a
+    strategy started live and closed since is still how they chose to start. A read for the agent's
+    judgment, never a gate."""
+    now = now or datetime.now(timezone.utc)
+    since = max(now - timedelta(days=days),
+                datetime.fromisoformat(SIMULATIONS_SINCE).replace(tzinfo=timezone.utc))
+    rows = _cli.list_strategies_or_none(mcp, timeout=30, why=why)
+    if rows is None:
+        return None
+    live = from_sim = 0
+    for s in rows:
+        o = _cli.strategy_obj(s)
+        created = _created(o)
+        if not _cli.strategy_skill(s) or o.get("traderAddress") or created is None or created < since:
+            continue
+        live += 1
+        if ((o.get("identity") or {}).get("fromSimulationId")):
+            from_sim += 1
+    return {"since": since.date().isoformat(), "live_started": live, "from_simulation": from_sim}
+
+
+def _read_or_refuse(rows, why, simulation=False):
     """The strategy inventory, or a refusal — never an empty list standing in for an unread one.
 
     The same line `close.py`'s `_read_or_refuse` draws, on the surface every money decision now
@@ -111,6 +157,8 @@ def _read_or_refuse(rows, why):
     refuses."""
     if rows is not None:
         return rows
+    if simulation:
+        raise SystemExit(_cli.simulation_refusal("what simulations you are running", why))
     raise SystemExit(
         "error: could not read the strategy list, so NOTHING was read here and nothing about what "
         "you are running is known — this is not 'no open strategies'.\n"
@@ -119,7 +167,7 @@ def _read_or_refuse(rows, why):
         "run. Fix the cause and re-run:  python3 status.py")
 
 
-def _config_drift(pkg_id, rt_name, descriptors):
+def _config_drift(pkg_id, rt_name, descriptors, simulation=False):
     """The running recipe vs the package on disk — `{"diffs": [...], "dir", "package_dir"}` when
     they differ, None when they agree or nothing can be compared (package not on disk here, no
     descriptor, unreadable YAML). Read-only and fail-open: a status surface may not crash on a
@@ -131,7 +179,11 @@ def _config_drift(pkg_id, rt_name, descriptors):
         if not (_pkg.resolve_pkg_dir(pkg_id) / "strategy.yaml").is_file():
             return None
         pkg = _pkg.load(pkg_id)
-        inst = next((i for i in pkg.instances if i.runtime_name == rt_name), None)
+        # A simulation runs the same runtime.yaml under `<id>-<inst>-simulation`, so its instance is found
+        # by the id the deploy verb gives it, not by the runtime.yaml `name`.
+        inst = next((i for i in pkg.instances
+                     if (_cli.runtime_id_for(pkg.id, i.name, True) if simulation else i.runtime_name) == rt_name),
+                    None)
         if inst is None or inst.runtime_doc is None:
             return None
         diffs = _cli.config_drift(desc, inst.runtime_text, inst.runtime_doc)
@@ -143,26 +195,26 @@ def _config_drift(pkg_id, rt_name, descriptors):
             "dir": str(inst.runtime_path.parent), "package_dir": str(pkg.dir)}
 
 
-def build(mcp, only_pkg=None, deep=True, rwhy=None, kills=None, hwhy=None):
+def build(mcp, only_pkg=None, deep=True, simulation=False, rwhy=None, kills=None, hwhy=None):
     """`(rows, orphans, cli_ok)`. `rwhy`, a list, receives why the runtime list could not be read;
     `hwhy`, a list, why the fleet health read failed (a running runtime's health is then unknown).
     `kills`, a list, receives every SIGKILLed read's `Cause` (the probe, the list, the health read):
     the caller turns any of them into the out-of-memory stop."""
     why = []
     strategies = _read_or_refuse(
-        _cli.list_strategies_or_none(mcp, statuses=_cli.LIVE_STATUSES, why=why), why)
+        _cli.list_strategies_or_none(mcp, statuses=_cli.LIVE_STATUSES, why=why, simulation=simulation), why, simulation)
     opens = [s for s in strategies if _cli.strategy_open(s)]
-    # No openclaw here, or a `senpi.listRuntimes` read that failed or timed out: the registry is not
+    # No runtime CLI here (senpi/openclaw), or a `senpi.listRuntimes` read that failed or timed out: the registry is not
     # visible, and an empty list must NOT read as "no runtimes" (that turns a healthy fleet into false
     # 'interrupted deploy' alarms). Degrade to runtime-unknown instead.
     rwhy = rwhy if rwhy is not None else []
     hwhy = hwhy if hwhy is not None else []
     vwhy = []
-    runtimes = _cli.list_runtimes_or_none(why=rwhy) if _openclaw_available(why=vwhy) else None
+    runtimes = _cli.list_runtimes_or_none(why=rwhy) if _runtime_cli_available(why=vwhy) else None
     if runtimes is None:
-        rwhy.extend(vwhy)   # a failed probe IS why the list was not read (killed: not "no openclaw")
+        rwhy.extend(vwhy)   # a failed probe IS why the list was not read (killed: not "no CLI")
     cli_ok = runtimes is not None
-    runtimes = runtimes or []
+    runtimes = [r for r in (runtimes or []) if _cli.runtime_world_is(r, simulation)]
     # ONE `senpi.getHealthStatus` for the whole fleet — only when runtimes actually exist
     health_by_name = _cli.runtime_health_map(why=hwhy) if (deep and runtimes) else {}
     if kills is not None:
@@ -199,7 +251,7 @@ def build(mcp, only_pkg=None, deep=True, rwhy=None, kills=None, hwhy=None):
                 paused = _cli.risk_pause(entry)
             elif hwhy:   # the health read failed (killed, timed out, errored): unknown, never "running"
                 health = "unknown"
-            drift = _config_drift(skill, _cli.runtime_name(rt), descriptors)
+            drift = _config_drift(skill, _cli.runtime_name(rt), descriptors, simulation)
             if _cli.runtime_no_entry_scanners(rt):
                 # positive wiring-failure evidence from the inventory itself ("running — NO ENTRY
                 # SCANNERS"): the runtime is up but cannot produce entry signals — own class, not
@@ -222,7 +274,7 @@ def build(mcp, only_pkg=None, deep=True, rwhy=None, kills=None, hwhy=None):
         # "(not on runtime)" placeholder belongs at the render site, not in the row.
         name, name_source = _cli.strategy_name_and_source(s)
         rows.append({"package": skill or None, "is_pkg": bool(skill),
-                     "name": name, "name_source": name_source,
+                     "name": name, "name_source": name_source, "label": _cli.strategy_label(s),
                      "strategyId": _cli.strategy_id_of(s), "wallet": wallet,
                      "status": _cli.strategy_status(s), "funded": _cli.strategy_funded(s),
                      "positions": positions, "paused": paused, "config_drift": drift, "reason": reason,
@@ -240,15 +292,33 @@ def main(argv):
     ap.add_argument("package", nargs="?", help="Filter to one strategy id (e.g. spider).")
     ap.add_argument("--fast", action="store_true",
                     help="Skip the per-runtime health check (status -r) — just running/stopped from the list.")
+    ap.add_argument("--simulation", action="store_true",
+                    help="Simulations only (strategy_list {simulation: true}). Without it, live strategies only.")
+    ap.add_argument("--recent", action="store_true",
+                    help="How their recent strategies started: straight live, or taken live from a simulation.")
+    ap.add_argument("--days", type=int, default=30, help="With --recent: how far back to look (default 30).")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv[1:])
 
+    if a.recent:
+        why = []
+        r = _read_or_refuse(recent(MCPClient(), days=a.days, why=why), why)
+        if a.json:
+            print(json.dumps({"world": "live", "recent": r}, indent=2))
+        else:
+            n, k = r["live_started"], r["from_simulation"]
+            print(f"Since {r['since']}: {n} strateg{'y' if n == 1 else 'ies'} started live, "
+                  f"{k} of them from a simulation.")
+        return 0
+
     rwhy, kills, hwhy = [], [], []
-    rows, orphans, cli_ok = build(MCPClient(), a.package, deep=not a.fast, rwhy=rwhy, kills=kills,
-                                  hwhy=hwhy)
+    rows, orphans, cli_ok = build(MCPClient(), a.package, deep=not a.fast, simulation=a.simulation, rwhy=rwhy,
+                                  kills=kills, hwhy=hwhy)
+    noun = "simulation" if a.simulation else "strateg"
+    sfx = " --simulation" if a.simulation else ""
     # A SIGKILLed read: what is below is only what was read before it, and this run exits EXIT_OOM.
     # Every kill steer names this script's exit 0 as the sign memory has freed, so 0 is earned only by
-    # a runtime list that was actually read: one that could not be read (no openclaw, a failure, a
+    # a runtime list that was actually read: one that could not be read (no runtime CLI, a failure, a
     # timeout) exits STATUS_INVENTORY_UNREAD, whatever else printed.
     stop = _cli.oom_stop("Nothing was changed. What is shown is only what was read before the kill; "
                          "anything not read is UNKNOWN, not stopped.",
@@ -257,7 +327,9 @@ def main(argv):
     code = _cli.EXIT_OOM if kills else 0 if cli_ok else _cli.STATUS_INVENTORY_UNREAD
 
     if a.json:
-        print(json.dumps({"strategies": rows, "orphan_runtimes": orphans, "openclaw_available": cli_ok,
+        print(json.dumps({"world": "simulation" if a.simulation else "live", "strategies": rows,
+                          "orphan_runtimes": orphans, "openclaw_available": cli_ok,
+                          "runtime_cli_available": cli_ok,
                           "runtime_list_error": str(rwhy[0]) if rwhy else None,
                           "health_read_error": str(hwhy[0]) if hwhy else None,
                           **(_cli.oom_fields(stop=stop) if kills else {})}, indent=2))
@@ -267,7 +339,7 @@ def main(argv):
         # The fact once (the cause without its own stop), then the one stop; never a "Re-run".
         print(f"\nℹ {_cli.cause_fact(kills[0])}. {stop}")
     elif not cli_ok:
-        print("\nℹ couldn't read the runtime list on this host (no openclaw, or `senpi.listRuntimes` "
+        print("\nℹ couldn't read the runtime list on this host (no runtime CLI, or `senpi.listRuntimes` "
               "failed or timed out" + (f": {rwhy[0]}" if rwhy else "") + ") — runtime state is UNKNOWN, "
               "not stopped. Re-run, or run status.py on the runtime host.")
     elif hwhy:
@@ -279,7 +351,8 @@ def main(argv):
               "rather than re-running it again.")
 
     if not rows and not orphans:
-        print("No open strategies." + (f" (filter: {a.package})" if a.package else ""))
+        print(("No open simulations." if a.simulation else "No open strategies.")
+              + (f" (filter: {a.package})" if a.package else ""))
         return code
 
     by_pkg = defaultdict(list)
@@ -306,7 +379,8 @@ def main(argv):
         bits.append(f"{len(unknown)} runtime-unknown (runtime list unreadable)")
     if off:
         bits.append(f"{len(off)} managed off-runtime")
-    print(f"\nYou have {len(rows)} open strateg{'y' if len(rows) == 1 else 'ies'} ({', '.join(bits)}):")
+    plural = ("" if len(rows) == 1 else "s") if a.simulation else ("y" if len(rows) == 1 else "ies")
+    print(f"\nYou have {len(rows)} open {noun}{plural} ({', '.join(bits)}):")
     for pkg in sorted(by_pkg):
         print(f"\n{pkg}")
         for r in by_pkg[pkg]:
@@ -344,9 +418,9 @@ def main(argv):
         print("\n⚠ Degraded (runtime up but not operating cleanly):")
         for r in sick:
             print(f"  - {_pkg_label(r)} {r['runtime'] or ''} → "
-                  f"`openclaw senpi status -r {r['runtime']} --json` / "
-                  f"`openclaw senpi scanner -r {r['runtime']}` to triage (read-only)")
-        print("  Deliberately resuming/reinstalling one? That is `deploy.py runtime <id>` — it runs the "
+                  f"`senpi status -r {r['runtime']} --json` / "
+                  f"`senpi scanner -r {r['runtime']}` to triage (read-only)")
+        print(f"  Deliberately resuming/reinstalling one? That is `deploy.py runtime <id>{sfx}` — it runs the "
               "deploy verb and can move money (install + start trading; create+fund with --budget). "
               "Triage first.")
     if paused:
@@ -360,20 +434,21 @@ def main(argv):
     if unproven and hwhy:   # unread, not unproven: no scanner verdict; one generic read, not per row
         print(f"\n❔ {len(unproven)} running runtime(s) unknown: runtime health couldn't be read (see "
               "the health line above). To read one runtime's health: "
-              "`openclaw senpi status -r <runtime> --json` (read-only).")
+              "`senpi status -r <runtime> --json` (read-only).")
     elif unproven:
         print("\n❔ Unknown (fail-closed — not proven live: scanner not yet proven by a tick, or reporting disabled; verify, don't assume):")
         for r in unproven:
             print(f"  - {_pkg_label(r)} {r['runtime'] or ''} → "
-                  f"`openclaw senpi scanner -r {r['runtime']}` / "
-                  f"`openclaw senpi status -r {r['runtime']} --json` to check (read-only); "
+                  f"`senpi scanner -r {r['runtime']}` / "
+                  f"`senpi status -r {r['runtime']} --json` to check (read-only); "
                   f"`python3 deploy.py status` for the last deploy's verdict")
     if idle:
         print("\n⚠ Autonomous strategy with NO runtime (funded but not running — likely an interrupted deploy):")
         for r in idle:
             print(f"  - {r['package']} {r['wallet'][:10]}… ({_funded(r)}) → "
-                  f"`deploy.py runtime {r['package']}` to start it (runs the deploy verb: it installs and "
-                  f"starts trading this funded wallet), or `close.py {r['package']}` to recover funds")
+                  f"`deploy.py runtime {r['package']}{sfx}` to start it (runs the deploy verb: it installs and "
+                  f"starts trading this funded wallet), or `close.py {r['package']}{sfx}` to "
+                  f"{'close it' if a.simulation else 'recover funds'}")
     if off:
         print("\nℹ Not on a runtime — managed outside autonomous trading (this is normal):")
         for r in off:
@@ -412,7 +487,7 @@ def _print_orphans(orphans, commands=True):
         return
     print("\n⚠ Orphan runtimes (no active strategy" + (" — safe to delete):" if commands else "):"))
     for o in orphans:
-        cmd = f" → `openclaw senpi runtime delete {o['runtime']}`" if commands else ""
+        cmd = f" → `senpi runtime delete {o['runtime']}`" if commands else ""
         print(f"  - {o['runtime']} ({str(o['wallet'] or '')[:10]}…){cmd}")
 
 

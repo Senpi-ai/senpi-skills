@@ -206,14 +206,65 @@ def test_a_blip_is_retried_once_then_it_is_an_outage():
     assert len(op.requests) == sweep.ATTEMPTS
 
 
-def test_the_backend_is_agents_senpi_ai():
-    assert sweep.BASE_URL == "https://agents.senpi.ai"
-    op = _Opener({"trade": []})
-    sweep.fetch("/v1/signals", token="tok", opener=op)
-    assert op.requests[0].full_url == "https://agents.senpi.ai/v1/signals"
-    src = (SCRIPTS / "sweep.py").read_text(encoding="utf-8")
-    for gone in ("dev.senpi.ai", "SENPI_SIGNALS_URL", "SENPI_MCP_URL"):
-        assert gone not in src, gone
+PROD_MCP = "https://mcp.prod.senpi.ai/mcp"
+DEV_SIGNALS = "https://senpi-agent-bridge.dev.senpi.ai"
+DEV_DOMAIN = DEV_SIGNALS.split("://", 1)[1].split(".", 1)[1]
+DEV_MCP = f"https://mcp.{DEV_DOMAIN}/mcp"
+
+
+def _request_on(monkeypatch, mcp_url, **env):
+    """The request sweep.py sends, and its stderr line on a refusal, for a box whose MCP is `mcp_url`."""
+    for k in ("SENPI_MCP_URL", "SENPI_SIGNALS_URL", "AGENT_BRIDGE_ORIGIN"):
+        monkeypatch.delenv(k, raising=False)
+    if mcp_url is not None:
+        monkeypatch.setenv("SENPI_MCP_URL", mcp_url)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("SENPI_AUTH_TOKEN", "tok")
+    op = _Opener({"trade": []}, _http_error(401, "invalid_token"))
+    sweep.fetch("/v1/signals", opener=op)
+    code, _, err = _run(["--print-feed"], lambda path: sweep.fetch(path, opener=op))
+    assert code == sweep.EXIT_AUTH
+    req = op.requests[0]
+    return (req.get_method(), req.full_url, sorted(req.header_items())), err
+
+
+def test_a_prod_box_reads_agents_senpi_ai_exactly_as_before(monkeypatch):
+    """Byte-identical to the fixed-host build: same URL, same headers, same stderr line."""
+    expected = ("GET", "https://agents.senpi.ai/v1/signals", sorted([
+        ("Authorization", "Bearer tok"), ("Accept", "application/json"),
+        ("User-agent", "senpi-signals-skill/2.11.0")]))
+    for mcp in (PROD_MCP, None, ""):
+        req, err = _request_on(monkeypatch, mcp)
+        assert req == expected, mcp
+        assert err == "[senpi-signals] https://agents.senpi.ai: 401 invalid_token\n", mcp
+
+
+def test_a_dev_box_reads_the_dev_backend_that_issued_its_token(monkeypatch):
+    """A dev box's token is minted by dev auth, which agents.senpi.ai rejects (401 invalid_token)."""
+    req, err = _request_on(monkeypatch, DEV_MCP)
+    assert req[1] == DEV_SIGNALS + "/v1/signals"
+    assert err.startswith(f"[senpi-signals] {DEV_SIGNALS}: ")
+
+
+@pytest.mark.parametrize("mcp", [
+    f"https://mcp.{DEV_DOMAIN}.example.com/mcp",
+    f"https://example.com/.{DEV_DOMAIN}/mcp",
+    f"https://evil.example/mcp?h=mcp.{DEV_DOMAIN}",
+    f"https://{DEV_DOMAIN}.example.com/mcp",
+    "not a url",
+])
+def test_only_a_dev_senpi_host_picks_dev_anything_else_is_prod(monkeypatch, mcp):
+    req, _ = _request_on(monkeypatch, mcp)
+    assert req[1] == "https://agents.senpi.ai/v1/signals"
+
+
+@pytest.mark.parametrize("mcp", [PROD_MCP, DEV_MCP])
+def test_the_token_only_ever_goes_to_one_of_two_fixed_origins(monkeypatch, mcp):
+    """No env var picks the host: an override would let the agent send SENPI_AUTH_TOKEN anywhere."""
+    req, _ = _request_on(monkeypatch, mcp, SENPI_SIGNALS_URL="https://evil.example",
+                         AGENT_BRIDGE_ORIGIN="https://evil.example")
+    assert req[1] in ("https://agents.senpi.ai/v1/signals", DEV_SIGNALS + "/v1/signals")
 
 
 # ─────────────────────────────────────────────────────────────── the command line
