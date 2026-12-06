@@ -393,7 +393,7 @@ def main(argv):
             # The pause rides the row itself: a reader skimming a ✅ row must see that it opens nothing.
             hold = f"  ⏸ {r['paused']['eligibility']}" if r.get("paused") else ""
             print(f"  {_ICON.get(r['health'], ' ')} {r['health']:<15} {_name_cell(r):<22} "
-                  f"{r['wallet'][:10]}…  {_funded(r):>8}  [{(r['strategyId'] or '')[:8]}]{pos}{rt}{hold}")
+                  f"{r['wallet'][:10]}…  {'funded ' + _funded(r):>15}  [{(r['strategyId'] or '')[:8]}]{pos}{rt}{hold}")
             if r.get("reason"):
                 print(f"      ↳ {r['reason']}")
     if any(r.get("name_source") != "strategyName" for r in rows):
@@ -401,7 +401,7 @@ def main(argv):
               "is its package id (every instance of that package renders the same), not a name this "
               "wallet proved. Identify those by wallet / strategyId, never by the starred name.")
     if any(r["funded"] is None for r in rows):
-        print("\nℹ `unknown` in the funded column means the strategy record carried no funded amount "
+        print("\nℹ `unknown` after `funded` means the strategy record carried no funded amount "
               "(totalFunded/netFunded) — NOT $0, and never the budget that was requested. Read what "
               "actually landed on the wallet in the app before acting on the number.")
     if kills:

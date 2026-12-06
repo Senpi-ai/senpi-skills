@@ -77,7 +77,7 @@ REPLAY_NEEDLES = (
     "A full read never skips a wallet or the CTAs.",
     "A `timeout` open may have filled: check positions, never suggest a retry.",
     "Confirm before any change; never trade unprompted. Propose; never deploy without confirmation.",
-    "**Simulations: \"running\", never \"live\"; \"best\" or any status ranks by return** unless a measure is named;",
+    "**Simulations: \"running\", never \"live\".** A list question (how are they doing, best, paused) is ONE `simulation_list` call",
     "**Source of truth for position facts — read before you answer, even mid-trade.**",
     "**\"In profit\" on an open position is unrealized.**",
     "**A Senpi strategy is one row with all its wallets.**",
@@ -113,7 +113,7 @@ REPLAY_NEEDLES = (
     "so it is counted **once**, never summed.",
     "**Never add the two views' account values or withdrawables yourself** — that double-counts the shared collateral.",
     "Only the Hyperliquid legs can fund strategies — EVM USDC does not bridge in",
-    "return/Sharpe/drawdown: quote `simulation_metrics` from `strategy_get_pnl_and_account_value_history`, never compute one.",
+    "A failed read is \"couldn't read\", never 0 or $1,000.",
 )
 
 # Everything pinned above must end at least this many chars before the 5.7 cut, so a small edit above it
@@ -533,10 +533,11 @@ def test_mirror_dsl_mandate_contract_and_fields_moved_whole():
 def test_simulations_are_running_and_best_ranks_by_return():
     skill = _norm(SKILL)
     assert _norm("while it runs it is \"running\", never \"live\" (\"live\" means real money), in a status column too.") in skill
-    assert _norm("\"Show my best simulations\" ranks them by return unless the user names another measure (Sharpe ratio, "
-                 "drawdown, win rate, trade count); say which measure ranks them.") in skill
-    assert _norm("\"How are my simulations doing?\" and any status of several rank the same way, best first, by "
-                 "`simulation_metrics.return_pct` (below), never worked out from account value; a null one goes last with its `not_available` reason.") in skill
+    assert _norm("is ONE `simulation_list` call: `sort` (default `return`, best first;") in skill
+    assert _norm("Read every page (`cursor` = `next_cursor` until it is null), then answer: page 1 is not all of them.") in skill
+    assert _norm("flag `too_few_trades` (too early to judge), give `started_at` when age matters") in skill
+    assert _norm("Never a per-wallet script or loop.") in skill
+    assert "never worked out from account value" not in skill
     version = re.search(r'^  version: "([0-9.]+)"', SKILL, re.M).group(1)
     assert tuple(map(int, version.split("."))) >= (1, 39, 13), "patch-bump above dev's 1.39.12"
     health = _ref("runtime-health.md")
@@ -562,6 +563,7 @@ def test_how_many_simulations_calls_the_counts_tool_and_never_counts_rows():
     assert rule in _norm(SKILL)
 
 
-# ── 1.38.9: the simulations card is parked, so no rule names simulation_list ────────────────────────────
-def test_no_rule_points_at_the_parked_simulation_list_tool():
-    assert "simulation_list" not in SKILL
+def test_a_failed_read_is_never_zero_or_the_budget():
+    rule = _norm('**Only an error is a failed read: "I couldn\'t read X"**, never 0, $0, 0 trades or the $1,000 start. '
+                 'An empty list means none match: say so, quoting its `counts`.')
+    assert rule in _norm(SKILL)
