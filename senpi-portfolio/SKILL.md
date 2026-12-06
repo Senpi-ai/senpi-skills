@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.40.7"
+  version: "1.40.8"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -356,7 +356,7 @@ from memory. If the fee read fails, say the number is gross and why.
 trade; only a fill on the strategy wallet (`positions`, `closed`) is. Never narrate a shadow run as
 "live", "running" or "a trade". A simulation (virtual money, run by the runtime) is the exception for
 one word: while it runs it is "running", never "live" ("live" means real money), in a status column too.
-**A list question about simulations** (how are they doing, best, compare, paused, costs, never traded) is ONE `simulation_list` call: `sort` (default `return`, best first; or `sharpe`, `max_drawdown`, `win_rate`, `profit_factor`, `trades`), `status`. Page by `cursor` until `next_cursor` is null before you say "all". Quote its order and `return_display`, name the measure, flag `too_few_trades` (too early to judge), give `started_at` when age matters, never guess "too new". Variants, costs, never traded, total P&L: `references/output-fields.md`. Never a per-wallet script or loop. **A failed or empty read is "I couldn't read X"**, never 0, $0, 0 trades or the $1,000 start; `funded` in status output is the funding amount, not current value.
+**A list question about simulations** (how are they doing, best, compare, paused, costs, never traded) is ONE `simulation_list` call: `sort` (default `return`, best first; or `sharpe`, `max_drawdown`, `win_rate`, `profit_factor`, `trades`), `status`. Page by `cursor` until `next_cursor` is null before you say "all". Quote its order and `return_display`, name the measure, flag `too_few_trades` (too early to judge), give `started_at` when age matters, never guess "too new". Variants, costs, never traded, total P&L: `references/output-fields.md`. Never a per-wallet script or loop. **Only an error is a failed read: "I couldn't read X"**, never 0, $0, 0 trades or the $1,000 start. An empty list means none match: say so, quoting its `counts`. `funded` in status output is the funding amount, not current value.
 **A simulation's return, Sharpe, max drawdown, win rate, profit factor or trades** come
 from Senpi, not from you: for ONE named simulation (never a list) call `strategy_get_pnl_and_account_value_history` with `strategy_wallet` = its wallet and
 quote its `simulation_metrics` as written (the figures the app shows, over the simulation's whole life). Never
@@ -364,7 +364,6 @@ compute Sharpe or drawdown from the history or `today_snapshot` (today only). A 
 have it yet and give the reason in `not_available` (e.g. too few closed trades). **How many simulations**
 (running, paused, stopped, in total): call `simulation_counts` and quote its `counts`; never count rows
 from `strategy_list`, which holds only some of them.
-**Ranking live strategies** ("which live strategy is best", "my live strategies' P&L"): the one `portfolio.py strategies` step, ranked on `realized_pnl_usd` + `unrealized_pnl_usd`; name the measure.
 **A simulation the user names** ("my aggressive sim"): match their words against each simulation's `label` ("hawk aggressive"), never only its `name` (`hawk-c9a7fb-1`).
 
 ## Judge each strategy against its OWN mandate — not a momentum benchmark

@@ -537,7 +537,6 @@ def test_simulations_are_running_and_best_ranks_by_return():
     assert _norm("Page by `cursor` until `next_cursor` is null before you say \"all\".") in skill
     assert _norm("flag `too_few_trades` (too early to judge), give `started_at` when age matters") in skill
     assert _norm("Never a per-wallet script or loop.") in skill
-    assert _norm("ranked on `realized_pnl_usd` + `unrealized_pnl_usd`; name the measure.") in skill
     assert "never worked out from account value" not in skill
     version = re.search(r'^  version: "([0-9.]+)"', SKILL, re.M).group(1)
     assert tuple(map(int, version.split("."))) >= (1, 39, 13), "patch-bump above dev's 1.39.12"
@@ -565,6 +564,6 @@ def test_how_many_simulations_calls_the_counts_tool_and_never_counts_rows():
 
 
 def test_a_failed_read_is_never_zero_or_the_budget():
-    rule = _norm('**A failed or empty read is "I couldn\'t read X"**, never 0, $0, 0 trades or the $1,000 start; '
-                 '`funded` in status output is the funding amount, not current value.')
+    rule = _norm('**Only an error is a failed read: "I couldn\'t read X"**, never 0, $0, 0 trades or the $1,000 start. '
+                 'An empty list means none match: say so, quoting its `counts`.')
     assert rule in _norm(SKILL)
