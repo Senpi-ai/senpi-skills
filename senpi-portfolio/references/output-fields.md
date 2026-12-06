@@ -190,3 +190,18 @@ the same rows. The engine sorts it (`book.order_rule`:
 
 `all` is the default when no step is given — it composes every slice into one dict (the same output the
 engine always produced). Prefer the **steps** above for a full read (they stream and don't trip the
+
+## Simulation list questions (`simulation_list`, `simulation_counts`)
+
+One `simulation_list` call answers a list question. Read every page (`cursor` = `next_cursor` until it is null), then answer: page 1 is not all of them.
+
+| Question | Read |
+|---|---|
+| how are they doing, rank, best, winning, paused | `simulation_list` (`sort`, `status`); quote its order and `return_display` |
+| compare the variants of a group | `simulation_list {group_id}`; quote each row's `settings_diff` |
+| which costs the most | `simulation_list`; quote `credits_per_day` |
+| which never traded | `simulation_list {sort: "trades", direction: "asc"}` (`min_trades` drops the thin ones) |
+| total simulations P&L, value, credits per day | `simulation_counts` (`pnl`, `account_value`, `net_funded`, `credits_per_day`) |
+
+`sort` takes `return`, `sharpe`, `max_drawdown`, `win_rate`, `profit_factor` or `trades`; `direction` (`asc` or `desc`) flips it; `group_id`, `limit` and `cursor` narrow and page it. A row with `too_few_trades` is too early to judge; give `started_at` when age matters.
+One named simulation's history is the only case for `strategy_get_pnl_and_account_value_history`.
