@@ -51,6 +51,8 @@ scanners:
       # green, which no stop placement fixes. Fees were 57% of gross over the same set.
       # The 11 band below the floor is now UNREACHABLE. Kept deliberately: it records the author's
       # calibration and comes back if an experiment lowers the floor again.
+      # THE SIZE SETTING: the smallest tier's margin. The scanner sizes every tier in leverageTiers by
+      # its ratio to the smallest (capped at 100). Keep the two equal when the tiers change.
       marginPct: 20                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable.
                                            # Was 50: at 10x that is 5x the account in one position,
                                            # so the -15% ROE stop would cost 7.5% of equity per

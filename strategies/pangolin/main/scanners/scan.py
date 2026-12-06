@@ -146,6 +146,17 @@ def _get_hourly_funding(ctx, asset, floor_rate, current_funding):
     return scoring.funding_history_stats(data.get("funding_history"), floor_rate, current_funding)
 
 
+def _scaled_margin(tier_margin, inputs):
+    """A tier's margin PERCENT, sized by the `marginPct` setting. marginPct is the SMALLEST tier's
+    margin and every tier keeps its ratio to it: at the value runtime.yaml ships each tier is
+    emitted as written, and a variation that changes marginPct moves them all (capped at 100)."""
+    margins = [float(t[2]) for t in inputs.get("leverageTiers") or ()
+               if isinstance(t, (list, tuple)) and len(t) > 2]
+    smallest = min(margins, default=0.0)
+    ratio = float(inputs.get("marginPct") or 0) / smallest if smallest > 0 else 0.0
+    return tier_margin if ratio <= 0 or ratio == 1.0 else round(min(100.0, tier_margin * ratio), 4)
+
+
 def scan(inputs, ctx):
     min_score = float(inputs.get("minScore", 9))
     min_funding_rate = float(inputs.get("minFundingRate", 0.0000228))
@@ -263,7 +274,7 @@ def scan(inputs, ctx):
     # conviction is sized through MARGIN now, not leverage — see get_sizing
     leverage, tier_margin = scoring.get_sizing(c["score"], tiers, default_leverage)
     if tier_margin:
-        margin_pct = tier_margin
+        margin_pct = _scaled_margin(tier_margin, inputs)
     emitted[c["token"]] = now
     out = [{
         "asset": c["token"],

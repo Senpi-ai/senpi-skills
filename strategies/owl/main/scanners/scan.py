@@ -316,6 +316,17 @@ def _coerce_tiers(tiers):
     return out or None
 
 
+def _scaled_margin(tier_margin, inputs):
+    """A tier's margin PERCENT, sized by the `marginPct` setting. marginPct is the SMALLEST tier's
+    margin and every tier keeps its ratio to it: at the value runtime.yaml ships each tier is
+    emitted as written, and a variation that changes marginPct moves them all (capped at 100)."""
+    margins = [float(t[2]) for t in inputs.get("leverageTiers") or ()
+               if isinstance(t, (list, tuple)) and len(t) > 2]
+    smallest = min(margins, default=0.0)
+    ratio = float(inputs.get("marginPct") or 0) / smallest if smallest > 0 else 0.0
+    return tier_margin if ratio <= 0 or ratio == 1.0 else round(min(100.0, tier_margin * ratio), 4)
+
+
 def scan(inputs, ctx):
     now = time.time()
     min_crowding = float(inputs.get("minCrowdingScore", scoring.MIN_CROWDING_SCORE))
@@ -471,7 +482,7 @@ def scan(inputs, ctx):
     # no marginPct yields None and falls back to the flat value, so an old config is unchanged.
     leverage, tier_margin = scoring.get_sizing_for_score(best["combined_score"], tiers)
     if tier_margin:
-        margin_pct = tier_margin
+        margin_pct = _scaled_margin(tier_margin, inputs)
     cooldowns[best["asset"]] = {"emittedTimestamp": now}    # v2 mark_asset_emitted
 
     result = {"ts": now, "emitted": True, "gate": "pass", "coin": best["asset"],

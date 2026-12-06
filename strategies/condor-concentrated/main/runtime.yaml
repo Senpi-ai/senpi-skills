@@ -44,6 +44,8 @@ scanners:
       smLimit: 100                         # leaderboard_get_markets depth (price data only)
       minLeverage: 0                       # 0 = accept any venue cap (warn only)
       minScore: 13                         # score floor (unchanged from condor)
+      # THE SIZE SETTING: the smallest tier's margin. The scanner sizes every tier in leverageTiers by
+      # its ratio to the smallest (capped at 100). Keep the two equal when the tiers change.
       marginPct: 80                        # PERCENT of withdrawable (0,100] — flat, see leverageTiers
       maxPositions: 1                      # "one amazing trade per day"
       # 3TF alignment floors (unchanged from condor)

@@ -310,6 +310,17 @@ def _fetch_quality_positions(ctx, inputs):
     return positions_map
 
 
+def _scaled_margin(tier_margin, inputs):
+    """A tier's margin PERCENT, sized by the `marginPct` setting. marginPct is the SMALLEST tier's
+    margin and every tier keeps its ratio to it: at the value runtime.yaml ships each tier is
+    emitted as written, and a variation that changes marginPct moves them all (capped at 100)."""
+    margins = [float(t[2]) for t in inputs.get("leverageTiers") or ()
+               if isinstance(t, (list, tuple)) and len(t) > 2]
+    smallest = min(margins, default=0.0)
+    ratio = float(inputs.get("marginPct") or 0) / smallest if smallest > 0 else 0.0
+    return tier_margin if ratio <= 0 or ratio == 1.0 else round(min(100.0, tier_margin * ratio), 4)
+
+
 def scan(inputs, ctx):
     wallet = ctx.wallet
     min_leverage = float(inputs.get("minLeverage", _DEFAULT_MIN_LEVERAGE))
@@ -457,7 +468,7 @@ def scan(inputs, ctx):
     # old-shape config behaves exactly as before.
     leverage, tier_margin = scoring.get_sizing_for_score(best["score"], tiers)
     if tier_margin:
-        margin_pct = tier_margin
+        margin_pct = _scaled_margin(tier_margin, inputs)
     # the venue cap resolved during the walk wins — emit what will ACTUALLY be levered, so
     # the signal and the tape carry the truth rather than the request
     leverage = _venue_leverage

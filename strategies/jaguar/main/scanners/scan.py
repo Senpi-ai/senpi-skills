@@ -86,6 +86,17 @@ def _fetch_held_assets(ctx, wallet):
     return held
 
 
+def _scaled_margin(tier_margin, inputs):
+    """A tier's margin PERCENT, sized by the `marginPct` setting. marginPct is the SMALLEST tier's
+    margin and every tier keeps its ratio to it: at the value runtime.yaml ships each tier is
+    emitted as written, and a variation that changes marginPct moves them all (capped at 100)."""
+    margins = [float(t[2]) for t in inputs.get("leverageTiers") or ()
+               if isinstance(t, (list, tuple)) and len(t) > 2]
+    smallest = min(margins, default=0.0)
+    ratio = float(inputs.get("marginPct") or 0) / smallest if smallest > 0 else 0.0
+    return tier_margin if ratio <= 0 or ratio == 1.0 else round(min(100.0, tier_margin * ratio), 4)
+
+
 def scan(inputs, ctx):
     limit = int(inputs.get("marketLimit", 100))
     min_score = int(inputs.get("minScore", scoring.MIN_SCORE))
@@ -149,7 +160,7 @@ def scan(inputs, ctx):
         # A 2-element tier still yields margin None and falls back to the flat marginPct, so an
         # old-shape config behaves exactly as before.
         leverage, tier_label, tier_margin = scoring.get_sizing_for_score(c["score"], tiers)
-        cand_margin_pct = tier_margin if tier_margin else margin_pct
+        cand_margin_pct = _scaled_margin(tier_margin, inputs) if tier_margin else margin_pct
         out.append({
             "asset": c["token"],
             "direction": c["direction"],

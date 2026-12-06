@@ -410,6 +410,17 @@ def _held_assets(ctx, inputs):
     return held
 
 
+def _scaled_margin(tier_margin, inputs):
+    """A tier's margin PERCENT, sized by the `marginPct` setting. marginPct is the SMALLEST tier's
+    margin and every tier keeps its ratio to it: at the value runtime.yaml ships each tier is
+    emitted as written, and a variation that changes marginPct moves them all (capped at 100)."""
+    margins = [float(t[2]) for t in inputs.get("leverageTiers") or ()
+               if isinstance(t, (list, tuple)) and len(t) > 2]
+    smallest = min(margins, default=0.0)
+    ratio = float(inputs.get("marginPct") or 0) / smallest if smallest > 0 else 0.0
+    return tier_margin if ratio <= 0 or ratio == 1.0 else round(min(100.0, tier_margin * ratio), 4)
+
+
 def scan(inputs, ctx):
     max_positions = int(inputs.get("maxPositions", 1))     # v2 "one amazing trade per day"
     min_leverage = float(inputs.get("minLeverage", _DEFAULT_MIN_LEVERAGE))
@@ -515,7 +526,7 @@ def scan(inputs, ctx):
     # Score-scaled sizing — per-tier leverage + marginPct PERCENT intent.
     leverage, margin_pct = scoring.get_sizing_for_score(
         best["score"], _coerce_tiers(tiers))
-    margin_pct = margin_pct if margin_pct else margin_default
+    margin_pct = _scaled_margin(margin_pct, inputs) if margin_pct else margin_default
     # the venue cap resolved during the walk wins — emit what will ACTUALLY be levered, so
     # the signal and the tape carry the truth rather than the request
     leverage = _venue_leverage

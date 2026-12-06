@@ -42,6 +42,8 @@ scanners:
       minOiUsd: 10000000                    # liquidity floor. Was 3M (task spec): with persistence read correctly, names with
                                             # only a few million of open interest clear every gate; a fade needs a book to exit into
       minPersistenceHours: 3                # hard gate against fresh spikes (v1.4)
+      # THE SIZE SETTING: the smallest tier's margin. The scanner sizes every tier in leverageTiers by
+      # its ratio to the smallest (capped at 100). Keep the two equal when the tiers change.
       marginPct: 25                         # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable. v2 margin_pct=25.
       # [min_score, leverage, marginPct]. Leverage FLATTENED to 3x and conviction scaled
       # through margin instead. Exposure per tier UNCHANGED: 5x25%=1.25x, 3x25%=0.75x

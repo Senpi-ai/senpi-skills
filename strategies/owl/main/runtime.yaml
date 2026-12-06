@@ -52,7 +52,9 @@ scanners:
       minFundingAnnualizedPct: 12           # v2 MIN_FUNDING_ANNUALIZED_PCT (v5.2)
       macroGateBtc4hPct: 3.0                # v2 MACRO_GATE_BTC_4H_PCT (v7.1)
       assetCooldownMinutes: 360             # v2 ASSET_COOLDOWN_MINUTES — 6h post-emit per-asset cooldown
-      marginPct: 25                         # PERCENT of withdrawable (0,100]; v2 MARGIN_PCT 0.25 (fraction) x100
+      # THE SIZE SETTING: the smallest tier's margin. The scanner sizes every tier in leverageTiers by
+      # its ratio to the smallest (capped at 100). Keep the two equal when the tiers change.
+      marginPct: 21.9                       # PERCENT of withdrawable (0,100]
       # leverageTiers: per-score [min_score, leverage, marginPct]. Leverage is FLAT 8x — one ROE
       # ladder can only be correct for one leverage — and conviction is sized in marginPct.
       # [min_score, leverage, marginPct]. Leverage FLATTENED to 8x and conviction

@@ -68,10 +68,11 @@ scanners:
       # it falls back to the top candidate with a warning rather than skipping the tick.
       minLeverage: 0
       minScore: 12                         # v2 MIN_SCORE_DEFAULT (v6.0 restored from v5.2's 11)
-      # 80 — the SMALLEST reachable tier, matching the rule cheetah uses: a fallback should be the
-      # conservative one, and min_budget reads marginPct from a key allowlist that cannot see the
-      # third element of leverageTiers, so a value above the smallest tier under-computes the
-      # minimum budget and under-funds the wallet.
+      # THE SIZE SETTING: the SMALLEST tier's margin (80), the rule cheetah uses. The scanner sizes
+      # every tier in leverageTiers by its ratio to the smallest (capped at 100), and min_budget
+      # reads marginPct from a key allowlist that cannot see the third element of leverageTiers,
+      # so a value above the smallest tier under-computes the minimum budget. Keep it equal to
+      # the smallest tier when the tiers change.
       marginPct: 80                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable.
                                            # v2 producer MARGIN_PCT=0.30 (30%); v2 runtime.yaml had margin_pct:25 — producer wins per port rule.
       maxPositions: 1                      # producer-side held/slot guard (mirrors slots:1)

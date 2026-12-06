@@ -109,6 +109,17 @@ def _held_brentoil(ctx, wallet):
     return account_value, held
 
 
+def _scaled_margin(tier_margin, inputs):
+    """A tier's margin PERCENT, sized by the `marginPct` setting. marginPct is the SMALLEST tier's
+    margin and every tier keeps its ratio to it: at the value runtime.yaml ships each tier is
+    emitted as written, and a variation that changes marginPct moves them all (capped at 100)."""
+    margins = [round(float(t["marginPct"]) * 100, 2) for t in inputs.get("sizingTiers") or ()
+               if isinstance(t, dict) and t.get("marginPct")]
+    smallest = min(margins, default=0.0)
+    ratio = float(inputs.get("marginPct") or 0) / smallest if smallest > 0 else 0.0
+    return tier_margin if ratio <= 0 or ratio == 1.0 else round(min(100.0, tier_margin * ratio), 4)
+
+
 def scan(inputs, ctx):
     asset = (inputs.get("asset", "xyz:BRENTOIL") or "xyz:BRENTOIL")
     dex = _dex_for(asset, inputs)
@@ -187,7 +198,7 @@ def scan(inputs, ctx):
                 leverage = scoring.compute_leverage(score, tiers, max_leverage)
                 # v2 sizingTiers carry marginPct as a FRACTION (0.20/0.25/0.30);
                 # Runtime 3.0 wants a PERCENT in (0,100], so *100 -> 20/25/30.
-                margin_pct = round(float(tier.get("marginPct", 0.20)) * 100, 2)
+                margin_pct = _scaled_margin(round(float(tier.get("marginPct", 0.20)) * 100, 2), inputs)
                 tier_label = str(tier.get("label", ""))
                 if leverage <= 0 or margin_pct <= 0:
                     result = {"ts": now, "asset": asset, "emitted": False, "gate": "sizing_unresolved",

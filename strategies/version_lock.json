@@ -82,8 +82,8 @@
       "version": "1.3.2"
     },
     "cheetah": {
-      "behaviour": "e8147ce4849d20d1",
-      "version": "1.2.1"
+      "behaviour": "734a8352ca62eba4",
+      "version": "1.2.2"
     },
     "chimp": {
       "behaviour": "fb57565530b2372c",
@@ -94,12 +94,12 @@
       "version": "1.0.0"
     },
     "condor": {
-      "behaviour": "85595f26ee61b3a5",
-      "version": "1.5.1"
+      "behaviour": "7146338760ce3f91",
+      "version": "1.5.2"
     },
     "condor-concentrated": {
-      "behaviour": "301aefd02b91e34b",
-      "version": "1.0.1"
+      "behaviour": "2115f49a8358c070",
+      "version": "1.0.2"
     },
     "cougar": {
       "behaviour": "f02e946ad9c4b58e",
@@ -122,8 +122,8 @@
       "version": "1.2.1"
     },
     "dire": {
-      "behaviour": "fd1badad0a02a81e",
-      "version": "1.1.0"
+      "behaviour": "7b043257248d512b",
+      "version": "1.1.1"
     },
     "dog": {
       "behaviour": "28b9d12ddadb2134",
@@ -242,8 +242,8 @@
       "version": "1.1.2"
     },
     "jaguar": {
-      "behaviour": "c4e84448f0269345",
-      "version": "1.1.3"
+      "behaviour": "9ab8c407ef1dea3e",
+      "version": "1.1.4"
     },
     "kestrel": {
       "behaviour": "6380190f582d06e3",
@@ -366,8 +366,8 @@
       "version": "1.3.1"
     },
     "owl": {
-      "behaviour": "6b3da9b83f055d42",
-      "version": "1.3.3"
+      "behaviour": "a7aedaca5c4c132b",
+      "version": "1.3.4"
     },
     "ox": {
       "behaviour": "48533af3a6906e24",
@@ -378,8 +378,8 @@
       "version": "1.1.1"
     },
     "pangolin": {
-      "behaviour": "990e52d45b36d4cc",
-      "version": "1.3.1"
+      "behaviour": "bcc48a843afd1806",
+      "version": "1.3.2"
     },
     "pelican": {
       "behaviour": "32687a1e8cc43ba2",
@@ -594,12 +594,12 @@
       "version": "1.3.2"
     },
     "wild-cheetah": {
-      "behaviour": "3f9b9f31c2ab7d98",
-      "version": "1.0.2"
+      "behaviour": "e8558c3a4e4a3082",
+      "version": "1.0.3"
     },
     "wild-condor": {
-      "behaviour": "10d050c5210d92ec",
-      "version": "1.2.1"
+      "behaviour": "b3aac922c931c9af",
+      "version": "1.2.2"
     },
     "wolf": {
       "behaviour": "1c7ec3c68a8eaccb",

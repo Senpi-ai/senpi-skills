@@ -42,7 +42,9 @@ scanners:
       dex: "xyz"                           # HIP-3 DEX — prefix mandatory
       macroAsset: ""                       # "" DISABLES the BTC-correlation factor (oil is not crypto)
       minScore: 11                         # v1.6 "hit fewer, win bigger" floor
-      marginPct: 25                        # PERCENT of withdrawable (0,100] — default; scan emits per-tier 20/25/30
+      # THE SIZE SETTING: the smallest tier's margin. The scanner sizes every tier in sizingTiers by
+      # its ratio to the smallest (capped at 100). Keep the two equal when the tiers change.
+      marginPct: 20                        # PERCENT of withdrawable (0,100]; at 20 scan emits per-tier 20/25/30
       maxLeverage: 10                      # 50% of HL's 20x BRENTOIL max
       requireAllConfirmations: true        # FP-003 — all four soft confirmations must fire >= +1
       quietHoursStartUtc: 0                # FP-001 thin-liquidity window (NOT a market-hours gate)
