@@ -129,7 +129,7 @@ class ResumeGoesThroughTheBatch(unittest.TestCase):
         self.assertEqual(self._resumes(), [{"requestId": request_id, "userSaidYes": True}])
         self.assertNotIn(START_SIMULATION, [m for m, _ in self.calls])
         self.assertIn("Restarted: fast", out)
-        self.assertIn("fast: live (simulation-2)", out)
+        self.assertIn("fast: running (simulation-2)", out)
 
     def test_a_resume_asks_for_no_new_yes(self):
         request_id = self._started_plan()

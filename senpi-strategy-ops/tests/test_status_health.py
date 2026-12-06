@@ -251,6 +251,10 @@ class TriageCommandsAreReadOnly(unittest.TestCase):
             status.main(["status.py"])
         self.assertIn("↳ spider_main_signals: 5 crashes in a row, each within 10s of starting", out.getvalue())
 
+    def test_the_amount_is_labelled_funded_so_it_never_reads_as_current_value(self):
+        row = next(l for l in self._render("healthy").splitlines() if "0x12345678" in l)
+        self.assertIn("funded $300.00", row)
+
     def test_verify_is_offered_as_a_read_only_check_never_as_the_money_path(self):
         # The escape and the check are different commands now. A monitoring surface that still calls
         # `verify` the money path teaches the opposite of what the command does.

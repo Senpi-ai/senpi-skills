@@ -1250,7 +1250,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertEqual(start["budgetUsd"], 1000)
         self.assertEqual([v["settings"] for v in start["variants"]],
                          [{"scanner.inputs.minScore": 7}, {"scanner.inputs.leverage": 3}])
-        self.assertIn("as-designed: live (simulation-1)", out)   # the batch read's own row, relayed
+        self.assertIn("as-designed: running (simulation-1)", out)   # the batch read's own row, relayed
 
     def test_the_same_quote_again_in_the_yes_turn_still_starts_it(self):
         self._plan()
@@ -1454,7 +1454,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
                         min(i for i, m in enumerate(methods) if m == "senpi.simulations.batchStatus"))
         self.assertEqual([p["requestId"] for m, p in self.calls if m == "senpi.simulations.batchStatus"],
                          [f"plan-hawk-{at}-1000-{n}" for n in range(1, 5)])
-        self.assertEqual(out.count("as-designed: live (simulation-1)"), 4)
+        self.assertEqual(out.count("as-designed: running (simulation-1)"), 4)
 
     def test_the_same_plan_started_twice_sends_the_same_requests(self):
         self._plan_twenty()
@@ -1481,7 +1481,7 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self.assertIn("Batch 3 of 4 (v11, v12, v13, v14, v15) was not started: [E_NO_QUOTE]", err)
         self.assertIn("re-run this same `deploy.py start-plan hawk --user-said-yes` once", err)
         self.assertIn("Never run `deploy.py plan` again for this request", err)
-        self.assertEqual(out.count("as-designed: live (simulation-1)"), 3)
+        self.assertEqual(out.count("as-designed: running (simulation-1)"), 3)
 
     @SMALL_BATCHES
     def test_a_send_killed_for_memory_stops_there_with_the_out_of_memory_stop(self):
