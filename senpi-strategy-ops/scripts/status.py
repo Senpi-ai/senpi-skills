@@ -104,7 +104,7 @@ def _runtime_cli_available(why=None):
 
 # The day simulations reached users: a live start before it had no simulation to come from, so it says
 # nothing about how this user likes to start. Set to the prod launch day when simulations ship.
-SIMULATIONS_SINCE = "2026-12-01"
+SIMULATIONS_SINCE = "2026-12-07"
 
 
 def _created(o):
