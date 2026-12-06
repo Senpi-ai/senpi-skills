@@ -20,7 +20,7 @@ class ListQuestionIsOneCall(unittest.TestCase):
 
     def test_a_list_question_is_one_simulation_list_call_paged_to_the_end(self):
         self.assertIn("is ONE `simulation_list` call", RULE)
-        self.assertIn('Page with `cursor` until `next_cursor` is null before you say "all"', RULE)
+        self.assertIn('Read every page (`cursor` = `next_cursor` until it is null), then answer: page 1 is not all of them.', RULE)
 
     def test_a_named_measure_is_the_sort_and_the_answer_names_it(self):
         self.assertIn("`sort` (default `return`, best first;", RULE)
