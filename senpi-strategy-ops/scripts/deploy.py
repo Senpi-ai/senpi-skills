@@ -3048,6 +3048,11 @@ def _batch_row_state(row):
     return "starting" if phase in BATCH_STARTING or phase is None else "not_started"
 
 
+def _phase_word(phase):
+    """The runtime calls a started simulation's phase `live`; to the user "live" means real money."""
+    return "running" if phase == "live" else phase
+
+
 def cmd_batch_wait(a):
     """Read-only: polls `senpi.simulations.batchStatus` and starts nothing. Exit 0 every row runs ·
     `BATCH_NOT_STARTED` a row was refused, failed or interrupted · `EXIT_PENDING` a row was still
@@ -3102,10 +3107,8 @@ def cmd_batch_wait(a):
     for row, state in zip(rows, states):
         if len(rows) > PLAN_COMPACT_OVER and state == "started":
             continue
-        # A started row's runtime phase `live` prints as `running`: "live" means real money.
         where = (JOB_RECORD_LOST if row.get("jobRecordLost") else
-                 row.get("status") if row.get("status") != "started" else
-                 "running" if row.get("phase") == "live" else row.get("phase"))
+                 _phase_word(row.get("phase")) if row.get("status") == "started" else row.get("status"))
         sim = f" ({row['simulationId']})" if row.get("simulationId") else ""
         detail = row.get("detail") if row.get("detail") != where else ""   # a detail repeating the state word is dropped
         print(f"  {row.get('label')}: {where}{sim} — {detail or ''}".rstrip(" —"))
