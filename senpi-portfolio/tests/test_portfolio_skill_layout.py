@@ -534,7 +534,7 @@ def test_simulations_are_running_and_best_ranks_by_return():
     skill = _norm(SKILL)
     assert _norm("while it runs it is \"running\", never \"live\" (\"live\" means real money), in a status column too.") in skill
     assert _norm("is ONE `simulation_list` call: `sort` (default `return`, best first;") in skill
-    assert _norm("Page by `cursor` until `next_cursor` is null before you say \"all\".") in skill
+    assert _norm("Read every page (`cursor` = `next_cursor` until it is null), then answer: page 1 is not all of them.") in skill
     assert _norm("flag `too_few_trades` (too early to judge), give `started_at` when age matters") in skill
     assert _norm("Never a per-wallet script or loop.") in skill
     assert "never worked out from account value" not in skill
