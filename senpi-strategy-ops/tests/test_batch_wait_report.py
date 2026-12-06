@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import io
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -17,11 +18,15 @@ def _row(label, phase="live", status="started", detail="", sid=None):
 
 
 def _run(rows, json_out=False):
-    """batch-wait with one read answering `rows`; its command budget is ended after, as the CLI's exit does."""
+    """batch-wait with one read answering `rows`; its command budget is ended after, as the CLI's exit does.
+    A row still starting keeps batch-wait polling, so the read after the first answers that the budget is
+    spent, and the report is of `rows`."""
     answer = {"kind": "ok", "payload": {"rows": rows}, "message": None, "rc": 0}
+    spent = {"kind": "budget_spent", "payload": None, "message": None, "rc": 0}
     out = io.StringIO()
     try:
-        with mock.patch.object(deploy, "_gw", return_value=answer), contextlib.redirect_stdout(out):
+        with mock.patch.object(deploy, "_gw", side_effect=[answer, spent]), \
+                mock.patch.object(deploy, "_sleep", lambda s: None), contextlib.redirect_stdout(out):
             code = deploy.cmd_batch_wait(argparse.Namespace(request_id="rid-1", budget=5, json=json_out))
     finally:
         deploy.end_command_budget()
@@ -52,11 +57,53 @@ class Report(unittest.TestCase):
     def test_five_or_fewer_keep_one_line_per_row(self):
         code, lines = _wait([_row(f"stop-{n}", sid=f"simulation-{n}") for n in range(5)])
         self.assertEqual(code, 0)
-        self.assertEqual(lines[:5], [f"  stop-{n}: live (simulation-{n})" for n in range(5)])
+        self.assertEqual(lines[:5], [f"  stop-{n}: running (simulation-{n})" for n in range(5)])
 
     def test_json_still_carries_every_row(self):
         _code, out = _run([_row(f"s{n}", sid=f"simulation-{n}") for n in range(9)], json_out=True)
         self.assertIn("simulation-8", out)
+
+
+class RunningNotLive(unittest.TestCase):
+    """A simulation runs on virtual money, so the human report calls a started row running: `live` means
+    real money. The runtime's row phase is `live` for both, and `--json` keeps it as the runtime sent it."""
+
+    def test_in_a_mixed_batch_only_the_started_rows_read_running(self):
+        code, out = _run([_row("as-designed", sid="simulation-1"),
+                          _row("lev3", phase="deploying"),
+                          _row("lev5", status="failed", phase=None, detail="[E_SCANNER] it crashed")])
+        self.assertEqual(code, deploy.BATCH_NOT_STARTED)
+        self.assertEqual(out.splitlines()[:3], ["  as-designed: running (simulation-1)",
+                                                "  lev3: deploying",
+                                                "  lev5: failed — [E_SCANNER] it crashed"])
+        self.assertNotRegex(out, r"\blive\b")
+
+    def test_a_row_not_started_prints_its_own_phase_or_status(self):
+        rows = [_row("q", phase="queued"), _row("v", phase="validating"), _row("d", phase="deploying"),
+                _row("i", status="interrupted", phase=None, detail="the runtime restarted")]
+        with mock.patch.object(deploy, "_open_simulations", return_value=[]):
+            _code, out = _run(rows)
+        self.assertEqual(out.splitlines()[:4], ["  q: queued", "  v: validating", "  d: deploying",
+                                                "  i: interrupted — the runtime restarted"])
+        self.assertNotIn("running", "\n".join(out.splitlines()[:4]))
+
+    def test_a_detail_that_repeats_the_state_word_is_dropped(self):
+        # Rows as the runtime's batchStatus builds them from a job: `overall` live -> detail "running";
+        # installed-unobserved -> detail "installed; <next>"; a running job -> "deploying (<phase>)".
+        code, out = _run([_row("as-designed", sid="simulation-1", detail="running"),
+                          _row("lev3", sid="simulation-2", detail="installed; no tick observed yet"),
+                          _row("lev5", phase="deploying", detail="deploying (create)", sid="simulation-3")])
+        self.assertEqual(code, deploy.EXIT_PENDING)
+        self.assertEqual(out.splitlines()[:3], ["  as-designed: running (simulation-1)",
+                                                "  lev3: running (simulation-2) — installed; no tick observed yet",
+                                                "  lev5: deploying (simulation-3) — deploying (create)"])
+
+    def test_json_keeps_the_runtimes_live_phase(self):
+        code, out = _run([_row("as-designed", sid="simulation-1"), _row("lev3", phase="deploying")], json_out=True)
+        doc = json.loads(out)
+        self.assertEqual(code, deploy.EXIT_PENDING)
+        self.assertEqual([(r["label"], r["phase"]) for r in doc["rows"]], [("as-designed", "live"), ("lev3", "deploying")])
+        self.assertNotIn("running", out)
 
 
 class QuoteHead(unittest.TestCase):

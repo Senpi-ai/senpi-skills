@@ -1644,11 +1644,16 @@ def check_status_package(arg, snap):
 def print_status(deploy_id, as_json, snap):
     """Print the snapshot already read — no second call. The human form is one summary line, then the
     snapshot document itself, verbatim: the report, events, warns and `next` exactly as the job
-    recorded them. Nothing is re-derived or cut here. (The human form used to re-run the CLI verb for
-    the runtime's own rendering, which on 10.x pays a 30-160 s plugin capture.)"""
+    recorded them, except that a simulation job's (`meta.simulation`) `overall` `live`, in `state`
+    and `report`, reads `running`: "live" means real money. Nothing else is re-derived or cut here;
+    `--json` prints the snapshot unchanged. The human form does not re-run the CLI verb for the
+    runtime's own rendering: on 10.x that pays a 30-160 s plugin capture."""
     if as_json:
         print(json.dumps(snap, indent=2))
         return
+    if ((snap or {}).get("meta") or {}).get("simulation") is True:
+        snap = {**snap, **{k: {**snap[k], "overall": "running"} for k in ("state", "report")
+                           if isinstance(snap.get(k), dict) and snap[k].get("overall") == "live"}}
     meta, state = (snap or {}).get("meta") or {}, (snap or {}).get("state") or {}
     print(f"deploy {meta.get('deployId', deploy_id or '?')}"
           + (f" (request id {meta['requestId']})" if meta.get("requestId") else "")
@@ -3097,10 +3102,13 @@ def cmd_batch_wait(a):
     for row, state in zip(rows, states):
         if len(rows) > PLAN_COMPACT_OVER and state == "started":
             continue
+        # A started row's runtime phase `live` prints as `running`: "live" means real money.
         where = (JOB_RECORD_LOST if row.get("jobRecordLost") else
-                 row.get("phase") if row.get("status") == "started" else row.get("status"))
+                 row.get("status") if row.get("status") != "started" else
+                 "running" if row.get("phase") == "live" else row.get("phase"))
         sim = f" ({row['simulationId']})" if row.get("simulationId") else ""
-        print(f"  {row.get('label')}: {where}{sim} — {row.get('detail') or ''}".rstrip(" —"))
+        detail = row.get("detail") if row.get("detail") != where else ""   # a detail repeating the state word is dropped
+        print(f"  {row.get('label')}: {where}{sim} — {detail or ''}".rstrip(" —"))
     if no_room:
         print(words)
         print(BOX_REFUSAL_NEXT, file=sys.stderr)

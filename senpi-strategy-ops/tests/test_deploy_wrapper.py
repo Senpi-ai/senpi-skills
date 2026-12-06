@@ -1732,6 +1732,40 @@ class StatusSubcommand(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("agent's own box", err)
 
+    @staticmethod
+    def _job(overall, simulation):
+        """A terminal snapshot as the runtime's `senpi.deploy.status` returns it: the job meta (with
+        `simulation: true` on a simulation job), its done state, and the report's own `overall`."""
+        return {"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "polar", "version": "1.0.0",
+                         **({"simulation": True} if simulation else {})},
+                "state": {"status": "done", "overall": overall},
+                "report": {"packageId": "polar", "version": "1.0.0", "overall": overall, "instances": []}}
+
+    def test_a_simulation_job_that_is_live_reads_running(self):
+        code, out, _err = self._run(["deploy.py", "status"], [_status(self._job("live", simulation=True))])
+        self.assertEqual(code, 0)
+        summary, dumped = out.split("\n", 1)
+        self.assertEqual(summary, "deploy dpl-a1b2c3d4 — package polar v1.0.0: done / running")
+        doc = json.loads(dumped)
+        self.assertEqual((doc["state"]["overall"], doc["report"]["overall"]), ("running", "running"))
+        self.assertTrue(doc["meta"]["simulation"])
+        self.assertNotRegex(out, r"\blive\b")
+
+    def test_a_simulation_jobs_json_stays_as_the_runtime_sent_it(self):
+        snap = self._job("live", simulation=True)
+        code, out, _err = self._run(["deploy.py", "status", "--json"], [_status(snap)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), snap)
+
+    def test_a_live_job_and_a_simulation_not_live_keep_their_overall(self):
+        for overall, simulation, want_code in (("live", False, 0), ("refused", True, 2), ("failed", True, 3)):
+            code, out, _err = self._run(["deploy.py", "status"], [_status(self._job(overall, simulation))])
+            self.assertEqual(code, want_code)
+            summary, dumped = out.split("\n", 1)
+            self.assertEqual(summary, f"deploy dpl-a1b2c3d4 — package polar v1.0.0: done / {overall}")
+            self.assertEqual(json.loads(dumped), self._job(overall, simulation))
+            self.assertNotIn("running", out)
+
     def test_status_is_one_gateway_read_and_no_cli_verb(self):
         fake = FakeCli([_status(self._snap("polar"))])
         _cli._spawn = fake
