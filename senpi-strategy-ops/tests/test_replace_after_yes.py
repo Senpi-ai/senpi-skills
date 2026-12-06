@@ -174,7 +174,7 @@ class StartPlanStopsTheOldOneAfterTheNewOneRuns(Rig):
         self.assertLess(names.index(BATCH), names.index(STATUS))
         self.assertLess(names.index(STATUS), names.index("strategy_close"))
         self.assertEqual(self._closes(), [OLD])
-        self.assertIn("Aggressive-5x: live (simulation-new)", out)
+        self.assertIn("Aggressive-5x: running (simulation-new)", out)
         self.assertIn("closing", out)
 
     def test_a_refused_start_stops_nothing(self):
