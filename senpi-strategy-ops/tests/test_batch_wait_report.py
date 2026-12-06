@@ -52,7 +52,12 @@ class Report(unittest.TestCase):
     def test_five_or_fewer_keep_one_line_per_row(self):
         code, lines = _wait([_row(f"stop-{n}", sid=f"simulation-{n}") for n in range(5)])
         self.assertEqual(code, 0)
-        self.assertEqual(lines[:5], [f"  stop-{n}: live (simulation-{n})" for n in range(5)])
+        self.assertEqual(lines[:5], [f"  stop-{n}: running (simulation-{n})" for n in range(5)])
+
+    def test_a_started_row_prints_running_never_the_runtime_phase_live(self):
+        _code, out = _run([_row("Control", sid="simulation-1", detail="started")])
+        self.assertIn("Control: running (simulation-1)", out)
+        self.assertNotIn("live", out)
 
     def test_json_still_carries_every_row(self):
         _code, out = _run([_row(f"s{n}", sid=f"simulation-{n}") for n in range(9)], json_out=True)
