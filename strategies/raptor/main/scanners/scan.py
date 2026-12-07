@@ -211,6 +211,28 @@ def build_candidate(ctx, trader, positions, sm_map, inputs):
     return scoring.score_signal(trader, best_pos, concentration, sm, current_px, inputs)
 
 
+def _scaled_margin(tier_margin, inputs):
+    """A tier's margin PERCENT, sized by the `marginPctBase` setting. The tiers are written for
+    the marginPctBase recorded in `tiersWrittenFor`, and each is emitted times (marginPctBase /
+    that value), capped at 100: the shipped value emits every tier as written and a variation
+    that changes marginPctBase moves them all. A marginPctBase that is not a percent in (0, 100],
+    a recorded value outside [1, 100], or a recipe with no `tiersWrittenFor`, emits the tier as
+    written."""
+    try:
+        setting = float(inputs["marginPctBase"])
+        written_for = float(inputs["tiersWrittenFor"]["marginPctBase"])
+        scaled = tier_margin * setting / written_for
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return tier_margin
+    # A NaN fails every comparison, so a setting, recorded value or tier that is not a finite
+    # number falls through to the tier as written and can never become a full-size signal. A
+    # recorded value under 1 is a pasted fraction: it would size every tier a hundred times over.
+    if setting == written_for or not (0 < setting <= 100 and 1 <= written_for <= 100
+                                      and 0 < scaled < float("inf")):
+        return tier_margin
+    return round(min(100.0, scaled), 4)
+
+
 def scan(inputs, ctx):
     now = time.time()
     dedupe_hours = float(inputs.get("eventDedupeHours", 4))
@@ -283,7 +305,9 @@ def scan(inputs, ctx):
 
     # ONE conviction ladder: the tier carries both leverage (now flat) and marginPct.
     leverage = scoring.get_leverage_for_score(best["score"], tiers, default_leverage)
-    margin_pct = scoring.margin_pct_for(best["score"], inputs, tiers)
+    _lev, tier_margin = scoring.get_sizing_for_score(best["score"], tiers)
+    margin_pct = (_scaled_margin(tier_margin, inputs) if tier_margin
+                  else scoring.margin_pct_for(best["score"], inputs, tiers))
 
     # mark the (trader,asset) event seen so we don't re-fire it within the dedupe window
     seen[_seen_key(best["fullTraderId"], best["asset"])] = now

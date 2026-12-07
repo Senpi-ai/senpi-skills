@@ -1,6 +1,6 @@
 {
   "_version": "2.1",
-  "_updated": "2026-12-04",
+  "_updated": "2026-12-06",
   "_generated": true,
   "_instructions": "GENERATED from each strategy package's strategy.yaml — do not hand-edit; run senpi-trading-runtime/scripts/gen_catalog.py. Agents read this via senpi-strategy-discover (scripts/discover.py). DECLARED fields (archetype, sub_style, asset_classes, asset_scope, risk_level, tier, belief_plain, direction) are author-set in strategy.yaml `catalog:`; DERIVED fields (assets, leverage_max, funding_split, instance_count, cadence_seconds, time_horizon, max_slots) are computed from instances/params. Labels/glosses come from senpi-strategy-discover/references/glossary.yaml. 'min_budget' is the machine-COMPUTED minimum total budget at which the design functions (min_budget.py) — the smallest budget where every wallet funds and its smallest slot clears the $12 bumped notional; 'wallet_count' + 'min_budget_binding_wallet' explain it. It is NOT authored — deleting an authored min_budget is a no-op; use min_budget_floor to RAISE it. Positions scale with budget above the min. A strategy is a deployable package; install via senpi-strategy-ops.",
   "skills": [
@@ -554,7 +554,7 @@
       "varies": null,
       "tagline": "Scans every liquid Hyperliquid crypto perp (OI > $3M) for one-sided crowding — extreme funding + the 4h leaders lopsided to one side (where the last four hours' winners sit) + concentrated OI — then waits for that crowding to persist 1h+ AND for exhaustion to fire (volume fading, price stalling, RSI divergence) before fading the crowd. A flat 8x with conviction sized in margin (21.9/25/31.2%), with a macro gate that stands down when BTC's 4h move is extreme.",
       "belief_plain": "The crowd is wrong at the extremes. When everyone piles onto one side of a coin — paying punishing funding, the last four hours' winners all leaning the same way, open interest stacking up — and the price then stops following through, the unwind is violent and predictable. Owl waits for both the crowded state AND the exhaustion trigger, then takes the other side. Most days it does nothing, because most days one or both is missing.",
-      "version": "1.3.3",
+      "version": "1.3.4",
       "thesis": "Crowded trades unwind violently. Owl's edge is timing the unwind: it never fades on crowding alone (which can persist and grind), it waits for crowding to PERSIST 1h+ and for distinct exhaustion signals (declining volume under extreme funding, price stalling against the crowd, capitulation wicks, 4h RSI divergence) to confirm the move is dying. Mean reversion fails in trending macro, so a hard gate blocks all fades when |BTC 4h| > 3%. XYZ banned — the funding/4h-leader scoring is calibrated on crypto data shape.",
       "tags": [
         "contrarian",
@@ -596,11 +596,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "c71909dd68fc5b5df4b7c9c560945c43d0aed9431e77c7c66fd010c08d587a74"
+          "sha256": "9679fd765fcce44516a67a47ddae92c7788342458a6d1861ffcd33d26e5a6eae"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "5209fea4c35497fa9ea6bafd0a1a5b38aa8604250a389e2b3d6809857ce41bd9"
+          "sha256": "032f6481843a745d59beb657f146b1248490cb184520d1aae4ae14b48a3dbf17"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -608,7 +608,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "22620deb8775cb79e13a6d35da7c1dae11d66b01ee92dc556a381eb966aacb1e"
+          "sha256": "8ee39426bc252e499ef9d26a3924f1eef8c35fe2f687c8381853334e7c880ed8"
         }
       ]
     },
@@ -619,7 +619,7 @@
       "varies": null,
       "tagline": "Scans every liquid perp for funding that has stayed extreme for hours — the crowd piled onto one side and is paying to hold it — then fades that crowd at exhaustion, collecting funding while the over-stretched position mean-reverts.",
       "belief_plain": "When everyone crowds the same side of a trade and keeps paying a steep funding fee to stay there for hours, that crowd usually unwinds. Pangolin waits for the crowding to actually persist, checks the 4h leaders (the last four hours' winners) aren't on the crowd's side, then takes the OTHER side and gets paid funding while it waits for the snap-back.",
-      "version": "1.3.1",
+      "version": "1.3.2",
       "thesis": "Persistent extreme funding is a crowding signal, not noise. A fresh funding spike means nothing — but funding that stays extreme for 3+ hours means real positioning that has to unwind. Fade the crowd only once the regime confirms (or is at least neutral), size conservatively because crowded unwinds are violent, and let the funding you collect pay you to be patient through a 24-48h mean reversion.",
       "tags": [
         "funding-fade",
@@ -659,11 +659,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "4ae9324e9108a9105a34767cc539a68e10f6ae0ba9f350833c5d0f78ed928854"
+          "sha256": "484f5628b9cf697e5426d2c08df83471906762052b5a3fc1321370d0532c8332"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "ffef5b8066c6f1c14e48fb08ef1909a5c109cef63a217ba0951d737ecd22b3c3"
+          "sha256": "4323c862f779274ca648c0009d669f379252c2ef17159f22d4978530ce60754b"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -671,7 +671,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "9baa907d9b3d284d58653c06487ca89159a61e2d0cea129dc2ef79a18b974c36"
+          "sha256": "fe7311e4cb1cfa2632ca7bb6475a966606e33077f26b97e063be1adbb3b795d2"
         },
         {
           "path": "tests/test_hourly_funding.py",
@@ -916,7 +916,7 @@
       "varies": null,
       "tagline": "Hunts ELITE/RELIABLE traders who are winning big this week, reads the single bet driving their streak, confirms the 4h leaders' side agrees (where the last four hours' winners sit) and the asset hasn't already run away from the whale's entry, then piggybacks the same trade — sizing margin to conviction (20/35%) at a flat 10x.",
       "belief_plain": "Finds the traders who are crushing it right now AND have a proven track record, figures out which position is making them the money, checks the last four hours' winners are leaning the same way, and copies that trade — but skips it if the price already ran too far past where the whale got in.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "A trader who is both proven (ELITE/RELIABLE) and hot right now is the best signal you can ride. Don't average a cohort and don't chase one-week wonders — find the quality account on a live streak, isolate the conviction bet driving it, confirm the 4h leaders' side and recent price action agree, and follow only if you can still get in near the whale's entry.",
       "tags": [
         "leader-momentum",
@@ -955,11 +955,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "793b55b5983227807bc6322bc77438e05742eebb664a129ddd383a615e50265f"
+          "sha256": "72ea767d533b5880735bab4091c0bc5f65a1aada6d32627cf8bb6cf5198de6eb"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "67db1f9a85c61a5872731331d22dd30e90e3bc46a7faf2496f2eb172fbbf0cea"
+          "sha256": "180d67778af2f4c3cc61b9c73ec699ba2ab73da55e287094be0b7e62f58209c7"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -967,7 +967,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "7fb3f756787f11b48026c97893666a87fae9be8a8ac994dd0ceaf60395a18a25"
+          "sha256": "6525e6015c6cb1ca1a2bd8cb19d58e8473f17f6ec5d8e437135ba1df94565853"
         }
       ]
     },
@@ -1835,7 +1835,7 @@
       "varies": null,
       "tagline": "A patient universe sniper: scans the top-100 markets on the 4h leader board every tick and refuses to fire unless the 4h leaders' consensus (which side the last four hours' winners sit on), velocity, acceleration, dual-price confirmation, volume, quality-trader alignment, and rank-climb all line up — then takes ONE position at a flat 5x, sized 30-48% of the book by conviction, and lets the DSL ride the winner.",
       "belief_plain": "Watches which side the last four hours' winners are crowding across the whole market, but waits for everything to agree at once — the 4h leaders' side, the price, the volume, the speed of the move — before taking a single, high-conviction bet. Most of the time it does nothing; that patience is the point.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "Any one signal is noise. Real edge shows up only when the 4h leaders' consensus, momentum, acceleration, price, volume, and proven-trader alignment all confirm the same direction on the same coin at the same moment. That confluence is rare, so the right move is to sit on one slot, wait for it, strike once at conviction-scaled size, and let a ratcheting trailing stop — not a fixed target — decide the exit so the rare big trend pays for the quiet weeks.",
       "tags": [
         "leader-momentum",
@@ -1875,11 +1875,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "6c86c7c75bd47472723233d02789ea6c9b2f8345b19ffc5607eb54d5730d9e13"
+          "sha256": "8ec7937af8c6f2690ac4d30b131465bc17249ed601c26a7437db3beb7787ebf5"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "2c97fa450d744842ac97b41da7b96577d872e2d05610dd138ca94656a7c070a4"
+          "sha256": "2a803389dac7b4080f8ab4bf47010ecd25f3d18dc3434d27259a0175aaf37e38"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -1887,7 +1887,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "cf2f63672de95a7c6fbad9417a010d5518cb5332b77dbf537a4aa9134122ed69"
+          "sha256": "9346be78c400e619ed46e2c5b3ad1f277415a60f78a9cef3a470409c78016596"
         }
       ]
     },
@@ -1898,7 +1898,7 @@
       "varies": "condor",
       "tagline": "Condor's apex sniper, concentrated: ONE position at 80% margin and 10x instead of 20-32%, across crypto AND XYZ equities — and its directional confirmation comes from the traders with >= $1M lifetime realized PnL rather than the 4h gain board. Fires only when 24h, 4h, 1h and 15m momentum all align behind them. No time cuts.",
       "belief_plain": "Watches every liquid coin and equity on Hyperliquid and does nothing until ONE setup is near-perfect: the trend agreeing across four timeframes, and the traders with the best lifetime records actually holding that side. Then it puts 80% of the account behind that single trade and trails a wide stop, never cutting a winner on a clock. The trade-off is blunt: one stop-out costs about 12% of the wallet, and two of them halt the strategy.",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "thesis": "Condor's edge is its gate, not its sizing — so the question concentration asks is whether the gate is good enough to back harder. Two things change together. First the money: one position at 80% margin and 10x, flat for every score above the floor, because the score was never a real sizing gradient (condor's own tiers spanned 28% to 32%). Second, and more important, the confirmation: condor read direction from the 4h gain leaderboard, which is circular — when a coin falls, every wallet short it is mechanically at the top of that board, so it agrees with the move it is meant to confirm. Here the board supplies price data only, and direction is confirmed by HEADCOUNT among the wallets with >= $1M lifetime realized PnL. Price cannot change a headcount. Offer this only to someone who has asked for leverage AND concentration.",
       "tags": [
         "momentum",
@@ -1942,11 +1942,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "7ffb5ee39a0efb1a36bfaefd41cce5b493ad608227a7b38894e7772a895e8b58"
+          "sha256": "6a86120fd719dcdeec5cf054710fd876d2d0c9f9a21febf3411e32ebe5dce485"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "32d94c678cdea8d45ab630aa6004f1a5844814d6c257b7e5a749bebb8031cf0f"
+          "sha256": "822ba4721a0254e0ba3df38ee8bf2f4b4f9a4767d84db46f1aa6e65f2345891e"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -1954,7 +1954,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "b558ac923677a2c311085941db464900887cea8a88520ffbc37d23babe57c704"
+          "sha256": "4de3a0bb216b0c21d3e190e2ac48afb88f82d1e619a2ea619305d3111804efd5"
         },
         {
           "path": "tests/test_condor_concentrated.py",
@@ -1962,7 +1962,7 @@
         },
         {
           "path": "tests/test_sizing_and_freshness.py",
-          "sha256": "0602a73a322466e42c502c33b1910cd207ca4939d71b659feb68d36bdc53a9a1"
+          "sha256": "615d30ce26bf1503d1a90a4f4dde8c173356f7967716eaecd574f5a84b0ec621"
         }
       ]
     },
@@ -1973,7 +1973,7 @@
       "varies": null,
       "tagline": "Scans the top 50 Hyperliquid crypto assets by volume and fires at most one position at a time — only when 4h, 1h and 15m momentum all align, the proven cohort (the wallets with >= $1M lifetime realized PnL) is holding that same side, by headcount, and the move isn't a runaway counter-trend. Sizes margin to conviction (20/28/32%) at 10x, then rides a wide DSL.",
       "belief_plain": "Watches every liquid coin on Hyperliquid and waits, doing nothing until ONE setup is near-perfect: the trend, the momentum and the traders with the best lifetime track records all pointing the same direction at once. Then it rides that side with a single, well-sized swing and trails a stop instead of guessing the top.",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "thesis": "The biggest swings happen when 4h + 1h + 15m momentum are perfectly unified AND the proven cohort is positioned that same way. Direction used to come from the 4h gain leaderboard, which is circular — when a coin falls, every wallet short it is mechanically at the top of that board, so it agreed with the move it was meant to confirm. Confirmation is now HEADCOUNT among the wallets with >= $1M lifetime realized PnL, and price cannot change a headcount — a runaway trend's continuation, not a reversal. One amazing trade a day beats a scattergun: scan broadly, fire rarely, size to conviction, and never fight a trend already up >10% on the 4h.",
       "tags": [
         "momentum",
@@ -2013,11 +2013,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "d85a3a7792c6ad5b464f9ac90f45a48ec10b228025e09ef2e59259d4ad30cd2a"
+          "sha256": "3b67f7901d01c49e5a6be7dde6b52b1200321bb7b2aef4e66c39d3874b1ede5a"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "f1314fc1609bc786453d995341d1a6cdf1e8d00a5178e18068e6a74821f2df4c"
+          "sha256": "7a433366561744023b753405695e98c4ac71a69faed2a38898ca68e7a5528eb4"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -2025,15 +2025,15 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "0075280c4d61550cb84f48806eaee27eaef25391c8caeae673701d89a550a007"
+          "sha256": "69d3701325a6ad4c84762b47c65756d1523ca4bc2adcc948eefb9e29d3cd1fd1"
         },
         {
           "path": "tests/test_emit_path.py",
-          "sha256": "75d8f48ad2a465d8993f0aeec465e2de98f7ad1b9b90ecdf7c9e59b61ba6a5f0"
+          "sha256": "25482fd6929e3afd6a6e71f171c805d27b659fda259fbf0b1d62bde3d8bc0a62"
         },
         {
           "path": "tests/test_sizing_and_freshness.py",
-          "sha256": "c84aa3ad2d4e679d3dc562049f3a5ed5bfee1298697eec5ea850ffa26c06bd86"
+          "sha256": "905b2f3b107ef16b01f87fe3d2e5555479272ab27b3a2f7834eedd262dc64eb9"
         }
       ]
     },
@@ -4570,7 +4570,7 @@
       "varies": "cheetah",
       "tagline": "Cheetah's confluence detector at a higher score floor and a higher margin: it fires only on a score of 12 out of 15 instead of 10, and sizes one position at 80-90% of the book instead of 18-48%. Leverage stays at 5x; the size changes, not the leverage.",
       "belief_plain": "Cheetah with a higher bar and a larger size. Cheetah already does nothing most of the time, waiting for a setup where the traders winning the last four hours, the velocity, the acceleration and the price on two timeframes all agree. This version asks for more of that agreement before it acts, and puts most of the account behind the trade in exchange. Leverage stays at 5x deliberately: every exit threshold is measured against your margin, so changing leverage would move every stop and profit floor at the same time. Size changes instead. Know the sizing before funding it — 90% margin at 5x is four and a half times the account in one position, one stop-out is about 9% of equity, and there is no second position to offset it.",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "thesis": "Two settings differ from Cheetah and they are meant to move together: the score floor goes 10 to 12, and margin goes 18/30/42/48% by tier to 80/90%. The floor is derived from the score scale rather than chosen: cheetah's maximum is 15 (4h leader strength 4, velocity 2, acceleration 2, dual-timeframe price 2, volume 1, quality-trader alignment 3, rank climb 1), its shipped floor of 10 is 67% of that, penguin's 9 of 12 is 75%, and 75% of 15 rounds to 12 — which is also cheetah's second tier. Leverage stays flat at 5x because every DSL threshold is expressed in ROE, so an exit's distance in price is ROE divided by leverage; a book that spreads leverage across tiers cannot carry one coherent ladder, which is why conviction is expressed in margin here. Everything else is Cheetah's: the detector, the universe, the 4h cooldowns, the exits, and the ladder whose first rung arms at 0.6% of price. The frequency of a score of 12 or better has not been measured and a 4h emit cooldown sits on top of it; if it is too low to keep one slot occupied, the next step down is 11.",
       "tags": [
         "leader-momentum",
@@ -4612,11 +4612,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "1681d26e2cbe8956039e0d55cbe3961ba41769ebd6471ae44151a46f7f8e38a6"
+          "sha256": "39e648dc250769f9a4fbf68f6cc5b87a0ac31b84a8adc4431cffe8394d1c5b1d"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "778a6f1025a9f282e8d789f47f507a64227dd01fc635ad48d60f6f01874a66ab"
+          "sha256": "751fa08e5806a4889574627a4699578d3fd9a91794dc744f43cadf219fecd7b8"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -4624,7 +4624,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "334f5a9bb1c61631f4c7f642546652aa4a67523f41e41cfebf43f2bf95f8ce2b"
+          "sha256": "fdfdfa1789bf3623b1826d87d30f907702043bfaf97438f882a942f5be86db07"
         }
       ]
     },
@@ -4635,7 +4635,7 @@
       "varies": "condor",
       "tagline": "Condor's detector at a higher score floor and a higher margin: it fires only on a score of 15 out of 19 — condor's own top scoring tier — instead of 12, sizes one position at a flat 90% of the book instead of 20-32% by tier, and drops condor's one-trade-per-day cap so the experiment can build a sample. The two settings move together; everything else is Condor's.",
       "belief_plain": "Condor with a higher bar and a larger size. Condor waits, doing nothing until one setup has trend, momentum and the proven cohort (>= $1M lifetime realized PnL) all pointing the same way, then takes a single position. This version raises the score it demands before acting, and puts most of the account behind the trade rather than a fifth of it. Nothing else changes: the same universe, the same gates, the same one-position-at-a-time, the same exits. Know the sizing before funding it — 90% margin at 10x is nine times the account in one position, one stop-out is about 10.8% of equity, and there is no second position to offset it. The safety rails stop it opening new trades; they do not close the one that is open.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "Three settings differ from Condor. The first two are meant to move together: the score floor goes 12 to 15, and margin goes 20/28/32% by tier to a flat 90%. The third is the one-entry-per-day cap, removed so the experiment can accumulate a sample — at one trade a day a few dozen results take a couple of months, long enough that the config would change underneath the data. Entries are still bounded, just by the loss budget rather than a count: the 15% daily loss limit halts them for the day, and at 90% margin on 10x one stop-out costs 10.8% of equity, so two losing trades trip it. The consecutive-loss freeze, the 25% drawdown halt and the two-hour per-asset cooldown are unchanged. Raising size without raising the floor puts more money behind the same signal distribution; raising the floor without the size pays a rarer signal what a common one earned. The floor is derived from the score scale rather than chosen: condor's maximum is 19, its shipped floor of 12 is 63% of that, penguin's 9 of 12 is 75%, and 75% of 19 rounds to 15 — which is also condor's own top tier, the score at which it already sized largest. The DSL ladder is penguin's; both packages run 10x, so each ROE trigger is the same price move in both and the ladder transfers without rescaling. Condor's detector, universe, clock, score components, guard rails and time cuts are unchanged. The frequency of a score of 15 or better has not been measured; if it is too low to keep one slot occupied, the next step down is 13.",
       "tags": [
         "momentum",
@@ -4677,11 +4677,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "0abe415b493161b16036c788d93b8e187c215780a6dc0eaa3ea04ada55b0a01c"
+          "sha256": "3a68e0049fa5df487eb42369e93770afc23843d9a66e2fe93c2c4ab97f427799"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "a9d2a261cf5ae405d8c92309539b54fcab837dbbe6fd0c501385b93eb50e29d8"
+          "sha256": "8477dc7b6038a8d408a0cea63bf776bbada9a424e9916874f4a63400e6232d05"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -4689,7 +4689,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "5d095281194555868724e1d6b65733b95731ef52d2cc8e280388bdfa359656a5"
+          "sha256": "6b0edcd71223b96185796090bd31dd9e431b725e144a07c54293d868e3fbae24"
         }
       ]
     },
@@ -4700,7 +4700,7 @@
       "varies": null,
       "tagline": "A patient momentum sniper across the whole crypto market: it watches the 4h leaderboard tick-over-tick and trades jumps in it, pouncing only on a violent rank explosion — an asset rocketing from rank 20+ into the top 10 in one move while 15m leader flow is actively building and 4h price agrees — then sizes margin to conviction (35/50%) at a flat 10x and trails a DSL stop.",
       "belief_plain": "Most of the time it does nothing. It only acts when an asset suddenly leaps up the 4h leaderboard (the ranking of who is winning over the last four hours — a momentum read, not a proven cohort) — from far down into the top 10 in a single step — with fresh money still piling in and price moving the same way. One amazing trade per day, not a stream of mediocre ones.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "The 4h leaders rotate violently. When a coin jumps from rank 20+ into the top 10 in one tick with 15m contribution still accelerating, that's the 4h leaders piling in fast — a rare, high-conviction setup worth a concentrated strike. Chasing every hot coin bleeds fees; waiting for the violent first jump is the edge.",
       "tags": [
         "momentum",
@@ -4739,11 +4739,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "884887c1b58a93d8f6e383283508ad4a2001bc12204662d85247acc5294e5ed3"
+          "sha256": "b260f63ed33c9da433de9f816e529af2124937e29fc00bfdc579abc07c118ce4"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "5900c0acf6108c08d3ad73223a1529072723ad05ba3b8dbc9d03cfb0fcf75324"
+          "sha256": "d125be4c27154209bf4ced48d4175c259e919ab6c49917ccbd923da60b9ccbf4"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -4751,7 +4751,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "119cc37e444db5107cbbd557e632101912845fa6f839f609f72cba9ef57c25d0"
+          "sha256": "200748bde4835e3fd5192a223a9a4672099fe7e7c4ca3e0d7071b6b1617481a6"
         },
         {
           "path": "tests/test_rank_jump.py",
@@ -9413,7 +9413,7 @@
       "varies": null,
       "tagline": "A single-asset Brent crude (xyz:BRENTOIL) specialist: enters only when 5m/15m/1h/4h trend all agree AND smart-money (mark/oracle premium) leans the same way, then stacks OI velocity, volume spikes and price cleanliness into a conviction score — sizing leverage to conviction (3/5/7/10x) and letting the DSL ride the news move.",
       "belief_plain": "Trades only Brent crude oil. It waits until every timeframe from 5 minutes to 4 hours is pointing the same way and order flow agrees, then goes in harder when more signals line up — and trails a stop instead of guessing the exit. Oil trades around the clock, weekends included.",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "thesis": "Oil moves on discrete news — OPEC decisions, geopolitics, inventory releases — with sharp 2-5% directional bursts and violent reversals after overshoot. An agent that watches only Brent can read its 4-timeframe structure, order-flow premium, OI and volume far more tightly than a broad scanner, catch the clean move early, and lock profit before the snap-back.",
       "tags": [
         "oil",
@@ -9457,11 +9457,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "7b6c19c480954c4c632bb14e630bd91afc6aba7cbeb957efbca62d16e08021e5"
+          "sha256": "e8bd137b0631bfdf50a0c692a2ffe3822f74c4a84d1ae682b910ee0dea80a650"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "181da8b294723b1f4e42ca2342886077a09d231f4856c784744a76dce3969883"
+          "sha256": "092d7f35fc3cc0cc7c8c4a4e5bcd3859b77d4639910bb6e36323f554bf92f239"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -9469,7 +9469,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "3c9c6c44eccd73ef269fbf2add0ae1ce00c55361466593c3ef515afb36b75c5b"
+          "sha256": "56dd4531bbe9fda0ad723ce4b35651dec09fc25c3283b2802a8de3b8e040962b"
         }
       ]
     },

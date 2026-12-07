@@ -47,12 +47,15 @@ scanners:
       # green, which no stop placement fixes. Fees were 57% of gross over the same set.
       # The 10 band below the floor is now UNREACHABLE. Kept deliberately: it records the author's
       # calibration and comes back if an experiment lowers the floor again.
-      # 18, not 30. This is a FALLBACK ONLY — the tiers below cover every score from minScore 11
-      # up, so a real emit always takes a tier value and never reads this. It is set to the
-      # SMALLEST tier for two reasons: a fallback should be the conservative one, and min_budget
-      # reads marginPct from an explicit key allowlist that does NOT include the third element of
-      # leverageTiers, so leaving it at 30 made the computed minimum budget too low and would have
-      # under-funded a wallet whose first signal landed on the 18% tier.
+      # THE SIZE SETTING. The tiers in leverageTiers are written for the marginPct recorded in
+      # tiersWrittenFor, and the scanner sizes every tier by marginPct / that value (capped at
+      # 100): the shipped value opens each tier as written, a variation that changes marginPct
+      # moves them all. tiersWrittenFor is not a setting; change it only when you rewrite the tiers.
+      # 18, not 30: the SMALLEST tier, because min_budget reads marginPct from an explicit key
+      # allowlist that does NOT include the third element of leverageTiers, so leaving it at 30
+      # made the computed minimum budget too low and would have under-funded a wallet whose first
+      # signal landed on the 18% tier.
+      tiersWrittenFor: { marginPct: 18 }
       marginPct: 18                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable.
                                            # v2 producer MARGIN_PCT=0.30 (30%); v2 runtime.yaml had margin_pct:25 — producer wins per port rule.
       maxPositions: 1                      # producer-side held/slot guard (mirrors slots:1)

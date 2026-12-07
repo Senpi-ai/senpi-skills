@@ -11,7 +11,7 @@
 schema_version: 1
 
 id: wild-cheetah
-version: "1.0.2"
+version: "1.0.3"
 
 catalog:
   varies: cheetah          # a VARIANT of this template — never outrank it
