@@ -87,14 +87,23 @@ def _fetch_held_assets(ctx, wallet):
 
 
 def _scaled_margin(tier_margin, inputs):
-    """A tier's margin PERCENT, sized by the `marginPct` setting. marginPct is the SMALLEST tier's
-    margin and every tier keeps its ratio to it: at the value runtime.yaml ships each tier is
-    emitted as written, and a variation that changes marginPct moves them all (capped at 100)."""
-    margins = [float(t[2]) for t in inputs.get("leverageTiers") or ()
-               if isinstance(t, (list, tuple)) and len(t) > 2]
-    smallest = min(margins, default=0.0)
-    ratio = float(inputs.get("marginPct") or 0) / smallest if smallest > 0 else 0.0
-    return tier_margin if ratio <= 0 or ratio == 1.0 else round(min(100.0, tier_margin * ratio), 4)
+    """A tier's margin PERCENT, sized by the `marginPct` setting. The tiers are written for the
+    marginPct recorded in `tiersWrittenFor`, and each is emitted times (marginPct / that value),
+    capped at 100: the shipped value emits every tier as written and a variation that changes
+    marginPct moves them all. A marginPct or a recorded value that is not a number in [1, 100],
+    or a recipe with no `tiersWrittenFor`, emits the tier as written."""
+    try:
+        setting = float(inputs["marginPct"])
+        written_for = float(inputs["tiersWrittenFor"]["marginPct"])
+        scaled = tier_margin * setting / written_for
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return tier_margin
+    # A NaN fails every comparison, so a setting, recorded value or tier that is not a finite
+    # number falls through to the tier as written and can never become a full-size signal.
+    if setting == written_for or not (1 <= setting <= 100 and 1 <= written_for <= 100
+                                      and 0 < scaled < float("inf")):
+        return tier_margin
+    return round(min(100.0, scaled), 4)
 
 
 def scan(inputs, ctx):
