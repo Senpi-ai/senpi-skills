@@ -314,8 +314,8 @@ def _scaled_margin(tier_margin, inputs):
     """A tier's margin PERCENT, sized by the `marginPct` setting. The tiers are written for the
     marginPct recorded in `tiersWrittenFor`, and each is emitted times (marginPct / that value),
     capped at 100: the shipped value emits every tier as written and a variation that changes
-    marginPct moves them all. A marginPct or a recorded value that is not a number in [1, 100],
-    or a recipe with no `tiersWrittenFor`, emits the tier as written."""
+    marginPct moves them all. A marginPct that is not a percent in (0, 100], a recorded value
+    outside [1, 100], or a recipe with no `tiersWrittenFor`, emits the tier as written."""
     try:
         setting = float(inputs["marginPct"])
         written_for = float(inputs["tiersWrittenFor"]["marginPct"])
@@ -323,8 +323,9 @@ def _scaled_margin(tier_margin, inputs):
     except (KeyError, TypeError, ValueError, ArithmeticError):
         return tier_margin
     # A NaN fails every comparison, so a setting, recorded value or tier that is not a finite
-    # number falls through to the tier as written and can never become a full-size signal.
-    if setting == written_for or not (1 <= setting <= 100 and 1 <= written_for <= 100
+    # number falls through to the tier as written and can never become a full-size signal. A
+    # recorded value under 1 is a pasted fraction: it would size every tier a hundred times over.
+    if setting == written_for or not (0 < setting <= 100 and 1 <= written_for <= 100
                                       and 0 < scaled < float("inf")):
         return tier_margin
     return round(min(100.0, scaled), 4)

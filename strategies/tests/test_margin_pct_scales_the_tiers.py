@@ -30,8 +30,8 @@ PACKAGES = ["cheetah", "wild-cheetah", "jaguar", "owl", "pangolin",
 # The size setting each package's tiers are written for.
 SETTING = {"raptor": "marginPctBase"}
 
-# Size settings that are not a percent in [1, 100]. None of them may change a size.
-BAD_SETTINGS = ["nan", float("nan"), "inf", float("inf"), -5, 0, 0.5, 100.01, 500, 1e9, None, "abc",
+# Size settings that are not a percent in (0, 100]. None of them may change a size.
+BAD_SETTINGS = ["nan", float("nan"), "inf", float("inf"), -5, 0, 100.01, 500, 1e9, None, "abc",
                 [25], {"marginPct": 25}, 10 ** 400]
 
 
@@ -87,6 +87,9 @@ def test_cheetah_by_the_numbers():
     assert sized(18) == [48.0, 42.0, 30.0, 18.0]
     assert sized(27) == [72.0, 63.0, 45.0, 27.0]
     assert sized(9) == [24.0, 21.0, 15.0, 9.0]
+    # A size under 1% is still a size, and exactly 1 is 1%: never ignored, never read as a fraction.
+    assert sized(1) == [2.6667, 2.3333, 1.6667, 1.0]
+    assert sized(0.5) == [1.3333, 1.1667, 0.8333, 0.5]
     assert sized(100) == [100.0, 100.0, 100.0, 100.0]
 
 

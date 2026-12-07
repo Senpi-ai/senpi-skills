@@ -82,7 +82,7 @@
       "version": "1.3.2"
     },
     "cheetah": {
-      "behaviour": "60b5772619202f04",
+      "behaviour": "ad5b6f66960944f9",
       "version": "1.2.2"
     },
     "chimp": {
@@ -94,11 +94,11 @@
       "version": "1.0.0"
     },
     "condor": {
-      "behaviour": "0b277cf5fbcaf830",
+      "behaviour": "66dea7fb328ee3bd",
       "version": "1.5.2"
     },
     "condor-concentrated": {
-      "behaviour": "ad9987a937be5c2b",
+      "behaviour": "dd0b23208571bd5a",
       "version": "1.0.2"
     },
     "cougar": {
@@ -122,7 +122,7 @@
       "version": "1.2.1"
     },
     "dire": {
-      "behaviour": "47b7f34673cca18a",
+      "behaviour": "a21ec2d82b43a32c",
       "version": "1.1.1"
     },
     "dog": {
@@ -242,7 +242,7 @@
       "version": "1.1.2"
     },
     "jaguar": {
-      "behaviour": "80b00c7c7d94471e",
+      "behaviour": "eaf907165732c1c6",
       "version": "1.1.4"
     },
     "kestrel": {
@@ -366,7 +366,7 @@
       "version": "1.3.1"
     },
     "owl": {
-      "behaviour": "4172857f9ef1b883",
+      "behaviour": "a014a9ec2e49c281",
       "version": "1.3.4"
     },
     "ox": {
@@ -378,7 +378,7 @@
       "version": "1.1.1"
     },
     "pangolin": {
-      "behaviour": "fabd6c1cd237a3ca",
+      "behaviour": "4b51be35ccbae40f",
       "version": "1.3.2"
     },
     "pelican": {
@@ -474,7 +474,7 @@
       "version": "1.2.0"
     },
     "raptor": {
-      "behaviour": "7bfb2dd6e4dd35bc",
+      "behaviour": "05a6ed0154ce1f11",
       "version": "1.2.2"
     },
     "raven": {
@@ -594,11 +594,11 @@
       "version": "1.3.2"
     },
     "wild-cheetah": {
-      "behaviour": "922879572add4f72",
+      "behaviour": "22e17eb065613552",
       "version": "1.0.3"
     },
     "wild-condor": {
-      "behaviour": "111849a9ff8f73b0",
+      "behaviour": "97fa43706aa77b8b",
       "version": "1.2.2"
     },
     "wolf": {
