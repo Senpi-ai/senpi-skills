@@ -23,6 +23,10 @@ their candles (`market_get_asset_data`) when you fit.
 
 ## The method
 
+**First read the market now:** each traded market's current price (`market_get_prices`) and its recent daily
+range (`market_get_asset_data`). Every dollar level in the idea (a box width, a stop under a swing low) is a
+percent of today's price, never of a price you remember.
+
 1. **Put the stop where the idea is wrong.** Price it beyond the level that invalidates the entry: the
    extreme of the sweep you are fading, the far side of the range, or back inside the level that broke.
    Then check it against the market's normal swing. A stop inside an ordinary day's range gets taken by
@@ -41,12 +45,15 @@ their candles (`market_get_asset_data`) when you fit.
    - **No whole number fits** (the stop is wider than `max_loss_pct` allows even at 1×): widen
      `max_loss_pct` and size from the new figure (step 3), or skip the trade. Never let the runtime move
      the stop inside the idea.
-   - **One market:** set the result as `strategy.default_leverage`.
+   - **One market, one stop distance:** set the result as `strategy.default_leverage`.
    - **Markets that move differently:** emit a whole-number `leverage` on each signal (top level, see
      `senpi-trading-runtime/references/scan-contract.md`), worked out this way for each market and capped
      at its maximum, so the same `max_loss_pct` lands at or beyond each market's own invalidation. A
      scanner cannot read the `exit:` block: give it the same `max_loss_pct` as a scanner input and change
      the two together.
+   - **A stop distance that changes per trade** (a box edge, a swing low, a multiple of the recent range):
+     the same, worked out on each signal from that trade's own stop distance. The stop then sits at its own
+     level on every trade, and each trade risks the same share of the balance (step 3).
    - **Set `catalog.leverage_max`** to the highest leverage the strategy can use. A leverage that differs
      by market goes on the signal, not in a setting.
 3. **Size so a stop costs what the user accepts.** With a percent margin (`marginPct` on a signal,
@@ -59,11 +66,16 @@ their candles (`market_get_asset_data`) when you fit.
    not shrink as positions open. Fees, funding and slippage come on top of the gross figure.
 4. **Set the rungs in multiples of the stop.** With the stop at `max_loss_pct`, a rung at twice that ROE
    means "twice what you risked".
+   With per-signal leverage every trade's stop is the same ROE, so a rung is a multiple of the risk on every
+   trade: `trigger_pct: 2 × max_loss_pct` is 2R. Example: `marginPct: 10` with `max_loss_pct: 10` risks 1%
+   of the balance a trade; a stop 2.5% away is 4×; rungs at 2R, 3R and 5R are `trigger_pct` 20, 30 and 50.
    - Put the first lock where the edge's typical move has happened: a fade's snap back, a breakout's first leg.
    - Raise the locks after it.
    - Keep every rung's floor above the round trip's fees. The floor at a rung is at least `trigger_pct ×
      lock_hw_pct ÷ 100` in ROE (`lock_hw_pct` is a share of the best gain, not an ROE), and the fees in ROE
-     are the round trip's price cost × leverage. No `lock_hw_pct` is 0.
+     are the round trip's price cost × leverage. A `lock_hw_pct` of 0 puts the stop at entry and closes at the
+     round trip's cost: say so, and offer the lock that clears it (`lock_hw_pct ≥ 100 × fees in ROE ÷
+     trigger_pct`).
    - A time cut's `weak_peak_cut.min_value` is ROE too. If a time cut is on, refit it with the leverage,
      or a multi-day idea becomes a 6-hour one.
 5. **Test the fit before you call it fitted.** Replay the strategy's own entries with three to five stop
@@ -100,5 +112,4 @@ preset's number was a starting point; the right one came from testing.
 ## What stays fixed
 
 - Field names and structure come from `dsl-presets.yaml`. Never invent a field.
-- No `lock_hw_pct` is 0.
 - Time cuts follow the horizon: [`time-cuts-by-horizon.md`](time-cuts-by-horizon.md).

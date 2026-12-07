@@ -294,7 +294,7 @@ exit:
     phase2:
       enabled: true
       tiers:                      # shape only, NOT a preset — copy a real ladder from
-                                  # dsl-presets.yaml. Ascending trigger_pct, no rung locks 0.
+                                  # dsl-presets.yaml. Ascending trigger_pct.
         - { trigger_pct: 10, lock_hw_pct: 40 }
         - { trigger_pct: 50, lock_hw_pct: 85 }
 ```
