@@ -1862,7 +1862,7 @@
       "leverage_max": 5,
       "time_horizon": "swing",
       "cadence_seconds": 300,
-      "min_budget": 10,
+      "min_budget": 15,
       "wallet_count": 1,
       "min_budget_binding_wallet": "main",
       "instance_count": 1,
@@ -1887,7 +1887,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "ce2a672a0fa19538c41379ffa525d76f33d421084e9a08ce53a84119c6bb08ca"
+          "sha256": "a6bffbf395056de709e340ad26ebad7da99f9192d8b33ce43a8ac65a60c09b0a"
         }
       ]
     },
