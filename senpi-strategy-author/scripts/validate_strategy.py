@@ -621,6 +621,8 @@ def validate(pkg: Path) -> list:
                             f"(not {val})")
             for msg in inert_entry_stop_offenders(rt_doc):
                 errs.append(f"instance {name}: {msg}")
+            for msg in r_ladder_check(rt_doc)[0]:
+                errs.append(f"instance {name}: {msg}")
 
         # data_retention: Runtime 3.0 uses data_retention_seconds (integer 3600–604800);
         # the v2 data_retention_hours field is deprecated. (See senpi-trading-runtime/references/runtime-yaml.md.)
@@ -929,6 +931,82 @@ def resolved_max_loss_pct(rt_doc):
     return None
 
 
+def _tier_ladders(rt_doc):
+    """[(where, tiers)] — every inline tier ladder of the exit: `phase2.tiers` and the legacy `tiers`
+    straight under `dsl_preset` (or `exit`). A named preset (a string) has no inline ladder."""
+    ex = rt_doc.get("exit") if isinstance(rt_doc, dict) else None
+    if not isinstance(ex, dict):
+        return []
+    pre = ex.get("dsl_preset")
+    out = []
+    for label, scope in (("exit.dsl_preset", pre), ("exit", ex)):
+        if not isinstance(scope, dict):
+            continue
+        p2 = scope.get("phase2")
+        for where, tiers in ((f"{label}.phase2.tiers", p2.get("tiers") if isinstance(p2, dict) else None),
+                             (f"{label}.tiers", scope.get("tiers"))):
+            if isinstance(tiers, list) and tiers:
+                out.append((where, tiers))
+    return out
+
+
+def r_ladder_check(rt_doc):
+    """(errors, converted) for the exit's tiers written in R, mirroring the runtime's refusals.
+    1R = `max_loss_pct` ROE; the runtime converts at load: trigger_pct = trigger_r × max_loss_pct,
+    lock_hw_pct = lock_r ÷ trigger_r × 100. `converted` is [(where, [(trigger_pct, lock_hw_pct)])] for
+    each ladder that is entirely valid R tiers. `max_loss_pct` must be explicit, never the default."""
+    errs, converted = [], []
+    ml = resolved_max_loss_pct(rt_doc)
+    for where, tiers in _tier_ladders(rt_doc):
+        rows = [t for t in tiers if isinstance(t, dict)]
+        r_rows = [t for t in rows if "trigger_r" in t]
+        bad = len(errs)
+        for t in rows:
+            if "trigger_r" in t and "trigger_pct" in t:
+                errs.append(f"[tiers] {where}: a tier carries both `trigger_pct` and `trigger_r` — use one")
+            if "lock_r" in t and "trigger_r" not in t:
+                errs.append(f"[tiers] {where}: `lock_r` on a `trigger_pct` tier — write the trigger as "
+                            f"`trigger_r` too, or the lock as `lock_hw_pct`")
+            tr, lr = _num(t.get("trigger_r")), _num(t.get("lock_r"))
+            if "trigger_r" in t and (tr is None or tr <= 0):
+                errs.append(f"[tiers] {where}: `trigger_r` must be a number > 0 (found {t['trigger_r']!r})")
+            if "lock_r" in t and (lr is None or lr < 0):
+                errs.append(f"[tiers] {where}: `lock_r` must be a number >= 0 (found {t['lock_r']!r})")
+            if tr is not None and lr is not None and lr > tr:
+                errs.append(f"[tiers] {where}: `lock_r` {lr:g} is above `trigger_r` {tr:g} — a tier cannot "
+                            f"lock more than it has reached")
+        if not r_rows:
+            continue
+        if len(r_rows) != len(rows) and any("trigger_pct" in t and "trigger_r" not in t for t in rows):
+            errs.append(f"[tiers] {where}: mixes `trigger_pct` and `trigger_r` tiers in one ladder — "
+                        f"write every tier in ROE % or every tier in R")
+        if ml is None:
+            errs.append(f"[tiers] {where}: trigger_r/lock_r need an initial stop: set max_loss_pct "
+                        f"(1R = max_loss_pct ROE)")
+        if len(errs) == bad and ml is not None:
+            converted.append((where, [
+                (_num(t["trigger_r"]) * ml,
+                 (_num(t["lock_r"]) / _num(t["trigger_r"]) * 100 if "lock_r" in t else _num(t.get("lock_hw_pct"))))
+                for t in r_rows]))
+    return errs, converted
+
+
+def r_ladder_notes(pkg: Path) -> list:
+    """Info lines: each R ladder as the ROE % tiers the runtime will load."""
+    out = []
+    for name, rt in _instances(pkg):
+        try:
+            rt_doc = yaml.safe_load(rt.read_text()) or {}
+        except Exception:  # noqa: BLE001 — validate() reports unparseable YAML
+            continue
+        ml = resolved_max_loss_pct(rt_doc)
+        for where, rows in r_ladder_check(rt_doc)[1]:
+            tiers = ", ".join(f"trigger_pct {t:g} / lock_hw_pct {'?' if lk is None else format(lk, 'g')}"
+                              for t, lk in rows)
+            out.append(f"instance {name}: {where} in R, 1R = {ml:g}% ROE, loads as {tiers}")
+    return out
+
+
 def max_leverage(rt_doc):
     """The highest leverage the recipe can trade at, or None: `strategy.default_leverage`, the
     per-risk `leverage_multipliers`, and the scanner inputs' `leverage` / `maxLeverage` /
@@ -1171,6 +1249,8 @@ def main(argv):
             n = len(man.get("instances") or [])
             label = f"{n} instance(s)" if n else "flat single-instance"
             print(f"✓ {pkg.name} v{man.get('version')} ({label})")
+        for note in r_ladder_notes(pkg):
+            print(f"  ℹ {note}")
         # Advisory, under the verdict, whatever the verdict was: the exit code is the errors' alone.
         warns = warnings(pkg)
         if warns:

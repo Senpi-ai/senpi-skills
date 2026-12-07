@@ -59,6 +59,15 @@ chosen preset actually has — each row names the cut and its real duration, che
 | `scalp` | flat-since-entry `dead_weight_cut 45m` · `hard_timeout 90m` closes it, winner or not |
 | `parabolic_runner` | `hard_timeout 336h` closes it, winner or not |
 
+## Previewing a ladder written in R
+
+Convert each rung to ROE first, then use the template above. With `max_loss_pct` 10 (1R = 10% ROE),
+`{trigger_r: 2, lock_r: 1}` reads as: "Up 20% (2R) → your stop moves to **+10%** (1R)." The stop sits at
+exactly `lock_r` R the moment the rung fires, then trails the best ROE and never drops below it: at +29% it
+is at +14.5%. Say the R and the ROE together, and say the ladder keeps its meaning if they change the max
+loss or the leverage. A `lock_r` of 0 is breakeven, which exits flat and still pays fees: offer a small
+positive lock instead, and build it only when the trader asks. The validator prints the converted ROE tiers.
+
 ## When the ladder doesn't fit — offer, don't just warn
 
 Every one of these ends in a concrete alternative the user can say yes to.
