@@ -219,3 +219,88 @@ def test_the_contract_says_the_tier_one_based():
     assert '`tier_number` = the tier that locked, 1-based: say "Tier {tier_number}"' in shape
     assert "never print them as the tier" in shape
     assert "`currentTierIndex` is 0-based: say **Tier N = index + 1**" in records
+
+
+# ── more rows than one call returns (2026-12-07: 104 rows in one user's window) ───────────────────
+# dsl-engine clamps `limit` to maxQueryLimit 100, sorts newest created first and has no offset or cursor,
+# so the oldest trades' rows were not in the one strategy-wide call and their exits read UNKNOWN.
+HOUR = 3_600_000
+T = NOW_MS - 10 * 24 * HOUR
+
+
+def _iso(ms):
+    import datetime
+    return datetime.datetime.fromtimestamp(ms / 1000, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _row(i, asset, created, updated, oid=None):
+    return {"id": f"dsl-{i:03d}", "asset": asset, "dex": "", "direction": "LONG", "status": "SL_TRIGGERED",
+            "currentTierIndex": -1, "highWaterRoe": 0.0, "activeSLOrderId": oid,
+            "createdAt": _iso(created), "updatedAt": _iso(updated)}
+
+
+class _DslEngine:
+    """ratchet_stop_list as dsl-engine answers it: `asset` filter, newest created first, at most 100 rows."""
+    def __init__(self, rows):
+        self.rows, self.calls = rows, []
+
+    def mcp_call(self, tool, timeout=12, **kw):
+        self.calls.append((tool, kw))
+        rows = [r for r in self.rows if not kw.get("asset") or r["asset"] == kw["asset"]]
+        rows = sorted(rows, key=lambda r: r["createdAt"], reverse=True)[:min(kw.get("limit", 50), 100)]
+        return {"success": True, "data": {"positions": copy.deepcopy(rows), "count": len(rows)}}
+
+
+# ETH closed first; 103 BTC positions after it fill the strategy-wide page
+ETH_ROW = _row(0, "ETH", T, T + HOUR, oid="777")
+BTC_ROWS = [_row(i + 1, "BTC", T + (i + 2) * HOUR, T + (i + 2) * HOUR + 600_000) for i in range(103)]
+
+
+def test_a_full_page_is_read_again_for_the_assets_older_than_it():
+    engine = _DslEngine([ETH_ROW] + BTC_ROWS)
+    newest_btc = (T + 104 * HOUR, T + 104 * HOUR + 600_000)
+    trades = [_trade("ETH", T, T + HOUR), _trade("BTC", *newest_btc)]
+    meta = {}
+    recs = review._load_ratchet_records(engine, {"strategy_id": "s", "wallet": HYPE_WALLET}, meta, trades)
+    assert review._exit_reason_for(trades[0], recs)["terminal"] == "SL_TRIGGERED"
+    assert review._exit_reason_for(trades[1], recs)["terminal"] == "SL_TRIGGERED"
+    assert [kw.get("asset") for _, kw in engine.calls] == [None, "ETH"]   # BTC's trade is inside the page
+    assert "warnings" not in meta
+
+
+def test_a_short_page_is_one_call():
+    engine = _DslEngine([ETH_ROW] + BTC_ROWS[:10])
+    review._load_ratchet_records(engine, {"strategy_id": "s", "wallet": HYPE_WALLET}, {}, [_trade("ETH", T, T + HOUR)])
+    assert len(engine.calls) == 1
+
+
+def test_an_asset_over_the_cap_is_flagged():
+    rows = [_row(i, "HYPE", T + i * HOUR, T + i * HOUR + 600_000) for i in range(101)]
+    trades = [_trade("HYPE", T, T + 600_000)]
+    meta = {}
+    recs = review._load_ratchet_records(_DslEngine(rows), {"strategy_id": "s", "wallet": HYPE_WALLET}, meta, trades)
+    assert review._exit_reason_for(trades[0], recs)["terminal"] == "UNKNOWN"     # row 0 is past both pages
+    assert any("HYPE" in w and "more than 100 rows" in w for w in meta["warnings"])
+
+
+def test_review_run_reads_the_older_rows(monkeypatch):
+    class _Client(review._FixtureClient):
+        def mcp_call(self, tool, timeout=12, **kw):
+            if tool == "ratchet_stop_list":
+                return engine.mcp_call(tool, timeout, **kw)
+            return super().mcp_call(tool, timeout, **kw)
+
+    engine = _DslEngine([ETH_ROW] + BTC_ROWS)
+    eth = {"closedOrderId": "777", "coin": "ETH", "coinDisplayName": "ETH", "szi": "1.0", "type": "Close Long",
+           "entryPx": "3000.0", "exitPx": "2900.0", "leverage": {"type": "cross", "value": 3},
+           "realizedPnl": "-100.0", "marginUsed": "1000.0", "openTime": T, "closeTime": T + HOUR}
+    fx = {
+        "strategy_list": {"strategies": [
+            {"strategyName": "busy", "tradingStrategyName": "busy", "id": "strat-busy",
+             "strategyWalletAddress": HYPE_WALLET, "status": "CLOSED"}]},
+        f"discovery_get_trader_history::{HYPE_WALLET}": {"closedPositions": [eth]},
+    }
+    monkeypatch.setenv("SENPI_STATE_DIR", os.path.join(HERE, "fixtures", "registry"))
+    res = review.run(_Client(fx), window_days=30, now_ms=NOW_MS, want_market=False)
+    (trade,) = res["trades"]
+    assert (trade["exit_reason"]["terminal"], trade["exit_reason"]["source"]) == ("SL_TRIGGERED", "ratchet")

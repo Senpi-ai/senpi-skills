@@ -984,6 +984,79 @@ def test_events_are_a_direct_gateway_call_reading_the_raw_answer():
     assert params["runtimeId"] == "rt-1" and params["limit"] == review.EVENTS_PULL and "since" in params
 
 
+# ── a busy ring (2026-12-07): getEvents filters, THEN keeps the newest `limit` events, so 500
+# mixed events covered ~2 days and the older closes were not in the pull → 18 of 100 exits read UNKNOWN.
+# The fixture applies the runtime's filters, so these fail without the by-name read.
+def _busy_events_fixture(tmp_path):
+    """The kodiak ring plus EVENTS_PULL+1 signal.outcome events after its last close."""
+    with open(EVENTS_FIXTURE) as f:
+        ring = json.load(f)
+    last = max(e["ts"] for e in ring["kodiak-main"])
+    ring["kodiak-main"] += [{"name": "signal.outcome", "level": "info", "ts": last + 1 + i,
+                             "attrs": {"senpi.outcome.result": "passed"}} for i in range(review.EVENTS_PULL + 1)]
+    path = tmp_path / "busy_events.json"
+    path.write_text(json.dumps(ring))
+    return str(path)
+
+
+def test_a_full_mixed_pull_holds_no_close_but_the_by_name_read_does(tmp_path, monkeypatch):
+    monkeypatch.setenv("SENPI_EVENTS_FIXTURE", _busy_events_fixture(tmp_path))
+    meta = {}
+    mixed = review._fetch_events("kodiak-main", NOW_MS - WINDOW_DAYS * 86400000, meta)
+    assert len(mixed) == review.EVENTS_PULL
+    assert not [e for e in mixed if e["name"] in review._EXIT_EVENT_NAMES]      # the bug, as the runtime does it
+    exits = review._exit_events("kodiak-main", NOW_MS - WINDOW_DAYS * 86400000, meta, mixed)
+    assert {e["name"] for e in exits} >= set(review._EXIT_EVENT_NAMES)
+    assert "warnings" not in meta
+
+
+def test_a_busy_ring_still_labels_the_exits(tmp_path, monkeypatch):
+    """Both paths that match exits: `all` (per-strategy collect) and the `telemetry` step (worker pool)."""
+    monkeypatch.setenv("SENPI_EVENTS_FIXTURE", _busy_events_fixture(tmp_path))
+    monkeypatch.setenv("SENPI_STATE_DIR", REGISTRY_DIR)
+    sp = str(tmp_path / "s.json")
+    review.step_timing(_fresh_client(), window_days=WINDOW_DAYS, want_market=True, state_path=sp, now_ms=NOW_MS)
+    stepped = review.step_telemetry(_fresh_client(), window_days=WINDOW_DAYS, want_market=True,
+                                    state_path=sp, now_ms=NOW_MS)
+    for trades in (_result()["trades"], stepped["trades"]):
+        by = {t["asset"]: t["exit_reason"] for t in trades}
+        assert (by["SOL"]["terminal"], by["SOL"]["source"]) == ("tier_breach", "telemetry")   # dsl.closed
+        assert (by["ETH"]["terminal"], by["ETH"]["source"]) == ("max_retrace", "telemetry")   # position.closed
+
+
+def test_a_short_pull_makes_no_by_name_read(monkeypatch):
+    def _no_call(*a, **k):
+        raise AssertionError("a short pull already holds every event since `since`")
+    monkeypatch.setattr(review, "_fetch_events", _no_call)
+    events = [{"name": "dsl.closed", "ts": NOW_MS}]
+    assert review._exit_events("rt-1", NOW_MS, {}, events) is events
+
+
+def test_the_by_name_read_is_one_get_events_call_per_exit_name(monkeypatch):
+    import subprocess as _sp
+    monkeypatch.delenv("SENPI_EVENTS_FIXTURE", raising=False)
+    sent = []
+
+    def _answer(cmd, timeout):
+        sent.append(json.loads(cmd[-1]))
+        return _sp.CompletedProcess(cmd, 0, json.dumps({"entries": []}), "")
+    monkeypatch.setattr(review, "_run_grouped", _answer)
+    review._exit_events("rt-1", NOW_MS, {}, [{"name": "signal.outcome"}] * review.EVENTS_PULL)
+    assert [p.get("name") for p in sent] == list(review._EXIT_EVENT_NAMES)
+    assert all(p["limit"] == review.EVENTS_PULL and "since" in p for p in sent)
+
+
+def test_a_full_by_name_read_is_flagged(tmp_path, monkeypatch):
+    ring = [{"name": "dsl.closed", "ts": NOW_MS - i, "attrs": {"senpi.asset": "BTC"}}
+            for i in range(review.EVENTS_PULL + 1)]
+    path = tmp_path / "closes.json"
+    path.write_text(json.dumps({"rt-1": ring}))
+    monkeypatch.setenv("SENPI_EVENTS_FIXTURE", str(path))
+    meta = {}
+    review._exit_events("rt-1", None, meta, review._fetch_events("rt-1", None, meta))
+    assert any("dsl.closed hit the" in w for w in meta["warnings"])
+
+
 def test_a_10x_unknown_method_on_stdout_stops_further_event_calls():
     import subprocess as _sp
     env = json.dumps({"ok": False, "error": {"type": "gateway_request_error", "message": "unknown method: senpi.getEvents"}})

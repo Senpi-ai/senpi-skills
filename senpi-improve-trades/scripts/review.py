@@ -135,7 +135,7 @@ def senpi_sent_nothing(rc, out, err, spawn_error=None):
 EVENTS_FIXTURE_ENV = "SENPI_EVENTS_FIXTURE"   # offline test hook: JSON {"<runtime_id>": [entries…]}
 EVENTS_PULL = 500                             # events to pull per runtime before matching (recent ring)
 # The `senpi.getEvents` gateway call is one CLI boot + the read. The current-book-only guard bounds
-# worst-case wall to ~ceil(N/8)×this.
+# worst-case wall to ~ceil(N/8)×this, ×3 for a runtime whose mixed pull is full (`_exit_events`).
 EVENTS_CALL_TIMEOUT_S = 8                      # per-runtime event call timeout, wall clock
 EVENTS_RPC_MS = 6000                           # inside the wall clock, so the gateway's answer wins the race
 EXIT_MATCH_WINDOW_MS = 120000.0               # ±2 min asset+time fallback when there's no order_id
@@ -716,7 +716,8 @@ def fetch_review_set(client, meta):
 
 
 # ──────────────────────────────────────────────────────────────── exit attribution (ratchet_stop_list)
-RATCHET_LIST_LIMIT = 100              # dsl-engine's cap per call (its default is 50, newest created_at first)
+RATCHET_LIST_LIMIT = 100              # dsl-engine's maxQueryLimit per call (default 50, newest created_at first);
+                                      # it has no offset or cursor, so the `asset` filter is the only next page
 RATCHET_MATCH_SLACK_MS = 5_000        # clock skew only: a row starts after its open and ends at or after its close
 
 
@@ -749,34 +750,69 @@ def _ratchet_asset_key(asset, dex=None):
     return a.upper()
 
 
-def _load_ratchet_records(client, strat, meta):
+def _ratchet_row_key(r):
+    return _ratchet_asset_key(_field(r, "asset", "coin"), _field(r, "dex"))
+
+
+def _load_ratchet_records(client, strat, meta, trades=()):
     """One ratchet_stop_list(strategyId, wallet, status:ALL) call per strategy → {asset key: [record, …]}.
     The MCP returns {positions, count, query}, newest created first, and an asset re-entered over time has
     one row per position, so EVERY row is kept and `_match_ratchet_record` picks the one per trade. status
     ALL, so a CLOSED trade's terminal row (SL_TRIGGERED / MANUALLY_CLOSED / LIQUIDATED / ADL) is included.
+    A FULL page (RATCHET_LIST_LIMIT, the dsl-engine cap) may stop before the window does: each asset with a
+    trade opened before the page's oldest row is read again with the `asset` filter, and an asset whose own
+    page is full too gets a meta.warnings note (its oldest exits can read UNKNOWN).
     Read-guarded + fail-open: an error or success:false → {} + a meta.warnings note (exits read UNKNOWN)."""
     sid = strat.get("strategy_id")
     wallet = strat.get("wallet")
-    out = {}
-    try:
+
+    def _page(**asset):
         resp = client.mcp_call("ratchet_stop_list", strategyId=sid, strategy_wallet_address=wallet,
-                               status="ALL", limit=RATCHET_LIST_LIMIT, timeout=10)
+                               status="ALL", limit=RATCHET_LIST_LIMIT, timeout=10, **asset)
         if isinstance(resp, dict) and resp.get("success") is False:
             raise RuntimeError(str(_field(resp, "error", "message", default="success:false"))[:160])
         rl = _ok(resp)
+        # `positions` is the MCP's key ({positions, count}); the others are older shapes, kept.
+        rows = rl if isinstance(rl, list) else _field(rl, "positions", "configs", "ratchetStops", "data",
+                                                      "items", default=[])
+        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+    out = {}
+    try:
+        rows = _page()
     except Exception as e:  # noqa — fail-open: exit_reason becomes UNKNOWN, never guessed
         meta.setdefault("warnings", []).append(
             f"ratchet_stop_list {str(wallet)[:8]} failed: {e}; exit attribution degraded to UNKNOWN")
         return out
-    # `positions` is the MCP's key ({positions, count}); the others are older shapes, kept.
-    rows = rl if isinstance(rl, list) else _field(rl, "positions", "configs", "ratchetStops", "data", "items",
-                                                  default=[])
-    for r in (rows if isinstance(rows, list) else []):
-        if not isinstance(r, dict):
-            continue
-        key = _ratchet_asset_key(_field(r, "asset", "coin"), _field(r, "dex"))
+    for r in rows:
+        key = _ratchet_row_key(r)
         if key:
             out.setdefault(key, []).append(r)
+    if len(rows) < RATCHET_LIST_LIMIT:
+        return out
+    created = [c for c in (_iso_ms(_field(r, "createdAt", "created_at")) for r in rows) if c is not None]
+    oldest = min(created) if created else float("inf")
+    older = {}                                   # asset key → the trade's asset string, for the filter
+    for t in trades or ():
+        opened = _num(t.get("open_time"))
+        opened = _num(t.get("close_time")) if opened is None else opened
+        key = _ratchet_asset_key(t.get("asset"))
+        if key and opened is not None and opened < oldest + RATCHET_MATCH_SLACK_MS:
+            older.setdefault(key, t.get("asset"))
+    for key, asset in older.items():
+        try:
+            arows = _page(asset=asset)
+        except Exception as e:  # noqa — fail-open: keep what the strategy page had for this asset
+            meta.setdefault("warnings", []).append(
+                f"ratchet_stop_list {str(wallet)[:8]} {asset} failed: {e}; its older exits may read UNKNOWN")
+            continue
+        mine = [r for r in arows if _ratchet_row_key(r) == key]
+        if mine:
+            out[key] = mine      # newest first, and a superset of this asset's rows in the strategy page
+        if len(arows) >= RATCHET_LIST_LIMIT:
+            meta.setdefault("warnings", []).append(
+                f"ratchet_stop_list {str(wallet)[:8]} {asset}: more than {RATCHET_LIST_LIMIT} rows (the "
+                "dsl-engine cap, no paging); its older exits may read UNKNOWN")
     return out
 
 
@@ -956,14 +992,15 @@ def _run_events_call(params):
         return proc
 
 
-def _fetch_events(runtime_id, since_ms, meta):
-    """Read a runtime's on-disk event ring → a list of event dicts ({name, ts, attrs, …}). FAIL-OPEN:
+def _fetch_events(runtime_id, since_ms, meta, name=None):
+    """Read a runtime's on-disk event ring → a list of event dicts ({name, ts, attrs, …}). The runtime
+    filters (`name`, `since`) and THEN keeps the newest EVENTS_PULL, oldest first. FAIL-OPEN:
     missing runtime CLI / non-zero exit / `unknown method: senpi.getEvents` (older build that lacks the RPC)
     / parse error → [] plus a ONE-TIME `meta.warnings` note; NEVER raises. The whole point is that
     telemetry absence degrades enrichment only — discovery still lists the trades.
 
     Mockable offline: if $SENPI_EVENTS_FIXTURE points at a JSON file `{"<runtime_id>": [entries…]}`, read
-    that instead of shelling out (tests use this — NO subprocess in tests)."""
+    that instead of shelling out, with the runtime's filters applied (tests use this — NO subprocess in tests)."""
     # Short-circuit: once ANY runtime reported no CLI / `unknown method`, the whole build/host lacks the
     # event RPC — every further shell-out would just spawn a process to fail the same way (the 3-min
     # latency on a pre-event-log build). Skip them all after the first such failure.
@@ -975,11 +1012,16 @@ def _fetch_events(runtime_id, since_ms, meta):
             with open(fixture) as fh:
                 data = json.load(fh)
             entries = data.get(str(runtime_id), []) if isinstance(data, dict) else []
-            return [e for e in entries if isinstance(e, dict)]
+            # the runtime's readEvents: name and since filters, then the newest EVENTS_PULL, oldest first
+            kept = [e for e in entries if isinstance(e, dict) and (not name or e.get("name") == name)
+                    and (since_ms is None or (_num(e.get("ts")) or 0) >= since_ms)]
+            return sorted(kept, key=lambda e: _num(e.get("ts")) or 0)[-EVENTS_PULL:]
         except Exception as e:  # noqa — a bad fixture is fail-open too
             _note_telemetry_unavailable(meta, f"events fixture unreadable ({e})")
             return []
     params = {"runtimeId": str(runtime_id), "limit": EVENTS_PULL}
+    if name:
+        params["name"] = name
     since_iso = _iso8601(since_ms)
     if since_iso:
         params["since"] = since_iso
@@ -1019,6 +1061,24 @@ def _fetch_events(runtime_id, since_ms, meta):
         return []
     entries = parsed.get("entries")
     return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+
+
+def _exit_events(runtime_id, since_ms, meta, events):
+    """The events the exit matcher reads. A FULL mixed pull ends where its newest EVENTS_PULL events start
+    (~2 days on a busy runtime), so the closes before that are not in it: one user on 2026-12-07 had 18 of 100
+    exits read UNKNOWN that way. So a full pull is read again by name, once per exit name (getEvents takes
+    one name). A short pull already holds every event since `since`: no extra call."""
+    if len(events) < EVENTS_PULL:
+        return events
+    out = list(events)          # the mixed pull's closes stay (fail-open); a duplicate matches the same way
+    for name in _EXIT_EVENT_NAMES:
+        got = _fetch_events(runtime_id, since_ms, meta, name=name)
+        if len(got) >= EVENTS_PULL:
+            meta.setdefault("warnings", []).append(
+                f"telemetry: {name} hit the {EVENTS_PULL}-event pull for runtime {str(runtime_id)[:12]}; "
+                "older exits may read UNKNOWN")
+        out.extend(got)
+    return out
 
 
 def _note_telemetry_unavailable(meta, msg):
@@ -1697,9 +1757,10 @@ def _collect_one_strategy(client, strat, meta, since_ms, until_ms, cap, enrich_e
         # scan the SAME entries once for leaks (failed orders / protection gaps / risk halts) + fills.
         _scan_leak_and_fill_events(events, strat.get("label"), leaks, fills)
     if closed:
-        by_order_id, by_asset = _index_exit_events(events) if enrich_exit else ({}, {})
+        by_order_id, by_asset = (_index_exit_events(_exit_events(strat.get("runtime_id"), since_ms, meta, events))
+                                 if enrich_exit else ({}, {}))
         # ratchet is part of exit attribution (the SECONDARY fallback) — also deferred off the timing path.
-        ratchet_records = _load_ratchet_records(client, strat, meta) if enrich_exit else {}
+        ratchet_records = _load_ratchet_records(client, strat, meta, closed) if enrich_exit else {}
         for t in closed:
             asset = t.get("asset")
             dex = "xyz" if str(asset).startswith("xyz:") else "main"
@@ -1913,8 +1974,9 @@ def _enrich_exit_and_streams(client, trades, strategies, meta, since_ms):
                 _scan_leak_and_fill_events(events, strat.get("label"), res["leaks"], res["fills"])
             strat_trades = by_wallet.get(str(strat.get("wallet") or "").lower(), [])
             if strat_trades:
-                by_order_id, by_asset = _index_exit_events(events)
-                ratchet_records = _load_ratchet_records(client, strat, priv)
+                by_order_id, by_asset = _index_exit_events(
+                    _exit_events(strat.get("runtime_id"), since_ms, priv, events))
+                ratchet_records = _load_ratchet_records(client, strat, priv, strat_trades)
                 for t in strat_trades:
                     ev = _match_exit_event(t, by_order_id, by_asset)
                     if ev is not None:
