@@ -24,7 +24,7 @@ SIGNALS = next(s for s in RUNTIME["scanners"] if s["name"].endswith("_signals"))
 def test_one_stop_no_longer_costs_a_tenth_of_the_account():
     tiers = SIGNALS["inputs"]["leverageTiers"]
     assert [t[2] for t in tiers] == [32, 28, 20]          # was 80 / 70 / 50
-    assert SIGNALS["inputs"]["marginPct"] == 20            # the fallback matches the lowest tier
+    assert SIGNALS["inputs"]["marginPct"] == 20            # the size setting the tiers are written for
     for _score, leverage, margin_pct in tiers:
         # a -12% move on margin, at this size, against the whole account
         assert margin_pct / 100 * 12 <= 4.0, (leverage, margin_pct)
