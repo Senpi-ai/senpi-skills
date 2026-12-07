@@ -43,6 +43,9 @@ what they said yes to.
   **Running variations**). A change to code (a scanner's logic, a new rule) is a fork, not a setting.
 - **Far enough apart to show.** Leverage 2 against 2.1 tells nothing in a few weeks; 2 against 4 does. Stay
   inside the strategy's own limits and each asset's maximum leverage.
+- **It has to change what the strategy does.** A setting the code never reads, or overrides, runs the
+  control: `strategy.default_leverage` does nothing when the scanner puts `leverage` on each signal (vary the
+  scanner input its leverage comes from), and a switched-off block's numbers do nothing.
 - **An exit variation changes one thing in the design's exit, never the preset.** A preset bundles a stop, a
   profit-lock ladder and clocks (SKILL.md decision 7), so a swap changes several things and the result can't be
   traced. `balanced` for `let_winners_run` is not a tighter stop: the stop stays −8%, the first lock drops from

@@ -26,8 +26,9 @@
 #   only the ratchet-into-a-loss behaviour is gone. `retrace_threshold` and
 #   `consecutive_breaches_required` are retained but INERT while phase1 is disabled
 #   (the parser forces both to 1), so a variation that changes only them runs the control.
-#   No tier may carry `lock_hw_pct: 0` — a breakeven lock exits flat and still pays
-#   fees, so a "scratch" is a loss. Applied fleet-wide across 129 instances.
+#   No preset tier carries `lock_hw_pct: 0` — a breakeven lock exits flat and still pays
+#   fees, so a "scratch" is a loss. Applied fleet-wide across 129 instances. A user may
+#   still choose one for their own strategy once told what it costs.
 
 default: balanced
 

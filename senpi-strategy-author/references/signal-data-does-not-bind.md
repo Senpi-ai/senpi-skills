@@ -20,7 +20,10 @@ max_loss_pct = (1 - stop_price / entry_price) × leverage × 100     # LONG
 max_loss_pct = (stop_price / entry_price - 1) × leverage × 100     # SHORT
 ```
 
-A structural level that moves per signal cannot be expressed this way at all — the preset is per instance,
-not per entry. Size the preset to the widest stop the thesis tolerates and say so to the user, rather than
-emitting a per-signal level that will not be honoured. Keep the level in `data{}` afterwards if you want it
-in the audit trail; never as the mechanism.
+**A level that moves per entry is set through the signal's leverage.** Keep `max_loss_pct` fixed: it is the
+stop in ROE, one unit of risk. On each signal emit `leverage = max_loss_pct ÷ stop distance` (both in percent
+of price), rounded down to a whole number and capped at the market's maximum
+([`fitting-the-exit.md`](fitting-the-exit.md), step 2). The stop then sits at the level, or just beyond it,
+on every entry, and a hit stop costs `marginPct × max_loss_pct ÷ 100` percent of the balance whatever the
+leverage. If even 1× leaves the stop inside the level, skip the entry or widen `max_loss_pct`. Keep the
+level in `data{}` as the audit trail.

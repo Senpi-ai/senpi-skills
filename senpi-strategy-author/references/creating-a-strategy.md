@@ -71,7 +71,7 @@ synthesis — a multi-instance package names each `wallet_env` in the manifest i
 |---|---|
 | Universe, signal, score | Scheduling + supervising `scan()` (restarts a crashed child) |
 | Sizing **intent** (`marginPct`) | Converting intent → **dollars** off the live (reconciled) account |
-| Exit shape (a named DSL preset) | Execution, slot caps, position dedup |
+| Exit shape (a named DSL preset) | Execution, slot caps, one position per asset (a signal on an asset already open is skipped) |
 | Risk limits (guard rails) | State durability (transactional), retries |
 | Catalog facets | **Read-only enforcement** — any mutating tool raises `PermissionError` |
 

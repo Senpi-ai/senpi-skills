@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.28.0"
+  version: "3.29.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -35,6 +35,13 @@ You build a strategy **by interviewing the user**, not by lecturing them. A stra
 package; the runtime owns execution, sizing, exits, slots, risk, and state. The user only needs to
 decide **the thesis** (what to trade and how to score it) and **the guardrails** (how to exit, how
 much risk). Your job is to draw those out, one question at a time, and compile them.
+
+**Speak as the user's Senpi agent, in plain words:** "I can't add to an open position yet, but I can…", never
+"the runtime can't…". No field names (`marginPct`, `ctx.state`) unless the user used them.
+
+**Say what a strategy can't do yet before you design around it:** it holds one position per asset and every
+exit closes all of it, so it can't add to an open position, sell part of it or change its leverage. Then offer
+[what works today](references/what-a-strategy-cant-do-yet.md).
 
 > **DSL ⟹ author here. This is the boundary.** DSL — a runtime-supervised exit (stop-loss, trailing
 > stop, profit-lock ladder, any managed stop that persists) — exists **only** inside a Runtime 3.0
@@ -207,7 +214,7 @@ For each: ask the question, offer the options as plain choices, then map the ans
    | `scalp` | in and out within the hour | −5% · +5% | dead-weight 45m · timeout 90m |
    | `parabolic_runner` | an identified parabolic run | −18% · +30% | timeout 14d |
 
-   **A preset is a shape, not an answer: fit its numbers to THIS strategy.** Its stop and rungs are ROE, so it is a different exit at 2× than at 5×, and on BTC (about 5% a day lately) than on a stock index (about 1.5%). Put the stop where the idea is wrong and outside the market's normal swing, take the leverage from the stop (`max_loss_pct ÷ stop distance`, per signal when the markets move differently, rounded down to a whole number from 1× to the market's maximum, then recompute the stop or `max_loss_pct`), set the rungs as multiples of the stop, and test a few stop sizes before calling it fitted: [`references/fitting-the-exit.md`](references/fitting-the-exit.md).
+   **A preset is a shape, not an answer: fit its numbers to THIS strategy.** Its stop and rungs are ROE, so it is a different exit at 2× than at 5×, and on BTC (about 5% a day lately) than on a stock index (about 1.5%). Put the stop where the idea is wrong and outside the market's normal swing, take the leverage from the stop (`max_loss_pct ÷ stop distance`, per signal when the markets move differently or the stop distance changes from trade to trade, rounded down to a whole number from 1× to the market's maximum, then recompute the stop or `max_loss_pct`), set the rungs as multiples of the stop, and test a few stop sizes before calling it fitted: [`references/fitting-the-exit.md`](references/fitting-the-exit.md).
    Then set guard rails (`drawdown_halt_pct`, `daily_loss_limit_pct`) sized to the style, and cadence
    (`interval_seconds`). **Copy the DSL's fields and structure from
    `senpi-strategy-author/references/dsl-presets.yaml`** (full path — it lives in THIS skill, not the
@@ -227,8 +234,9 @@ For each: ask the question, offer the options as plain choices, then map the ans
    `hard_timeout` closes were in profit (15 Oct 2026). So a strategy meant to hold carries no clock (a 72h
    one would close a weeks-long thesis's winners on day three); only a short-term sniper does. The exception
    is slot recovery: with no close scanner, keep one distant timeout
-   ([time cuts by horizon](references/time-cuts-by-horizon.md)). Losers are the cost of the strategy;
-   winners that run far enough pay for them.
+   ([time cuts by horizon](references/time-cuts-by-horizon.md)). **The user's word beats the clock:** when
+   they rule timed closes out, every time cut is `enabled: false`, the preset's and that backstop too, and you
+   say what that costs. Losers are the cost of the strategy; winners that run far enough pay for them.
 
 ## After the 7 — build it in STAGES, narrating as you go
 

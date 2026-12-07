@@ -104,7 +104,18 @@ TAXONOMY = REPO / "docs" / "error-code-taxonomy.md"
 # the user names another measure. Agent chat answered a started batch with "Both simulations are live"
 # over a "Live" column, because the box's reads answer `live` for a running simulation. One line beside
 # Running variations, where the batch report it governs is written.
-BODY_BUDGET = {"senpi-strategy-ops": 366, "senpi-strategy-author": 432}
+# author 432 -> 439 (2026-12-07): two head rules and one line in decision 7. Agents answered
+# position-management ideas (adds on a pullback, stepped leverage, selling part at a target) with builds
+# the runtime does not run, in field names, as if Senpi were someone else's tool; and a user reported a
+# preset's timed close left on after they had ruled timed closes out. Resident and in the head because both
+# rules fire on the opening ask and on every reply, before any reference is read: speak as the user's
+# Senpi agent, and say what a strategy can't do yet (one position per asset, every exit closes all of it)
+# before designing around it. The decision-7 line sits beside the slot-recovery exception it overrides.
+# Taken in LINES rather than absorbed; what happens today and what to offer instead live in
+# senpi-strategy-author/references/what-a-strategy-cant-do-yet.md, the clock rule's cost in
+# references/time-cuts-by-horizon.md. The seven head lines push the start of the funding heads-up out of
+# what `read` replays on later turns; it fires on the first tool call, when the body was just read whole.
+BODY_BUDGET = {"senpi-strategy-ops": 366, "senpi-strategy-author": 439}
 
 
 def _skill_body(path):

@@ -62,6 +62,11 @@ So on a `swing` or `position` strategy, either:
 Never both a short clock and a close scanner: the clock will win first and you will never learn
 whether the scanner worked.
 
+**The user's word beats the clock.** When the user rules timed closes out, set `hard_timeout`,
+`weak_peak_cut` and `dead_weight_cut` to `enabled: false`, whatever the preset carries and with no
+backstop, and say what that costs: with no close scanner, a position that neither locks nor stops
+holds its slot until the stop. Offer the close scanner as the way to free the slot without a clock.
+
 ## Sizing the backstop
 
 Use the strategy's own hold distribution, not a round number. If you have live positions, take
