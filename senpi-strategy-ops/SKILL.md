@@ -34,11 +34,12 @@ description: >-
   ONE SIMULATION OR SEVERAL: relay `deploy.py plan` as given (budget choices only from its
   `--budget-choices`); no start (batch, `create`, fork) before "yes", "simulate", "go" or a tapped
   budget ("your call" is not one); then one `deploy.py start-plan --user-said-yes` starts what it quoted.
-  "hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>".
+  "hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>";
+  "top simulations on Discover".
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.66"
+  version: "3.43.67"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -65,12 +66,11 @@ python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status  # 2.
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py   # what am I running? (+ health)
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all  # teardown one strategy | EVERY open strategy and simulation
 ```
-**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
+**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. Discover's list ("top / worst simulations on Discover", "sims like the top ones") is ONE `simulation_public_list` call (`direction` `asc` = worst), never copy-trading strategies; name `too_few_trades` rows too early to judge. Sims like its rows: fork each forkable row (below), quotes in one message, one yes; else quote `fork_blocked_reason`. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
 **"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **`E_CATALOG_UNREACHABLE`** (catalog fetch refused): tell the user the catalog can't be reached, try again in a few minutes; end the turn. Never curl, clone, copy or hand-build a catalog package. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package,
 run the structural preflight, then start the runtime's `senpi deploy` job, poll it, and relay its
 report **verbatim**.
 Both call `senpi call senpi.*` (~1 s; `openclaw gateway call` only when `senpi` sent nothing): read the job with **`deploy.py status`**.
-"Hard stop?" Yes: `max_loss_pct`, exchange stop from entry (1x LONG at 100: none). `enabled: false` ends trailing only; never "fix" it.
 **Always tear down through `close.py`** (one `<id>` or `--all`) — it deletes the runtime *and* closes
 the strategy. A raw `strategy_close` MCP call closes the strategy but **leaves the runtime
 registered**, which collides on the next deploy.
@@ -312,6 +312,7 @@ When YOU call a trade tool (`ratchet_stop_add`, `strategy_close`, `create_positi
 / UNPROTECTED / STOP-NOT-ON-VENUE) — a separate read, not the runtime list above. Key trap: an
 unprotected position is an **absence** in `senpi dsl positions` — reconcile the tracked set:
 [`senpi-trading-runtime/references/dsl-protection-check.md`](../senpi-trading-runtime/references/dsl-protection-check.md).
+"Hard stop?" Yes: `max_loss_pct`, exchange stop from entry (1x LONG at 100: none). `enabled: false` ends trailing only; never "fix" it.
 
 Do **not** trust "runtime: running" alone. A strategy is **live** only when its runtime is running AND
 each instance's `external_scanner` has a recent successful tick. Confirm it on a **read-only** surface

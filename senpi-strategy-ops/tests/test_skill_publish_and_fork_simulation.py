@@ -23,7 +23,7 @@ class TheRulesAreInTheFirstRead(unittest.TestCase):
         self.assertLessEqual(RULE_AT + len(RULE_RAW), FIRST_READ)
 
     def test_the_description_routes_both_asks_here(self):
-        self.assertIn('"hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>".', HEAD)
+        self.assertIn('"hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>";', HEAD)
 
 
 class Publish(unittest.TestCase):
@@ -62,6 +62,23 @@ class Fork(unittest.TestCase):
 
     def test_a_change_asked_for_on_a_fork_is_said_not_applied(self):
         self.assertIn('"… and change X" is not applied: say so.', RULE)
+
+
+class DiscoverList(unittest.TestCase):
+    """A user asked for the top 10 simulations on Discover; with no route the agent said it could not see Discover
+    and listed copy-trading strategies, a live-money product, as "Discover top strategies"."""
+
+    def test_the_description_routes_a_discover_question_here(self):
+        self.assertIn('"Fork simulation <id>"; "top simulations on Discover".', HEAD)
+
+    def test_a_discover_question_is_one_public_list_call_never_copy_trading(self):
+        self.assertIn('("top / worst simulations on Discover", "sims like the top ones") is ONE `simulation_public_list` call '
+                      "(`direction` `asc` = worst), never copy-trading strategies; name `too_few_trades` rows too early to judge.", RULE)
+
+    def test_sims_modeled_on_rows_fork_after_one_yes_and_a_blocked_row_says_why(self):
+        self.assertIn("Sims like its rows: fork each forkable row (below), quotes in one message, one yes; else quote "
+                      "`fork_blocked_reason`.", RULE)
+        self.assertLess(RULE.find("simulation_public_list"), RULE.find("--dry-run"))
 
 
 class VersionBumped(unittest.TestCase):
