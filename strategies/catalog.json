@@ -916,7 +916,7 @@
       "varies": null,
       "tagline": "Hunts ELITE/RELIABLE traders who are winning big this week, reads the single bet driving their streak, confirms the 4h leaders' side agrees (where the last four hours' winners sit) and the asset hasn't already run away from the whale's entry, then piggybacks the same trade — sizing margin to conviction (20/35%) at a flat 10x.",
       "belief_plain": "Finds the traders who are crushing it right now AND have a proven track record, figures out which position is making them the money, checks the last four hours' winners are leaning the same way, and copies that trade — but skips it if the price already ran too far past where the whale got in.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "A trader who is both proven (ELITE/RELIABLE) and hot right now is the best signal you can ride. Don't average a cohort and don't chase one-week wonders — find the quality account on a live streak, isolate the conviction bet driving it, confirm the 4h leaders' side and recent price action agree, and follow only if you can still get in near the whale's entry.",
       "tags": [
         "leader-momentum",
@@ -955,11 +955,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "793b55b5983227807bc6322bc77438e05742eebb664a129ddd383a615e50265f"
+          "sha256": "72ea767d533b5880735bab4091c0bc5f65a1aada6d32627cf8bb6cf5198de6eb"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "67db1f9a85c61a5872731331d22dd30e90e3bc46a7faf2496f2eb172fbbf0cea"
+          "sha256": "640e08a268cd3ffd22d7fbdfe448e3a8b73530cd1038c3b7cfa63738d1876740"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -967,7 +967,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "7fb3f756787f11b48026c97893666a87fae9be8a8ac994dd0ceaf60395a18a25"
+          "sha256": "6525e6015c6cb1ca1a2bd8cb19d58e8473f17f6ec5d8e437135ba1df94565853"
         }
       ]
     },

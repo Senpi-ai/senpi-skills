@@ -1,15 +1,16 @@
 """A size variation has to change what opens.
 
-Nine packages size by conviction: the scanner takes each signal's margin from a score tier. The
-flat `marginPct` beside the tiers reached no signal, yet it is the one size setting a variation
-can change (a variation changes plain values, never a list or a map). Two runs at marginPct 18
-and 25 opened the same position.
+Ten packages size by conviction: the scanner takes each signal's margin from a score tier. The
+flat `marginPct` beside the tiers (`marginPctBase` on raptor) reached no signal, yet it is the
+one size setting a variation can change (a variation changes plain values, never a list or a
+map). Two runs at marginPct 18 and 25 opened the same position.
 
-Each runtime.yaml now records the marginPct its tiers are written for (`tiersWrittenFor`), and the
-scanner emits every tier times (marginPct / that value), capped at 100. Shipped, the two are
-equal, so each tier is emitted as written; a variation that moves marginPct moves them all.
+Each runtime.yaml now records the value of that setting its tiers are written for
+(`tiersWrittenFor`), and the scanner emits every tier times (the setting / that value), capped at
+100. Shipped, the two are equal, so each tier is emitted as written; a variation that moves the
+setting moves them all.
 
-The recorded value is a map, so no variation can move it along with marginPct and cancel the
+The recorded value is a map, so no variation can move it along with the setting and cancel the
 change. It lives in runtime.yaml and not in the scanner, so a fork that changes only its
 runtime.yaml (wild-condor is condor's scanner byte for byte) still sizes as it reads. And the
 scanner never reads the tier list to find its scale, so editing the tiers rescales nothing.
@@ -25,14 +26,18 @@ import yaml
 from test_scanner_leverage_floor import ROOT, _load
 
 PACKAGES = ["cheetah", "wild-cheetah", "jaguar", "owl", "pangolin",
-            "condor", "condor-concentrated", "wild-condor", "dire"]
+            "condor", "condor-concentrated", "wild-condor", "dire", "raptor"]
+# The size setting each package's tiers are written for.
+SETTING = {"raptor": "marginPctBase"}
 
 # Size settings that are not a percent in [1, 100]. None of them may change a size.
 BAD_SETTINGS = ["nan", float("nan"), "inf", float("inf"), -5, 0, 0.5, 100.01, 500, 1e9, None, "abc",
                 [25], {"marginPct": 25}, 10 ** 400]
-# Recorded values the scanner must not scale by.
-BAD_RECORDS = [None, 18, "x", [18], {}, {"marginPct": None}, {"marginPct": 0}, {"marginPct": "nan"},
-               {"marginPct": -18}, {"marginPct": 0.18}, {"marginPct": 500}]
+
+
+def _bad_records(key):
+    """Recorded values the scanner must not scale by."""
+    return [None, 18, "x", [18], {}, *({key: bad} for bad in (None, 0, "nan", -18, 0.18, 500))]
 
 
 def _inputs(pkg):
@@ -48,16 +53,16 @@ def _tier_margins(inputs):
     return [float(t[2]) for t in inputs["leverageTiers"]]
 
 
-def _resized(inputs):
+def _resized(inputs, key="marginPct"):
     """The shipped inputs at half the shipped size: a valid setting that is not the shipped one."""
-    return {**inputs, "marginPct": inputs["marginPct"] / 2}
+    return {**inputs, key: inputs[key] / 2}
 
 
 @pytest.mark.parametrize("pkg", PACKAGES)
 def test_the_shipped_setting_is_the_recorded_one_so_nothing_shipped_changes_size(pkg):
-    scan, inputs = _load(pkg), _inputs(pkg)
-    assert inputs["tiersWrittenFor"] == {"marginPct": inputs["marginPct"]}, (
-        f"{pkg}: marginPct {inputs['marginPct']} is not the value its tiers are written for, so "
+    scan, inputs, key = _load(pkg), _inputs(pkg), SETTING.get(pkg, "marginPct")
+    assert inputs["tiersWrittenFor"] == {key: inputs[key]}, (
+        f"{pkg}: {key} {inputs[key]} is not the value its tiers are written for, so "
         "every position opens at a different size than the tier list says. Change both together.")
     for tier in _tier_margins(inputs):
         assert scan._scaled_margin(tier, inputs) == tier
@@ -65,11 +70,11 @@ def test_the_shipped_setting_is_the_recorded_one_so_nothing_shipped_changes_size
 
 @pytest.mark.parametrize("pkg", PACKAGES)
 def test_a_size_variation_moves_every_tier_by_the_same_ratio(pkg):
-    scan, inputs = _load(pkg), _inputs(pkg)
-    shipped = inputs["marginPct"]
+    scan, inputs, key = _load(pkg), _inputs(pkg), SETTING.get(pkg, "marginPct")
+    shipped = inputs[key]
     for tier in _tier_margins(inputs):
         for setting in (shipped / 2, min(100.0, shipped * 1.5), 100):
-            sized = scan._scaled_margin(tier, {**inputs, "marginPct": setting})
+            sized = scan._scaled_margin(tier, {**inputs, key: setting})
             assert sized == round(min(100.0, tier * setting / shipped), 4)
             assert sized <= 100.0
 
@@ -88,28 +93,29 @@ def test_cheetah_by_the_numbers():
 @pytest.mark.parametrize("pkg", PACKAGES)
 def test_a_setting_that_is_not_a_percent_changes_no_size(pkg):
     """A quoted "nan" used to pass the cap as a full-size signal: min(100.0, NaN) is 100.0."""
-    scan, inputs = _load(pkg), _inputs(pkg)
-    without = {k: v for k, v in inputs.items() if k != "marginPct"}
+    scan, inputs, key = _load(pkg), _inputs(pkg), SETTING.get(pkg, "marginPct")
+    without = {k: v for k, v in inputs.items() if k != key}
     for tier in _tier_margins(inputs):
         assert scan._scaled_margin(tier, without) == tier
         for bad in BAD_SETTINGS:
-            assert scan._scaled_margin(tier, {**inputs, "marginPct": bad}) == tier, (pkg, bad)
+            assert scan._scaled_margin(tier, {**inputs, key: bad}) == tier, (pkg, bad)
 
 
 @pytest.mark.parametrize("pkg", PACKAGES)
 def test_a_recorded_value_that_is_not_a_percent_changes_no_size(pkg):
     """A recipe from before this rule has no `tiersWrittenFor`: its tiers open as written."""
-    scan, inputs = _load(pkg), _resized(_inputs(pkg))
+    key = SETTING.get(pkg, "marginPct")
+    scan, inputs = _load(pkg), _resized(_inputs(pkg), key)
     without = {k: v for k, v in inputs.items() if k != "tiersWrittenFor"}
     for tier in _tier_margins(inputs):
         assert scan._scaled_margin(tier, without) == tier
-        for bad in BAD_RECORDS:
+        for bad in _bad_records(key):
             assert scan._scaled_margin(tier, {**inputs, "tiersWrittenFor": bad}) == tier, (pkg, bad)
 
 
 @pytest.mark.parametrize("pkg", PACKAGES)
 def test_a_tier_that_is_not_a_finite_number_is_never_sized(pkg):
-    scan, inputs = _load(pkg), _resized(_inputs(pkg))
+    scan, inputs = _load(pkg), _resized(_inputs(pkg), SETTING.get(pkg, "marginPct"))
     assert math.isnan(scan._scaled_margin(float("nan"), inputs))
     assert scan._scaled_margin(float("inf"), inputs) == float("inf")
     assert scan._scaled_margin("30", inputs) == "30"
@@ -118,7 +124,7 @@ def test_a_tier_that_is_not_a_finite_number_is_never_sized(pkg):
 @pytest.mark.parametrize("pkg", PACKAGES)
 def test_the_recorded_value_is_a_map_so_no_variation_can_move_it(pkg):
     """A variation changes plain values only. Were this a plain number, a variation that set it
-    along with marginPct would open the same size again."""
+    along with the size setting would open the same size again."""
     assert isinstance(_inputs(pkg)["tiersWrittenFor"], dict)
 
 
@@ -127,7 +133,7 @@ def test_scan_takes_its_tier_margin_through_the_setting(pkg):
     """The helper is no use unless scan() calls it. condor's emit-path test runs it end to end."""
     with open(os.path.join(ROOT, "strategies", pkg, "main", "scanners", "scan.py"), encoding="utf-8") as fh:
         body = fh.read().split("def scan(inputs, ctx):", 1)[1]
-    assert "_scaled_margin(" in body, f"{pkg}: scan() emits the tier margin as written; marginPct is dead again"
+    assert "_scaled_margin(" in body, f"{pkg}: scan() emits the tier margin as written; its size setting is dead again"
 
 
 def test_an_empty_margin_in_a_row_no_signal_uses_still_sizes_the_row_that_matched():
