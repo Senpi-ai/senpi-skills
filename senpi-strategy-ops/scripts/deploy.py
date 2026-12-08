@@ -3037,18 +3037,7 @@ def _recheck_interrupted(rows, batch_id=None):
             for n, r in enumerate(rows, start=1)]
 
 
-def _starts_at_words(row):
-    """"waiting, starts at 14:30 UTC" for a row the runtime holds until its `startsAt`."""
-    raw = row.get("startsAt")
-    try:
-        at = datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone(timezone.utc).strftime("%H:%M UTC")
-    except (AttributeError, ValueError):
-        at = raw
-    return f"waiting, starts at {at}"
-
-
 def _batch_row_state(row):
-    """started · waiting (held until its `startsAt`, then it starts by itself) · starting · not_started."""
     if row.get("jobRecordLost"):
         return "started"
     if row.get("status") != "started":
@@ -3056,8 +3045,6 @@ def _batch_row_state(row):
     phase = row.get("phase")
     if phase == "live":
         return "started"
-    if phase == "queued" and isinstance(row.get("startsAt"), str) and row["startsAt"]:
-        return "waiting"
     return "starting" if phase in BATCH_STARTING or phase is None else "not_started"
 
 
@@ -3111,26 +3098,21 @@ def cmd_batch_wait(a):
         # The report the agent relays as given: counts, then only the rows that are not running. Each
         # running row's simulation id is in `--json`.
         print(f"{states.count('started')} of {len(rows)} running, {states.count('not_started')} did not start, "
-              f"{states.count('starting')} still starting"
-              + (f", {states.count('waiting')} waiting for their start time." if "waiting" in states else "."))
+              f"{states.count('starting')} still starting.")
     for row, state in zip(rows, states):
         if len(rows) > PLAN_COMPACT_OVER and state == "started":
             continue
         # A started row's runtime phase `live` prints as `running`: "live" means real money.
         where = (JOB_RECORD_LOST if row.get("jobRecordLost") else
-                 _starts_at_words(row) if state == "waiting" else
                  row.get("status") if row.get("status") != "started" else
                  "running" if row.get("phase") == "live" else row.get("phase"))
         sim = f" ({row['simulationId']})" if row.get("simulationId") else ""
-        # a detail repeating the state word (or a waiting row's start time) is dropped
-        detail = row.get("detail") if row.get("detail") != where and state != "waiting" else ""
+        detail = row.get("detail") if row.get("detail") != where else ""   # a detail repeating the state word is dropped
         print(f"  {row.get('label')}: {where}{sim} — {detail or ''}".rstrip(" —"))
     if no_room:
         print(words)
         print(BOX_REFUSAL_NEXT, file=sys.stderr)
-    print({"started": "Every simulation in the batch is running." if "waiting" not in states else
-                      "Every simulation in the batch is running or waits for its start time; the waiting ones start "
-                      "by themselves then, with nothing more to do.",
+    print({"started": "Every simulation in the batch is running.",
            "not_started": "At least one did not start: report its detail above.",
            "still_starting": f"Still starting when this command stopped waiting {_budget_note()}: run "
                              f"`deploy.py batch-wait {a.request_id}` to keep waiting; never start it again."}[outcome])
@@ -3248,41 +3230,6 @@ def parse_plan_variant(text):
             raise PlanInputError(f"--variant {text!r}: {key} is set twice")
         settings[key] = _plan_value(raw)
     return {"label": label, "settings": settings, "tests": tests, "trades": trades, "design": False}
-
-
-START_DELAY_MAX_S = 5 * 3600   # a delayed row is created under its quote, which the agent bridge keeps 6 hours
-_START_AFTER = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\Z")
-
-
-def parse_start_after(text):
-    """`<label>=<duration>` -> (label as the plan uses it, seconds); the duration is 90s, 15m, 1h or 2h30m."""
-    label, sep, raw = text.rpartition("=")
-    label = plan_label(label.strip())
-    m = _START_AFTER.match(raw.strip().lower().replace(" ", ""))
-    if not sep or not label or not raw.strip() or not m:
-        raise PlanInputError(f"--start-after {text!r}: expected '<label>=<how long after the first>', the wait "
-                             f"written like 90s, 15m, 1h or 2h30m")
-    h, mins, s = (int(g or 0) for g in m.groups())
-    seconds = h * 3600 + mins * 60 + s
-    if not 1 <= seconds <= START_DELAY_MAX_S:
-        raise PlanInputError(f"--start-after {text!r}: a simulation can start from 1 second up to 5 hours after "
-                             f"the first, at most. A later start is created under the same quote, and a quote lasts 6 "
-                             f"hours, so a longer wait could not start; offer 5 hours or less")
-    return label, seconds
-
-
-def _delay_words(seconds):
-    """15 min, 1 h, 1 h 30 min, 1 min 30 s."""
-    h, rest = divmod(int(seconds), 3600)
-    m, s = divmod(rest, 60)
-    return " ".join(f"{n} {unit}" for n, unit in ((h, "h"), (m, "min"), (s, "s")) if n) or "0 min"
-
-
-def _delays_words(delays):
-    """"0, 15, 30 min" when every wait is whole minutes up to an hour, else each one in full."""
-    if all(d % 60 == 0 and d <= 3600 for d in delays):
-        return ", ".join(str(d // 60) for d in delays) + " min"
-    return ", ".join(_delay_words(d) for d in delays)
 
 
 def _copy_words(design_label, n=1, running=False):
@@ -3618,9 +3565,7 @@ def _plan_batches(variants, design_label=None, local=False, legs=1, baseline=Non
     plan on record that says which it was quoted with. A row that replaces its own running simulation
     (`parent`) is a batch of its own, started from that simulation."""
     rows = [{"label": v["label"], **({"budgetUsd": v["budgetUsd"]} if v.get("budgetUsd") is not None else {}),
-             "settings": v["settings"],
-             **({"startDelaySeconds": v["startDelaySeconds"]} if v.get("startDelaySeconds") else {})}
-            for v in variants]
+             "settings": v["settings"]} for v in variants]
     if any(v.get("parent") for v in variants):
         return [[r] for r in rows]
     if _plan_has_design(variants, design_label, local) if baseline is None else baseline:
@@ -3704,10 +3649,6 @@ def _plan_group_lines(rows, money, running=False):
         n = len(members)
         what = _copy_words(copy_of, n, running) if copy_of else _plan_what(keys, members)
         bits = [what, f"{n} version{'s' * (n != 1)}"]
-        waits = [v.get("startDelaySeconds") or 0 for v, _, _ in members]
-        if any(waits):
-            bits.append(f"starts {_delays_words(waits)} after the first" if n == 1 else
-                        f"start {_delays_words(waits)} after the first")
         if pace:
             bits.append(f"trades {pace}")
         if money:
@@ -3740,10 +3681,8 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
     together = (f"They start together after one yes, in {batches} batches of up to {PLAN_MAX_SIMULATIONS}."
                 if batches > 1 else None)
 
-    def facts(what, pace, i, own=None, wait=None):
+    def facts(what, pace, i, own=None):
         bits = [what] if what else []
-        if wait:
-            bits.append(f"starts {_delay_words(wait)} after the first")
         if pace:
             bits.append(f"trades {pace}")
         if one is not None:
@@ -3792,7 +3731,7 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
         for i, v in enumerate(listed, start=first):
             what = (_copy_words(v["copy_of"], running=running) if v.get("copy_of") else
                     f"{v['tests']} ({_plan_settings_shown(v['settings'])})")
-            lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + off, v.get('budgetUsd'), v.get('startDelaySeconds'))}")
+            lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + off, v.get('budgetUsd'))}")
     else:
         lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(design, trades, 0)}"]
     if one is not None:
@@ -3813,11 +3752,6 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
         lines.append(("Budget each: " if variants else "Budget: ") + choices + ". Nothing starts until you pick one.")
         lines += [together] if together else []
         lines.append("Which budget? Or take it live as it is now?" if variants else "Which budget?")
-    waits = [v["label"] for v in variants if v.get("startDelaySeconds")]
-    if waits:
-        who = waits[0] if len(waits) == 1 else f"{', '.join(waits[:-1])} and {waits[-1]}"
-        lines.insert(-1, f"{who} start{'s' * (len(waits) == 1)} later by {'itself' if len(waits) == 1 else 'themselves'}"
-                         f" on the same yes, at the time shown; the others start at once.")
     return "\n".join(lines)
 
 
@@ -3858,48 +3792,6 @@ def cmd_plan(a):
                   f"and --new-request, relay that one, and end your turn.", file=sys.stderr)
             return EXIT_CODES["refused"]
         return _cmd_plan(a)
-
-
-def _apply_start_after(texts, variants, design, replaces):
-    """Puts each --start-after wait on its row as `startDelaySeconds`. Only a row of this plan other than the
-    design waits: the design is what the waits are counted from."""
-    if not texts:
-        return
-    if replaces:
-        raise PlanInputError("--start-after cannot be combined with --replaces: a replaced simulation stops once its "
-                             "replacement starts, and a replacement that waits would leave nothing running")
-    rows = {v["label"].lower(): v for v in variants}
-    named = set()
-    # A label has no comma, so one --start-after may carry several waits: on dev an agent wrote 'a=1h,b=6h'.
-    for text in (one.strip() for t in texts for one in t.split(",") if one.strip()):
-        label, seconds = parse_start_after(text)
-        if design and label.lower() == design.lower():
-            raise PlanInputError(f"--start-after {text!r}: {design} is the strategy as it is: it starts on the "
-                                 f"yes, and the waits are counted from it. Delay its copies instead (e.g. "
-                                 f"--start-after '{design}-copy-2=15m')")
-        if label.lower() not in rows:
-            raise PlanInputError(f"--start-after {text!r}: {label} is not a row of this plan (the rows that can wait: "
-                                 f"{', '.join(v['label'] for v in variants) or 'none'})")
-        if label.lower() in named:
-            raise PlanInputError(f"--start-after: {label} is given two waits")
-        named.add(label.lower())
-        rows[label.lower()]["startDelaySeconds"] = seconds
-
-
-def _start_delay_refusal():
-    """None when this agent's runtime can start a batch row later (`simulationBatchStartDelay`), else the exit
-    code after printing why nothing was quoted."""
-    kind, caps = _deploy_capabilities()
-    if isinstance(caps, dict) and caps.get("simulationBatchStartDelay") is True:
-        return None
-    head = ("This agent's runtime cannot start a simulation later yet" if caps is not None else
-            f"Whether this agent's runtime can start a simulation later could not be read ({kind})")
-    print(f"[E_START_DELAY_UNSUPPORTED] {head}, so a plan with --start-after cannot be quoted. Nothing was quoted "
-          f"or started.\n"
-          f"  Next: quote it without --start-after, and tell the user every copy then starts at the same time; or "
-          f"update the runtime plugin (openclaw plugins install @senpi-ai/runtime, or wait for its own update) and "
-          f"plan again with --start-after.", file=sys.stderr)
-    return EXIT_CODES["refused"] if caps is not None else EXIT_INTERNAL
 
 
 def _cmd_plan(a):
@@ -3983,15 +3875,10 @@ def _cmd_plan(a):
                                      "--replaces its own")
             if a.budget is None:
                 budgets = [variants[0].get("budgetUsd") or PLAN_BUDGET_USD]
-        _apply_start_after(a.start_after or [], variants, designs[0] if designs else None, bool(a.replaces))
     except (PlanInputError, _fork.ForkError) as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    if any(v.get("startDelaySeconds") for v in variants):
-        refusal = _start_delay_refusal()
-        if refusal is not None:
-            return refusal
-    local = _plan_source_is_local(a.package)
+    local =_plan_source_is_local(a.package)
     refusal = _open_plan_refusal(a.package, variants, design_label, budgets, getattr(a, "new_request", False))
     if refusal is not None:
         return refusal
@@ -4000,12 +3887,6 @@ def _cmd_plan(a):
         print(off[1], file=sys.stderr)
         return off[0]
     running = bool(variants) and _plan_has_design(variants, design_label, local) and _design_runs(a.package, a.package if local else None)
-    first = _plan_batches(variants, design_label, local, baseline=False if running else None)[0][0]
-    if first.get("startDelaySeconds"):
-        print(f"[INVALID_REQUEST] --start-after: {first['label']} is the first simulation this plan starts, on the "
-              f"yes; the waits are counted from it. Delay only rows after it. Nothing was quoted or started.",
-              file=sys.stderr)
-        return EXIT_CODES["refused"]
     refusal = _started_batch_guard(_plan_key(a.package), _batch_rows(
         _plan_batches(variants, design_label, local, baseline=False if running else None),
         not running and _auto_baseline(variants, design_label, local)), (), getattr(a, "again", False))
@@ -4261,8 +4142,7 @@ def _write_plan_record(ref, budgets, variants, quoted, quotes=None, forked_from=
     path = _plan_record_path(ref)
     quote = {"package": str(ref), "budgets": budgets, "local": quoted is not None,
              "variants": [{"label": v["label"], "settings": v["settings"],
-                           **{k: v[k] for k in ("parent", "budgetUsd", "startDelaySeconds") if v.get(k) is not None}}
-                          for v in variants],
+                           **{k: v[k] for k in ("parent", "budgetUsd") if v.get(k) is not None}} for v in variants],
              **({"fingerprint": _package_fingerprint(quoted)} if quoted is not None else {}),
              "legs": legs,
              "baseline": _plan_has_design(variants, design_label, quoted is not None) if baseline is None else baseline,
@@ -4380,10 +4260,7 @@ def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
         {"design:" + rec["design_label"].lower()} if isinstance(rec.get("design_label"), str) else set())
     want = {_row_hash(r) for r in variants} | ({"design:" + design_label.lower()} if design_label else set())
     same_money = sorted(rec.get("budgets") or []) == sorted(budgets)
-    same_waits = ({str(r.get("label")).lower(): r.get("startDelaySeconds") for r in rec.get("variants") or []
-                   if isinstance(r, dict) and r.get("startDelaySeconds")}
-                  == {v["label"].lower(): v["startDelaySeconds"] for v in variants if v.get("startDelaySeconds")})
-    if want > have or (want == have and not (same_money and same_waits)):
+    if want > have or (want == have and not same_money):
         return None
     key, n = _plan_key(ref), len(old)
     labels = [str(r.get("label")) for r in old]
@@ -5311,9 +5188,6 @@ def _main(argv):
     pp.add_argument("--variant", action="append", metavar="LABEL|KEY=VALUE[;KEY=VALUE]|WHAT IT TESTS",
                     help="One variation: a label, every setting it changes (';' between them), and what it "
                          "tests. Three to ten, by how much the design left open.")
-    pp.add_argument("--start-after", dest="start_after", action="append", default=None, metavar="LABEL=DURATION",
-                    help="Start that row later, counted from the first: 90s, 15m, 1h or 2h30m, up to 5h. One per "
-                         "delayed row; never the design row. The same yes starts it at that time.")
     pp.add_argument("--budget", type=float, default=None, help="The budget the user named, in USD.")
     pp.add_argument("--budget-choices", default=None,
                     help="Two to four budgets to offer as choices (e.g. 100,500,1000), each quoted.")

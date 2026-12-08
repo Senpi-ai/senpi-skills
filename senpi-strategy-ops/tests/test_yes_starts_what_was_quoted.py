@@ -94,8 +94,7 @@ class Rig(unittest.TestCase):
         deploy.start_request_ids_supported = lambda log, as_json=False: True
         deploy._sleep = lambda s: None
         self.chats = None
-        self.capabilities = {"simulationYesGate": True, "simulationBatchPackageDir": True,
-                             "simulationBatchStartDelay": True}
+        self.capabilities = {"simulationYesGate": True, "simulationBatchPackageDir": True}
 
         def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             params = dict(params or {})
@@ -336,93 +335,13 @@ class TheDesignRowIsTheUsersStandard(Rig):
         self.assertIn("'Control-copy-2|-|identical copy' as one more row", err)
         self.assertIn("never set a key to the design's own value to make a copy", err)
 
-
-class CopiesStartLater(Rig):
-    """Identical copies of the control started 15 and 30 minutes after it, so their spread is timing and fills."""
-    COPIES = ("--design", "d", "--trades", "t", "--variant", "Control|-|as it is",
-              "--variant", "Control-copy-2|-|noise", "--variant", "Control-copy-3|-|noise")
-
-    def _quotes(self):
-        return [p for m, p in self.calls if m == BATCH and p.get("dryRun")]
-
-    def _refused(self, *extra):
-        code, _out, err = self._main("plan", "hawk", *self.COPIES, *extra)
-        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
-        self.assertIn("Nothing was quoted or started.", err)
-        self.assertEqual((self._quotes(), self._starts()), ([], []))
-        return err
-
-    def test_the_quote_and_the_start_send_the_waits_and_the_plan_shows_them(self):
-        out = self._plan("hawk", "--budget", "500", *self.COPIES,
-                         "--start-after", "Control-copy-2=15m", "--start-after", "control-copy-3=30m")
-        self.assertIn("1. Control (as designed): d · trades t · $500", out)
-        self.assertIn("2. Control-copy-2: identical copy of Control, measures run-to-run noise · starts 15 min after "
-                      "the first · trades t · $500", out)
-        self.assertIn("3. Control-copy-3: identical copy of Control, measures run-to-run noise · starts 30 min after "
-                      "the first", out)
-        lines = out.splitlines()
-        self.assertEqual(lines[-2], "Control-copy-2 and Control-copy-3 start later by themselves on the same yes, at "
-                                    "the time shown; the others start at once.")
-        self.assertEqual(lines[-1], deploy.PLAN_QUESTION)
-        [quote] = self._quotes()
-        sent = [(v["label"], v.get("startDelaySeconds")) for v in quote["variants"]]
-        self.assertEqual(sent, [("Control", None), ("Control-copy-2", 900), ("Control-copy-3", 1800)])
-        code, _out, err = self._main("start-plan", "hawk", "--budget", "500", "--user-said-yes")
-        self.assertEqual(code, 0, err)
-        [start] = self._starts()
-        self.assertEqual([(v["label"], v.get("startDelaySeconds")) for v in start["variants"]], sent)
-
-    def test_one_start_after_may_carry_several_waits_separated_by_commas(self):
-        self._plan("hawk", "--budget", "500", *self.COPIES, "--start-after", "Control-copy-2=1h, Control-copy-3=5h")
-        [quote] = self._quotes()
-        self.assertEqual([(v["label"], v.get("startDelaySeconds")) for v in quote["variants"]],
-                         [("Control", None), ("Control-copy-2", 3600), ("Control-copy-3", 18000)])
-
-    def test_many_copies_name_their_waits_on_one_line(self):
-        copies = [a for n in range(2, 7) for a in ("--variant", f"Control-copy-{n}|-|noise")]
-        waits = [a for n in range(3, 7) for a in ("--start-after", f"Control-copy-{n}={15 * (n - 2)}m")]
-        out = self._plan("hawk", "--budget", "500", "--design", "d", "--trades", "t",
-                         "--variant", "Control|-|as it is", *copies, *waits)
-        self.assertIn("- identical copies of Control, measure run-to-run noise · 5 versions · start 0, 15, 30, 45, 60 "
-                      "min after the first ·", out)
-
-    def test_waits_read_in_hours_and_minutes(self):
-        self.assertEqual([deploy.parse_start_after(f"x={t}")[1] for t in ("90s", "15m", "1h", "2h30m", "5h")],
-                         [90, 900, 3600, 9000, 18000])
-        self.assertEqual([deploy._delay_words(s) for s in (900, 3600, 5400, 90)],
-                         ["15 min", "1 h", "1 h 30 min", "1 min 30 s"])
-
-    def test_a_label_not_in_the_plan_is_refused(self):
-        err = self._refused("--start-after", "copy-9=15m")
-        self.assertIn("copy-9 is not a row of this plan (the rows that can wait: Control-copy-2, Control-copy-3)", err)
-
-    def test_the_design_row_is_refused(self):
-        err = self._refused("--start-after", "Control=15m")
-        self.assertIn("Control is the strategy as it is", err)
-        self.assertIn("--start-after 'Control-copy-2=15m'", err)
-
-    def test_a_wait_over_five_hours_is_refused_naming_the_maximum(self):
-        err = self._refused("--start-after", "Control-copy-2=5h1s")
-        self.assertIn("up to 5 hours after the first, at most", err)
-        self.assertIn("a quote lasts 6 hours", err)
-        self.assertIn("Nothing was quoted or started", err)
-
-    def test_a_wait_that_is_not_a_duration_is_refused(self):
-        for bad in ("Control-copy-2=soon", "Control-copy-2", "Control-copy-2=0m", "Control-copy-2=15"):
-            with self.subTest(bad):
-                self.calls.clear()
-                self._refused("--start-after", bad)
-
-    def test_a_runtime_that_cannot_wait_quotes_nothing(self):
-        del self.capabilities["simulationBatchStartDelay"]
-        err = self._refused("--start-after", "Control-copy-2=15m")
-        self.assertIn("[E_START_DELAY_UNSUPPORTED] This agent's runtime cannot start a simulation later yet", err)
-        self.assertIn("Next: quote it without --start-after", err)
-
-    def test_without_start_after_the_capability_is_not_needed(self):
-        del self.capabilities["simulationBatchStartDelay"]
-        self._plan("hawk", "--budget", "500", *self.COPIES)
-        self.assertTrue(all("startDelaySeconds" not in v for v in self._quotes()[0]["variants"]))
+    def test_start_after_is_an_unknown_argument_and_nothing_is_quoted(self):
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", "Control|-|as it is", "--variant", "Control-copy-2|-|noise",
+                                     "--start-after", "Control-copy-2=15m")
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments: --start-after", err)
+        self.assertEqual([p for m, p in self.calls if m == BATCH], [])
 
 
 class AFork(unittest.TestCase):
