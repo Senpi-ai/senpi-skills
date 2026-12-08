@@ -546,5 +546,34 @@ class UploadedCodeGoesLiveOnlyWhereTheRuntimeOffersIt(unittest.TestCase):
         self.assertIn("where the runtime offers that", _skill_body(AUTHOR))
 
 
+class TheCodeAndTheLiveCostAreSaid(unittest.TestCase):
+    """A user shown only credits an hour has to guess what live costs, and is asked to start code they were
+    never shown. `deploy.py plan` prints both lines (test_deploy_plan.py); the body holds the rule and the
+    reference holds the read, which has to be one `deploy.py call` takes."""
+
+    REFERENCE = OPS.parent / "references" / "showing-the-code.md"
+
+    def test_the_rule_is_resident_and_points_at_its_reference(self):
+        body = _skill_body(OPS)
+        start = body.find('**"Show me the code" / "export my strategy":**')
+        self.assertNotEqual(start, -1, "the show-the-code rule is gone from the ops body")
+        rule = body[start:body.index("\n", start)]
+        self.assertIn("Every file in full", rule)
+        self.assertIn("never a summary in its place", rule)
+        self.assertIn("(references/showing-the-code.md)", rule)
+        self.assertTrue(self.REFERENCE.is_file())
+
+    def test_the_reference_reads_a_simulations_own_copy_page_by_page(self):
+        ref = self.REFERENCE.read_text()
+        self.assertIn("deploy.py call senpi.packages.get --params "
+                      """'{"simulationId":"simulation-<id>","path":"<path>"}'""", ref)
+        self.assertIn('"offset": <nextOffset>', ref)
+        self.assertIn('"senpi.packages.get"', (OPS.parent / "scripts" / "deploy.py").read_text())
+
+    def test_the_walkthrough_says_what_live_costs_to_run(self):
+        for text in (_skill_body(OPS), (OPS.parent / "references" / "walkthrough.md").read_text()):
+            self.assertIn('"Cost: $0.00 to run live."', text)
+
+
 if __name__ == "__main__":
     unittest.main()
