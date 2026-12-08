@@ -361,9 +361,9 @@ class CopiesStartLater(Rig):
         self.assertIn("3. Control-copy-3: identical copy of Control, measures run-to-run noise · starts 30 min after "
                       "the first", out)
         lines = out.splitlines()
-        self.assertEqual(lines[-2], "Control-copy-2 and Control-copy-3 start later by themselves on the same yes, at "
-                                    "the time shown; the others start at once.")
-        self.assertEqual(lines[-1], deploy.PLAN_QUESTION)
+        self.assertIn("Control-copy-2 and Control-copy-3 start later by themselves on the same yes, at "
+                      "the time shown; the others start at once.", lines[:-1])
+        self.assertEqual(lines[-1], deploy.PLAN_START)
         [quote] = self._quotes()
         sent = [(v["label"], v.get("startDelaySeconds")) for v in quote["variants"]]
         self.assertEqual(sent, [("Control", None), ("Control-copy-2", 900), ("Control-copy-3", 1800)])
