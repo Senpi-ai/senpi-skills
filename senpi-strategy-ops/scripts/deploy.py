@@ -3163,7 +3163,16 @@ def _stop_what_it_replaces(request_id, quiet=False):
     return code
 
 
+# How a test plan closes. A user who asked for simulations has chosen them, and asked to choose again they
+# read it as not being listened to: the plan asks only to start. --or-live is the agent saying the test is
+# its own proposal and the user has said neither simulate nor live; only then does the plan offer live too.
+PLAN_START = "Start them?"
 PLAN_QUESTION = "Simulate these first, or take it live as it is now?"
+# Every plan says what live costs beside what the test costs: a user shown only credits an hour has to guess
+# whether live uses them too.
+PLAN_LIVE_COST = "Cost: $0.00 to run live. A live strategy uses no credits."
+# Only a plan of the user's own package: it asks them to start code they have not been shown.
+PLAN_CODE_OFFER = "To read the code first, ask to see it: you get every file."
 PLAN_BUDGET_USD = 1000.0
 # Matches the runtime's per-batch limit (senpi-trading-runtime MAX_BATCH_SIMULATIONS): one quote and
 # one yes start up to 20 simulations; the user's credits and the box's room decide how many start.
@@ -3646,7 +3655,7 @@ def _plan_count(versions, books):
 
 
 def render_plan(name, design, trades, variants, quotes, books=(), running=False, design_label=None,
-                with_design=None):
+                with_design=None, or_live=False):
     """The plan the agent relays as given. Every fact sits on the line of the simulation it belongs to
     (what it is, how often it trades, its budget, its credits an hour), so no line can be dropped without
     dropping a simulation. `quotes` maps each budget to its quote (per_hour_each, after)."""
@@ -3711,7 +3720,7 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
             lines.append(f"{_plan_count(len(each), books)}: {sum(each):g} credits an hour ({sum(each) * 24:g} a day). "
                          f"Nothing has started.")
             lines += [together] if together else []
-            lines.append(PLAN_QUESTION)
+            lines.append(PLAN_QUESTION if or_live else PLAN_START)
         else:
             lines[0] += "." + (f" It has {len(books)} books ({', '.join(books)}), so it starts {len(books)} "
                                f"simulations." if books else "") + " Nothing has started."
@@ -3722,7 +3731,7 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
             lines.append(_plan_count(len(quotes[budgets[0]][0]), books) + ".")
         lines.append(("Budget each: " if variants else "Budget: ") + choices + ". Nothing starts until you pick one.")
         lines += [together] if together else []
-        lines.append("Which budget? Or take it live as it is now?" if variants else "Which budget?")
+        lines.append("Which budget? Or take it live as it is now?" if variants and or_live else "Which budget?")
     return "\n".join(lines)
 
 
@@ -3746,6 +3755,9 @@ def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=No
            "\"Your call\", \"sounds good\", \"you pick\" and silence are not a yes: recommend simulating and ask "
            "the question again. On \"live\", the live walkthrough takes over; never start a simulation. "
            "A simulation needs no deposit and no funds: never tell them to deposit first.")
+    if local:
+        yes += (f" An ask to see the code is not a yes: show every file of {local} in full, each under its "
+                f"file name, then ask the plan's question again.")
     return yes + "\n" + (f"After the yes: `deploy.py start-plan {shlex.quote(ref)} --user-said-yes` (with "
                          f"`--budget <the one they picked>` when it offered choices), once. It starts exactly what "
                          f"this plan quoted, every row together.")
@@ -4044,7 +4056,8 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     if copy:
         print(f"This quotes your own copy, {copy}, edits and all, because that copy is what a start runs.")
     lines = render_plan(name, a.design, a.trades, variants, quotes, books, running=running,
-                        design_label=design_label, with_design=with_design).split("\n")
+                        design_label=design_label, with_design=with_design,
+                        or_live=getattr(a, "or_live", False)).split("\n")
     if isinstance(replaces, list):
         lines.insert(-1, f"Replaces {' and '.join(map(_replaced_name, replaces))}: each stops only once its "
                          f"replacement is running.")
@@ -4058,6 +4071,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     if short:
         lines.insert(-1, f"These won't all start: your {left:,.0f} credits cover {_fit_words(*short)} for their "
                          f"first hour next to what already runs, and a plan starts all of them or none.")
+    lines[-1:-1] = ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
     print("\n".join(lines))
     if short:
         print(f"Tell the user the line about their credits before you ask. On a yes, start-plan refuses the whole "
@@ -5161,6 +5175,10 @@ def _main(argv):
     pp.add_argument("--new-request", dest="new_request", action="store_true",
                     help="Replace a plan of this package that has not started. Only when the user's latest "
                          "message asked for a different set of versions than that plan.")
+    pp.add_argument("--or-live", dest="or_live", action="store_true",
+                    help="Only when the test is your proposal and the user has said neither simulate nor live: "
+                         "the plan then closes \"Simulate these first, or take it live as it is now?\". Without "
+                         "it a test plan closes \"Start them?\": a user who asked for simulations has chosen.")
     pp.add_argument("--forked-from", dest="forked_from", default=None, metavar="STRATEGY_ID",
                     help="The hand-off's `Source strategy id`: the batch's forkedFrom, so every variation records "
                          "that strategy as its parent. start-plan sends what the plan recorded.")
