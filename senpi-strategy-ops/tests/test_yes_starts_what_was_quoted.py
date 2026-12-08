@@ -372,6 +372,12 @@ class CopiesStartLater(Rig):
         [start] = self._starts()
         self.assertEqual([(v["label"], v.get("startDelaySeconds")) for v in start["variants"]], sent)
 
+    def test_one_start_after_may_carry_several_waits_separated_by_commas(self):
+        self._plan("hawk", "--budget", "500", *self.COPIES, "--start-after", "Control-copy-2=1h, Control-copy-3=5h")
+        [quote] = self._quotes()
+        self.assertEqual([(v["label"], v.get("startDelaySeconds")) for v in quote["variants"]],
+                         [("Control", None), ("Control-copy-2", 3600), ("Control-copy-3", 18000)])
+
     def test_many_copies_name_their_waits_on_one_line(self):
         copies = [a for n in range(2, 7) for a in ("--variant", f"Control-copy-{n}|-|noise")]
         waits = [a for n in range(3, 7) for a in ("--start-after", f"Control-copy-{n}={15 * (n - 2)}m")]

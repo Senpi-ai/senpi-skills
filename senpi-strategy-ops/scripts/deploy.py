@@ -3870,7 +3870,8 @@ def _apply_start_after(texts, variants, design, replaces):
                              "replacement starts, and a replacement that waits would leave nothing running")
     rows = {v["label"].lower(): v for v in variants}
     named = set()
-    for text in texts:
+    # A label has no comma, so one --start-after may carry several waits: on dev an agent wrote 'a=1h,b=6h'.
+    for text in (one.strip() for t in texts for one in t.split(",") if one.strip()):
         label, seconds = parse_start_after(text)
         if design and label.lower() == design.lower():
             raise PlanInputError(f"--start-after {text!r}: {design} is the strategy as it is: it starts on the "
