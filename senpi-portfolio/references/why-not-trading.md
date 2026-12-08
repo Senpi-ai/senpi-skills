@@ -24,7 +24,7 @@ so is the useful reply.
 | `below_min_notional` | The position would be smaller than the $10 exchange minimum. More budget, or higher leverage, would clear it. | their call |
 | `risk_gate_COOLDOWN` | A guard rail is holding it back — the per-asset or global cooldown from its own config. | no |
 | `risk_gate_CLOSED` | A guard rail tripped — daily loss limit, drawdown halt, or consecutive-loss brake. The gate carries its own `reason`, so name **which one**; never just "a risk gate". The daily loss and drawdown halts **latch**: they stay closed after PnL recovers. | no, until it resets — but a drawdown halt with `drawdown_reset_on_day_rollover: false` never resets on its own: that is **the user's decision**, never clear it for them |
-| `position_already_exists` | It holds one position per asset. A second signal on that asset, either side and whatever the slots, is skipped: it is not flipped and not stacked. `skippedSignals` on the scanner row shows it. | no |
+| `position_already_exists` | It holds one position per asset and dex. A second signal on that same asset, either side and whatever the slots, is skipped: it is not flipped and not stacked. `skippedSignals` on the scanner row shows it (limits below). An open still pending counts as held for up to 10 minutes (a timeout, a resting order): check live positions before saying it holds one. | no |
 | `strategy_backend_paused` | The strategy is paused — it will not open anything until it is resumed. | **yes** — unpause it |
 | `position_open_failed` | It tried to open and the exchange rejected the order. Give the exchange's own message, which rides the outcome. | depends on the message |
 | `timeout` | **Not a rejection — the order may have filled.** The runtime recorded a failure after the send timed out, so the user can be holding a position it does not know about. Check live positions before saying anything, and never suggest retrying until you have. | check positions first |
@@ -63,8 +63,12 @@ re-derive.
   `scanner.empty_scan` record's `summary`, e.g. "last checked 22:19 UTC, 3 minutes ago: nothing qualified
   (Scan found no signals)". When the summary is only "Scan found no signals", the strategy does not record
   the values it compared: say so, and never present the rulebook as what it saw.
-  Also read `skippedSignals` on each scanner row (asset, direction, `count`, `lastAt`). When the user asks
-  why it did not flip or add, say "skipped: already in a position" with the asset, side and time.
+  Also read `skippedSignals` on each scanner row (asset, `direction`, `count`, `lastAt`). `direction` is the
+  side of the skipped signal, not of the position held: name both. When the user asks why it did not flip or
+  add, say "skipped: already in a position" with the asset, the signal's side and the time. The list lives in
+  the runtime's memory since it last started: an update or restart empties it, so `[]` does not prove nothing
+  was skipped. A strategy whose entries an LLM decides (`decision_mode: llm`) records no skip when the LLM
+  drops a signal on a held asset: say the runtime does not record that, never that no signal came.
 - **The scanner is blind.** Its market-data connection broke and every read has failed since, while it
   kept reporting healthy. The tell is a scanner that **used to** produce signals and has produced none
   for hours with no errors.
