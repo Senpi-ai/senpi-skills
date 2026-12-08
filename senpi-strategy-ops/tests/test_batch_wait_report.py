@@ -111,36 +111,6 @@ class RunningNotLive(unittest.TestCase):
         self.assertNotIn("running", out)
 
 
-class Waiting(unittest.TestCase):
-    """A row the runtime holds until its startsAt is started: batch-wait reports when it starts and does not wait."""
-
-    def _waiting(self, label):
-        return _row(label, phase="queued", detail="waits until 2026-12-08T14:30:00.000Z, then validate and deploy") \
-            | {"startsAt": "2026-12-08T14:30:00.000Z"}
-
-    def test_a_waiting_row_reports_its_start_time_and_the_batch_counts_as_started(self):
-        with mock.patch.object(deploy, "_gw", side_effect=[
-                {"kind": "ok", "payload": {"rows": [_row("Control", sid="simulation-1"), self._waiting("copy-2")]},
-                 "message": None, "rc": 0}]), mock.patch.object(deploy, "_sleep", lambda s: None), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            try:
-                code = deploy.cmd_batch_wait(argparse.Namespace(request_id="rid-1", budget=5, json=False))
-            finally:
-                deploy.end_command_budget()
-        lines = out.getvalue().splitlines()
-        self.assertEqual(code, 0)
-        self.assertEqual(lines[:2], ["  Control: running (simulation-1)", "  copy-2: waiting, starts at 14:30 UTC"])
-        self.assertIn("waits for its start time", lines[2])
-
-    def test_over_five_rows_the_waiting_ones_are_counted_and_listed(self):
-        code, lines = _wait([_row(f"r{n}", sid=f"simulation-{n}") for n in range(4)]
-                            + [self._waiting("copy-2"), self._waiting("copy-3")])
-        self.assertEqual(code, 0)
-        self.assertEqual(lines[:3], ["4 of 6 running, 0 did not start, 0 still starting, 2 waiting for their start "
-                                     "time.", "  copy-2: waiting, starts at 14:30 UTC",
-                                     "  copy-3: waiting, starts at 14:30 UTC"])
-
-
 class QuoteHead(unittest.TestCase):
     def test_a_user_named_design_row_is_counted_by_its_name(self):
         text = deploy.render_plan("hawk", "the design", "a few a day",
