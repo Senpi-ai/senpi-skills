@@ -1057,6 +1057,17 @@ def test_a_full_by_name_read_is_flagged(tmp_path, monkeypatch):
     assert any("dsl.closed hit the" in w for w in meta["warnings"])
 
 
+def test_the_time_fallback_skips_another_closes_order_id():
+    """Two ETH closes 60 s apart: trade B must not take trade A's position.closed (different order id)."""
+    a = {"name": "position.closed", "ts": NOW_MS,
+         "attrs": {"senpi.asset": "ETH", "senpi.order.id": "A", "senpi.position.close_reason": "max_retrace"}}
+    by_oid, by_asset = review._index_exit_events([a])
+    trade_b = {"asset": "ETH", "close_time": NOW_MS + 60_000, "closed_order_id": "B"}
+    assert review._match_exit_event(trade_b, by_oid, by_asset) is None
+    no_oid = {"asset": "ETH", "close_time": NOW_MS + 60_000, "closed_order_id": None}
+    assert review._match_exit_event(no_oid, by_oid, by_asset) is a       # no id on the trade: time decides
+
+
 def test_a_10x_unknown_method_on_stdout_stops_further_event_calls():
     import subprocess as _sp
     env = json.dumps({"ok": False, "error": {"type": "gateway_request_error", "message": "unknown method: senpi.getEvents"}})

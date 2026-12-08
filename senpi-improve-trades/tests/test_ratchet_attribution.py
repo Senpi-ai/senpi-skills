@@ -304,3 +304,18 @@ def test_review_run_reads_the_older_rows(monkeypatch):
     res = review.run(_Client(fx), window_days=30, now_ms=NOW_MS, want_market=False)
     (trade,) = res["trades"]
     assert (trade["exit_reason"]["terminal"], trade["exit_reason"]["source"]) == ("SL_TRIGGERED", "ratchet")
+
+
+def test_a_row_added_between_the_reads_does_not_drop_a_row_the_first_page_had():
+    rows = [_row(i, "ETH", T + i * HOUR, T + i * HOUR + 600_000, oid=str(1000 + i)) for i in range(100)]
+
+    class _Growing(_DslEngine):
+        def mcp_call(self, tool, timeout=12, **kw):
+            if self.calls:      # a new ETH position opens after the strategy-wide read
+                self.rows.append(_row(100, "ETH", T + 100 * HOUR, T + 100 * HOUR + 600_000, oid="1100"))
+            return super().mcp_call(tool, timeout, **kw)
+
+    trade = _trade("ETH", T, T + 600_000, oid="1000")
+    recs = review._load_ratchet_records(_Growing(rows), {"strategy_id": "s", "wallet": HYPE_WALLET}, {}, [trade])
+    assert review._match_ratchet_record(trade, recs)["id"] == "dsl-000"
+    assert len(recs["ETH"]) == 101 and len({r["id"] for r in recs["ETH"]}) == 101

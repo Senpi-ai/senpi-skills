@@ -807,8 +807,10 @@ def _load_ratchet_records(client, strat, meta, trades=()):
                 f"ratchet_stop_list {str(wallet)[:8]} {asset} failed: {e}; its older exits may read UNKNOWN")
             continue
         mine = [r for r in arows if _ratchet_row_key(r) == key]
-        if mine:
-            out[key] = mine      # newest first, and a superset of this asset's rows in the strategy page
+        # merge by row id, the newer copy first: a row added between the two reads can push a row the
+        # strategy page had off this asset's page
+        ids = {_field(r, "id") for r in mine} - {None}
+        out[key] = mine + [r for r in out.get(key, []) if _field(r, "id") not in ids]
         if len(arows) >= RATCHET_LIST_LIMIT:
             meta.setdefault("warnings", []).append(
                 f"ratchet_stop_list {str(wallet)[:8]} {asset}: more than {RATCHET_LIST_LIMIT} rows (the "
@@ -1141,7 +1143,8 @@ def _exit_reason_from_event(ev):
 def _match_exit_event(trade, by_order_id, by_asset):
     """Find the telemetry exit event for one discovery trade. Match priority (per the spec):
       1. EXACT order id — discovery `closed_order_id` == event `senpi.order.id`.
-      2. else same ASSET + close_time within ±EXIT_MATCH_WINDOW_MS (~2 min), nearest in time.
+      2. else same ASSET + close_time within ±EXIT_MATCH_WINDOW_MS (~2 min), nearest in time, skipping an
+         event whose order id differs from the trade's (that is another close of the same asset).
     Returns the matched event dict or None (→ leave exit_reason as the honest ratchet/UNKNOWN fallback)."""
     oid = trade.get("closed_order_id")
     if oid and str(oid) in by_order_id:
@@ -1152,6 +1155,9 @@ def _match_exit_event(trade, by_order_id, by_asset):
         return None
     best, best_dist = None, None
     for ts, ev in by_asset.get(asset, []):
+        ev_oid = _attr(ev, "senpi.order.id")
+        if oid and ev_oid and str(ev_oid) != str(oid):
+            continue
         dist = abs(ts - close_ms)
         if dist <= EXIT_MATCH_WINDOW_MS and (best_dist is None or dist < best_dist):
             best, best_dist = ev, dist
