@@ -3250,7 +3250,7 @@ def parse_plan_variant(text):
     return {"label": label, "settings": settings, "tests": tests, "trades": trades, "design": False}
 
 
-START_DELAY_MAX_S = 6 * 3600   # the runtime's startDelaySeconds limit
+START_DELAY_MAX_S = 5 * 3600   # a delayed row is created under its quote, which the agent bridge keeps 6 hours
 _START_AFTER = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\Z")
 
 
@@ -3265,8 +3265,9 @@ def parse_start_after(text):
     h, mins, s = (int(g or 0) for g in m.groups())
     seconds = h * 3600 + mins * 60 + s
     if not 1 <= seconds <= START_DELAY_MAX_S:
-        raise PlanInputError(f"--start-after {text!r}: a simulation can start from 1 second up to 6 hours after "
-                             f"the first")
+        raise PlanInputError(f"--start-after {text!r}: a simulation can start from 1 second up to 5 hours after "
+                             f"the first, at most. A later start is created under the same quote, and a quote lasts 6 "
+                             f"hours, so a longer wait could not start; offer 5 hours or less")
     return label, seconds
 
 
@@ -5310,7 +5311,7 @@ def _main(argv):
                     help="One variation: a label, every setting it changes (';' between them), and what it "
                          "tests. Three to ten, by how much the design left open.")
     pp.add_argument("--start-after", dest="start_after", action="append", default=None, metavar="LABEL=DURATION",
-                    help="Start that row later, counted from the first: 90s, 15m, 1h or 2h30m, up to 6h. One per "
+                    help="Start that row later, counted from the first: 90s, 15m, 1h or 2h30m, up to 5h. One per "
                          "delayed row; never the design row. The same yes starts it at that time.")
     pp.add_argument("--budget", type=float, default=None, help="The budget the user named, in USD.")
     pp.add_argument("--budget-choices", default=None,
