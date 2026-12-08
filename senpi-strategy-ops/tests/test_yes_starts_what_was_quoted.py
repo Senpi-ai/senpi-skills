@@ -381,8 +381,8 @@ class CopiesStartLater(Rig):
                       "min after the first ·", out)
 
     def test_waits_read_in_hours_and_minutes(self):
-        self.assertEqual([deploy.parse_start_after(f"x={t}")[1] for t in ("90s", "15m", "1h", "2h30m", "6h")],
-                         [90, 900, 3600, 9000, 21600])
+        self.assertEqual([deploy.parse_start_after(f"x={t}")[1] for t in ("90s", "15m", "1h", "2h30m", "5h")],
+                         [90, 900, 3600, 9000, 18000])
         self.assertEqual([deploy._delay_words(s) for s in (900, 3600, 5400, 90)],
                          ["15 min", "1 h", "1 h 30 min", "1 min 30 s"])
 
@@ -395,8 +395,11 @@ class CopiesStartLater(Rig):
         self.assertIn("Control is the strategy as it is", err)
         self.assertIn("--start-after 'Control-copy-2=15m'", err)
 
-    def test_a_wait_over_six_hours_is_refused(self):
-        self.assertIn("up to 6 hours", self._refused("--start-after", "Control-copy-2=6h1s"))
+    def test_a_wait_over_five_hours_is_refused_naming_the_maximum(self):
+        err = self._refused("--start-after", "Control-copy-2=5h1s")
+        self.assertIn("up to 5 hours after the first, at most", err)
+        self.assertIn("a quote lasts 6 hours", err)
+        self.assertIn("Nothing was quoted or started", err)
 
     def test_a_wait_that_is_not_a_duration_is_refused(self):
         for bad in ("Control-copy-2=soon", "Control-copy-2", "Control-copy-2=0m", "Control-copy-2=15"):
