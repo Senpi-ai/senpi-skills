@@ -774,26 +774,37 @@ def _credits(v):
     return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def _credits_balance():
-    """The account's credits left (`user_get_credits` `credits.remaining`), or None when unreadable."""
+def _credits_now():
+    """`(left, pace)` from `user_get_credits`: the credits left (`credits.remaining`) and what the account spends an
+    hour now, AI chat and running simulations together (`credits.burn_per_hour`). Each is None when unreadable."""
     try:
         res = MCPClient().mcp_call("user_get_credits", timeout=10)
     except Exception:  # noqa: BLE001 — a plan without the balance line is still a plan
-        return None
+        return None, None
     data = res.get("data", res) if isinstance(res, dict) and res.get("success") is not False else None
-    left = (data.get("credits") or {}).get("remaining") if isinstance(data, dict) and isinstance(
-        data.get("credits"), dict) else None
-    return left if isinstance(left, (int, float)) and not isinstance(left, bool) and left >= 0 else None
+    credits = data.get("credits") if isinstance(data, dict) else None
+    if not isinstance(credits, dict):
+        return None, None
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+    return num(credits.get("remaining")), num(credits.get("burn_per_hour"))
 
 
-def _hours_left_line(left, per_hour):
-    """"Your 6,000 credits last about 60 hours at 100 credits an hour for everything you run.", or None."""
+def _hours_left_line(left, per_hour, pace=None):
+    """How long `left` credits last once these start, or None. `per_hour` is every simulation the user runs then;
+    `pace` is all the account spends an hour then, AI chat at its recent pace included, or None when unread. A
+    runway that leaves AI chat out is not the runway, so without a faster `pace` the line speaks for the
+    simulations only.
+    ponytail: expiry is not read, so credits that expire before they are spent last less than this says. Read it
+    when the credits tool gives an expiry date."""
     if left is None or not isinstance(per_hour, (int, float)) or isinstance(per_hour, bool) or per_hour <= 0:
         return None
-    hours = left / per_hour
-    last = "less than an hour" if hours < 1 else f"about {hours:,.0f} hour{'' if round(hours) == 1 else 's'}"
-    return (f"Your {left:,.0f} credits last {last} at {per_hour:g} credits an hour for everything you run, "
-            f"once these start.")
+    words = lambda h: "less than an hour" if h < 1 else f"about {h:,.0f} hour{'' if round(h) == 1 else 's'}"
+    sims, both = words(left / per_hour), words(left / max(pace or 0, per_hour))
+    if both == sims:
+        return (f"Your {left:,.0f} credits cover {sims} of simulations at {per_hour:g} credits an hour for "
+                f"everything you run, once these start. AI chat uses credits too.")
+    return (f"Your {left:,.0f} credits last {both} once these start, if AI chat keeps its recent pace. The "
+            f"simulations alone, {per_hour:g} credits an hour for everything you run, would run {sims}.")
 
 
 def _credits_short(left, each, after):
@@ -4063,8 +4074,10 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
                          f"replacement is running.")
     elif replaces:
         lines.insert(-1, f"Replaces {_replaced_name(replaces)}: it stops only once this one is running.")
-    left = _credits_balance() if len(budgets) == 1 else None
-    hours = _hours_left_line(left, quotes[budgets[0]][1]) if left is not None else None
+    left, burn = _credits_now() if len(budgets) == 1 else (None, None)
+    each, after = quotes[budgets[0]]
+    # what the account spends an hour today, plus these: a numeric `after` means every row of `each` is a number
+    hours = _hours_left_line(left, after, burn + sum(each) if burn is not None and after is not None else None)
     if hours:
         lines.insert(-1, hours)
     short = _credits_short(left, *quotes[budgets[0]]) if left is not None else None
@@ -4682,7 +4695,7 @@ def _credits_refusal(ref, rec, budget, budget_flag, plan_flag):
                  and isinstance(c[0], (int, float)) and abs(c[0] - budget) < 0.005), None)
     if cost is None:
         return False
-    left = _credits_balance()
+    left = _credits_now()[0]
     short = _credits_short(left, *cost)
     if left is None:
         print("note: the credits left could not be read, so whether they cover this plan was not checked.",

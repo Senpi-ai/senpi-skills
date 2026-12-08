@@ -32,6 +32,7 @@ QUESTION = "Simulate these first, or take it live as it is now?"   # only with -
 START_THEM = "Start them?"
 LIVE_COST = "Cost: $0.00 to run live. A live strategy uses no credits."
 CODE_OFFER = "To read the code first, ask to see it: you get every file."
+CREDITS_NOW = deploy._credits_now   # the real reader: conftest stubs it for every test
 CAPABILITIES = {"simulationYesGate": True, "simulationBatchPackageDir": True}
 
 
@@ -2157,26 +2158,56 @@ class FirstBatchWords(unittest.TestCase):
         self.batch = quote
 
     def test_the_plan_says_how_many_hours_the_credits_last(self):
-        with mock.patch.object(deploy, "_credits_balance", return_value=6000):
+        with mock.patch.object(deploy, "_credits_now", return_value=(6000, None)):
             code, out, err = self._catalog()
         self.assertEqual(code, 0, err)
         lines = out.strip().splitlines()
         self.assertEqual(lines[3], "All 2: 20 credits an hour (480 a day). Nothing has started.")
-        self.assertEqual(lines[4], "Your 6,000 credits last about 300 hours at 20 credits an hour for everything "
-                                   "you run, once these start.")
+        self.assertEqual(lines[4], "Your 6,000 credits cover about 300 hours of simulations at 20 credits an hour "
+                                   "for everything you run, once these start. AI chat uses credits too.")
         self.assertEqual(lines[5:], [LIVE_COST, START_THEM])
 
     def test_the_hours_count_what_already_runs(self):
         self.batch = lambda params: {**_batch_quote(params), "payload": {
             **_batch_quote(params)["payload"], "creditsPerHourAfter": 100}}
-        with mock.patch.object(deploy, "_credits_balance", return_value=6000):
+        with mock.patch.object(deploy, "_credits_now", return_value=(6000, None)):
             _code, out, _err = self._catalog()
-        self.assertIn("Your 6,000 credits last about 60 hours at 100 credits an hour", out)
+        self.assertIn("Your 6,000 credits cover about 60 hours of simulations at 100 credits an hour", out)
+
+    def test_the_hours_count_ai_chat_at_its_recent_pace(self):
+        """An account that spends 280 credits an hour on AI chat does not have the simulations' 300 hours."""
+        with mock.patch.object(deploy, "_credits_now", return_value=(6000, 280)):
+            _code, out, _err = self._catalog()
+        self.assertEqual(out.strip().splitlines()[4],
+                         "Your 6,000 credits last about 20 hours once these start, if AI chat keeps its recent "
+                         "pace. The simulations alone, 20 credits an hour for everything you run, would run about "
+                         "300 hours.")
+
+    def test_a_pace_that_is_only_simulations_adds_no_second_figure(self):
+        self.batch = lambda params: {**_batch_quote(params), "payload": {
+            **_batch_quote(params)["payload"], "creditsPerHourAfter": 100}}
+        with mock.patch.object(deploy, "_credits_now", return_value=(6000, 80)):
+            _code, out, _err = self._catalog()
+        self.assertIn("Your 6,000 credits cover about 60 hours of simulations at 100 credits an hour", out)
+        self.assertNotIn("recent pace", out)
+
+    def test_the_pace_is_read_from_the_credits_tool(self):
+        """The key is the tool's own: a wrong one reads as no pace, and the runway leaves AI chat out again."""
+        answers = iter([{"success": True, "data": {"credits": {"remaining": 6000, "burn_per_hour": 280}}},
+                        {"success": True, "data": {"credits": {"remaining": 6000, "burn_per_hour": None}}},
+                        {"success": True, "data": {"credits": None}}])
+        client = mock.Mock()
+        client.mcp_call.side_effect = lambda *a, **k: next(answers)
+        with mock.patch.object(deploy, "MCPClient", return_value=client):
+            self.assertEqual([CREDITS_NOW(), CREDITS_NOW(), CREDITS_NOW()],
+                             [(6000, 280), (6000, None), (None, None)])
+        client.mcp_call.assert_called_with("user_get_credits", timeout=10)
 
     def test_an_unread_balance_adds_no_line(self):
         code, out, err = self._catalog()
         self.assertEqual(code, 0, err)
         self.assertNotIn("credits last", out)
+        self.assertNotIn("credits cover", out)
 
     def test_a_box_with_no_room_is_refused_in_plain_words(self):
         self._box_refuses("BOX_UPGRADE", {"wider-stop"})

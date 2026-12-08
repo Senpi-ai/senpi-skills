@@ -33,9 +33,9 @@ def _simulations_on(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _credits_unread(monkeypatch):
-    """No test reads the account's credits: the balance is unknown unless a test names it."""
+    """No test reads the account's credits: the balance and the pace are unknown unless a test names them."""
     import deploy
-    monkeypatch.setattr(deploy, "_credits_balance", lambda: None)
+    monkeypatch.setattr(deploy, "_credits_now", lambda: (None, None))
 
 
 @pytest.fixture(autouse=True)
