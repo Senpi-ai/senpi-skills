@@ -176,10 +176,8 @@ def _build_universe(meta_map, max_names, vol_floor_pct):
         if not isinstance(name, str) or name.lower().startswith("xyz:"):
             continue
         key = name.upper()
-        if key != name:
-            continue                                         # skip the .upper() alias dup-key
         if key in seen:
-            continue
+            continue                                         # the .upper() alias; real name came first
         vol = meta.get("vol", 0.0)
         if vol <= 0:
             continue
