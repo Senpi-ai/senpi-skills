@@ -38,7 +38,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.67"
+  version: "3.43.69"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -297,7 +297,7 @@ POST, and `intervalSeconds: 0` / `nextRunAt: null` are the correct values rather
 never ran — and the recipe's own `interval_seconds` is the scaffold's POST cadence, so a file saying 60 while the
 runtime reports 0 is not a contradiction either
 — never call a strategy dead without checking its ticks first (`events/events.jsonl` is not a tick log: an `ok` tick with no candidates writes nothing there, so its `tail` is only errors; judge ticks by `health` + a fresh `lastAliveAt`): never a fault, never a reason to close and recreate (each new strategy wallet costs a real creation fee); the fix for "it isn't trading" is the gates or the budget, applied in place (below). A scanner interval under 60 s on a small book is fee churn: refuse it with the arithmetic (fills × fee against the budget), not a claim about timing. Decision tree: [`references/liveness-verification.md`](references/liveness-verification.md).
-**"Why hasn't it traded?" (a strategy or a simulation) always says when it last checked and what it saw:** `deploy.py call senpi.getScanners --params '{"runtimeId":"<runtime>","limit":3}'`, then the signal scanner's `lastCheckAt` as a UTC clock time with how long ago, and the newest `scanner.empty_scan` `summary` quoted ("last checked 22:19 UTC, 3 minutes ago: Scan found no signals"). A summary of only "Scan found no signals" carries no values: say the strategy does not record what it compared, and never present its rulebook as what it saw. Also read `skippedSignals` on each scanner row (asset, direction, `count`, `lastAt`): when the user asks why it did not flip or add, say "skipped: already in a position" with the asset, the skipped signal's side and the time. The list is empty after a runtime restart and holds no signal an LLM-decided entry dropped: say that, never "no signal came".
+**"Why hasn't it traded?" (a strategy or a simulation) always says when it last checked and what it saw:** `deploy.py call senpi.getScanners --params '{"runtimeId":"<runtime>","limit":3}'`, then the signal scanner's `lastCheckAt` as a UTC clock time with how long ago, and the newest `scanner.empty_scan` `summary` quoted ("last checked 22:19 UTC, 3 minutes ago: Scan found no signals"). A summary of only "Scan found no signals" carries no values: say the strategy does not record what it compared, and never present its rulebook as what it saw. "Why did it not flip or add?" reads `skippedSignals` per [Skipped signals](../senpi-portfolio/references/why-not-trading.md#skipped-signals-why-it-did-not-flip-or-add): use a skip only when its asset, side and time match the question, else say the reason is unknown; report the side it tried; an unfilled or resting order counts as held.
 `python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py` (`<id>` filters, `--fast` skips the per-runtime health call, `--json` for
 machine output). It is the single source of truth — live `strategy_list` ∪ `runtime list` (the same runtime-CLI
 read `senpi-portfolio` also quotes — neither surface independently confirms the other), never the
