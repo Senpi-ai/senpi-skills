@@ -1068,6 +1068,24 @@ def test_the_time_fallback_skips_another_closes_order_id():
     assert review._match_exit_event(no_oid, by_oid, by_asset) is a       # no id on the trade: time decides
 
 
+def test_a_good_read_with_no_exit_match_still_computes_the_streams(tmp_path, monkeypatch):
+    """The ring answered (one failed order, one close of ANOTHER ETH order) but no trade matched an exit:
+    the leak stream is real, so it must not read as 'telemetry unavailable'."""
+    ring = {"kodiak-main": [
+        {"name": "order.failed", "ts": NOW_MS - 3_600_000, "attrs": {"senpi.asset": "BTC", "senpi.order.reason": "x"}},
+        {"name": "position.closed", "ts": NOW_MS - 3_600_000,
+         "attrs": {"senpi.asset": "ETH", "senpi.order.id": "not-a-trade", "senpi.position.close_reason": "x"}}]}
+    path = tmp_path / "ring.json"
+    path.write_text(json.dumps(ring))
+    monkeypatch.setenv("SENPI_EVENTS_FIXTURE", str(path))
+    res = _result()
+    assert res["meta"]["exit_reason_source_counts"].get("telemetry", 0) == 0
+    assert res["leaks"]["order_failed"]["count"] == 1
+    assert res["meta"]["telemetry_source"] == "partial"
+    assert res["telemetry_availability"]["streams_computed"] is True
+    assert "_telemetry_read" not in res["meta"]
+
+
 def test_a_10x_unknown_method_on_stdout_stops_further_event_calls():
     import subprocess as _sp
     env = json.dumps({"ok": False, "error": {"type": "gateway_request_error", "message": "unknown method: senpi.getEvents"}})

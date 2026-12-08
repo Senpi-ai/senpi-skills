@@ -1017,6 +1017,7 @@ def _fetch_events(runtime_id, since_ms, meta, name=None):
             # the runtime's readEvents: name and since filters, then the newest EVENTS_PULL, oldest first
             kept = [e for e in entries if isinstance(e, dict) and (not name or e.get("name") == name)
                     and (since_ms is None or (_num(e.get("ts")) or 0) >= since_ms)]
+            meta["_telemetry_read"] = True
             return sorted(kept, key=lambda e: _num(e.get("ts")) or 0)[-EVENTS_PULL:]
         except Exception as e:  # noqa — a bad fixture is fail-open too
             _note_telemetry_unavailable(meta, f"events fixture unreadable ({e})")
@@ -1061,6 +1062,7 @@ def _fetch_events(runtime_id, since_ms, meta, name=None):
     if not isinstance(parsed, dict) or parsed.get("ok") is False:
         _note_telemetry_unavailable(meta, "event-log returned not-ok; skipping enrichment")
         return []
+    meta["_telemetry_read"] = True           # a good read: its streams are computed, whatever the exits match
     entries = parsed.get("entries")
     return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 
@@ -1698,6 +1700,8 @@ def _merge_meta(dst, src):
         dst["_telemetry_dead"] = True
     if src.get("_telemetry_warned"):
         dst["_telemetry_warned"] = True
+    if src.get("_telemetry_read"):
+        dst["_telemetry_read"] = True
     for k in ("closed_trades_unknown", "fills_capped"):
         if src.get(k):
             dst.setdefault(k, []).extend(src[k])
@@ -2411,15 +2415,16 @@ def _exit_reason_source_counts(trades):
     return counts
 
 
-def _telemetry_source(source_counts, telemetry_warned):
+def _telemetry_source(source_counts, telemetry_warned, telemetry_read=False):
     """meta.telemetry_source ∈ available / partial / unavailable. `available` = every enrichment read
-    succeeded (no fail-open warning) AND at least one trade was telemetry-enriched. `unavailable` = a
-    fail-open fired and nothing was enriched (older build / no ring / no openclaw). `partial` = mixed:
-    some telemetry landed but a read also failed, or reads succeeded but only some trades matched."""
+    succeeded (no fail-open warning) AND at least one trade was telemetry-enriched. `unavailable` = no
+    event read succeeded and nothing was enriched (older build / no ring / no openclaw). `partial` = mixed:
+    some telemetry landed but a read also failed, or a read succeeded but no trade matched an exit event
+    (its leak / blocked / fill streams are still computed)."""
     tele = source_counts.get("telemetry", 0)
-    if telemetry_warned:
-        return "partial" if tele else "unavailable"
-    return "available" if tele else "unavailable"
+    if tele:
+        return "partial" if telemetry_warned else "available"
+    return "partial" if telemetry_read else "unavailable"
 
 
 # ──────────────────────────────────────────────── total-ledger PnL + the 'undetermined ≠ all-clear' signal
@@ -3029,6 +3034,7 @@ def step_timing(client, window_days=WINDOW_DEFAULT_DAYS, last_n=None, want_marke
     meta["trade_count"] = len(senpi_trades)
     _stamp_external_meta(meta, strategies, trades)
     meta.pop("_telemetry_warned", None)
+    meta.pop("_telemetry_read", None)
     meta.pop("_telemetry_dead", None)
     degraded = _degraded(_senpi_only(strategies), strategies, trades, meta)
     if degraded:
@@ -3128,7 +3134,8 @@ def step_telemetry(client, window_days=WINDOW_DEFAULT_DAYS, last_n=None, want_ma
     dsl_mix = _dsl_close_reason_mix(senpi_trades)    # REFRESH — exit reasons are now filled in
     src_counts = _exit_reason_source_counts(senpi_trades)
     meta["exit_reason_source_counts"] = src_counts
-    meta["telemetry_source"] = _telemetry_source(src_counts, meta.get("_telemetry_warned", False))
+    meta["telemetry_source"] = _telemetry_source(src_counts, meta.get("_telemetry_warned", False),
+                                              meta.get("_telemetry_read", False))
     coverage = _exit_attribution_coverage(src_counts, len(senpi_trades))
     meta["exit_attribution_coverage"] = coverage
     telemetry_availability = _telemetry_availability(coverage, meta["telemetry_source"])
@@ -3136,6 +3143,7 @@ def step_telemetry(client, window_days=WINDOW_DEFAULT_DAYS, last_n=None, want_ma
     meta["leak_counts"] = {k: v["count"] for k, v in leaks.items()}
     meta["trade_count"] = len(senpi_trades)
     meta.pop("_telemetry_warned", None)
+    meta.pop("_telemetry_read", None)
     meta.pop("_telemetry_dead", None)
     # persist the enriched trades (exit_reason now filled) + the streams for `all`-parity re-reads.
     state["trades"] = trades
@@ -3231,13 +3239,15 @@ def run(client, window_days=WINDOW_DEFAULT_DAYS, last_n=None, want_market=True, 
     # telemetry rollup — how enrichment did (never affects the discovery trade list, only enrichment).
     src_counts = _exit_reason_source_counts(senpi_trades)
     meta["exit_reason_source_counts"] = src_counts             # telemetry / ratchet / unknown
-    meta["telemetry_source"] = _telemetry_source(src_counts, meta.get("_telemetry_warned", False))
+    meta["telemetry_source"] = _telemetry_source(src_counts, meta.get("_telemetry_warned", False),
+                                              meta.get("_telemetry_read", False))
     coverage = _exit_attribution_coverage(src_counts, len(senpi_trades))
     meta["exit_attribution_coverage"] = coverage               # attributed vs UNKNOWN — 0 attributed → no calibration claim
     telemetry_availability = _telemetry_availability(coverage, meta["telemetry_source"])
     meta["missed_signal_count"] = len(missed_signals)
     meta["leak_counts"] = {k: v["count"] for k, v in leaks.items()}   # quick meta glance at the leak tallies
     meta.pop("_telemetry_warned", None)                        # internal flag — not part of the contract
+    meta.pop("_telemetry_read", None)
     degraded = _degraded(senpi, strategies, trades, meta)
     if degraded:
         meta["degraded"] = degraded
