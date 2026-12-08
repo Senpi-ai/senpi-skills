@@ -111,7 +111,7 @@ run per instance, pointed at the dir holding that instance's `runtime.yaml`** (t
 flat package, the instance's own dir once `strategy.yaml` lists them), and an edited package needs a
 fresh `senpi validate` before the next `create`. **`UNPROVEN` (exit 2) is not a pass.**
 `deploy.py validate <id>` answers the other question, **is the package well formed**. Do not deploy a
-package that has not returned `PASS`. The proof: [`references/lifecycle.md`](references/lifecycle.md).
+package that has not returned `PASS`. The proof: `references/lifecycle.md`.
 
 **Step 0.75 — the walkthrough (REQUIRED before a live deploy's budget question).**
 **Simulate first, unless asked for live:** a new start gets `deploy.py plan` (as is + 3–10 variations you pick, each a `--variant`), relayed as given. It asks only "Start them?"; add `--or-live` when they said neither simulate nor live, and it asks which. If it exits `[E_SIMULATIONS_OFF]`: no simulation pitch or question, live only. A live ask ("deploy spider live with $50") or taking a simulation live: no pitch. A bare "install spider": one line. `status.py --recent` mostly live: ask "go live now, or simulate first?". The package is on disk. Their Senpi username names the live strategy, so read it first (`user_get_me` → `userName`) without mentioning the lookup; none → ask what to call it. Before you ask for a dollar, read `strategy.yaml` (`catalog:`)
