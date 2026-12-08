@@ -106,8 +106,60 @@ def test_r_tiers_without_an_explicit_max_loss_pct_are_refused(tmp_path):
     assert vs.r_ladder_notes(pkg) == []
 
 
-def test_max_loss_pct_on_the_preset_counts(tmp_path):
-    pkg = _package(tmp_path, GOOD, preset_extra="    max_loss_pct: 8\n", phase1="")
+def test_max_loss_pct_on_the_preset_counts_beside_a_phase1_block(tmp_path):
+    pkg = _package(tmp_path, GOOD, preset_extra="    max_loss_pct: 8\n", phase1="      enabled: false\n")
     assert _tier_errors(pkg) == []
-    notes = vs.r_ladder_notes(pkg)
-    assert "1R = 8% ROE" in notes[0]
+    assert "1R = 8% ROE" in vs.r_ladder_notes(pkg)[0]
+
+
+def test_an_r_package_with_no_phase1_block_is_refused(tmp_path):
+    pkg = _package(tmp_path, GOOD, preset_extra="    max_loss_pct: 8\n", phase1="")
+    assert any("phase1" in e and "INVALID_PRESET_CONFIG" in e for e in _tier_errors(pkg))
+    assert vs.r_ladder_notes(pkg) == []
+
+
+def _doc(tiers, phase1=None, root=None, exit_extra=None, p2=True):
+    pre = {"phase2": {"enabled": True, "tiers": tiers}} if p2 else {"tiers": tiers}
+    if phase1 is not None:
+        pre["phase1"] = phase1
+    pre.update(root or {})
+    return {"exit": {"engine": "dsl", "dsl_preset": pre, **(exit_extra or {})}}
+
+
+P1 = {"enabled": False, "max_loss_pct": 10}
+
+
+def test_phase1_max_loss_wins_over_the_preset_root():
+    doc = _doc([{"trigger_r": 2, "lock_r": 1}], phase1={"enabled": False, "max_loss_pct": 10}, root={"max_loss_pct": 8})
+    assert vs.resolved_max_loss_pct(doc) == 10
+    assert vs.r_ladder_check(doc) == ([], [("exit.dsl_preset.phase2.tiers", [(20.0, 50.0)])])
+
+
+@pytest.mark.parametrize("tiers", [
+    [{"trigger_r": 2}],
+    [{"trigger_r": 2, "lock_r": 1, "lock_hw_pct": 90}],
+    [{"trigger_r": 2, "lock_hw_pct": 150}],
+    [{"trigger_r": 4, "lock_r": 3}, {"trigger_r": 2, "lock_r": 1}],
+    [{"trigger_r": 2, "lock_r": 1}, {"triggerPct": 50, "lockHwPct": 80}],
+    [{"trigger_r": 2, "triggerPct": 20, "lock_r": 1}],
+])
+def test_ladders_the_runtime_refuses_are_refused(tiers):
+    errs, converted = vs.r_ladder_check(_doc(tiers, phase1=P1))
+    assert errs and converted == []
+
+
+def test_exit_level_dsl_keys_are_refused_and_not_read():
+    doc = {"exit": {"engine": "dsl", "max_loss_pct": 10,
+                    "dsl_preset": {"phase1": {"enabled": False}, "phase2": {"tiers": [{"trigger_r": 2, "lock_r": 1}]}}}}
+    assert vs.resolved_max_loss_pct(doc) is None
+    assert any("exit.max_loss_pct" in e and "UNKNOWN_DSL_CONFIG_KEY" in e for e in vs.r_ladder_check(doc)[0])
+
+
+def test_a_root_tiers_leftover_is_ignored_when_phase2_tiers_are_set():
+    doc = _doc([{"trigger_r": 2, "lock_r": 1}], phase1=P1, root={"tiers": [{"trigger_r": 2, "lock_r": 3}]})
+    assert vs.r_ladder_check(doc) == ([], [("exit.dsl_preset.phase2.tiers", [(20.0, 50.0)])])
+
+
+def test_numeric_strings_load_like_the_runtime_reads_them():
+    doc = _doc([{"trigger_r": "2", "lock_r": "1"}], phase1={"enabled": False, "max_loss_pct": "10"})
+    assert vs.r_ladder_check(doc) == ([], [("exit.dsl_preset.phase2.tiers", [(20.0, 50.0)])])

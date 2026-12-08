@@ -911,84 +911,130 @@ def _preset_max_loss(name):
         return None
 
 
+def _js_number(v):
+    """What the runtime's `Number()` reads from a YAML value: a finite number or a numeric string, else None."""
+    if isinstance(v, bool):
+        return None
+    try:
+        n = float(v) if isinstance(v, (int, float, str)) else None
+    except ValueError:
+        return None
+    return n if n is not None and n == n and abs(n) != float("inf") else None
+
+
+def _first(d, *keys):
+    """The first of `keys` that `d` sets to a non-null value (the runtime's `a ?? b`)."""
+    return next((d[k] for k in keys if d.get(k) is not None), None)
+
+
 def resolved_max_loss_pct(rt_doc):
     """The hard-stop ROE % this recipe will enforce, or None when it cannot be told from the file.
-    Same order the runtime resolves it in (senpi-trading-runtime/references/runtime-yaml.md:
-    `dsl_preset.max_loss_pct` → `phase1.max_loss_pct`); a named preset is looked up in
-    `references/dsl-presets.yaml`."""
+    Same order the runtime reads it in: `dsl_preset.phase1.max_loss_pct`, then `dsl_preset.max_loss_pct`
+    (parse-phase.ts `phase1.max_loss_pct ?? presetMaxLossPct`); a named preset is looked up in
+    `references/dsl-presets.yaml`. Only `dsl_preset` is read: the runtime refuses these keys under `exit`."""
     ex = rt_doc.get("exit") if isinstance(rt_doc, dict) else None
-    if not isinstance(ex, dict):
-        return None
-    pre = ex.get("dsl_preset")
+    pre = ex.get("dsl_preset") if isinstance(ex, dict) else None
     if isinstance(pre, str):
         return _preset_max_loss(pre)
-    for scope in ((pre if isinstance(pre, dict) else {}), ex):
-        v = _num(scope.get("max_loss_pct"))
-        if v is None and isinstance(scope.get("phase1"), dict):
-            v = _num(scope["phase1"].get("max_loss_pct"))
-        if v is not None:
-            return v
+    if not isinstance(pre, dict):
+        return None
+    p1 = pre.get("phase1") if isinstance(pre.get("phase1"), dict) else {}
+    own = p1.get("max_loss_pct")
+    return _js_number(own) if own is not None else _num(pre.get("max_loss_pct"))
+
+
+_EXIT_ONLY_UNDER_PRESET = ("max_loss_pct", "phase1", "phase2", "tiers")
+
+
+def _tier_ladder(pre):
+    """(where, tiers) — the one inline ladder the runtime loads from a `dsl_preset` map: `phase2.tiers`
+    when it has any, else the legacy `tiers` on the preset root. A named preset has none."""
+    if not isinstance(pre, dict):
+        return None
+    p2 = pre.get("phase2")
+    for where, tiers in (("exit.dsl_preset.phase2.tiers", p2.get("tiers") if isinstance(p2, dict) else None),
+                         ("exit.dsl_preset.tiers", pre.get("tiers"))):
+        if isinstance(tiers, list) and tiers:
+            return where, tiers
     return None
 
 
-def _tier_ladders(rt_doc):
-    """[(where, tiers)] — every inline tier ladder of the exit: `phase2.tiers` and the legacy `tiers`
-    straight under `dsl_preset` (or `exit`). A named preset (a string) has no inline ladder."""
-    ex = rt_doc.get("exit") if isinstance(rt_doc, dict) else None
-    if not isinstance(ex, dict):
-        return []
-    pre = ex.get("dsl_preset")
-    out = []
-    for label, scope in (("exit.dsl_preset", pre), ("exit", ex)):
-        if not isinstance(scope, dict):
-            continue
-        p2 = scope.get("phase2")
-        for where, tiers in ((f"{label}.phase2.tiers", p2.get("tiers") if isinstance(p2, dict) else None),
-                             (f"{label}.tiers", scope.get("tiers"))):
-            if isinstance(tiers, list) and tiers:
-                out.append((where, tiers))
-    return out
+def _r_tier_errors(where, t):
+    """The runtime's refusals (parse-tiers.ts `parseTier`) for one tier written with `trigger_r`."""
+    errs = []
+    if _first(t, "trigger_pct", "triggerPct") is not None:
+        errs.append(f"[tiers] {where}: a tier carries both `trigger_pct` and `trigger_r` — use one")
+    tr = _js_number(t["trigger_r"])
+    if tr is None or tr <= 0:
+        errs.append(f"[tiers] {where}: `trigger_r` must be a number > 0 (found {t['trigger_r']!r})")
+    hw = _first(t, "lock_hw_pct", "lockHwPct")
+    if (t.get("lock_r") is not None) == (hw is not None):
+        errs.append(f"[tiers] {where}: a `trigger_r` tier needs exactly one of `lock_r` or `lock_hw_pct`")
+    elif hw is not None:
+        n = _js_number(hw)
+        if n is None or not 0 <= n <= 100:
+            errs.append(f"[tiers] {where}: `lock_hw_pct` must be a number in [0, 100] (found {hw!r})")
+    else:
+        lr = _js_number(t["lock_r"])
+        if lr is None or lr < 0:
+            errs.append(f"[tiers] {where}: `lock_r` must be a number >= 0 (found {t['lock_r']!r})")
+        elif tr is not None and lr > tr:
+            errs.append(f"[tiers] {where}: `lock_r` {lr:g} is above `trigger_r` {tr:g} — a tier cannot "
+                        f"lock more than it has reached")
+    return errs
 
 
 def r_ladder_check(rt_doc):
     """(errors, converted) for the exit's tiers written in R, mirroring the runtime's refusals.
     1R = `max_loss_pct` ROE; the runtime converts at load: trigger_pct = trigger_r × max_loss_pct,
     lock_hw_pct = lock_r ÷ trigger_r × 100. `converted` is [(where, [(trigger_pct, lock_hw_pct)])] for
-    each ladder that is entirely valid R tiers. `max_loss_pct` must be explicit, never the default."""
-    errs, converted = [], []
+    the ladder when it is entirely valid R tiers. `max_loss_pct` must be explicit, never the default."""
+    ex = rt_doc.get("exit") if isinstance(rt_doc, dict) else None
+    if not isinstance(ex, dict):
+        return [], []
+    errs = []
+    pre = ex.get("dsl_preset")
+    ladder = _tier_ladder(pre)
+    if ladder is None:
+        return errs, []
+    where, tiers = ladder
+    rows = [t for t in tiers if isinstance(t, dict)]
+    r_rows = [t for t in rows if t.get("trigger_r") is not None]
+    for t in rows:
+        if t.get("trigger_r") is None and t.get("lock_r") is not None:
+            errs.append(f"[tiers] {where}: `lock_r` on a `trigger_pct` tier — write the trigger as "
+                        f"`trigger_r` too, or the lock as `lock_hw_pct`")
+        elif t.get("trigger_r") is not None:
+            errs += _r_tier_errors(where, t)
+    if not r_rows:
+        return errs, []
+    for key in _EXIT_ONLY_UNDER_PRESET:
+        if key in ex:
+            errs.append(f"[tiers] exit.{key}: not a key of `exit` — the runtime refuses it "
+                        f"(UNKNOWN_DSL_CONFIG_KEY); put it under `exit.dsl_preset`")
+    if len(r_rows) != len(rows) and any(_first(t, "trigger_pct", "triggerPct") is not None
+                                        for t in rows if t.get("trigger_r") is None):
+        errs.append(f"[tiers] {where}: mixes `trigger_pct` and `trigger_r` tiers in one ladder — "
+                    f"write every tier in ROE % or every tier in R")
+    triggers = [_js_number(t["trigger_r"]) for t in r_rows]
+    if all(n is not None for n in triggers) and any(b <= a for a, b in zip(triggers, triggers[1:])):
+        errs.append(f"[tiers] {where}: tiers must be sorted ascending by `trigger_r`")
+    if not isinstance(pre.get("phase1"), dict):
+        errs.append(f"[tiers] exit.dsl_preset.phase1: the runtime refuses a `dsl_preset` with no `phase1` "
+                    f"block (INVALID_PRESET_CONFIG); `phase1: {{enabled: false, max_loss_pct: N}}` keeps phase 1 off")
     ml = resolved_max_loss_pct(rt_doc)
-    for where, tiers in _tier_ladders(rt_doc):
-        rows = [t for t in tiers if isinstance(t, dict)]
-        r_rows = [t for t in rows if "trigger_r" in t]
-        bad = len(errs)
-        for t in rows:
-            if "trigger_r" in t and "trigger_pct" in t:
-                errs.append(f"[tiers] {where}: a tier carries both `trigger_pct` and `trigger_r` — use one")
-            if "lock_r" in t and "trigger_r" not in t:
-                errs.append(f"[tiers] {where}: `lock_r` on a `trigger_pct` tier — write the trigger as "
-                            f"`trigger_r` too, or the lock as `lock_hw_pct`")
-            tr, lr = _num(t.get("trigger_r")), _num(t.get("lock_r"))
-            if "trigger_r" in t and (tr is None or tr <= 0):
-                errs.append(f"[tiers] {where}: `trigger_r` must be a number > 0 (found {t['trigger_r']!r})")
-            if "lock_r" in t and (lr is None or lr < 0):
-                errs.append(f"[tiers] {where}: `lock_r` must be a number >= 0 (found {t['lock_r']!r})")
-            if tr is not None and lr is not None and lr > tr:
-                errs.append(f"[tiers] {where}: `lock_r` {lr:g} is above `trigger_r` {tr:g} — a tier cannot "
-                            f"lock more than it has reached")
-        if not r_rows:
-            continue
-        if len(r_rows) != len(rows) and any("trigger_pct" in t and "trigger_r" not in t for t in rows):
-            errs.append(f"[tiers] {where}: mixes `trigger_pct` and `trigger_r` tiers in one ladder — "
-                        f"write every tier in ROE % or every tier in R")
-        if ml is None:
-            errs.append(f"[tiers] {where}: trigger_r/lock_r need an initial stop: set max_loss_pct "
-                        f"(1R = max_loss_pct ROE)")
-        if len(errs) == bad and ml is not None:
-            converted.append((where, [
-                (_num(t["trigger_r"]) * ml,
-                 (_num(t["lock_r"]) / _num(t["trigger_r"]) * 100 if "lock_r" in t else _num(t.get("lock_hw_pct"))))
-                for t in r_rows]))
-    return errs, converted
+    if ml is None:
+        errs.append(f"[tiers] {where}: trigger_r/lock_r need an initial stop: set max_loss_pct "
+                    f"(1R = max_loss_pct ROE)")
+    elif not 0 < ml <= 100:
+        errs.append(f"[tiers] {where}: `max_loss_pct` must be > 0 and <= 100 (found {ml:g})")
+    if errs:
+        return errs, []
+    return errs, [(where, [
+        (_js_number(t["trigger_r"]) * ml,
+         _js_number(t["lock_r"]) / _js_number(t["trigger_r"]) * 100 if t.get("lock_r") is not None
+         else _js_number(_first(t, "lock_hw_pct", "lockHwPct")))
+        for t in r_rows])]
 
 
 def r_ladder_notes(pkg: Path) -> list:
@@ -1001,8 +1047,7 @@ def r_ladder_notes(pkg: Path) -> list:
             continue
         ml = resolved_max_loss_pct(rt_doc)
         for where, rows in r_ladder_check(rt_doc)[1]:
-            tiers = ", ".join(f"trigger_pct {t:g} / lock_hw_pct {'?' if lk is None else format(lk, 'g')}"
-                              for t, lk in rows)
+            tiers = ", ".join(f"trigger_pct {t:g} / lock_hw_pct {lk:g}" for t, lk in rows)
             out.append(f"instance {name}: {where} in R, 1R = {ml:g}% ROE, loads as {tiers}")
     return out
 

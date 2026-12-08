@@ -1,6 +1,6 @@
 # Writing tiers in R
 
-R is the strategy's max loss: 1R = `max_loss_pct` ROE (the phase-1 max-loss floor is the only initial stop). A ladder written in R keeps its meaning when `max_loss_pct` or the leverage changes. A ladder in fixed `trigger_pct` does not.
+R is the strategy's max loss: 1R = `max_loss_pct` ROE (the phase-1 max-loss floor is the only initial stop). Set it in `phase1.max_loss_pct`; the runtime reads that before `max_loss_pct` on the preset root. A ladder written in R keeps its meaning when `max_loss_pct` or the leverage changes. A ladder in fixed `trigger_pct` does not.
 
 | Key | Type | Description |
 |-----|------|-------------|
@@ -32,6 +32,10 @@ R stays fixed per instance: it comes from `max_loss_pct`, never from a per-signa
 - Both trigger keys on one tier.
 - `lock_r` above `trigger_r`.
 - `lock_r` on a `trigger_pct` tier.
+- An R tier with no lock, or with both `lock_r` and `lock_hw_pct`; a `lock_hw_pct` outside 0-100.
+- A ladder that is not ascending by `trigger_r`.
+- A `dsl_preset` with no `phase1` block (`phase1: { enabled: false, max_loss_pct: N }` keeps phase 1 off).
+- `max_loss_pct`, `phase1`, `phase2` or `tiers` directly under `exit`: they belong under `exit.dsl_preset`.
 - R tiers with no explicit `max_loss_pct` on the preset or `phase1`: `trigger_r/lock_r need an initial stop: set max_loss_pct (1R = max_loss_pct ROE)`.
 
 `validate_strategy.py` prints each R ladder as the ROE % tiers the runtime will load.
