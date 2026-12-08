@@ -521,6 +521,22 @@ class Plan(unittest.TestCase):
         self.assertEqual(lines[-1], QUESTION)
         self.assertNotIn("v3", out)
 
+    def test_identical_copies_in_a_long_plan_get_one_line_of_their_own(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(4),
+                                   "--variant", "standard|-|the strategy as it is",
+                                   "--variant", "standard-copy-2|-|noise", "--variant", "standard-copy-3|-|noise")
+        self.assertEqual(code, 0, err)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): 7 versions: 4 "
+                                   "variations and 2 identical copies of standard, plus standard, the strategy "
+                                   "as it is.")
+        self.assertEqual(self._groups(out), [
+            "- exit.stop 4–7 in steps of 1 · 4 versions · trades t · $1,000 each · 10 credits an hour each",
+            "- identical copies of standard, measure run-to-run noise · 2 versions · trades t · $1,000 each · "
+            "10 credits an hour each"])
+        self.assertIn("All 7: 70 credits an hour", out)
+        self.assertNotIn("- : ", out)
+
     def test_each_group_of_settings_gets_its_own_line_and_a_list_when_not_a_range(self):
         args = (*self._variants(3), "--variant", "a|risk.lev=2|l", "--variant", "b|risk.lev=5|l",
                 "--variant", "c|exit.stop=3;risk.lev=9|both")
@@ -1770,6 +1786,25 @@ class VariationsOfARunningDesignStartOnlyTheVariations(unittest.TestCase):
         self.calls.clear()
         _out, _err, start = self._plan_and_start(*self.STANDARD, *self.TWO)
         self.assertEqual([v["label"] for v in start["variants"]], ["lev3", "slots2"])
+
+    COPY = ("--variant", "Standard-copy-2|-|noise")
+
+    def test_a_copy_beside_a_running_design_starts_with_the_variations(self):
+        self.open_ids = self._design_started(src="hawk")
+        self.calls.clear()
+        out, err, start = self._plan_and_start(*self.STANDARD, *self.COPY, self.TWO[0], self.TWO[1], src="hawk")
+        self.assertEqual([v["label"] for v in start["variants"]], ["Standard-copy-2", "lev3"])
+        self.assertEqual(start["variants"][0]["settings"], {})
+        self.assertIn("1 variation and 1 identical copy of your running hawk simulation", out)
+        self.assertIn("1. Standard-copy-2: identical copy of your running Standard, measures run-to-run noise", out)
+        self.assertIn("the identical copies of it", err)
+
+    def test_only_a_copy_beside_a_running_design_starts_only_the_copy(self):
+        self.open_ids = self._design_started(src="hawk")
+        self.calls.clear()
+        out, _err, start = self._plan_and_start(*self.STANDARD, *self.COPY, src="hawk")
+        self.assertEqual([(v["label"], v["settings"]) for v in start["variants"]], [("Standard-copy-2", {})])
+        self.assertIn("1 identical copy of your running hawk simulation", out)
 
     def test_a_catalog_design_that_stopped_is_quoted_when_asked_for(self):
         self._design_started(src="hawk")
