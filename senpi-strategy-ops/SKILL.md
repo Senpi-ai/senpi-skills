@@ -33,12 +33,12 @@ description: >-
   ONE SIMULATION OR SEVERAL: relay `deploy.py plan` as given (budget choices only from its
   `--budget-choices`); no start (batch, `create`, fork) before "yes", "simulate", "go" or a tapped
   budget ("your call" is not one); then one `deploy.py start-plan --user-said-yes` starts what it quoted.
-  "Just timing noise?" → identical copies of the control (`<c>-copy-2|-|...`, `--start-after <c>-copy-2=15m`); ranked, `copy_spread` is the noise a winner beats.
+  "Just timing noise?" → identical copies of the control (`<c>-copy-2|-|...`), starting together; ranked, `copy_spread` is the noise a winner beats.
   "show me the code"; "hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>".
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.80"
+  version: "3.43.81"
   platform: senpi
   exchange: hyperliquid
   requires:
