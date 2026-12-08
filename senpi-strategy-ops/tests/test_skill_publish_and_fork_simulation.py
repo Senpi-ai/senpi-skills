@@ -4,10 +4,12 @@ its quote, and a simulation that cannot be forked says why. The box reads only t
 of a SKILL.md on its first read, so these rules must sit inside them."""
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 OPS = Path(__file__).resolve().parent.parent
+REPO = OPS.parent
 RAW = (OPS / "SKILL.md").read_text()
 FIRST_READ = 8_000
 HEAD = " ".join(RAW[: RAW.find("\n---\n", 4)].split())
@@ -71,14 +73,36 @@ class DiscoverList(unittest.TestCase):
     def test_the_description_routes_a_discover_question_here(self):
         self.assertIn('"Fork simulation <id>"; "top simulations on Discover".', HEAD)
 
-    def test_a_discover_question_is_one_public_list_call_never_copy_trading(self):
-        self.assertIn('("top / worst simulations on Discover", "sims like the top ones") is ONE `simulation_public_list` call '
-                      "(`direction` `asc` = worst), never copy-trading strategies; name `too_few_trades` rows too early to judge.", RULE)
+    def test_a_discover_question_reads_the_reference_then_calls_the_public_list_never_copy_trading(self):
+        self.assertIn("read [`references/discover-list.md`](references/discover-list.md), then `simulation_public_list`; "
+                      "never copy-trading strategies.", RULE)
 
-    def test_sims_modeled_on_rows_fork_after_one_yes_and_a_blocked_row_says_why(self):
-        self.assertIn("Sims like its rows: fork each forkable row (below), quotes in one message, one yes; else quote "
-                      "`fork_blocked_reason`.", RULE)
+    def test_the_list_rule_sits_before_the_fork_rule(self):
         self.assertLess(RULE.find("simulation_public_list"), RULE.find("--dry-run"))
+
+    def test_the_reference_gets_direction_paging_and_strategy_rows_right(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("`max_drawdown`, where best (smallest drawdown) is `asc`, so its worst is `desc`", ref)
+        self.assertIn("`next_cursor`", ref)
+        self.assertIn("`median_simulation`", ref)
+        self.assertIn("`asset` is case-sensitive", ref)
+        self.assertIn("`fork_blocked_reason`", ref)
+
+
+class TheHeadKeepsBothRules(unittest.TestCase):
+    """The box reads 8,000 characters first and a 5.7 follow-up turn replays only a head and a tail, so the
+    hard-stop answer must sit in the first read and the Step 0.75 header inside the replayed head."""
+
+    def test_the_hard_stop_answer_is_in_the_first_read(self):
+        self.assertLess(RAW.index('"Hard stop?" Yes:'), FIRST_READ)
+
+    def test_step_075_header_is_in_the_replayed_head(self):
+        sys.path.insert(0, str(REPO / "tests" / "context_budget"))
+        import openclaw_measure
+        mode, head, _ = openclaw_measure.replay_57_layout(RAW)
+        header = "**Step 0.75 — the walkthrough (REQUIRED before a live deploy's budget question).**"
+        self.assertEqual(mode, "head+tail")
+        self.assertLessEqual(RAW.index(header) + len(header), head)
 
 
 class VersionBumped(unittest.TestCase):
