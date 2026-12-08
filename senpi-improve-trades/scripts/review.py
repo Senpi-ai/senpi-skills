@@ -1062,9 +1062,12 @@ def _fetch_events(runtime_id, since_ms, meta, name=None):
     if not isinstance(parsed, dict) or parsed.get("ok") is False:
         _note_telemetry_unavailable(meta, "event-log returned not-ok; skipping enrichment")
         return []
-    meta["_telemetry_read"] = True           # a good read: its streams are computed, whatever the exits match
     entries = parsed.get("entries")
-    return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+    if not isinstance(entries, list):
+        _note_telemetry_unavailable(meta, "event-log answer has no entries list; skipping enrichment")
+        return []
+    meta["_telemetry_read"] = True           # a good read (even empty): its streams are computed
+    return [e for e in entries if isinstance(e, dict)]
 
 
 def _exit_events(runtime_id, since_ms, meta, events):

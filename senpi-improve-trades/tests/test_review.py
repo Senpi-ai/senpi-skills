@@ -1086,6 +1086,18 @@ def test_a_good_read_with_no_exit_match_still_computes_the_streams(tmp_path, mon
     assert "_telemetry_read" not in res["meta"]
 
 
+def test_only_an_entries_list_counts_as_a_good_read(monkeypatch):
+    import subprocess as _sp
+    monkeypatch.delenv("SENPI_EVENTS_FIXTURE", raising=False)
+    for answer, good in (({"entries": []}, True), ({"ok": True}, False), ({"entries": "x"}, False)):
+        monkeypatch.setattr(review, "_run_grouped",
+                            lambda cmd, timeout, a=answer: _sp.CompletedProcess(cmd, 0, json.dumps(a), ""))
+        meta = {}
+        assert review._fetch_events("rt-1", NOW_MS, meta) == []
+        assert meta.get("_telemetry_read", False) is good, answer
+        assert bool(meta.get("warnings")) is not good, answer
+
+
 def test_a_10x_unknown_method_on_stdout_stops_further_event_calls():
     import subprocess as _sp
     env = json.dumps({"ok": False, "error": {"type": "gateway_request_error", "message": "unknown method: senpi.getEvents"}})
