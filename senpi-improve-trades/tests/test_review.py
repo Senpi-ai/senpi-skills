@@ -1018,10 +1018,14 @@ def test_a_busy_ring_still_labels_the_exits(tmp_path, monkeypatch):
     review.step_timing(_fresh_client(), window_days=WINDOW_DAYS, want_market=True, state_path=sp, now_ms=NOW_MS)
     stepped = review.step_telemetry(_fresh_client(), window_days=WINDOW_DAYS, want_market=True,
                                     state_path=sp, now_ms=NOW_MS)
-    for trades in (_result()["trades"], stepped["trades"]):
-        by = {t["asset"]: t["exit_reason"] for t in trades}
+    for res in (_result(), stepped):
+        by = {t["asset"]: t["exit_reason"] for t in res["trades"]}
         assert (by["SOL"]["terminal"], by["SOL"]["source"]) == ("tier_breach", "telemetry")   # dsl.closed
         assert (by["ETH"]["terminal"], by["ETH"]["source"]) == ("max_retrace", "telemetry")   # position.closed
+        # the leak / blocked / fill counts came from the newest EVENTS_PULL only: a sample, said so
+        assert res["meta"]["telemetry_source"] == "partial"
+        assert any("leaks, blocked signals and fills count only" in w for w in res["meta"]["warnings"])
+        assert "_telemetry_capped" not in res["meta"]
 
 
 def test_a_short_pull_makes_no_by_name_read(monkeypatch):
@@ -1107,6 +1111,22 @@ def test_a_malformed_events_fixture_is_not_a_good_read(tmp_path, monkeypatch):
         assert review._fetch_events("rt-1", NOW_MS, meta) == []
         assert meta.get("_telemetry_read", False) is good, root
         assert bool(meta.get("warnings")) is not good, root
+
+
+def test_one_orderless_close_labels_one_trade():
+    """Two ETH closes 60 s apart and ONE orderless dsl.closed at the first: only the nearer trade takes it, so
+    the second keeps its exact ratchet match. An exact order-id claim beats a time claim."""
+    dsl = {"name": "dsl.closed", "ts": NOW_MS, "attrs": {"senpi.asset": "ETH", "senpi.dsl.close_reason": "tier_breach"}}
+    pos = {"name": "position.closed", "ts": NOW_MS + 30_000,
+           "attrs": {"senpi.asset": "BTC", "senpi.order.id": "D", "senpi.position.close_reason": "max_retrace"}}
+    by_oid, by_asset = review._index_exit_events([dsl, dict(dsl), pos])      # the same close read twice
+    a = {"asset": "ETH", "close_time": NOW_MS + 5_000, "closed_order_id": "A"}
+    b = {"asset": "ETH", "close_time": NOW_MS + 60_000, "closed_order_id": "B"}
+    c = {"asset": "BTC", "close_time": NOW_MS + 30_000, "closed_order_id": None}
+    d = {"asset": "BTC", "close_time": NOW_MS + 90_000, "closed_order_id": "D"}
+    got = review._match_exit_events([b, a, c, d], by_oid, by_asset)
+    assert [g is not None for g in got] == [False, True, False, True]
+    assert got[1]["name"] == "dsl.closed" and got[3] is pos
 
 
 def test_a_10x_unknown_method_on_stdout_stops_further_event_calls():

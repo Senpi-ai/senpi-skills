@@ -280,7 +280,7 @@ def test_an_asset_over_the_cap_is_flagged():
     meta = {}
     recs = review._load_ratchet_records(_DslEngine(rows), {"strategy_id": "s", "wallet": HYPE_WALLET}, meta, trades)
     assert review._exit_reason_for(trades[0], recs)["terminal"] == "UNKNOWN"     # row 0 is past both pages
-    assert any("HYPE" in w and "more than 100 rows" in w for w in meta["warnings"])
+    assert any("HYPE" in w and "reached the 100-row limit" in w for w in meta["warnings"])
 
 
 def test_review_run_reads_the_older_rows(monkeypatch):
@@ -319,3 +319,28 @@ def test_a_row_added_between_the_reads_does_not_drop_a_row_the_first_page_had():
     recs = review._load_ratchet_records(_Growing(rows), {"strategy_id": "s", "wallet": HYPE_WALLET}, {}, [trade])
     assert review._match_ratchet_record(trade, recs)["id"] == "dsl-000"
     assert len(recs["ETH"]) == 101 and len({r["id"] for r in recs["ETH"]}) == 101
+
+
+def test_a_trade_with_no_open_time_is_read_again():
+    engine = _DslEngine([ETH_ROW] + BTC_ROWS)
+    trade = {"asset": "ETH", "direction": "long", "open_time": None, "close_time": T + 200 * HOUR,
+             "closed_order_id": None}
+    review._load_ratchet_records(engine, {"strategy_id": "s", "wallet": HYPE_WALLET}, {}, [trade])
+    assert [kw.get("asset") for _, kw in engine.calls] == [None, "ETH"]
+
+
+def test_the_first_failed_asset_read_stops_the_rest():
+    class _Slow(_DslEngine):
+        def mcp_call(self, tool, timeout=12, **kw):
+            if kw.get("asset"):
+                self.calls.append((tool, kw))
+                raise TimeoutError("timed out")
+            return super().mcp_call(tool, timeout, **kw)
+
+    rows = [_row(i + 1, "BTC", T + (i + 2) * HOUR, T + (i + 2) * HOUR + 600_000) for i in range(100)]
+    engine = _Slow(rows)
+    trades = [_trade(a, T, T + HOUR) for a in ("ETH", "SOL", "AVAX")]
+    meta = {}
+    review._load_ratchet_records(engine, {"strategy_id": "s", "wallet": HYPE_WALLET}, meta, trades)
+    assert [kw.get("asset") for _, kw in engine.calls] == [None, "ETH"]      # one timeout, not three
+    assert any("not read again: ETH, SOL, AVAX" in w for w in meta["warnings"])
