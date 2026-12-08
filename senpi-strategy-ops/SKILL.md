@@ -10,8 +10,7 @@ description: >-
   "is it broken or just no signal?" (→ health + lastAliveAt; a tail of events.jsonl lists only errors, never ok ticks),
   A STRATEGY IS A PACKAGE, NEVER A SKILL: "install/reinstall <name>" is
   `deploy.py create <id>` here — never `openclaw skills install`, never clawhub, and
-  never a GitHub user or repo named after the strategy. A package missing from disk is
-  normal (it was closed, or never fetched) and `deploy.py` fetches it by id.
+  never a GitHub user or repo named after the strategy.
   "are my positions protected? / do they have a stop-loss (DSL)?",
   "close/uninstall polar", "pause polar" / "stop new trades" / "stop opening positions" (→ watch-only, decision_mode: none; never the MCP strategy_pause),
   "close my trades / positions" (→ strategy_close_positions, coins named; not close.py) — and for teardown:
@@ -28,17 +27,18 @@ description: >-
   what the template does, how it is set, the two levers worth shifting — all in
   bullets and plain words, never a config key — and its name: every template deploys
   as the user's own fork, named after their Senpi username (`deploy.py create <template>` → `ignas-phalanx`,
-  spoken as "Ignas's Phalanx"; `--name` for their own words), as-is or with levers moved. The id (spider, polar, kodiak) is the package folder. NOT for choosing WHICH strategy
+  spoken as "Ignas's Phalanx"; `--name` for their own words), as-is or with levers moved. NOT for choosing WHICH strategy
   (senpi-strategy-discover) or authoring / editing the strategy files themselves, nor for a user who
   wants their own (senpi-strategy-author).
   ONE SIMULATION OR SEVERAL: relay `deploy.py plan` as given (budget choices only from its
   `--budget-choices`); no start (batch, `create`, fork) before "yes", "simulate", "go" or a tapped
   budget ("your call" is not one); then one `deploy.py start-plan --user-said-yes` starts what it quoted.
+  "Just timing noise?" → offer identical copies of the control (`<control>-copy-2|-|...`): their spread is the noise a winner must beat.
   "make my simulation private"; "keep my simulations private"; "make my simulation public"; "Fork simulation <id>".
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.71"
+  version: "3.43.72"
   platform: senpi
   exchange: hyperliquid
   requires:
