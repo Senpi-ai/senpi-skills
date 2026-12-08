@@ -1013,7 +1013,9 @@ def _fetch_events(runtime_id, since_ms, meta, name=None):
         try:
             with open(fixture) as fh:
                 data = json.load(fh)
-            entries = data.get(str(runtime_id), []) if isinstance(data, dict) else []
+            entries = data.get(str(runtime_id), []) if isinstance(data, dict) else None
+            if not isinstance(entries, list):
+                raise ValueError("not {runtime_id: [entries]}")
             # the runtime's readEvents: name and since filters, then the newest EVENTS_PULL, oldest first
             kept = [e for e in entries if isinstance(e, dict) and (not name or e.get("name") == name)
                     and (since_ms is None or (_num(e.get("ts")) or 0) >= since_ms)]

@@ -1098,6 +1098,17 @@ def test_only_an_entries_list_counts_as_a_good_read(monkeypatch):
         assert bool(meta.get("warnings")) is not good, answer
 
 
+def test_a_malformed_events_fixture_is_not_a_good_read(tmp_path, monkeypatch):
+    path = tmp_path / "ring.json"
+    for root, good in (({"rt-1": []}, True), ({}, True), ([], False), ({"rt-1": None}, False)):
+        path.write_text(json.dumps(root))
+        monkeypatch.setenv("SENPI_EVENTS_FIXTURE", str(path))
+        meta = {}
+        assert review._fetch_events("rt-1", NOW_MS, meta) == []
+        assert meta.get("_telemetry_read", False) is good, root
+        assert bool(meta.get("warnings")) is not good, root
+
+
 def test_a_10x_unknown_method_on_stdout_stops_further_event_calls():
     import subprocess as _sp
     env = json.dumps({"ok": False, "error": {"type": "gateway_request_error", "message": "unknown method: senpi.getEvents"}})
