@@ -67,7 +67,7 @@ class OnePlanFitsTheCredits(unittest.TestCase):
 
     def _main(self, *argv, credits=None):
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(deploy, "_credits_balance", lambda: credits), \
+        with mock.patch.object(deploy, "_credits_now", lambda: (credits, None)), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 deploy._main(["deploy.py", *argv])
