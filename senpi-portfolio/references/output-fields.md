@@ -193,7 +193,7 @@ engine always produced). Prefer the **steps** above for a full read (they stream
 
 ## Simulation list questions (`simulation_list`, `simulation_counts`)
 
-One `simulation_list` call answers a list question. Page by `cursor` until `next_cursor` is null before saying "all".
+One `simulation_list` call answers a list question. Read every page (`cursor` = `next_cursor` until it is null), then answer: page 1 is not all of them.
 
 | Question | Read |
 |---|---|

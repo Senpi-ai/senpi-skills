@@ -44,7 +44,7 @@ STOP_ROE = RUNTIME["exit"]["dsl_preset"]["phase1"]["max_loss_pct"]
 def test_the_sizing_is_flat_and_the_cost_of_a_stop_is_pinned():
     tiers = SIGNALS["inputs"]["leverageTiers"]
     assert [t[2] for t in tiers] == [80], "sizing is meant to be FLAT 80% above the floor"
-    assert SIGNALS["inputs"]["marginPct"] == 80, "the fallback must match the single tier"
+    assert SIGNALS["inputs"]["marginPct"] == 80, "the size setting must match the single tier"
     cost = 80 / 100 * STOP_ROE
     assert abs(cost - 12.0) < 0.01, (
         f"one stop now costs {cost:.1f}% of the account, not 12% — the card, the manifest "

@@ -74,6 +74,11 @@ scanners:
       # it falls back to the top candidate with a warning rather than skipping the tick.
       minLeverage: 0
       minScore: 15
+      # THE SIZE SETTING. The tiers in leverageTiers are written for the marginPct recorded in
+      # tiersWrittenFor, and the scanner sizes every tier by marginPct / that value (capped at
+      # 100): the shipped value opens each tier as written, a variation that changes marginPct
+      # moves them all. tiersWrittenFor is not a setting; change it only when you rewrite the tiers.
+      tiersWrittenFor: { marginPct: 90 }
       # 90 flat — see the header for the arithmetic.
       marginPct: 90
       maxPositions: 1                      # "one amazing trade per day"

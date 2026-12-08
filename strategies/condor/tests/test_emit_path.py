@@ -85,9 +85,9 @@ class _State:
     def append(self, d): self._l.append(d)
 
 
-def _run():
+def _run(**settings):
     ctx = type("C", (), {"senpi_mcp": _MCP(), "wallet": "0xw", "state": _State()})()
-    return scan.scan(dict(INPUTS), ctx)
+    return scan.scan({**INPUTS, **settings}, ctx)
 
 
 def test_a_qualifying_candidate_emits_without_raising():
@@ -96,6 +96,14 @@ def test_a_qualifying_candidate_emits_without_raising():
     assert out, "no signal emitted from a board + cohort that should qualify"
     assert out[0]["asset"] in ("BTC", "ETH")
     assert out[0]["direction"] == "LONG"
+
+
+def test_a_size_variation_changes_the_margin_the_signal_carries():
+    """marginPct is the one size setting a variation can change. It used to reach no signal: the
+    score tier replaced it, so two runs at different sizes opened the same position."""
+    base, bigger = _run()[0], _run(marginPct=INPUTS["marginPct"] * 1.5)[0]
+    assert bigger["asset"] == base["asset"]
+    assert bigger["marginPct"] == round(base["marginPct"] * 1.5, 4)
 
 
 def test_every_emitted_key_is_declared_in_the_signal_schema():

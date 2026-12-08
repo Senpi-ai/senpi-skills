@@ -109,6 +109,27 @@ def _held_brentoil(ctx, wallet):
     return account_value, held
 
 
+def _scaled_margin(tier_margin, inputs):
+    """A tier's margin PERCENT, sized by the `marginPct` setting. The tiers are written for the
+    marginPct recorded in `tiersWrittenFor`, and each is emitted times (marginPct / that value),
+    capped at 100: the shipped value emits every tier as written and a variation that changes
+    marginPct moves them all. A marginPct that is not a percent in (0, 100], a recorded value
+    outside [1, 100], or a recipe with no `tiersWrittenFor`, emits the tier as written."""
+    try:
+        setting = float(inputs["marginPct"])
+        written_for = float(inputs["tiersWrittenFor"]["marginPct"])
+        scaled = tier_margin * setting / written_for
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return tier_margin
+    # A NaN fails every comparison, so a setting, recorded value or tier that is not a finite
+    # number falls through to the tier as written and can never become a full-size signal. A
+    # recorded value under 1 is a pasted fraction: it would size every tier a hundred times over.
+    if setting == written_for or not (0 < setting <= 100 and 1 <= written_for <= 100
+                                      and 0 < scaled < float("inf")):
+        return tier_margin
+    return round(min(100.0, scaled), 4)
+
+
 def scan(inputs, ctx):
     asset = (inputs.get("asset", "xyz:BRENTOIL") or "xyz:BRENTOIL")
     dex = _dex_for(asset, inputs)
@@ -187,7 +208,7 @@ def scan(inputs, ctx):
                 leverage = scoring.compute_leverage(score, tiers, max_leverage)
                 # v2 sizingTiers carry marginPct as a FRACTION (0.20/0.25/0.30);
                 # Runtime 3.0 wants a PERCENT in (0,100], so *100 -> 20/25/30.
-                margin_pct = round(float(tier.get("marginPct", 0.20)) * 100, 2)
+                margin_pct = _scaled_margin(round(float(tier.get("marginPct", 0.20)) * 100, 2), inputs)
                 tier_label = str(tier.get("label", ""))
                 if leverage <= 0 or margin_pct <= 0:
                     result = {"ts": now, "asset": asset, "emitted": False, "gate": "sizing_unresolved",

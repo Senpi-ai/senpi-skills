@@ -57,10 +57,15 @@ scanners:
       # green, which no stop placement fixes. Fees were 57% of gross over the same set.
       # The 6 band below the floor is now UNREACHABLE. Kept deliberately: it records the author's
       # calibration and comes back if an experiment lowers the floor again.
-      # 17.5 — the SMALLEST reachable tier margin, and a fallback only: every tier above
-      # carries its own marginPct. It is kept at the smallest because min_budget reads
-      # marginPctBase from an explicit allowlist and cannot see the third tier element,
-      # so a higher value here under-computes the minimum budget.
+      # THE SIZE SETTING. The tiers in leverageTiers are written for the marginPctBase recorded in
+      # tiersWrittenFor, and the scanner sizes every tier by marginPctBase / that value (capped
+      # at 100): the shipped value opens each tier as written, a variation that changes
+      # marginPctBase moves them all. tiersWrittenFor is not a setting; change it only when you
+      # rewrite the tiers.
+      # 17.5 — the SMALLEST reachable tier margin, because min_budget reads marginPctBase from an
+      # explicit allowlist and cannot see the third tier element, so a higher value here
+      # under-computes the minimum budget.
+      tiersWrittenFor: { marginPctBase: 17.5 }
       marginPctBase: 17.5
       # ── leverage tiers (conviction-scaled) — verbatim from v2 config ──
       # [min_score, leverage, marginPct]. Leverage FLATTENED to 10x and conviction scaled

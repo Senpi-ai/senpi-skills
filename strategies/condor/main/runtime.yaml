@@ -51,6 +51,11 @@ scanners:
       # green, which no stop placement fixes. Fees were 57% of gross over the same set.
       # The 11 band below the floor is now UNREACHABLE. Kept deliberately: it records the author's
       # calibration and comes back if an experiment lowers the floor again.
+      # THE SIZE SETTING. The tiers in leverageTiers are written for the marginPct recorded in
+      # tiersWrittenFor, and the scanner sizes every tier by marginPct / that value (capped at
+      # 100): the shipped value opens each tier as written, a variation that changes marginPct
+      # moves them all. tiersWrittenFor is not a setting; change it only when you rewrite the tiers.
+      tiersWrittenFor: { marginPct: 20 }
       marginPct: 20                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable.
                                            # Was 50: at 10x that is 5x the account in one position,
                                            # so the -15% ROE stop would cost 7.5% of equity per
