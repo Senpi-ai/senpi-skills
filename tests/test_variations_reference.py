@@ -40,6 +40,15 @@ def test_a_proposed_test_of_a_catalog_strategy_passes_the_control():
     assert row in _read("senpi-strategy-author/references/variations.md")
 
 
+def test_only_a_test_the_user_did_not_ask_for_offers_live():
+    # A user who asked for simulations has chosen them: asked "simulate first, or live?" again, it
+    # reads as not being listened to. The plan asks only to start unless the agent passes --or-live,
+    # and both skills that run plan say when.
+    assert '"--or-live"' in _read("senpi-strategy-ops/scripts/deploy.py")
+    for skill in ("senpi-strategy-author/SKILL.md", "senpi-strategy-ops/SKILL.md"):
+        assert "`--or-live`" in _read(skill), skill
+
+
 def test_a_catalog_pick_simulated_first_gets_the_test_not_one_simulation():
     # A catalog pick goes from discover to ops without the author skill, so the rule sits on that path:
     # one sentence in discover, ops Step 0.75, and the note plan prints (pinned in ops' own plan tests),
