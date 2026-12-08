@@ -3216,7 +3216,9 @@ def parse_plan_variant(text):
         return {"label": label, "settings": {}, "tests": tests, "trades": trades, "design": True}
     if label.lower() in _PLAN_UNCHANGED_LABELS:
         raise PlanInputError(f"--variant {text!r}: the design as it is is simulation 1: name it "
-                             f"'{label}|-|the strategy as it is'; each other variation changes something from it")
+                             f"'{label}|-|the strategy as it is'; each other variation changes something from it. An "
+                             f"identical copy of it, to measure run-to-run noise, is one more row written the same "
+                             f"way with its own label, e.g. '{label}-copy-2|-|identical copy'")
     settings = {}
     for one in setting.split(";"):
         key, sep, raw = one.partition("=")
@@ -3228,6 +3230,25 @@ def parse_plan_variant(text):
             raise PlanInputError(f"--variant {text!r}: {key} is set twice")
         settings[key] = _plan_value(raw)
     return {"label": label, "settings": settings, "tests": tests, "trades": trades, "design": False}
+
+
+def _copy_words(design_label, n=1, running=False):
+    """What an identical copy of the design row is for, as a plan row says it."""
+    of = f"your running {design_label}" if running else design_label
+    if n == 1:
+        return f"identical copy of {of}, measures run-to-run noise"
+    return f"identical copies of {of}, measure run-to-run noise"
+
+
+def _plan_versions_words(variants, of=None):
+    """"4 variations", "2 identical copies" or "4 variations and 2 identical copies", each copy counted
+    apart from the variations; `of` names what the copies copy."""
+    nc = sum(bool(v.get("copy_of")) for v in variants)
+    nv = len(variants) - nc
+    words = [f"{nv} variation{'s' * (nv != 1)}"] if nv else []
+    if nc:
+        words.append(f"{nc} identical cop{'y' if nc == 1 else 'ies'}" + (f" of {of}" if of else ""))
+    return " and ".join(words)
 
 
 def _plan_settings_shown(settings):
@@ -3616,17 +3637,18 @@ def _plan_what(keys, members):
     return "/".join(keys) + ": " + ", ".join("/".join(t) for t in tuples)
 
 
-def _plan_group_lines(rows, money):
-    """One line per group of variations that change the same settings at the same pace. `rows` =
-    [(variant, credits an hour, pace)]; `money` is the budget each starts with, or None when the plan
-    offers choices."""
+def _plan_group_lines(rows, money, running=False):
+    """One line per group of variations that change the same settings at the same pace, and one for the
+    identical copies of the design at a pace. `rows` = [(variant, credits an hour, pace)]; `money` is the
+    budget each starts with, or None when the plan offers choices."""
     groups = {}
     for v, credits, pace in rows:
-        groups.setdefault((tuple(sorted(v["settings"])), pace), []).append((v, credits, pace))
+        groups.setdefault((v.get("copy_of"), tuple(sorted(v["settings"])), pace), []).append((v, credits, pace))
     out = []
-    for (keys, pace), members in groups.items():
+    for (copy_of, keys, pace), members in groups.items():
         n = len(members)
-        bits = [_plan_what(keys, members), f"{n} version{'s' * (n != 1)}"]
+        what = _copy_words(copy_of, n, running) if copy_of else _plan_what(keys, members)
+        bits = [what, f"{n} version{'s' * (n != 1)}"]
         if pace:
             bits.append(f"trades {pace}")
         if money:
@@ -3674,14 +3696,20 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
         variants = []
         lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(what, v.get('trades') or trades, 0, v.get('budgetUsd'))}"]
     elif variants:
-        head = (f"Test plan for {name}, on virtual money (nothing real moves): {len(variants)} variations of your "
-                f"running {name} simulation, which keeps running as it is." if running else
+        head = (f"Test plan for {name}, on virtual money (nothing real moves): {_plan_versions_words(variants)} of "
+                f"your running {name} simulation, which keeps running as it is." if running else
                 f"Test plan for {name}, on virtual money (nothing real moves):")
         if shown:
             # The count says the design row is one of them, so a quote relayed without row 1 reads short.
-            asked = (f"{len(variants)} variation{'s' if len(variants) != 1 else ''} plus {design_label}, the "
-                     f"strategy as it is" if design_label else
-                     f"the {len(variants)} you asked for plus the strategy as it is (1.)")
+            copies = sum(bool(v.get("copy_of")) for v in variants)
+            if not design_label:
+                asked = f"the {len(variants)} you asked for plus the strategy as it is (1.)"
+            elif copies == len(variants):
+                asked = f"{design_label}, the strategy as it is, plus {_plan_versions_words(variants)} of it"
+            elif copies:
+                asked = f"{_plan_versions_words(variants, design_label)}, plus {design_label}, the strategy as it is"
+            else:
+                asked = f"{_plan_versions_words(variants)} plus {design_label}, the strategy as it is"
             head += f" {len(variants) + 1} versions: {asked}."
         elif not running:
             head += (f" the {len(variants)} versions you asked for; the strategy as it is is not one of them "
@@ -3698,10 +3726,11 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
             lines += _plan_group_lines(
                 [(v, quotes[one][0][i - first + off] if one is not None else None,
                   v.get("trades") or trades) for i, v in enumerate(variants, start=first)],
-                _plan_money(one) if one is not None else None)
+                _plan_money(one) if one is not None else None, running)
             listed = []
         for i, v in enumerate(listed, start=first):
-            what = f"{v['tests']} ({_plan_settings_shown(v['settings'])})"
+            what = (_copy_words(v["copy_of"], running=running) if v.get("copy_of") else
+                    f"{v['tests']} ({_plan_settings_shown(v['settings'])})")
             lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + off, v.get('budgetUsd'))}")
     else:
         lines = [f"Simulation of {name}, on virtual money (nothing real moves): {facts(design, trades, 0)}"]
@@ -3775,8 +3804,10 @@ def _cmd_plan(a):
                 raise PlanInputError(f"each variation needs its own label: {v['label']} is used twice")
             seen.add(v["label"].lower())
         designs = [v["label"] for v in variants if v["design"]]
-        if len(designs) > 1:
-            raise PlanInputError(f"{', '.join(designs)} are each the strategy as it is: a plan has one design row")
+        # The first design row is the design; each further one is an identical copy of it, a row of its own.
+        variants = [v if not v["design"] or v["label"] == designs[0] else
+                    {**v, "design": False, "copy_of": designs[0], "tests": _copy_words(designs[0])}
+                    for v in variants]
         variants = [v for v in variants if not v["design"]]
         design_label = designs[0] if designs and variants else None
         if len(variants) > PLAN_MAX_VARIATIONS and _plan_source_is_local(a.package):
@@ -3799,7 +3830,10 @@ def _cmd_plan(a):
                                  f"a replacement is one simulation for each one it replaces. Give one --replaces "
                                  f"per --variant, in the same order, each the running simulation that version "
                                  f"replaces (a change to both books is two --variant lines, each with its own "
-                                 f"book's --replaces)")
+                                 f"book's --replaces)" + (
+                                     ". The strategy as it is and any identical copy of it are new simulations, "
+                                     "never replacements: plan them in a plan with no --replaces"
+                                     if design_label else ""))
         if len(a.replaces) > 1 and a.budget_choices is not None:
             raise PlanInputError("each replacement keeps the budget of the simulation it replaces: pass --budget "
                                  "only when the user named one, never --budget-choices")
@@ -3811,7 +3845,7 @@ def _cmd_plan(a):
                 if have is _MISSING:
                     unread.append((v["label"], key, value))
                 elif _same_value(have, value) and not a.replaces:
-                    raise PlanInputError(_design_value_refusal(v["label"], key, value))
+                    raise PlanInputError(_design_value_refusal(v["label"], key, value, design_label))
                 else:
                     split = _books_split_refusal(v["label"], key, value, _disk_book_values(a.package, key))
                     if split:
@@ -3863,8 +3897,8 @@ def _cmd_plan(a):
     listed = {}
     for label, key, value in unread:
         have = _listed_design_value(a.package, key, listed)
-        refusal = (_design_value_refusal(label, key, value) if have is not _MISSING and _same_value(have, value)
-                   and not a.replaces
+        refusal = (_design_value_refusal(label, key, value, design_label)
+                   if have is not _MISSING and _same_value(have, value) and not a.replaces
                    else _books_split_refusal(label, key, value, _listed_book_values(a.package, key, listed)))
         if refusal:
             print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
@@ -4067,7 +4101,11 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     lone = not (variants or design_label or local or replaces or a.forked_from)
     print("\n" + (PLAN_ONE_NOTE.format(ref=shlex.quote(a.package)) if lone else "")
           + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from), file=sys.stderr)
-    if running:
+    if running and any(v.get("copy_of") for v in variants):
+        print("The strategy as it is already runs as a simulation, so this plan starts only the rows it lists "
+              "beside it: the variations and the identical copies of it. Never start the strategy as it is "
+              "again for this plan beyond those copies.", file=sys.stderr)
+    elif running:
         print("The strategy as it is already runs as a simulation, so this plan starts only the variations "
               "beside it. Never start the strategy as it is again for this plan.", file=sys.stderr)
     elif not with_design:
@@ -4907,10 +4945,13 @@ def _full_setting_keys(ref, variant):
     return out
 
 
-def _design_value_refusal(label, key, value):
+def _design_value_refusal(label, key, value, design_label=None):
     return (f"--variant {label}: {key} = {value!r} is already the design's own value, so it changes nothing. If "
             f"the user asked for the strategy as it is, that is the design row: '{label}|-|the strategy as it "
-            f"is'; else leave that setting out; never change another setting to make it differ")
+            f"is'; else leave that setting out; never change another setting to make it differ. If they want an "
+            f"identical copy of the strategy to measure run-to-run noise, add "
+            f"'{design_label or label}-copy-2|-|identical copy' as one more row; never set a key to the design's "
+            f"own value to make a copy")
 
 
 def _listed_design_value(ref, key, cache):
