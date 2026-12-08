@@ -29,6 +29,8 @@ BATCH = "senpi.simulations.startBatch"
 START = "senpi.deploy.startSimulation"
 HEALTH = "senpi.getHealthStatus"
 QUESTION = "Simulate these first, or take it live as it is now?"
+LIVE_COST = "Cost: $0.00 to run live. A live strategy uses no credits."
+CODE_OFFER = "To read the code first, ask to see it: you get every file."
 CAPABILITIES = {"simulationYesGate": True, "simulationBatchPackageDir": True}
 
 
@@ -170,8 +172,7 @@ class Plan(unittest.TestCase):
         self.assertTrue(lines[2].startswith("2. wider-stop: a looser stop"))
         self.assertTrue(lines[2].endswith(" · trades a few times a week · $1,000 · 10 credits an hour"))
         self.assertEqual(lines[3], "All 2: 20 credits an hour (480 a day). Nothing has started.")
-        self.assertEqual(lines[4], QUESTION)
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[4:], [LIVE_COST, QUESTION])
 
     def test_a_variation_can_name_how_often_it_trades(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "a few times a week",
@@ -242,8 +243,7 @@ class Plan(unittest.TestCase):
                                    "stop · trades a few times a week")
         self.assertEqual(lines[1], "Budget: $100 (10 credits an hour, 240 a day) · $1,000 (10 credits an hour, "
                                    "240 a day). Nothing starts until you pick one.")
-        self.assertEqual(lines[2], "Which budget?")
-        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[2:], [LIVE_COST, "Which budget?"])
         self.assertEqual([v["settings"] for m, p in self.calls if m == BATCH for v in p["variants"]], [{}, {}])
 
     def test_one_simulation_at_the_default_budget_asks_to_start(self):
@@ -434,7 +434,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(lines[0], "Simulation of hawk, on virtual money (nothing real moves): stop4: a 4% stop "
                                    "(exit.dsl_preset.phase1.max_loss_pct = 4) · $1,000 · 10 credits an hour (240 a day). "
                                    "Nothing has started.")
-        self.assertEqual(lines[1], "Start it?")
+        self.assertEqual(lines[1:], [LIVE_COST, "Start it?"])
         [quote] = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([v["settings"] for v in quote["variants"]], [{"exit.dsl_preset.phase1.max_loss_pct": 4}])
 
@@ -471,8 +471,7 @@ class Plan(unittest.TestCase):
                                    "10 credits an hour each")
         self.assertEqual(lines[2], "All 20: 200 credits an hour (4800 a day). Nothing has started.")
         self.assertEqual(lines[3], "They start together after one yes, in 4 batches of up to 5.")
-        self.assertEqual(lines[4], QUESTION)
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[4:], [LIVE_COST, QUESTION])
 
     @SMALL_BATCHES
     def test_twenty_variations_and_the_design_are_one_plan_quoted_in_five_batches(self):
@@ -492,8 +491,7 @@ class Plan(unittest.TestCase):
                                    "10 credits an hour each")
         self.assertEqual(lines[3], "All 21: 210 credits an hour (5040 a day). Nothing has started.")
         self.assertEqual(lines[4], "They start together after one yes, in 5 batches of up to 5.")
-        self.assertEqual(lines[5], QUESTION)
-        self.assertEqual(len(lines), 6)
+        self.assertEqual(lines[5:], [LIVE_COST, QUESTION])
 
     def _variants(self, n, key="exit.stop", start=4):
         return [x for i in range(n) for x in ("--variant", f"v{i + 1}|{key}={start + i}|stop {start + i}")]
@@ -502,7 +500,7 @@ class Plan(unittest.TestCase):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(5))
         self.assertEqual(code, 0, err)
         lines = out.strip().splitlines()
-        self.assertEqual(len(lines), 8)     # head + 5 rows + total + question
+        self.assertEqual(len(lines), 9)     # head + 5 rows + total + live cost + question
         self.assertEqual(lines[5], "5. v5: stop 8 (exit.stop = 8) · trades t · $1,000 · 10 credits an hour")
         self.assertFalse(any(ln.startswith("- ") for ln in lines))
 
@@ -775,6 +773,15 @@ class Plan(unittest.TestCase):
         self.assertIn("Test plan for dip-gift, on virtual money", out)
         self.assertIn("All 3: 30 credits an hour (720 a day).", out)
         self.assertEqual(out.strip().splitlines()[-1], QUESTION)
+
+    def test_only_a_plan_of_the_users_own_package_offers_its_code(self):
+        pkg = _write_pkg(self.root)
+        _, out, err = self._run(str(pkg), "--design", "d", "--trades", "t", *self.VARIANTS)
+        self.assertEqual(out.strip().splitlines()[-3:], [CODE_OFFER, LIVE_COST, QUESTION])
+        self.assertIn(f"An ask to see the code is not a yes: show every file of {pkg} in full", err)
+        _, out, err = self._catalog()
+        self.assertNotIn(CODE_OFFER, out)
+        self.assertNotIn("An ask to see the code", err)
 
     def _two_book_quote(self):
         self.start = _answer("ok", {"dryRun": True, "budgetUsd": 1000, "creditsPerHour": 20, "creditsPerDay": 480,
@@ -1589,8 +1596,7 @@ class ACatalogPlanStartsOnlyWhatWasAsked(unittest.TestCase):
         self.assertEqual(lines[1], "- exit.stop 4–9 in steps of 1 · 6 versions · trades t · $1,000 each · "
                                    "10 credits an hour each")
         self.assertEqual(lines[2], "All 6: 60 credits an hour (1440 a day). Nothing has started.")
-        self.assertEqual(lines[3], QUESTION)
-        self.assertEqual(len(lines), 4)
+        self.assertEqual(lines[3:], [LIVE_COST, QUESTION])
         self.assertIn(self.NOT_IN_PLAN, err)
 
     def test_a_design_row_the_user_asked_for_is_quoted_first(self):
@@ -2145,7 +2151,7 @@ class FirstBatchWords(unittest.TestCase):
         self.assertEqual(lines[3], "All 2: 20 credits an hour (480 a day). Nothing has started.")
         self.assertEqual(lines[4], "Your 6,000 credits last about 300 hours at 20 credits an hour for everything "
                                    "you run, once these start.")
-        self.assertEqual(lines[5], QUESTION)
+        self.assertEqual(lines[5:], [LIVE_COST, QUESTION])
 
     def test_the_hours_count_what_already_runs(self):
         self.batch = lambda params: {**_batch_quote(params), "payload": {

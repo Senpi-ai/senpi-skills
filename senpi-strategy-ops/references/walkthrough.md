@@ -134,6 +134,9 @@ budget (`min_budget` is the floor; the catalog card says what the design assumes
 design budget needs the user's explicit yes after hearing what degrades**; the `[W_BUDGET_*]` warn after
 the fact is not that consent.
 
+**The cost to run it**, said beside the fee load in these words: *"Cost: $0.00 to run live."* A live
+strategy uses no credits: credits pay for simulations and for chat.
+
 **"What does it need?" is answered with the calculated minimum — never the $10 wallet floor.** The floor is
 what the *platform* accepts; the calculated minimum is what the *design* needs, and below it the smallest
 slot cannot reach the engine's bumped notional, so the strategy **no-trades**: it funds, it installs, it

@@ -3164,6 +3164,11 @@ def _stop_what_it_replaces(request_id, quiet=False):
 
 
 PLAN_QUESTION = "Simulate these first, or take it live as it is now?"
+# Every plan says what live costs beside what the test costs: a user shown only credits an hour has to guess
+# whether live uses them too.
+PLAN_LIVE_COST = "Cost: $0.00 to run live. A live strategy uses no credits."
+# Only a plan of the user's own package: it asks them to start code they have not been shown.
+PLAN_CODE_OFFER = "To read the code first, ask to see it: you get every file."
 PLAN_BUDGET_USD = 1000.0
 # Matches the runtime's per-batch limit (senpi-trading-runtime MAX_BATCH_SIMULATIONS): one quote and
 # one yes start up to 20 simulations; the user's credits and the box's room decide how many start.
@@ -3746,6 +3751,9 @@ def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=No
            "\"Your call\", \"sounds good\", \"you pick\" and silence are not a yes: recommend simulating and ask "
            "the question again. On \"live\", the live walkthrough takes over; never start a simulation. "
            "A simulation needs no deposit and no funds: never tell them to deposit first.")
+    if local:
+        yes += (f" An ask to see the code is not a yes: show every file of {local} in full, each under its "
+                f"file name, then ask the plan's question again.")
     return yes + "\n" + (f"After the yes: `deploy.py start-plan {shlex.quote(ref)} --user-said-yes` (with "
                          f"`--budget <the one they picked>` when it offered choices), once. It starts exactly what "
                          f"this plan quoted, every row together.")
@@ -4058,6 +4066,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     if short:
         lines.insert(-1, f"These won't all start: your {left:,.0f} credits cover {_fit_words(*short)} for their "
                          f"first hour next to what already runs, and a plan starts all of them or none.")
+    lines[-1:-1] = ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
     print("\n".join(lines))
     if short:
         print(f"Tell the user the line about their credits before you ask. On a yes, start-plan refuses the whole "
