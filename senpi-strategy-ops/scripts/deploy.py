@@ -3914,7 +3914,7 @@ def _cmd_plan(a):
     except (PlanInputError, _fork.ForkError) as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
-    local = _plan_source_is_local(a.package)
+    local =_plan_source_is_local(a.package)
     refusal = _open_plan_refusal(a.package, variants, design_label, budgets, getattr(a, "new_request", False))
     if refusal is not None:
         return refusal
