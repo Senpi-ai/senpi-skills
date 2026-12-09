@@ -308,6 +308,30 @@ class TheDesignRowIsTheUsersStandard(Rig):
         self.assertIn("'Control-copy-2|-|identical copy'", err)
         self.assertEqual(self.calls, [])
 
+    def test_a_copy_without_its_control_is_refused(self):
+        # Review on #1277: rows picked after a shortfall must keep the control beside its copies.
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", "Control-copy-2|-|noise", "--variant", "Control-copy-3|-|noise")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("a copy starts only beside its control", err)
+        self.assertIn("'Control|-|the strategy as it is'", err)
+        self.assertEqual(self._starts(), [])
+
+    def test_a_further_design_row_is_labelled_as_a_copy_of_the_control(self):
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", "Control|-|as it is", "--variant", "Control-copy-2|-|noise",
+                                     "--variant", "again|-|noise")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("'Control-copy-3|-|identical copy'", err)
+
+    def test_a_long_control_label_gets_no_copy_label_over_40_characters(self):
+        long = "C" * 40
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", f"{long}|strategy.default_leverage=5|as it is")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertNotIn(f"{long}-copy-2", err)
+        self.assertIn("needs a control label of 33 characters or fewer", err)
+
     def test_a_copy_cannot_replace_a_running_simulation(self):
         code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t", "--replaces", PARENT,
                                      "--variant", "Control|-|as it is", "--variant", "Control-copy-2|-|noise")
