@@ -4,10 +4,12 @@ its quote, and a simulation that cannot be forked says why. The box reads only t
 of a SKILL.md on its first read, so these rules must sit inside them."""
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 OPS = Path(__file__).resolve().parent.parent
+REPO = OPS.parent
 RAW = (OPS / "SKILL.md").read_text()
 FIRST_READ = 8_000
 HEAD = " ".join(RAW[: RAW.find("\n---\n", 4)].split())
@@ -23,7 +25,7 @@ class TheRulesAreInTheFirstRead(unittest.TestCase):
         self.assertLessEqual(RULE_AT + len(RULE_RAW), FIRST_READ)
 
     def test_the_description_routes_both_asks_here(self):
-        self.assertIn('"hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>".', HEAD)
+        self.assertIn('"hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>";', HEAD)
 
 
 class Publish(unittest.TestCase):
@@ -57,11 +59,78 @@ class Fork(unittest.TestCase):
 
     def test_only_the_yes_starts_it_and_its_status_is_followed(self):
         self.assertIn("After their yes, the same with `--user-said-yes` for `--dry-run`, then "
-                      "`senpi deploy fork-status <requestId>`.", RULE)
+                      "`senpi deploy fork-status <requestId> --json`, every leg.", RULE)
         self.assertLess(RULE.find("--dry-run"), RULE.find("--user-said-yes"))
 
     def test_a_change_asked_for_on_a_fork_is_said_not_applied(self):
         self.assertIn('"… and change X" is not applied: say so.', RULE)
+
+
+class DiscoverList(unittest.TestCase):
+    """A user asked for the top 10 simulations on Discover; with no route the agent said it could not see Discover
+    and listed copy-trading strategies, a live-money product, as "Discover top strategies"."""
+
+    def test_the_description_routes_a_discover_question_here(self):
+        self.assertIn('"Fork simulation <id>"; "top simulations on Discover".', HEAD)
+
+    def test_a_discover_question_reads_the_reference_then_calls_the_public_list_never_copy_trading(self):
+        self.assertIn("read [`references/discover-list.md`](references/discover-list.md), then `simulation_public_list`; "
+                      "never copy-trading strategies.", RULE)
+
+    def test_the_list_rule_sits_before_the_fork_rule(self):
+        self.assertLess(RULE.find("simulation_public_list"), RULE.find("--dry-run"))
+
+    def test_the_reference_gets_direction_paging_and_strategy_rows_right(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("`max_drawdown`, where best (smallest drawdown) is `asc`, so its worst is `desc`", ref)
+        self.assertIn("`next_cursor`", ref)
+        self.assertIn("`median_simulation`", ref)
+        self.assertIn("`asset` is case-sensitive", ref)
+        self.assertIn("`fork_blocked_reason`", ref)
+
+    def test_a_coin_or_strategy_in_the_question_is_sent_as_a_filter(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("A coin in the question (\"top BTC sims\") is `asset`, a catalog strategy is `strategy`: send them, "
+                      "never pick rows out of an unfiltered page yourself.", ref)
+
+    def test_the_reference_carries_the_query_into_every_page(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("call again with the same arguments plus `cursor`", ref)
+        self.assertIn("`CURSOR_MISMATCH`", ref)
+
+    def test_private_rows_keep_their_rank_and_are_never_forked(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("Keep its rank and show its owner and results as private, results only.", ref)
+        self.assertIn("It has no `id`: never read, quote or fork it.", ref)
+        self.assertIn("An `is_you: true` row is the user's own: say so, never offer it as a fork.", ref)
+
+    def test_the_total_is_total_count_never_a_sum_of_the_buckets(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("The total is `total_count` (strategy rows under `group_by` `strategy`).", ref)
+        self.assertIn("Never add `traded` and `never_traded` for a total", ref)
+
+    def test_forks_dedupe_legs_quote_partial_starts_and_report_every_leg(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("Two picked rows whose ids share one `legs` list are one fork: keep one.", ref)
+        self.assertIn("Say each fork starts on its own, so one can start and use credits while another is refused.", ref)
+        self.assertIn("`senpi deploy fork-status <requestId> --json` for each, and report every leg in `rows`", ref)
+        self.assertIn("Read `strategy_list {simulation: true}` for the fork before starting it again.", ref)
+
+
+class TheHeadKeepsBothRules(unittest.TestCase):
+    """The box reads 8,000 characters first and a 5.7 follow-up turn replays only a head and a tail, so the
+    hard-stop answer must sit in the first read and the Step 0.75 header inside the replayed head."""
+
+    def test_the_hard_stop_answer_is_in_the_first_read(self):
+        self.assertLess(RAW.index('"Hard stop?" Yes:'), FIRST_READ)
+
+    def test_step_075_header_is_in_the_replayed_head(self):
+        sys.path.insert(0, str(REPO / "tests" / "context_budget"))
+        import openclaw_measure
+        mode, head, _ = openclaw_measure.replay_57_layout(RAW)
+        header = "**Step 0.75 — the walkthrough (REQUIRED before a live deploy's budget question).**"
+        self.assertEqual(mode, "head+tail")
+        self.assertLessEqual(RAW.index(header) + len(header), head)
 
 
 class VersionBumped(unittest.TestCase):
