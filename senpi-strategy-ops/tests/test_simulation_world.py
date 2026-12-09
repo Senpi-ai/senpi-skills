@@ -443,6 +443,15 @@ class CloseAllMeansAll(_CloseHarness):
         self.assertCountEqual(self.deleted, ["omega-main", "omega-main-simulation"])
         self.assertIn("re-running: close.py --all ", out)
 
+    def test_an_outage_after_confirming_two_names_the_live_count(self):
+        """Confirmed 2, then the simulations went unreadable: refuse, name the 1 live row and N."""
+        self._both()
+        self.mcp.unavailable = True
+        out, code = self._run("--all", "--expect", "2")
+        self.assertEqual(self.mcp.closed, [])
+        self.assertIn("close.py --strategy-id live-1", out)
+        self.assertIn("re-run with --expect 1", out)
+
     def test_a_plain_all_refusal_gives_each_row_its_own_world_flag(self):
         self._both()
         out, code = self._run("--all")
@@ -463,7 +472,7 @@ class CloseAllMeansAll(_CloseHarness):
     def test_unreadable_simulations_still_close_the_live_ones_and_say_the_simulations_were_not_closed(self):
         self._both()
         self.mcp.unavailable = True
-        out, code = self._run("--all", "--expect", "2")  # confirmed before the outage
+        out, code = self._run("--all", "--expect", "1")
         self.assertEqual(code, 2, out)
         self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
         self.assertEqual(self.deleted, ["omega-main"])
@@ -476,7 +485,7 @@ class CloseAllMeansAll(_CloseHarness):
     def test_simulation_writes_off_still_close_the_live_ones_and_stop_no_simulation_runtime(self):
         self._both()
         self.mcp.writes_off = True
-        out, code = self._run("--all", "--expect", "2")  # confirmed before the outage
+        out, code = self._run("--all", "--expect", "1")
         self.assertEqual(code, 2, out)
         self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
         self.assertEqual(self.deleted, ["omega-main"])
