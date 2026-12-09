@@ -94,12 +94,13 @@ class Rig(unittest.TestCase):
         deploy.start_request_ids_supported = lambda log, as_json=False: True
         deploy._sleep = lambda s: None
         self.chats = None
+        self.capabilities = {"simulationYesGate": True, "simulationBatchPackageDir": True}
 
         def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             params = dict(params or {})
             self.calls.append((method, params))
             if method == HEALTH:
-                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True, "simulationBatchPackageDir": True}}})
+                return _answer("ok", {"deploy": {"capabilities": self.capabilities}})
             if method == START and params.get("dryRun") is True:
                 return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": 20,
                                       "creditsPerDay": 480, "creditsPerHourAfter": 20})
@@ -357,6 +358,14 @@ class TheDesignRowIsTheUsersStandard(Rig):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("'Control-copy-2|-|identical copy' as one more row", err)
         self.assertIn("never set a key to the design's own value to make a copy", err)
+
+    def test_start_after_is_an_unknown_argument_and_nothing_is_quoted(self):
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", "Control|-|as it is", "--variant", "Control-copy-2|-|noise",
+                                     "--start-after", "Control-copy-2=15m")
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments: --start-after", err)
+        self.assertEqual([p for m, p in self.calls if m == BATCH], [])
 
 
 class AFork(unittest.TestCase):
