@@ -70,7 +70,7 @@ def _answer(kind, payload=None, message=None):
             "argv": [], "elapsed": 0.1, "transport": None}
 
 
-class TheRuntimeHoldsTheYes(unittest.TestCase):
+class _Box(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -134,6 +134,13 @@ class TheRuntimeHoldsTheYes(unittest.TestCase):
         self.assertEqual(code, 0, err)
         return self._main("start-plan", str(self.pkg), "--user-said-yes")
 
+    def _call(self, **params):
+        body = {"requestId": "r-1", "parentId": "simulation-1", "budgetUsd": 1000, "dryRun": False,
+                "userSaidYes": True, "variants": [{"label": "lev3", "settings": {"leverage": 3}}], **params}
+        return self._main("call", BATCH, "--params", json.dumps(body))
+
+
+class TheRuntimeHoldsTheYes(_Box):
     def test_a_start_right_after_its_plan_goes_to_the_runtime(self):
         code, _out, err = self._plan_then_start()
         self.assertEqual(code, 0, err)
@@ -210,11 +217,6 @@ class TheRuntimeHoldsTheYes(unittest.TestCase):
         self.assertIn(f"in a minute run `deploy.py plan {books}` again", err)
         self.assertEqual(self._starts(), [])
 
-    def _call(self, **params):
-        body = {"requestId": "r-1", "parentId": "simulation-1", "budgetUsd": 1000, "dryRun": False,
-                "userSaidYes": True, "variants": [{"label": "lev3", "settings": {"leverage": 3}}], **params}
-        return self._main("call", BATCH, "--params", json.dumps(body))
-
     def test_a_start_through_call_right_after_its_dry_run_goes_to_the_runtime(self):
         code, _out, err = self._call(requestId="q-1", dryRun=True)
         self.assertEqual(code, 0, err)
@@ -229,6 +231,53 @@ class TheRuntimeHoldsTheYes(unittest.TestCase):
         self.assertIn("[E_QUOTE_NOT_ANSWERED]", err)
         self.assertIn("send the same call again unchanged", err)
         self.assertNotIn('"dryRun": true', err)
+
+
+PLAN_REFUSED = ("[E_SIM_NOT_IN_PLAN] Nothing was started: simulations are not part of the user's plan.")
+
+
+class OneReplyTriesAStartThreeTimes(_Box):
+    def setUp(self):
+        super().setUp()
+        old = os.environ.get(deploy.CHAT_RUN_ENV)
+        self.addCleanup(lambda: os.environ.__setitem__(deploy.CHAT_RUN_ENV, old) if old is not None
+                        else os.environ.pop(deploy.CHAT_RUN_ENV, None))
+        os.environ[deploy.CHAT_RUN_ENV] = "run-1"
+
+    def test_the_third_refused_start_says_stop_and_a_fourth_is_not_sent(self):
+        self.refuse_start = NOT_QUOTED
+        for _ in range(2):
+            code, _out, err = self._plan_then_start()
+            self.assertEqual(code, deploy.EXIT_CODES["refused"])
+            self.assertIn(f"Run `deploy.py plan {self.pkg}` again", err)
+        code, _out, err = self._plan_then_start()
+        self.assertIn("[E_START_NOT_QUOTED]", err)
+        self.assertIn("That was try 3 of 3 in this reply", err)
+        self.assertNotIn(f"Run `deploy.py plan {self.pkg}` again", err)
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("[E_START_TRIES_SPENT] Nothing was sent", err)
+        self.assertEqual(len(self._starts()), 3)
+        code, _out, err = self._call()
+        self.assertIn("[E_START_TRIES_SPENT]", err)
+        self.assertEqual(len(self._starts()), 3)
+
+    def test_the_next_reply_gets_its_own_tries(self):
+        self.refuse_start = UNAVAILABLE
+        for _ in range(3):
+            self._plan_then_start()
+        os.environ[deploy.CHAT_RUN_ENV] = "run-2"
+        self.refuse_start = None
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._starts()), 4)
+
+    def test_a_plan_refusal_is_not_quoted_or_started_again(self):
+        self.refuse_start = PLAN_REFUSED
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("Do not quote it or start it again", err)
+        self.assertNotIn("deploy.py plan", err.split("Next:")[1])
 
 
 class NoBoxSideReplyGate(unittest.TestCase):
