@@ -82,8 +82,8 @@
       "version": "1.3.2"
     },
     "cheetah": {
-      "behaviour": "ad5b6f66960944f9",
-      "version": "1.2.2"
+      "behaviour": "310c650a5c1ef52c",
+      "version": "1.2.3"
     },
     "chimp": {
       "behaviour": "fb57565530b2372c",
@@ -94,8 +94,8 @@
       "version": "1.0.0"
     },
     "condor": {
-      "behaviour": "66dea7fb328ee3bd",
-      "version": "1.5.2"
+      "behaviour": "e996e039646c704e",
+      "version": "1.5.3"
     },
     "condor-concentrated": {
       "behaviour": "dd0b23208571bd5a",
@@ -122,8 +122,8 @@
       "version": "1.2.1"
     },
     "dire": {
-      "behaviour": "a21ec2d82b43a32c",
-      "version": "1.1.1"
+      "behaviour": "e10147be9709df58",
+      "version": "1.1.2"
     },
     "dog": {
       "behaviour": "28b9d12ddadb2134",
@@ -474,8 +474,8 @@
       "version": "1.2.0"
     },
     "raptor": {
-      "behaviour": "05a6ed0154ce1f11",
-      "version": "1.2.2"
+      "behaviour": "aa54fb4ad87d4344",
+      "version": "1.2.3"
     },
     "raven": {
       "behaviour": "762076eaa2663326",
