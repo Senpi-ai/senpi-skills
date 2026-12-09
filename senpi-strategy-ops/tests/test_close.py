@@ -1273,8 +1273,7 @@ class CloseAllNeedsExpect(unittest.TestCase):
         self.assertEqual(self.closed, [])
         self.assertIn("these 23 simulations, so NOTHING was closed", out)
         for r in rows:
-            self.assertIn(f"--strategy-id {r['strategyId']}", out)
-        self.assertIn("close.py --strategy-id <id> --simulation", out)
+            self.assertIn(f"close.py --strategy-id {r['strategyId']} --simulation", out)
         self.assertIn("--replaces", out)
 
     def test_a_wrong_expect_closes_nothing(self):
@@ -1282,6 +1281,20 @@ class CloseAllNeedsExpect(unittest.TestCase):
         out, code = self._run("--all", "--simulation", "--expect", "5")
         self.assertEqual(self.closed, [])
         self.assertIn("--expect 5, but --all would close these 23", out)
+
+    def test_a_retry_after_a_partial_close_closes_the_rest(self):
+        """One of two already closing: the same `--expect 2` must still close the other."""
+        rows = self._sims(2, closing=1)
+        self._run("--all", "--simulation", "--expect", "2")
+        self.assertEqual(self.closed, [rows[1]["strategyId"]])
+
+    def test_a_paused_row_is_not_counted(self):
+        """close_one submits only ACTIVE (or no status), so the count uses the same rule."""
+        rows = self._sims(2)
+        rows[0]["status"] = "PAUSED"
+        out, code = self._run("--all", "--simulation", "--expect", "1")
+        self.assertNotIn("NOTHING was closed", out)
+        self.assertEqual(self.closed, [rows[1]["strategyId"]])
 
     def test_the_right_expect_closes_them_all(self):
         rows = self._sims(3)

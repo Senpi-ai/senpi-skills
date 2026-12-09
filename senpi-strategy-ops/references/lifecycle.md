@@ -565,7 +565,7 @@ deletes their runtimes. "Close all my strategies" or "return funds" is `--all --
 funds, and a closed one cannot be resumed. `--all --live` or `--all --simulation` keeps it to one world. When
 the simulations cannot be closed (unreadable, or simulations switched off), `--all` still closes the live
 strategies, prints `Your simulations were NOT closed` with the cause and `close.py --all --simulation`, and
-exits 2. **`--all` needs `--expect <N>`**, N = what it would close (rows already closing do not count): without it, or with another N, it closes nothing and lists each one with its `--strategy-id`. Add `--expect N` only when the user asked to close every one listed. `--instance` needs the live runtime to identify an instance; if it's gone, omit it.
+exits 2. **`--all` needs `--expect <N>`**: it closes nothing, and lists each row with its own close command, when `--expect` is missing or it would close more than N (rows it would not submit, such as ones already closing, do not count). Fewer is let through, so a retry after a partial close, or a plain `--all` whose simulations are unreadable, still closes the rest. Preview with `close.py --all --dry-run`, never a bare `--all`. Add `--expect N` only when the user asked to close every one listed; replacing a simulation is `deploy.py plan … --replaces`, never a close. `--instance` needs the live runtime to identify an instance; if it's gone, omit it.
 
 **`--strategy-id <id>` / `--address <wallet>`** close ONE strategy directly, bypassing package resolution
 entirely — the only route for a wallet with **no package at all** (unattributed create, or app/manual —

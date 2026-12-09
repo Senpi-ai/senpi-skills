@@ -3,7 +3,7 @@
 
   python3 close.py <id> [--instance <name>] [--dry-run] [--json]
   python3 close.py --all --expect <N>                        # close EVERY open strategy and simulation + delete their runtimes
-                                                                # (refuses, closing nothing, unless N = the count it reads)
+                                                                # (refuses, closing nothing, if it would close more than N)
   python3 close.py --strategy-id <id> | --address <wallet>    # a wallet with NO package (unattributed
                                                                 # or app-created) — <id>/--all only resolve a package
   python3 close.py <id> --simulation                         # the same, for simulations only (any form above)
@@ -238,22 +238,24 @@ def _open_simulations_or_skip(mcp, dry_run):
     return rows, None
 
 
-def _refuse_all_without_expect(targets, expect, world, sfx):
+def _refuse_all_without_expect(targets, expect, world):
     """`--all` closes every row it reads, and a closed simulation cannot be resumed. An agent once ran
     `--all --simulation` to close 5 named simulations and closed all 23 on the account, so `--all`
-    needs `--expect N` equal to what it would close. Rows already closing do not count: a poll re-run
-    sends nothing new."""
-    fresh = [(lbl, s) for lbl, s in targets
-             if str(_cli.strategy_status(s) or "").upper() != "CLOSING_POSITIONS"]
-    if not fresh or expect == len(fresh):
+    needs `--expect N`, and refuses when it would submit MORE than N. Fewer is let through: a retry
+    after a partial close, or a plain --all whose simulations are unreadable, must still close what
+    is left. Counted by close_one's own submit rule (ACTIVE or no status)."""
+    fresh = [(lbl, s) for lbl, s in targets if str(_cli.strategy_status(s) or "").upper() in ("ACTIVE", "")]
+    if not fresh or (expect is not None and len(fresh) <= expect):
         return
-    lines = "\n".join(f"    {lbl}  {_cli.strategy_label(s) or _cli.strategy_name(s) or ''}  "
-                      f"--strategy-id {_cli.strategy_id_of(s)}" for lbl, s in fresh)
+    lines = "\n".join(
+        f"    {lbl}  {_cli.strategy_label(s) or _cli.strategy_name(s) or ''}  "
+        f"close.py --strategy-id {_cli.strategy_id_of(s)}"
+        f"{' --simulation' if str(_cli.strategy_id_of(s)).startswith('simulation-') else ''}"
+        for lbl, s in fresh)
     got = f"--expect {expect}, but " if expect is not None else ""
     raise SystemExit(
         f"error: {got}--all would close these {len(fresh)} {world}, so NOTHING was closed:\n{lines}\n"
-        f"  The user named only some of them: close each one, one run at a time:  "
-        f"close.py --strategy-id <id>{sfx}\n"
+        f"  The user named only some of them: run the line of each one, one run at a time.\n"
         f"  Replacing a simulation with a new version: do not close it; quote the new one with "
         f"`deploy.py plan … --replaces <simulation id>`.\n"
         f"  The user asked to close all {len(fresh)}: re-run with --expect {len(fresh)}.")
@@ -268,7 +270,7 @@ def _all_label(s):
 
 def _skipped_simulations_note(why):
     return (f"\nYour simulations were NOT closed: {why}. Close them once they can be read: "
-            f"close.py --all --simulation")
+            f"close.py --all --simulation --dry-run lists them; then close.py --all --simulation --expect <N>")
 
 
 def _select_direct_target(rows, target, simulation=False):
@@ -574,8 +576,8 @@ def main(argv):
                        help="Live strategies only. Skips the refusal a plain `<package>` close makes "
                             "when the package also has a simulation.")
     ap.add_argument("--expect", type=int, default=None,
-                    help="With --all: how many it closes. It refuses, closing nothing, unless this "
-                         "equals the open strategies/simulations it read.")
+                    help="With --all: how many it may close. It refuses, closing nothing, when it "
+                         "would close more than this (or this is missing).")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv[1:])
@@ -622,7 +624,7 @@ def main(argv):
                "all open simulations" if a.simulation else "all open strategies")
         strategy_label = "ALL"
         if not a.dry_run:
-            _refuse_all_without_expect(targets, a.expect, hdr[len("all open "):], sfx)
+            _refuse_all_without_expect(targets, a.expect, hdr[len("all open "):])
     elif direct:
         # A wallet with NO package — unattributed, or app/manual-created — has no <id> to resolve
         # against. Read UNFILTERED by status, unlike --all/<package> above: a status-filtered read

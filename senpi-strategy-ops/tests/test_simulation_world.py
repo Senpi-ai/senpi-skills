@@ -443,6 +443,14 @@ class CloseAllMeansAll(_CloseHarness):
         self.assertCountEqual(self.deleted, ["omega-main", "omega-main-simulation"])
         self.assertIn("re-running: close.py --all ", out)
 
+    def test_a_plain_all_refusal_gives_each_row_its_own_world_flag(self):
+        self._both()
+        out, code = self._run("--all")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.mcp.closed, [])
+        self.assertIn("close.py --strategy-id live-1\n", out)
+        self.assertIn(f"close.py --strategy-id {SIMULATION_ID} --simulation", out)
+
     def test_close_all_closes_simulations_when_nothing_live_is_open(self):
         self.mcp.simulation = [_simulation_row(), _simulation_row(sid="simulation-x", wallet=SIMULATION_WALLET_2)]
         self.runtimes = [{"name": "omega-main-simulation", "wallet": SIMULATION_WALLET, "status": "running"}]
@@ -455,7 +463,7 @@ class CloseAllMeansAll(_CloseHarness):
     def test_unreadable_simulations_still_close_the_live_ones_and_say_the_simulations_were_not_closed(self):
         self._both()
         self.mcp.unavailable = True
-        out, code = self._run("--all", "--expect", "1")
+        out, code = self._run("--all", "--expect", "2")  # confirmed before the outage
         self.assertEqual(code, 2, out)
         self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
         self.assertEqual(self.deleted, ["omega-main"])
@@ -468,7 +476,7 @@ class CloseAllMeansAll(_CloseHarness):
     def test_simulation_writes_off_still_close_the_live_ones_and_stop_no_simulation_runtime(self):
         self._both()
         self.mcp.writes_off = True
-        out, code = self._run("--all", "--expect", "1")
+        out, code = self._run("--all", "--expect", "2")  # confirmed before the outage
         self.assertEqual(code, 2, out)
         self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
         self.assertEqual(self.deleted, ["omega-main"])
