@@ -39,7 +39,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.90"
+  version: "3.43.91"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -337,14 +337,14 @@ above) and nothing here is it:
 
 ```
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py spider  # stop runtime(s) + trigger strategy_close; re-run to poll
-python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --all  # close EVERY open strategy and simulation (all packages) + delete runtimes
+python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --all --expect <N>  # close EVERY open strategy and simulation (all packages) + delete runtimes
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py --strategy-id <id> | --address <wallet>  # a wallet with NO package at all
 ```
 Per strategy: **stop the runtime** (if live) → **trigger `strategy_close`** (flattens **all** positions
 + closes the strategy, funds returned). `strategy_close` is **async**, so the script **does not wait** —
 it returns `closing` and hands polling to you: **re-run `close.py spider`** until it reports `closed`.
 **A simulation the user names** ("close my aggressive sim"): match their words against each row's `label` from `status.py --simulation --json` ("hawk aggressive", as Your strategies shows it), then act on that row's `name`.
-Re-runs are idempotent. **`--all` closes simulations too** (`--all --live` or `--all --simulation` keeps it to one world). **The user's words pick the world.** Money or live words ("return funds to main", "close my strategies", "withdraw") → `close.py --all --live`: a simulation holds no funds, and a closed one cannot be resumed. "Close everything" or "strategies and simulations" → plain `close.py --all`. When the words don't settle it and `close.py --all --dry-run` lists both, ask once which to close. When it says `Your simulations were NOT closed`, it closed only the live strategies and exits 2: tell the user what it says about their simulations, and run the command it names when it says. **A refused close (exit ≠ 0) has no override:** tell the user why, do what it says, never call `strategy_close` yourself and never `deploy.py create` meanwhile ([lifecycle.md](references/lifecycle.md#closepy-refusals)). **A subset = one run each, sequential, never backgrounded with `&`** ([lifecycle.md](references/lifecycle.md#closing-several)). `--instance <name>` scopes an instance (needs its live runtime to map; else omit
+Re-runs are idempotent. **`--all` closes simulations too** (`--all --live` or `--all --simulation` keeps it to one world). **The user's words pick the world.** Money or live words ("return funds to main", "close my strategies", "withdraw") → `close.py --all --live`: a simulation holds no funds, and a closed one cannot be resumed. "Close everything" or "strategies and simulations" → plain `close.py --all`. When the words don't settle it and `close.py --all --dry-run` lists both, ask once which to close. When it says `Your simulations were NOT closed`, it closed only the live strategies and exits 2: tell the user what it says about their simulations, and run the command it names when it says. **A refused close (exit ≠ 0) has no override:** tell the user why, do what it says, never call `strategy_close` yourself and never `deploy.py create` meanwhile ([lifecycle.md](references/lifecycle.md#closepy-refusals)). **`--all` needs `--expect <N>`**: run it without, and it closes nothing and lists the N it would close; add `--expect N` only when the user asked for every one listed. **Some simulations, never `--all`:** `close.py --strategy-id <simulation id> --simulation` once per id; replacing a simulation is `deploy.py plan … --replaces`, never a close. **A subset = one run each, sequential, never backgrounded with `&`** ([lifecycle.md](references/lifecycle.md#closing-several)). `--instance <name>` scopes an instance (needs its live runtime to map; else omit
 to close all). **Starting over on a new wallet** = `senpi validate` → `close` → `create`, in that order. Discovery is strategy-driven: close also cleans up an attributed package's **orphaned** (no-runtime) wallet, and
 **Uploaded code closes by its name too** (`close.py <the uploaded strategy id>`): its live run has no package here, so close.py finds it by attribution. `--strategy-id`/`--address` close one with **no package at all** ([`references/lifecycle.md`](references/lifecycle.md)).
 

@@ -552,7 +552,7 @@ user: "deploy spider with $300"
      +80%; DSL-only, no manual exits.
 ```
 
-## `close.py [<id>] [--all] [--strategy-id <id> | --address <wallet>] [--instance name] [--dry-run] [--json]`
+## `close.py [<id>] [--all --expect N] [--strategy-id <id> | --address <wallet>] [--instance name] [--dry-run] [--json]`
 
 Like deploy, close **does not block** on the async flatten — it stops + triggers, returns `closing`, and
 hands polling to the agent (re-run). Discovery is ledger-free and **strategy-driven**: MCP `strategy_list`
@@ -565,7 +565,7 @@ deletes their runtimes. "Close all my strategies" or "return funds" is `--all --
 funds, and a closed one cannot be resumed. `--all --live` or `--all --simulation` keeps it to one world. When
 the simulations cannot be closed (unreadable, or simulations switched off), `--all` still closes the live
 strategies, prints `Your simulations were NOT closed` with the cause and `close.py --all --simulation`, and
-exits 2. `--instance` needs the live runtime to identify an instance; if it's gone, omit it.
+exits 2. **`--all` needs `--expect <N>`**, N = what it would close (rows already closing do not count): without it, or with another N, it closes nothing and lists each one with its `--strategy-id`. Add `--expect N` only when the user asked to close every one listed. `--instance` needs the live runtime to identify an instance; if it's gone, omit it.
 
 **`--strategy-id <id>` / `--address <wallet>`** close ONE strategy directly, bypassing package resolution
 entirely — the only route for a wallet with **no package at all** (unattributed create, or app/manual —
@@ -675,7 +675,9 @@ async on-chain completion time — lifecycle ops submit then poll.
 ## Closing several
 
 There is no subset flag: `close.py <id>` takes one package and `--all` is all-or-nothing, so
-"close jackal, osprey and piranha" is three runs. Run them **sequentially** and read each result
+"close jackal, osprey and piranha" is three runs. Some simulations of one batch: one
+`close.py --strategy-id <simulation id> --simulation` run each, never `--all --simulation` (it closes every
+simulation on the account, and a closed one cannot be resumed). Run them **sequentially** and read each result
 before the next — `strategy_close` is async, and a close you never read is a close you cannot
 confirm.
 

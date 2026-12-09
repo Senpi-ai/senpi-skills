@@ -360,7 +360,7 @@ class CloseOneWorld(_CloseHarness):
 
     def test_close_all_and_a_direct_live_id_are_not_gated(self):
         self._both()
-        _out, code = self._run("--all", "--live")
+        _out, code = self._run("--all", "--live", "--expect", "1")
         self.assertEqual(code, 0)
         self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
         self.mcp.closed.clear()
@@ -413,13 +413,13 @@ class CloseOneWorld(_CloseHarness):
 
     def test_close_all_with_simulation_closes_only_simulations(self):
         self._both()
-        _out, code = self._run("--all", "--simulation")
+        _out, code = self._run("--all", "--simulation", "--expect", "1")
         self.assertEqual(code, 0)
         self.assertEqual(self.mcp.closed, [{"strategyId": SIMULATION_ID}])
 
     def test_close_all_with_live_closes_only_live(self):
         self._both()
-        _out, code = self._run("--all", "--live")
+        _out, code = self._run("--all", "--live", "--expect", "1")
         self.assertEqual(code, 0)
         self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
         self.assertEqual(self.deleted, ["omega-main"])
@@ -437,7 +437,7 @@ class CloseAllMeansAll(_CloseHarness):
 
     def test_close_all_closes_live_strategies_and_simulations(self):
         self._both()
-        out, code = self._run("--all")
+        out, code = self._run("--all", "--expect", "2")
         self.assertEqual(code, 0, out)
         self.assertCountEqual(self.mcp.closed, [{"strategyId": "live-1"}, {"strategyId": SIMULATION_ID}])
         self.assertCountEqual(self.deleted, ["omega-main", "omega-main-simulation"])
@@ -446,7 +446,7 @@ class CloseAllMeansAll(_CloseHarness):
     def test_close_all_closes_simulations_when_nothing_live_is_open(self):
         self.mcp.simulation = [_simulation_row(), _simulation_row(sid="simulation-x", wallet=SIMULATION_WALLET_2)]
         self.runtimes = [{"name": "omega-main-simulation", "wallet": SIMULATION_WALLET, "status": "running"}]
-        out, code = self._run("--all")
+        out, code = self._run("--all", "--expect", "2")
         self.assertEqual(code, 0, out)
         self.assertCountEqual(self.mcp.closed, [{"strategyId": SIMULATION_ID}, {"strategyId": "simulation-x"}])
         self.assertEqual(self.deleted, ["omega-main-simulation"])
@@ -455,7 +455,7 @@ class CloseAllMeansAll(_CloseHarness):
     def test_unreadable_simulations_still_close_the_live_ones_and_say_the_simulations_were_not_closed(self):
         self._both()
         self.mcp.unavailable = True
-        out, code = self._run("--all")
+        out, code = self._run("--all", "--expect", "1")
         self.assertEqual(code, 2, out)
         self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
         self.assertEqual(self.deleted, ["omega-main"])
@@ -468,7 +468,7 @@ class CloseAllMeansAll(_CloseHarness):
     def test_simulation_writes_off_still_close_the_live_ones_and_stop_no_simulation_runtime(self):
         self._both()
         self.mcp.writes_off = True
-        out, code = self._run("--all")
+        out, code = self._run("--all", "--expect", "1")
         self.assertEqual(code, 2, out)
         self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
         self.assertEqual(self.deleted, ["omega-main"])
@@ -480,7 +480,7 @@ class CloseAllMeansAll(_CloseHarness):
         self.mcp.live = [_live_row()]
         self.mcp.router = False
         self.runtimes = [{"name": "omega-main", "wallet": LIVE_WALLET, "status": "running"}]
-        out, code = self._run("--all")
+        out, code = self._run("--all", "--expect", "1")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
 
@@ -667,7 +667,7 @@ class CloseSimulationWithWritesOff(_CloseHarness):
         self._assert_refused_untouched(out, code)
 
     def test_close_all_stops_nothing(self):
-        out, code = self._run("--all", "--simulation")
+        out, code = self._run("--all", "--simulation", "--expect", "1")
         self._assert_refused_untouched(out, code)
 
     def test_a_direct_close_stops_nothing(self):
