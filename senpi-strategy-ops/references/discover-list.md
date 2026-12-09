@@ -8,7 +8,7 @@ One read-only tool answers "top / worst simulations on Discover", "how many trad
 - **Private rows.** With no asset, strategy, leverage or search filter, the page can hold a `private: true` row. Keep its rank and show its owner and results as private, results only. It has no `id`: never read, quote or fork it.
 - **Totals.** `summary` covers every match, not the page. The total is `total_count` (strategy rows under `group_by` `strategy`). `summary.simulation_count` is public simulations only. `summary.traded`, when present, is the sample the median and `positive_pct` cover. Never add `traded` and `never_traded` for a total: private simulations count in both, and one whose return is pending is in neither. `traded` 0 with matches means no returns yet.
 - **By strategy.** `group_by` `strategy` returns `strategies` rows instead: `strategy_name`, `median_return_pct` and so on. A strategy row has no `id`, `forkable` or `too_few_trades` of its own: they sit inside its `median_simulation`. Say that a fork copies that one median simulation, not the strategy. The sorts `simulations` and `profitable` work only with `group_by` `strategy`.
-- **Filters.** `asset` is case-sensitive: `BTC`, `kPEPE`.
+- **Filters.** A coin in the question ("top BTC sims") is `asset`, a catalog strategy is `strategy`: send them, never pick rows out of an unfiltered page yourself. `asset` is case-sensitive: `BTC`, `kPEPE`.
 
 ## Forks: "sims like the top ones"
 

@@ -88,6 +88,11 @@ class DiscoverList(unittest.TestCase):
         self.assertIn("`asset` is case-sensitive", ref)
         self.assertIn("`fork_blocked_reason`", ref)
 
+    def test_a_coin_or_strategy_in_the_question_is_sent_as_a_filter(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("A coin in the question (\"top BTC sims\") is `asset`, a catalog strategy is `strategy`: send them, "
+                      "never pick rows out of an unfiltered page yourself.", ref)
+
     def test_the_reference_carries_the_query_into_every_page(self):
         ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
         self.assertIn("call again with the same arguments plus `cursor`", ref)
