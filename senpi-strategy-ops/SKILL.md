@@ -39,7 +39,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.76"
+  version: "3.43.83"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -66,7 +66,7 @@ python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status  # 2.
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py   # what am I running? (+ health)
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all  # teardown one strategy | EVERY open strategy and simulation
 ```
-**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. Discover's list ("top / worst simulations on Discover", "sims like them"): read [`references/discover-list.md`](references/discover-list.md), then `simulation_public_list`; never copy-trading strategies. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
+**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. Discover's list ("top / worst on Discover", "like them"): read [`references/discover-list.md`](references/discover-list.md), then `simulation_public_list`; never copy-trading strategies. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId> --json`, every leg. "… and change X" is not applied: say so.
 **"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **`E_CATALOG_UNREACHABLE`** (catalog fetch refused): tell the user the catalog can't be reached, try again in a few minutes; end the turn. Never curl, clone, copy or hand-build a catalog package. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package,
 run the structural preflight, then start the runtime's `senpi deploy` job, poll it, and relay its
 report **verbatim**.

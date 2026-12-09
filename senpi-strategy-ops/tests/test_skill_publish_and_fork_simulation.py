@@ -59,7 +59,7 @@ class Fork(unittest.TestCase):
 
     def test_only_the_yes_starts_it_and_its_status_is_followed(self):
         self.assertIn("After their yes, the same with `--user-said-yes` for `--dry-run`, then "
-                      "`senpi deploy fork-status <requestId>`.", RULE)
+                      "`senpi deploy fork-status <requestId> --json`, every leg.", RULE)
         self.assertLess(RULE.find("--dry-run"), RULE.find("--user-said-yes"))
 
     def test_a_change_asked_for_on_a_fork_is_said_not_applied(self):
@@ -87,6 +87,29 @@ class DiscoverList(unittest.TestCase):
         self.assertIn("`median_simulation`", ref)
         self.assertIn("`asset` is case-sensitive", ref)
         self.assertIn("`fork_blocked_reason`", ref)
+
+    def test_the_reference_carries_the_query_into_every_page(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("call again with the same arguments plus `cursor`", ref)
+        self.assertIn("`CURSOR_MISMATCH`", ref)
+
+    def test_private_rows_keep_their_rank_and_are_never_forked(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("Keep its rank and show its owner and results as private, results only.", ref)
+        self.assertIn("It has no `id`: never read, quote or fork it.", ref)
+        self.assertIn("An `is_you: true` row is the user's own: say so, never offer it as a fork.", ref)
+
+    def test_the_total_is_total_count_never_a_sum_of_the_buckets(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("The total is `total_count` (strategy rows under `group_by` `strategy`).", ref)
+        self.assertIn("Never add `traded` and `never_traded` for a total", ref)
+
+    def test_forks_dedupe_legs_quote_partial_starts_and_report_every_leg(self):
+        ref = (REPO / "senpi-strategy-ops" / "references" / "discover-list.md").read_text()
+        self.assertIn("Two picked rows whose ids share one `legs` list are one fork: keep one.", ref)
+        self.assertIn("Say each fork starts on its own, so one can start and use credits while another is refused.", ref)
+        self.assertIn("`senpi deploy fork-status <requestId> --json` for each, and report every leg in `rows`", ref)
+        self.assertIn("Read `strategy_list {simulation: true}` for the fork before starting it again.", ref)
 
 
 class TheHeadKeepsBothRules(unittest.TestCase):
