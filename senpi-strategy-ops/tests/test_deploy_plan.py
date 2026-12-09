@@ -1808,22 +1808,17 @@ class VariationsOfARunningDesignStartOnlyTheVariations(unittest.TestCase):
 
     COPY = ("--variant", "Standard-copy-2|-|noise")
 
-    def test_a_copy_beside_a_running_design_starts_with_the_variations(self):
+    def test_copies_beside_a_running_control_are_refused_for_its_own_simulation(self):
+        # Review on #1277: a plan quotes from the package as it is now, not the running control's own package.
         self.open_ids = self._design_started(src="hawk")
-        self.calls.clear()
-        out, err, start = self._plan_and_start(*self.STANDARD, *self.COPY, self.TWO[0], self.TWO[1], src="hawk")
-        self.assertEqual([v["label"] for v in start["variants"]], ["Standard-copy-2", "lev3"])
-        self.assertEqual(start["variants"][0]["settings"], {})
-        self.assertIn("1 variation and 1 identical copy of your running hawk simulation", out)
-        self.assertIn("1. Standard-copy-2: identical copy of your running Standard, measures run-to-run noise", out)
-        self.assertIn("the identical copies of it", err)
-
-    def test_only_a_copy_beside_a_running_design_starts_only_the_copy(self):
-        self.open_ids = self._design_started(src="hawk")
-        self.calls.clear()
-        out, _err, start = self._plan_and_start(*self.STANDARD, *self.COPY, src="hawk")
-        self.assertEqual([(v["label"], v["settings"]) for v in start["variants"]], [("Standard-copy-2", {})])
-        self.assertIn("1 identical copy of your running hawk simulation", out)
+        for rows in ((*self.STANDARD, *self.COPY, self.TWO[0], self.TWO[1]), (*self.STANDARD, *self.COPY)):
+            self.calls.clear()
+            code, out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t", *rows)
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], out)
+            self.assertIn("[E_COPIES_OF_RUNNING_CONTROL]", err)
+            self.assertIn('"parentId":"simulation-<Standard\'s id>"', err)
+            self.assertEqual(self._starts(), [])
+            self.assertFalse([m for m, _p in self.calls if m == "senpi.simulations.startBatch"])
 
     def test_a_catalog_design_that_stopped_is_quoted_when_asked_for(self):
         self._design_started(src="hawk")
