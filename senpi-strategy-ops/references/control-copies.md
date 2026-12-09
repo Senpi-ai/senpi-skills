@@ -6,8 +6,8 @@ Copies measure run-to-run noise. They run the control's code, settings and budge
 
 **After a result** ("was my winner just noise?"): never set the old run's return against new copies. Offer one new batch from the original control, quoted with the `startBatch` dry run (`plan` cannot quote a `parentId`):
 
-- `"parentId":"simulation-<control id>"`: the group's control, the row of `simulation_list {group_id}` with no `settings_diff`. Never the winner: empty settings copy whichever simulation the batch starts from.
-- No `budgetUsd`: every row starts with the control's budget. Read it back from each row's `budgetUsd` and say it is the control's.
+- `"parentId":"simulation-<control id>"`: the control, the row started as the strategy as it is (its label says so: as-is, standard, control). Never the winner: empty settings copy whichever simulation the batch starts from. The group's base, the row `settings_diff` is measured from, can be a variation: when the control's row shows a `settings_diff` and the winner's shows none, the diff reads backwards, so go by the label.
+- `"budgetUsd"`: the control's own budget (its `budget` in `simulation_list`). Left out, the batch starts at $1,000, not the control's. Read it back from each row's `budgetUsd` and say it is the control's.
 - The variants: the winner again (`<its label>-rerun`, its `settings_diff` keys and values as `settings`) and at least two copies (`<control>-copy-2`, `<control>-copy-3`, `"settings":{}`).
 - They start together, on one yes, so all of them trade the same market window.
 
