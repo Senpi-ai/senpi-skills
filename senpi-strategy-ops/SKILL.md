@@ -35,11 +35,11 @@ description: >-
   `--budget-choices`); no start (batch, `create`, fork) before "yes", "simulate", "go" or a tapped
   budget ("your call" is not one); then one `deploy.py start-plan --user-said-yes` starts what it quoted.
   "show me the code"; "make my simulation private"; "keep my simulations private"; "make my simulation public";
-  "Fork simulation <id>".
+  "Fork simulation <id>"; "top simulations on Discover".
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.78"
+  version: "3.43.85"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -64,7 +64,7 @@ python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status  # 2.
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py   # what am I running? (+ health)
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all  # teardown one strategy | EVERY open strategy and simulation
 ```
-**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Make <sim / group> private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Private needs Advanced or Quant ($100 a month and up); public never does. "Keep my sims private" → `simulation_set_private_default` `on` true (all private, new ones too); "stop making new ones private" → false (publishes nothing; old ones: `simulation_set_public` true). `simulation_list` `is_public` false = private. On `PLAN_REQUIRED` say once to upgrade on senpi.ai; never retry. Private: Discover shows its results only, under the owner's username; public adds name, settings, chart; never wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
+**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. Private or public ("make <sim / group> private", "keep my sims private", "make it public"): read [`references/private-simulations.md`](references/private-simulations.md), then `simulation_set_public` or `simulation_set_private_default`; free, no quote. Discover's list ("top / worst on Discover", "like them"): read [`references/discover-list.md`](references/discover-list.md), then `simulation_public_list`; never copy-trading strategies. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId> --json`, every leg. "… and change X" is not applied: say so.
 **"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **`E_CATALOG_UNREACHABLE`** (catalog fetch refused): tell the user the catalog can't be reached, try again in a few minutes; end the turn. Never curl, clone, copy or hand-build a catalog package. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package, preflight it, start the runtime's `senpi deploy` job, poll it and relay its report **verbatim**.
 Both call `senpi call senpi.*` (~1 s; `openclaw gateway call` only when `senpi` sent nothing): read the job with **`deploy.py status`**.
 "Hard stop?" Yes: `max_loss_pct`, exchange stop from entry (1x LONG at 100: none). `enabled: false` ends trailing only; never "fix" it.

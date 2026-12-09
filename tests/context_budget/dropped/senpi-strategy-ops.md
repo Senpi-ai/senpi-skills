@@ -47,3 +47,22 @@ Why: The heading merged into the reference's "Host prerequisites and install" he
 > Stdlib only, no other runtime dependencies.
 
 Both state what the box needs installed; no chat turn acts on them.
+
+> Private needs Advanced or Quant ($100 a month and up); public never does.
+
+> On `PLAN_REQUIRED` say once to upgrade on senpi.ai; never retry.
+
+> Private: Discover shows its results only, under the owner's username; public adds name, settings, chart; never wallet, positions or fills.
+
+3.43.85: moved verbatim with the other private-simulation rules to `references/private-simulations.md`, so SKILL.md fits its 56,000 ceiling with #1272's Discover pointer. SKILL.md's rule points there and names both tools.
+
+# senpi-strategy-ops 3.43.85 — private simulations move to references/private-simulations.md
+
+> "Fork simulation <id>".
+
+Why: Reworded on main by senpi-skills #1272: the description line now ends `"Fork simulation <id>"; "top simulations on Discover".`
+
+> After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`.
+
+Why: Reworded on main by senpi-skills #1272: `then senpi deploy fork-status <requestId> --json, every leg.` (the text path prints only the first leg).
+
