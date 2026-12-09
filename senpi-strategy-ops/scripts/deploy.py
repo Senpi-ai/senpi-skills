@@ -3298,8 +3298,7 @@ def parse_plan_variant(text):
     if label.lower() in _PLAN_UNCHANGED_LABELS:
         raise PlanInputError(f"--variant {text!r}: the design as it is is simulation 1: name it "
                              f"'{label}|-|the strategy as it is'; each other variation changes something from it. An "
-                             f"identical copy of it, to measure run-to-run noise, is one more row written the same "
-                             f"way with its own label, e.g. '{label}-copy-2|-|identical copy'")
+                             f"identical copy of it, to measure run-to-run noise, is {_copy_label_hint(label)}")
     settings = {}
     for one in setting.split(";"):
         key, sep, raw = one.partition("=")
@@ -3313,12 +3312,28 @@ def parse_plan_variant(text):
     return {"label": label, "settings": settings, "tests": tests, "trades": trades, "design": False}
 
 
-def _copy_words(design_label, n=1, running=False):
+COPY_LABEL_SUFFIX = re.compile(r"-copy-\d+$", re.I)
+COPY_LABEL_MAX = 40
+
+
+def _copy_label_hint(label, taken=()):
+    """The row that adds an identical copy of the control `label`: '<label>-copy-<n>|-|identical copy' with the
+    first n not taken, or, when that label would pass the 40-character limit, how short the control's label must
+    be. A copy is known by that label: the spread of the copies reads it."""
+    taken = {t.lower() for t in taken}
+    n = next(i for i in range(2, 100) if f"{label}-copy-{i}".lower() not in taken)
+    copy = f"{label}-copy-{n}"
+    if len(copy) > COPY_LABEL_MAX:
+        return (f"a copy of it is labelled '<control>-copy-<n>', which needs a control label of "
+                f"{COPY_LABEL_MAX - len(f'-copy-{n}')} characters or fewer: name the control shorter first")
+    return f"'{copy}|-|identical copy' as one more row"
+
+
+def _copy_words(design_label, n=1):
     """What an identical copy of the design row is for, as a plan row says it."""
-    of = f"your running {design_label}" if running else design_label
     if n == 1:
-        return f"identical copy of {of}, measures run-to-run noise"
-    return f"identical copies of {of}, measure run-to-run noise"
+        return f"identical copy of {design_label}, measures run-to-run noise"
+    return f"identical copies of {design_label}, measure run-to-run noise"
 
 
 def _plan_versions_words(variants, of=None):
@@ -3728,7 +3743,7 @@ def _plan_group_lines(rows, money, running=False):
     out = []
     for (copy_of, keys, pace), members in groups.items():
         n = len(members)
-        what = _copy_words(copy_of, n, running) if copy_of else _plan_what(keys, members)
+        what = _copy_words(copy_of, n) if copy_of else _plan_what(keys, members)
         bits = [what, f"{n} version{'s' * (n != 1)}"]
         if pace:
             bits.append(f"trades {pace}")
@@ -3810,7 +3825,7 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
                 _plan_money(one) if one is not None else None, running)
             listed = []
         for i, v in enumerate(listed, start=first):
-            what = (_copy_words(v["copy_of"], running=running) if v.get("copy_of") else
+            what = (_copy_words(v["copy_of"]) if v.get("copy_of") else
                     f"{v['tests']} ({_plan_settings_shown(v['settings'])})")
             lines.append(f"{i}. {v['label']}: {facts(what, v.get('trades') or trades, i - first + off, v.get('budgetUsd'))}")
     else:
@@ -3885,7 +3900,16 @@ def _cmd_plan(a):
                 raise PlanInputError(f"each variation needs its own label: {v['label']} is used twice")
             seen.add(v["label"].lower())
         designs = [v["label"] for v in variants if v["design"]]
-        # The first design row is the design; each further one is an identical copy of it, a row of its own.
+        # The first design row is the control; each further one is an identical copy of it, labelled
+        # <control>-copy-<n>: the spread of the copies reads that label, so a copy without its control is refused.
+        if designs and COPY_LABEL_SUFFIX.search(designs[0]):
+            control = COPY_LABEL_SUFFIX.sub("", designs[0])
+            raise PlanInputError(f"--variant {designs[0]}: a copy starts only beside its control, in the same plan: "
+                                 f"add '{control}|-|the strategy as it is' first, or leave the copies out")
+        for d in designs[1:]:
+            if COPY_LABEL_SUFFIX.sub("", d).lower() != designs[0].lower() or not COPY_LABEL_SUFFIX.search(d):
+                raise PlanInputError(f"--variant {d}: a further row of the strategy as it is is an identical copy "
+                                     f"of {designs[0]}, labelled {_copy_label_hint(designs[0], [v['label'] for v in variants])}")
         variants = [v if not v["design"] or v["label"] == designs[0] else
                     {**v, "design": False, "copy_of": designs[0], "tests": _copy_words(designs[0])}
                     for v in variants]
@@ -3968,6 +3992,14 @@ def _cmd_plan(a):
         print(off[1], file=sys.stderr)
         return off[0]
     running = bool(variants) and _plan_has_design(variants, design_label, local) and _design_runs(a.package, a.package if local else None)
+    if running and any(v.get("copy_of") for v in variants):
+        print(f"[E_COPIES_OF_RUNNING_CONTROL] Nothing was quoted: {design_label} already runs as a simulation, so "
+              f"its copies start from that simulation, with the package, settings and budget it runs, beside a rerun "
+              f"of any variation they test. This plan would start them from {a.package} as it is now.\n"
+              f"  Next: quote them with `deploy.py call senpi.simulations.startBatch` and "
+              f"\"parentId\":\"simulation-<{design_label}'s id>\", as references/control-copies.md says.",
+              file=sys.stderr)
+        return EXIT_CODES["refused"]
     refusal = _started_batch_guard(_plan_key(a.package), _batch_rows(
         _plan_batches(variants, design_label, local, baseline=False if running else None),
         not running and _auto_baseline(variants, design_label, local)), (), getattr(a, "again", False))
@@ -4178,15 +4210,13 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
         print(f"Tell the user the line about their credits before you ask. On a yes, start-plan refuses the whole "
               f"plan and starts nothing unless their credits cover it then. They can top up credits at senpi.ai"
               + (f", or pick {short[0]} of them: then run plan again with only those --variant lines and "
-                 f"--new-request." if short[0] else "."), file=sys.stderr)
+                 f"--new-request" + (", the control's line first whenever its copies are picked: a copy starts only "
+                                     "beside its control" if any(v.get("copy_of") for v in variants) else "")
+                 + "." if short[0] else "."), file=sys.stderr)
     lone = not (variants or design_label or local or replaces or a.forked_from)
     print("\n" + (PLAN_ONE_NOTE.format(ref=shlex.quote(a.package)) if lone else "")
           + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from), file=sys.stderr)
-    if running and any(v.get("copy_of") for v in variants):
-        print("The strategy as it is already runs as a simulation, so this plan starts only the rows it lists "
-              "beside it: the variations and the identical copies of it. Never start the strategy as it is "
-              "again for this plan beyond those copies.", file=sys.stderr)
-    elif running:
+    if running:
         print("The strategy as it is already runs as a simulation, so this plan starts only the variations "
               "beside it. Never start the strategy as it is again for this plan.", file=sys.stderr)
     elif not with_design:
@@ -4805,7 +4835,8 @@ def _credits_refusal(ref, rec, budget, budget_flag, plan_flag):
           + (f", or pick {short[0]} of them" if short[0] else "") + f". After a top-up and their go, re-run "
           f"`deploy.py start-plan {ref}{budget_flag} --user-said-yes` unchanged"
           + (f"; for the ones they pick, `deploy.py plan {ref}{plan_flag} --new-request` with only those "
-             f"--variant lines, relayed, and start-plan on their yes to it" if short[0] else "")
+             f"--variant lines (a copy only with its control's line), relayed, and start-plan on their yes to it"
+             if short[0] else "")
           + ". Never start part of it another way.", file=sys.stderr)
     return True
 
@@ -5034,8 +5065,7 @@ def _design_value_refusal(label, key, value, design_label=None):
             f"the user asked for the strategy as it is, that is the design row: '{label}|-|the strategy as it "
             f"is'; else leave that setting out; never change another setting to make it differ. If they want an "
             f"identical copy of the strategy to measure run-to-run noise, add "
-            f"'{design_label or label}-copy-2|-|identical copy' as one more row; never set a key to the design's "
-            f"own value to make a copy")
+            f"{_copy_label_hint(design_label or label)}; never set a key to the design's own value to make a copy")
 
 
 def _listed_design_value(ref, key, cache):
