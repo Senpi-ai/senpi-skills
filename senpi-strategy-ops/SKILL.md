@@ -34,11 +34,12 @@ description: >-
   ONE SIMULATION OR SEVERAL: relay `deploy.py plan` as given (budget choices only from its
   `--budget-choices`); no start (batch, `create`, fork) before "yes", "simulate", "go" or a tapped
   budget ("your call" is not one); then one `deploy.py start-plan --user-said-yes` starts what it quoted.
-  "show me the code"; "hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>".
+  "show me the code"; "hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>";
+  "top simulations on Discover".
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.74"
+  version: "3.43.83"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -65,7 +66,7 @@ python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status  # 2.
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py   # what am I running? (+ health)
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all  # teardown one strategy | EVERY open strategy and simulation
 ```
-**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId>`. "… and change X" is not applied: say so.
+**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. Discover's list ("top / worst on Discover", "like them"): read [`references/discover-list.md`](references/discover-list.md), then `simulation_public_list`; never copy-trading strategies. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId> --json`, every leg. "… and change X" is not applied: say so.
 **"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **`E_CATALOG_UNREACHABLE`** (catalog fetch refused): tell the user the catalog can't be reached, try again in a few minutes; end the turn. Never curl, clone, copy or hand-build a catalog package. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package,
 run the structural preflight, then start the runtime's `senpi deploy` job, poll it, and relay its
 report **verbatim**.
@@ -110,7 +111,7 @@ run per instance, pointed at the dir holding that instance's `runtime.yaml`** (t
 flat package, the instance's own dir once `strategy.yaml` lists them), and an edited package needs a
 fresh `senpi validate` before the next `create`. **`UNPROVEN` (exit 2) is not a pass.**
 `deploy.py validate <id>` answers the other question, **is the package well formed**. Do not deploy a
-package that has not returned `PASS`. The proof: [`references/lifecycle.md`](references/lifecycle.md).
+package that has not returned `PASS`. The proof: `references/lifecycle.md`.
 
 **Step 0.75 — the walkthrough (REQUIRED before a live deploy's budget question).**
 **Simulate first, unless asked for live:** a new start gets `deploy.py plan` (as is + 3–10 variations you pick, each a `--variant`), relayed as given. It asks only "Start them?"; add `--or-live` when they said neither simulate nor live, and it asks which. If it exits `[E_SIMULATIONS_OFF]`: no simulation pitch or question, live only. A live ask ("deploy spider live with $50") or taking a simulation live: no pitch. A bare "install spider": one line. `status.py --recent` mostly live: ask "go live now, or simulate first?". The package is on disk. Their Senpi username names the live strategy, so read it first (`user_get_me` → `userName`) without mentioning the lookup; none → ask what to call it. Before you ask for a dollar, read `strategy.yaml` (`catalog:`)
