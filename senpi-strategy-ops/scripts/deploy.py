@@ -924,6 +924,46 @@ def _call_batch_too_large(method, params):
     return None
 
 
+def _simulation_label(sid):
+    """The label of the user's simulation `sid`, or None when it could not be read."""
+    rows = _cli.strategies_for_or_none(MCPClient(), strategy_id=sid, why=[], simulation=True)
+    if not rows:
+        return None
+    o = _cli.strategy_obj(rows[0])
+    ident = o.get("identity") if isinstance(o.get("identity"), dict) else {}
+    label = (ident.get("variant") or {}).get("label") or o.get("variantLabel")
+    return label if isinstance(label, str) and label else None
+
+
+COPY_LABEL = re.compile(r"-copy-\d+$", re.IGNORECASE)
+
+
+def _copy_label_refusal(params):
+    """Why a batch from a running control (`parentId`) is refused for a `<X>-copy-<n>` row whose X is not the
+    control's label, or None. copy_spread pairs a copy with its control by that label only, so a cut label
+    is never counted. An unreadable control label lets the batch through."""
+    rows = [v.get("label") for v in params.get("variants") or [] if isinstance(v, dict)]
+    copies = [r for r in rows if isinstance(r, str) and COPY_LABEL.search(r)]
+    parent = params.get("parentId")
+    if not copies or not isinstance(parent, str):
+        return None
+    control = _simulation_label(parent)
+    if control is None:
+        return None
+    wrong = [r for r in copies if COPY_LABEL.sub("", r).lower() != control.lower()]
+    if not wrong:
+        return None
+    if len(f"{control}-copy-2") > COPY_LABEL_MAX:
+        nxt = (f"Its control '{control}' is {len(control)} characters, so '-copy-<n>' does not fit in "
+               f"{COPY_LABEL_MAX}, and a running simulation cannot be renamed: label the copies 'copy-2', 'copy-3', "
+               f"tell the user copy_spread cannot pair them with the control, and after they run compare the rerun "
+               f"with them yourself, by the simulation ids the batch returns.")
+    else:
+        nxt = f"Label it '{control}-copy-{COPY_LABEL.search(wrong[0]).group(0).rsplit('-', 1)[1]}'."
+    return (f"[E_COPY_LABEL_NOT_CONTROL] Nothing was quoted or started: '{wrong[0]}' is not labelled "
+            f"'<control>-copy-<n>' with its control's whole label, so copy_spread would never count it as a copy. {nxt}")
+
+
 def _after_a_refused_start(message, again, requote, started=None):
     """The next step after the runtime refused a simulation start, by its code: `again` re-sends the same
     start unchanged, `requote` quotes the batch again, `started` reads the batch an earlier start of it started. Only
@@ -1015,6 +1055,11 @@ def cmd_call(a):
         print(f"[E_BATCH_TOO_LARGE] {what}. Nothing was quoted or started.\n"
               f"  Next: {nxt}. Never start it another way.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    if a.method == "senpi.simulations.startBatch":
+        refusal = _copy_label_refusal(params)
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return EXIT_CODES["refused"]
     budget = _call_start_budget(params) if a.method == "senpi.simulations.startBatch" else None
     if params.get("dryRun") is True and budget is not None:
         sent = params.get("forkedFrom")
