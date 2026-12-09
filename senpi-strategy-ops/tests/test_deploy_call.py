@@ -87,7 +87,7 @@ class Call(unittest.TestCase):
             deploy._simulation_label = orig
 
     def test_a_copy_whose_label_cuts_its_control_label_is_refused_with_nothing_sent(self):
-        # Dev M178960: a 34-character control, and the agent labelled its copies with a cut label that
+        # On dev, with a 34-character control, and the agent labelled its copies with a cut label that
         # copy_spread never pairs with the control.
         control = "stag-as-it-is-with-the-default-set"
         code, _, err = self._copies_of(control, "score8-rerun", "stag-as-it-is-copy-2", "stag-as-it-is-copy-3")
