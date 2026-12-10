@@ -500,8 +500,9 @@ anything richer.
 `openclaw` + the `@senpi-ai/runtime` plugin running, and a plugin **new enough to carry the `senpi
 deploy` verb**. On a box whose plugin predates it (a wedged self-update) the start fails at exit `1`
 saying so (the gateway answers `unknown method: senpi.deploy.start`): NOTHING WAS DISPATCHED, so no
-job, no wallet, no funds. Update it (`openclaw plugins install @senpi-ai/runtime`, or wait for the
-box's own self-update) and re-run the same command. An `openclaw` too old for `gateway call --params`
+job, no wallet, no funds. The box updates its runtime on its
+own: re-run the same command in a few minutes, never reinstall the runtime yourself, and if it
+still fails tell the user to ask Senpi support. An `openclaw` too old for `gateway call --params`
 rejects the command line itself: the same exit `1` and the same "nothing was dispatched", and it is
 **not** fixed by installing the plugin — that one is reported, not retried.
 
