@@ -115,14 +115,14 @@ class Call(unittest.TestCase):
     def test_a_copy_label_is_checked_as_the_runtime_stores_it(self):
         # On dev (3.43.94) ' hawk-copy-2' was refused though the runtime stores 'hawk-copy-2', and
         # 'shrt-copy-2 ' was quoted as 'shrt-copy-2', a copy copy_spread never pairs with 'hawk'.
-        self.assertEqual(self._copies_of("hawk", " hawk-copy-2", "hawk-copy-3 ")[0], 0)
+        self.assertEqual(self._copies_of("hawk", " hawk-copy-2", "hawk-copy-3\u00a0")[0], 0)
         code, _, err = self._copies_of("hawk", "shrt-copy-2 ")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("'shrt-copy-2 '", err)
         self.assertIn("Label it 'hawk-copy-2'", err)
 
     def test_only_ascii_digits_make_a_copy_label_as_the_spread_readers_count_it(self):
-        code, _, err = self._copies_of("hawk", "hwk-copy-٢")
+        code, _, err = self._copies_of("hawk", "hwk-copy-\u0662")
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self.calls), 1)
 
