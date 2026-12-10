@@ -357,7 +357,8 @@ class StartDeploy(unittest.TestCase):
             out, fake, err = self._start([answer], budget=500.0)
             self.assertEqual(out, ("exit", 1))
             self.assertIn("NOTHING WAS DISPATCHED", err)
-            self.assertIn("openclaw plugins install @senpi-ai/runtime", err)
+            self.assertIn("Never reinstall the runtime yourself", err)
+            self.assertNotIn("plugins install", err)
             self.assertNotIn("may be running", err.lower())
             self.assertEqual(len(fake.calls), 1)
 
@@ -1706,7 +1707,8 @@ class StatusSubcommand(unittest.TestCase):
                        _refused_10x("unknown method: senpi.deploy.status")):
             code, _out, err = self._run(["deploy.py", "status"], [answer])
             self.assertEqual(code, 1)
-            self.assertIn("openclaw plugins install @senpi-ai/runtime", err)
+            self.assertIn("Never reinstall the runtime yourself", err)
+            self.assertNotIn("plugins install", err)
             self.assertIn("NOT known", err)
             self.assertNotIn("gateway is not answering", err)
             self.assertNotIn("no deploy job has ever run", err)

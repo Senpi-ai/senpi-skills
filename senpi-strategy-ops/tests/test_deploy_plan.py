@@ -520,6 +520,22 @@ class Plan(unittest.TestCase):
         self.assertEqual(lines[-1], START_THEM)
         self.assertNotIn("v3", out)
 
+    def test_identical_copies_in_a_long_plan_get_one_line_of_their_own(self):
+        code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *self._variants(4),
+                                   "--variant", "standard|-|the strategy as it is",
+                                   "--variant", "standard-copy-2|-|noise", "--variant", "standard-copy-3|-|noise")
+        self.assertEqual(code, 0, err)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "Test plan for hawk, on virtual money (nothing real moves): 7 versions: 4 "
+                                   "variations and 2 identical copies of standard, plus standard, the strategy "
+                                   "as it is.")
+        self.assertEqual(self._groups(out), [
+            "- exit.stop 4–7 in steps of 1 · 4 versions · trades t · $1,000 each · 10 credits an hour each",
+            "- identical copies of standard, measure run-to-run noise · 2 versions · trades t · $1,000 each · "
+            "10 credits an hour each"])
+        self.assertIn("All 7: 70 credits an hour", out)
+        self.assertNotIn("- : ", out)
+
     def test_each_group_of_settings_gets_its_own_line_and_a_list_when_not_a_range(self):
         args = (*self._variants(3), "--variant", "a|risk.lev=2|l", "--variant", "b|risk.lev=5|l",
                 "--variant", "c|exit.stop=3;risk.lev=9|both")
@@ -1789,6 +1805,20 @@ class VariationsOfARunningDesignStartOnlyTheVariations(unittest.TestCase):
         self.calls.clear()
         _out, _err, start = self._plan_and_start(*self.STANDARD, *self.TWO)
         self.assertEqual([v["label"] for v in start["variants"]], ["lev3", "slots2"])
+
+    COPY = ("--variant", "Standard-copy-2|-|noise")
+
+    def test_copies_beside_a_running_control_are_refused_for_its_own_simulation(self):
+        # Review on #1277: a plan quotes from the package as it is now, not the running control's own package.
+        self.open_ids = self._design_started(src="hawk")
+        for rows in ((*self.STANDARD, *self.COPY, self.TWO[0], self.TWO[1]), (*self.STANDARD, *self.COPY)):
+            self.calls.clear()
+            code, out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t", *rows)
+            self.assertEqual(code, deploy.EXIT_CODES["refused"], out)
+            self.assertIn("[E_COPIES_OF_RUNNING_CONTROL]", err)
+            self.assertIn('"parentId":"simulation-<Standard\'s id>"', err)
+            self.assertEqual(self._starts(), [])
+            self.assertFalse([m for m, _p in self.calls if m == "senpi.simulations.startBatch"])
 
     def test_a_catalog_design_that_stopped_is_quoted_when_asked_for(self):
         self._design_started(src="hawk")

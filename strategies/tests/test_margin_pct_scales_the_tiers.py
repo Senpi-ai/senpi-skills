@@ -10,6 +10,9 @@ Each runtime.yaml now records the value of that setting its tiers are written fo
 100. Shipped, the two are equal, so each tier is emitted as written; a variation that moves the
 setting moves them all.
 
+The shipped setting is what an entry at the score floor opens with, so the number reads as a
+size: the smallest position the package opens as shipped.
+
 The recorded value is a map, so no variation can move it along with the setting and cancel the
 change. It lives in runtime.yaml and not in the scanner, so a fork that changes only its
 runtime.yaml (wild-condor is condor's scanner byte for byte) still sizes as it reads. And the
@@ -29,6 +32,8 @@ PACKAGES = ["cheetah", "wild-cheetah", "jaguar", "owl", "pangolin",
             "condor", "condor-concentrated", "wild-condor", "dire", "raptor"]
 # The size setting each package's tiers are written for.
 SETTING = {"raptor": "marginPctBase"}
+# The setting that is each package's score floor.
+FLOOR = {"owl": "minCombinedScore"}
 
 # Size settings that are not a percent in (0, 100]. None of them may change a size.
 BAD_SETTINGS = ["nan", float("nan"), "inf", float("inf"), -5, 0, 100.01, 500, 1e9, None, "abc",
@@ -51,6 +56,21 @@ def _tier_margins(inputs):
     if "sizingTiers" in inputs:
         return [round(float(t["marginPct"]) * 100, 2) for t in inputs["sizingTiers"]]
     return [float(t[2]) for t in inputs["leverageTiers"]]
+
+
+def _margin_at_the_floor(pkg, scan, inputs):
+    """The margin PERCENT a signal that scores exactly the floor opens with, through the package's
+    own sizing function."""
+    floor = inputs[FLOOR.get(pkg, "minScore")]
+    if "sizingTiers" in inputs:
+        tier = scan.scoring.resolve_sizing_tier(floor, inputs["sizingTiers"])
+        return round(float(tier["marginPct"]) * 100, 2)
+    tiers = inputs["leverageTiers"]
+    if hasattr(scan, "_coerce_tiers"):
+        tiers = scan._coerce_tiers(tiers)
+    if hasattr(scan.scoring, "get_sizing_for_score"):
+        return float(scan.scoring.get_sizing_for_score(floor, tiers)[-1])
+    return float(scan.scoring.get_sizing(floor, tiers, int(inputs.get("defaultLeverage", 3)))[-1])
 
 
 def _resized(inputs, key="marginPct"):
@@ -79,18 +99,29 @@ def test_a_size_variation_moves_every_tier_by_the_same_ratio(pkg):
             assert sized <= 100.0
 
 
+@pytest.mark.parametrize("pkg", PACKAGES)
+def test_the_size_setting_is_what_an_entry_at_the_score_floor_opens_with(pkg):
+    """A tier under the floor is unreachable, and a setting equal to it names a size nothing opens
+    at: cheetah shipped 18 while its smallest entry opened at 30."""
+    scan, inputs, key = _load(pkg), _inputs(pkg), SETTING.get(pkg, "marginPct")
+    at_floor = _margin_at_the_floor(pkg, scan, inputs)
+    assert inputs[key] == at_floor, (
+        f"{pkg}: {key} is {inputs[key]} but an entry at the score floor opens at {at_floor}. Move {key} "
+        "and tiersWrittenFor together to that tier's margin.")
+
+
 def test_cheetah_by_the_numbers():
-    """Tiers 48 / 42 / 30 / 18 are written for marginPct 18."""
+    """Tiers 48 / 42 / 30 / 18 are written for marginPct 30, the score-11 tier."""
     scan, inputs = _load("cheetah"), _inputs("cheetah")
     sized = lambda setting: [scan._scaled_margin(t, {**inputs, "marginPct": setting})  # noqa: E731
                              for t in (48.0, 42.0, 30.0, 18.0)]
-    assert sized(18) == [48.0, 42.0, 30.0, 18.0]
-    assert sized(27) == [72.0, 63.0, 45.0, 27.0]
-    assert sized(9) == [24.0, 21.0, 15.0, 9.0]
+    assert sized(30) == [48.0, 42.0, 30.0, 18.0]
+    assert sized(45) == [72.0, 63.0, 45.0, 27.0]
+    assert sized(15) == [24.0, 21.0, 15.0, 9.0]
     # A size under 1% is still a size, and exactly 1 is 1%: never ignored, never read as a fraction.
-    assert sized(1) == [2.6667, 2.3333, 1.6667, 1.0]
-    assert sized(0.5) == [1.3333, 1.1667, 0.8333, 0.5]
-    assert sized(100) == [100.0, 100.0, 100.0, 100.0]
+    assert sized(1) == [1.6, 1.4, 1.0, 0.6]
+    assert sized(0.5) == [0.8, 0.7, 0.5, 0.3]
+    assert sized(100) == [100.0, 100.0, 100.0, 60.0]
 
 
 @pytest.mark.parametrize("pkg", PACKAGES)
