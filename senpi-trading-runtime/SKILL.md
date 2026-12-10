@@ -88,7 +88,6 @@ Keep the thesis logic in a sibling pure **`scoring.py`** (no I/O, no MCP) so it 
 The runtime runs as its own daemon beside OpenClaw. `senpi …` is the runtime's own CLI and works while the agent sleeps; where it answers *not installed on this box yet*, run the same command as `openclaw senpi …` (same flags, output and exit codes). Deploying a strategy and checking it:
 
 ```bash
-openclaw plugins install @senpi-ai/runtime
 senpi validate <dir-with-runtime.yaml>        # THE GATE, pre-money: one real tick, no wallet; a PASS records the proof deploy requires
 senpi deploy -p <package-dir> --budget <usd>  # ONE verb, detached: funds preflight → wallet create+fund → install → one observed tick
 senpi deploy status                           # the job's verified report (read-only); poll it with deploy.py status, below
