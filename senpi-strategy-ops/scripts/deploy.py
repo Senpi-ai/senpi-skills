@@ -174,6 +174,9 @@ REQUEST_DIR = _journal.REQUEST_DIR
 # 1 is reserved for internal/transport errors and is ALSO the
 # unknown-status fallback, so a status this wrapper has never heard of can never read as success.
 # Anything richer than the overall status: read the report (`--json`).
+# A box updates its own runtime; an agent reinstall replaces the pinned version (senpi-agent #151).
+RUNTIME_UPDATE_STEER = ("The box updates its runtime on its own: retry in a few minutes. Never reinstall the runtime yourself; if it still fails, tell the user to ask Senpi support.")
+
 EXIT_CODES = {
     "live": 0,
     "refused": 2,
@@ -1518,17 +1521,13 @@ def start_deploy(pkg, a, log):
         print(r["message"] or kind, file=sys.stderr)
         if kind == "unknown_method" and simulation:
             cure = ("  This box's runtime plugin has no simulation deploy (`senpi.deploy.startSimulation`): "
-                    "it predates simulations. Update the runtime plugin, then re-run this exact "
-                    "command:\n"
-                    "    openclaw plugins install @senpi-ai/runtime\n"
+                    "it predates simulations. Re-run this exact command once it is updated. "
+                    + RUNTIME_UPDATE_STEER + "\n"
                     "  Do not re-run without --simulation: that deploys a live strategy with real money.")
         elif kind == "unknown_method":
             cure = ("  This box's runtime plugin has no `senpi.deploy.start` gateway method: it predates "
-                    "the deploy verb, usually a wedged self-update. Update the runtime plugin, then "
-                    "re-run this exact command:\n"
-                    "    openclaw plugins install @senpi-ai/runtime\n"
-                    "  Agent boxes also self-update on their own schedule, so retrying in a few minutes "
-                    "is the other way out.")
+                    "the deploy verb, usually a wedged self-update. Re-run this exact command once it "
+                    "is updated. " + RUNTIME_UPDATE_STEER)
         elif kind == "spawn_failed":
             cure = ("  Neither `senpi` nor `openclaw` could be started on this host. Run this command on "
                     "the agent's own box, where the runtime is installed.")
@@ -4828,9 +4827,8 @@ def cmd_resume_batch(a):
         if caps is not None and caps.get("simulationBatchResume") is not True:
             reads = " and ".join(f"`deploy.py batch-wait {r}`" for r in ids)
             print(f"Nothing was started: this box's runtime cannot restart a batch's rows yet. Read the batch with "
-                  f"{reads}; to restart its interrupted rows, update the runtime plugin "
-                  f"(openclaw plugins install @senpi-ai/runtime, or wait for its own update) and re-run this "
-                  f"command. Never start them another way.", file=sys.stderr)
+                  f"{reads}; to restart its interrupted rows, re-run this command once the runtime is "
+                  f"updated. {RUNTIME_UPDATE_STEER} Never start them another way.", file=sys.stderr)
             return EXIT_INTERNAL
         code = 0
         for request_id in ids:
@@ -5360,10 +5358,7 @@ def _main(argv):
                 print("  The gateway answered, but this box's runtime plugin has no "
                       "`senpi.deploy.status` method: it predates the deploy verb, usually a wedged "
                       "self-update. Whether a deploy job is running is NOT known from here.\n"
-                      "  Update the runtime plugin, then re-run this command:\n"
-                      "    openclaw plugins install @senpi-ai/runtime\n"
-                      "  Agent boxes also self-update on their own schedule, so retrying in a few "
-                      "minutes is the other way out. Do not run create meanwhile: a job may be "
+                      "  " + RUNTIME_UPDATE_STEER + " Do not run create meanwhile: a job may be "
                       "running.", file=sys.stderr)
             elif tail.startswith("senpi.deploy.status: spawn_failed:"):
                 print("  Neither `senpi` nor `openclaw` could be started on this host, so nothing was "

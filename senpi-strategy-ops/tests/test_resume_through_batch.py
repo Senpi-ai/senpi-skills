@@ -159,7 +159,8 @@ class ResumeGoesThroughTheBatch(unittest.TestCase):
         self.assertEqual(code, deploy.EXIT_INTERNAL)
         self.assertEqual(self._resumes(), [])
         self.assertIn("cannot restart a batch's rows", err)
-        self.assertIn("openclaw plugins install @senpi-ai/runtime", err)
+        self.assertIn("Never reinstall the runtime yourself", err)
+        self.assertNotIn("plugins install", err)
         self.assertIn(f"deploy.py batch-wait {request_id}", err)
 
     def test_a_refused_resume_is_relayed_and_never_started_another_way(self):
