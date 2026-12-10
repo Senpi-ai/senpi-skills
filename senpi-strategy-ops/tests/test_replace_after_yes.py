@@ -105,6 +105,8 @@ class Rig(unittest.TestCase):
             if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
                 return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
                         "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
+            if method == "senpi.getHealthStatus":
+                return _answer("ok", {"deploy": {"capabilities": {}}})
             raise AssertionError(f"unexpected gateway call {method} {params}")
         _cli.gateway_call = _gateway
 

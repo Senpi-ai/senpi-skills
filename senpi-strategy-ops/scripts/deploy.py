@@ -90,6 +90,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shlex
 import shutil
 import sys
@@ -3424,15 +3425,27 @@ def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=Non
     return None, None, [], out[3] or "the quote named a different number of books each time", [], out[5]
 
 
+_quoted_proposal_id = None
+
+
 def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label, legs, baseline=None, parent=None):
     """`_plan_quote`'s answer for the batches split for `legs` books, and the book count the quote named
-    (None when it named none)."""
-    stamp, each, refusals, books = int(time.time()), [], [], []
+    (None when it named none).
+
+    A runtime with `simulationProposals` gets one `proposalId` on every batch of the pass; it is left in
+    `_quoted_proposal_id` when the pass would start a simulation, else None."""
+    global _quoted_proposal_id
+    _quoted_proposal_id = None
+    _kind, caps = _deploy_capabilities(False)
+    proposal_id = "sp_" + secrets.token_hex(8) if isinstance(caps, dict) and caps.get("simulationProposals") is True \
+        else None
+    stamp, each, refusals, books, would_start = int(time.time()), [], [], [], 0
     for n, batch in enumerate(_plan_batches(variants, design_label, bool(local), legs, baseline), start=1):
         params = {"requestId": f"quote-{_plan_key(ref)}-{stamp}-{legs}-{n}",
                   **_plan_batch_source(ref, local, _batch_parent(variants, n, parent)),
                   "budgetUsd": budget, "dryRun": True, "variants": batch,
-                  **({"forkedFrom": forked_from} if forked_from else {})}
+                  **({"forkedFrom": forked_from} if forked_from else {}),
+                  **({"proposalId": proposal_id} if proposal_id else {})}
         r = _gw("senpi.simulations.startBatch", params, QUOTE_RPC_MS, QUOTE_WALL_S)
         too_large = _TOO_LARGE_COUNT.search(r["message"] or "") if r["kind"] == "refused" else None
         if too_large and int(too_large.group(1)) % len(batch) == 0 and int(too_large.group(1)) // len(batch) > legs:
@@ -3449,6 +3462,7 @@ def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label,
                 return (None, None, [], None, books, False), len(books)
         box_gb = (payload.get("box") or {}).get("beforeGb") if isinstance(payload.get("box"), dict) else None
         fits = sum(row.get("status") == "would_start" for row in rows)
+        would_start += fits
         refusals += [{"label": row.get("label"), "reason": row.get("reason"), "detail": row.get("detail"),
                       "fits": fits, "boxGb": box_gb}
                      for row in rows if row.get("status") == "would_refuse"]
@@ -3456,6 +3470,7 @@ def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label,
         if n == 1:
             running_and_first, first_rows = payload.get("creditsPerHourAfter"), len(rows)
     learned = len(books) or None
+    _quoted_proposal_id = proposal_id if would_start else None
     if refusals or not all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in each):
         return (None, None, refusals, None if refusals else "the quote named no credits an hour", books, False), learned
     if not isinstance(running_and_first, (int, float)) or isinstance(running_and_first, bool):
@@ -4077,7 +4092,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
               file=sys.stderr)
         return EXIT_CODES["refused"]
     name = a.name or Path(a.package.rstrip("/")).name
-    quotes, names = {}, []
+    quotes, names, proposal_id = {}, [], None
     with_design = _plan_has_design(variants, design_label, local) and not running
     legs = _plan_legs(local)
     for b in budgets:
@@ -4085,6 +4100,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
                                                            design_label, legs, with_design,
                                                            None if local or not isinstance(replaces, dict) else replaces["id"])
         names = quoted or names
+        proposal_id = _quoted_proposal_id
         legs = max(len(names), 1) if names else legs
         if refusals:
             box = [r for r in refusals if r["reason"] in BOX_REFUSALS]
@@ -4139,6 +4155,9 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
                          f"first hour next to what already runs, and a plan starts all of them or none.")
     lines[-1:-1] = ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
     print("\n".join(lines))
+    if proposal_id and len(budgets) == 1:
+        print(f'NEXT: call show_widget {{"widget_type":"simulation_approval","proposal_id":"{proposal_id}"}} '
+              f'and end your turn.')
     if short:
         print(f"Tell the user the line about their credits before you ask. On a yes, start-plan refuses the whole "
               f"plan and starts nothing unless their credits cover it then. They can top up credits at senpi.ai"

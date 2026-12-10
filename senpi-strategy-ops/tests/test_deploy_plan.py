@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -174,6 +175,46 @@ class Plan(unittest.TestCase):
         self.assertTrue(lines[2].endswith(" · trades a few times a week · $1,000 · 10 credits an hour"))
         self.assertEqual(lines[3], "All 2: 20 credits an hour (480 a day). Nothing has started.")
         self.assertEqual(lines[4:], [LIVE_COST, START_THEM])
+
+    NEXT_LINE = re.compile(r'^NEXT: call show_widget \{"widget_type":"simulation_approval",'
+                           r'"proposal_id":"(sp_[0-9a-f]{16})"\} and end your turn\.$', re.M)
+
+    def test_a_runtime_without_proposals_gets_no_proposal_id_and_no_next_line(self):
+        code, out, err = self._catalog()
+        self.assertEqual(code, 0, err)
+        quotes = [p for m, p in self.calls if m == BATCH]
+        self.assertTrue(quotes)
+        self.assertTrue(all("proposalId" not in q for q in quotes))
+        self.assertNotIn("NEXT:", out + err)
+
+    @SMALL_BATCHES
+    def test_with_proposals_every_batch_of_a_pass_carries_the_same_proposal_id_and_the_plan_names_it(self):
+        with mock.patch.dict(CAPABILITIES, {"simulationProposals": True}):
+            code, out, err = self._run("hawk", "--design", "d", "--trades", "t", *TWENTY)
+        self.assertEqual(code, 0, err)
+        quotes = [p for m, p in self.calls if m == BATCH]
+        self.assertEqual(len(quotes), 4)
+        ids = {q["proposalId"] for q in quotes}
+        self.assertEqual(len(ids), 1)
+        [pid] = ids
+        self.assertRegex(pid, r"^sp_[0-9a-f]{16}$")
+        self.assertEqual(self.NEXT_LINE.findall(out), [pid])
+        self.assertTrue(all(q["dryRun"] is True for q in quotes))
+
+    def test_each_plan_mints_its_own_proposal_id(self):
+        with mock.patch.dict(CAPABILITIES, {"simulationProposals": True}):
+            self._catalog()
+            self._catalog("--new-request")
+        ids = [p["proposalId"] for m, p in self.calls if m == BATCH]
+        self.assertEqual(len(ids), 2)
+        self.assertNotEqual(ids[0], ids[1])
+
+    def test_a_plan_that_would_start_nothing_prints_no_next_line(self):
+        self.batch = lambda params: _batch_quote(params, refuse="pickier")
+        with mock.patch.dict(CAPABILITIES, {"simulationProposals": True}):
+            code, out, err = self._catalog()
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("NEXT: call show_widget", out + err)
 
     def test_a_variation_can_name_how_often_it_trades(self):
         code, out, err = self._run("hawk", "--design", "d", "--trades", "a few times a week",
@@ -1256,6 +1297,8 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
             if method == deploy.SETTINGS_METHOD:  # a runtime without the settings list
                 return {"kind": "unknown_method", "payload": None, "message": "unknown method", "code": None,
                         "rc": 0, "stderr": "", "argv": [], "elapsed": 0.1, "transport": None}
+            if method == "senpi.getHealthStatus":
+                return _answer("ok", {"deploy": {"capabilities": {}}})
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
 
@@ -1888,6 +1931,8 @@ class APlanOfSeveralBooksCountsSimulations(unittest.TestCase):
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
             if method == "senpi.strategies.settings":  # not on disk here: an unreadable list skips the check
                 return _answer("refused", None, "[E_UNKNOWN_METHOD] no such method")
+            if method == "senpi.getHealthStatus":
+                return _answer("ok", {"deploy": {"capabilities": {}}})
             raise AssertionError(f"unexpected gateway call {method}")
         _cli.gateway_call = _gateway
 
