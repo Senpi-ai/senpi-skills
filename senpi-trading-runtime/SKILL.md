@@ -14,7 +14,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "4.2.4"
+  version: "4.2.5"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -50,6 +50,12 @@ division of labor is fixed:
   offer to "fix" it by enabling phase 1. **One exception: a 1x LONG with `max_loss_pct: 100`** floors at
   price 0, so the runtime places NO exchange stop (none rests on the venue, not even at 0) until a tier
   is reached; it closes the position itself on its floor and time cuts, with a MARKET order.
+- **The runtime's own code can't change from the box.** Never edit, patch or reinstall the installed runtime,
+  adapter or scaffold (`/data/runtime/**`, `node_modules/@senpi-ai/**`, `scaffold/*.py`, any `dist/` file), and
+  never add hooks that re-apply a patch: every update installs a fresh copy, and a config key only a patch
+  accepts then stops the strategy (`UNKNOWN_DSL_CONFIG_KEY`). When the runtime blocks what the user wants, say
+  so plainly, offer the closest supported config, and ask them to send the feature request to Senpi support
+  (you can't send it).
 - **What it does NOT own: partial exits.** Every exit the runtime can make (DSL, `CLOSE_POSITION`)
   closes the WHOLE position, and `edit_position` — the only reduce — is blocked to scanners. A rule
   like "take 25% off at +10% ROE and let the rest run" cannot be authored in a runtime package at
@@ -82,7 +88,6 @@ Keep the thesis logic in a sibling pure **`scoring.py`** (no I/O, no MCP) so it 
 The runtime runs as its own daemon beside OpenClaw. `senpi …` is the runtime's own CLI and works while the agent sleeps; where it answers *not installed on this box yet*, run the same command as `openclaw senpi …` (same flags, output and exit codes). Deploying a strategy and checking it:
 
 ```bash
-openclaw plugins install @senpi-ai/runtime
 senpi validate <dir-with-runtime.yaml>        # THE GATE, pre-money: one real tick, no wallet; a PASS records the proof deploy requires
 senpi deploy -p <package-dir> --budget <usd>  # ONE verb, detached: funds preflight → wallet create+fund → install → one observed tick
 senpi deploy status                           # the job's verified report (read-only); poll it with deploy.py status, below
