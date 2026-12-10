@@ -938,31 +938,49 @@ def _simulation_label(sid):
     return label if isinstance(label, str) and label else None
 
 
-COPY_LABEL = re.compile(r"-copy-\d+$", re.IGNORECASE)
+# The spread readers' tag (senpi-hyperliquid-mcp COPY_SUFFIX, agent-bridge copySuffix): ASCII digits only.
+COPY_LABEL = re.compile(r"-copy-([0-9]+)$", re.IGNORECASE)
+# What JavaScript's String.prototype.trim() removes: the runtime trims each label before it stores it.
+_JS_SPACE = "\t\n\v\f\r              " \
+            "    　﻿"
+
+
+def _utf16_len(s):
+    """A label's length as the runtime measures it (JavaScript `.length`)."""
+    return len(s.encode("utf-16-le")) // 2
 
 
 def _copy_label_refusal(params):
     """Why a batch from a running control (`parentId`) is refused for a `<X>-copy-<n>` row whose X is not the
     control's label, or None. copy_spread pairs a copy with its control by that label only, so a cut label
-    is never counted. An unreadable control label lets the batch through."""
-    rows = [v.get("label") for v in params.get("variants") or [] if isinstance(v, dict)]
-    copies = [r for r in rows if isinstance(r, str) and COPY_LABEL.search(r)]
+    is never counted. Labels are read as the runtime stores them (trimmed). An unreadable control label, or
+    variants that are not a list (the runtime refuses those itself), let the batch through."""
+    variants = params.get("variants")
     parent = params.get("parentId")
-    if not copies or not isinstance(parent, str):
+    if not isinstance(variants, list) or not isinstance(parent, str):
+        return None
+    sent = [v["label"] for v in variants if isinstance(v, dict) and isinstance(v.get("label"), str)]
+    copies = [r for r in sent if COPY_LABEL.search(r.strip(_JS_SPACE))]
+    if not copies:
         return None
     control = _simulation_label(parent)
     if control is None:
         return None
-    wrong = [r for r in copies if COPY_LABEL.sub("", r).lower() != control.lower()]
+    control = control.strip(_JS_SPACE)
+    wrong = [r for r in copies if COPY_LABEL.sub("", r.strip(_JS_SPACE)).lower() != control.lower()]
     if not wrong:
         return None
-    if len(f"{control}-copy-2") > COPY_LABEL_MAX:
-        nxt = (f"Its control '{control}' is {len(control)} characters, so '-copy-<n>' does not fit in "
-               f"{COPY_LABEL_MAX}, and a running simulation cannot be renamed: label the copies 'copy-2', 'copy-3', "
-               f"tell the user copy_spread cannot pair them with the control, and after they run compare the rerun "
-               f"with them yourself, by the simulation ids the batch returns.")
+    taken = {r.strip(_JS_SPACE).lower() for r in sent}
+    asked = COPY_LABEL.search(wrong[0].strip(_JS_SPACE)).group(1)
+    fits = [f"{control}-copy-{n}" for n in [asked, *range(2, 10)]
+            if _utf16_len(f"{control}-copy-{n}") <= COPY_LABEL_MAX and f"{control}-copy-{n}".lower() not in taken]
+    if fits:
+        nxt = f"Label it '{fits[0]}'."
     else:
-        nxt = f"Label it '{control}-copy-{COPY_LABEL.search(wrong[0]).group(0).rsplit('-', 1)[1]}'."
+        nxt = (f"Its control '{control}' is {_utf16_len(control)} characters, so '-copy-<n>' does not fit in "
+               f"{COPY_LABEL_MAX}, and a running simulation cannot be renamed: label the copies 'copy-2', 'copy-3', tell the user "
+               f"copy_spread cannot pair them with the control, and after they run compare the rerun with them "
+               f"yourself, by the simulation ids the batch returns.")
     return (f"[E_COPY_LABEL_NOT_CONTROL] Nothing was quoted or started: '{wrong[0]}' is not labelled "
             f"'<control>-copy-<n>' with its control's whole label, so copy_spread would never count it as a copy. {nxt}")
 
