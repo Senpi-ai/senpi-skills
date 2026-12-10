@@ -443,14 +443,30 @@ class CloseAllMeansAll(_CloseHarness):
         self.assertCountEqual(self.deleted, ["omega-main", "omega-main-simulation"])
         self.assertIn("re-running: close.py --all ", out)
 
-    def test_an_outage_after_confirming_two_names_the_live_count(self):
-        """Confirmed 2, then the simulations went unreadable: refuse, name the 1 live row and N."""
+    def _outage_after_confirming_two(self, outage):
+        """Confirmed 2 (live + simulation), then the simulations went unreadable or write-blocked:
+        the live close runs and the reply says the simulations were NOT closed (exit 2)."""
         self._both()
-        self.mcp.unavailable = True
+        setattr(self.mcp, outage, True)
         out, code = self._run("--all", "--expect", "2")
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.mcp.closed, [{"strategyId": "live-1"}])
+        self.assertIn("simulations were NOT closed", out)
+
+    def test_unreadable_simulations_after_confirming_two_still_close_the_live_one(self):
+        self._outage_after_confirming_two("unavailable")
+
+    def test_write_blocked_simulations_after_confirming_two_still_close_the_live_one(self):
+        self._outage_after_confirming_two("writes_off")
+
+    def test_an_outage_never_widens_a_known_count(self):
+        """Write-blocked simulations are readable, so their count is known: 1 live + 1 held = 2, not 3."""
+        self._both()
+        self.mcp.writes_off = True
+        out, code = self._run("--all", "--expect", "3")
         self.assertEqual(self.mcp.closed, [])
-        self.assertIn("close.py --strategy-id live-1", out)
-        self.assertIn("re-run with --expect 1", out)
+        self.assertIn("NOTHING was closed", out)
+        self.assertIn("Your simulations are NOT in this close", out)
 
     def test_a_plain_all_refusal_gives_each_row_its_own_world_flag(self):
         self._both()

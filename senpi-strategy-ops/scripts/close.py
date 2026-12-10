@@ -222,23 +222,25 @@ def _open_simulations_or_skip(mcp, dry_run):
     `([], why)` when they cannot be closed now. The live close still runs then, and the reply says the
     simulations were NOT closed and exits 2: a sim outage must not keep real money open, and the user
     must not be told everything closed. An MCP with no simulation router has no simulation world:
-    `(None, None)`."""
+    `(None, None, 0)`. A third value, `held`, is how many open simulations it read but will not close
+    (None when unreadable): the user's `--expect` may count them."""
     why = []
     rows = _cli.list_strategies_or_none(mcp, statuses=LIVE_STATUSES, why=why, simulation=True)
     if rows is None:
         if why and isinstance(why[0], _cli.NoSimulationRouter):
-            return None, None
+            return None, None, 0
         return [], (f"they could not be read ({why[0] if why else 'no cause reported'}). Any you have "
-                    f"may still be open and charged")
+                    f"may still be open and charged"), None
     rows = [s for s in rows if _cli.strategy_open(s)]
     blocked = None if dry_run else _simulation_close_blocked([(None, s) for s in rows])
     if blocked:
+        held = sum(str(_cli.strategy_status(r) or "").upper() != "CLOSING_POSITIONS" for r in rows)
         return [], (f"strategy_close would be refused for them ({blocked[1]}). They keep running and keep "
-                    f"being charged")
-    return rows, None
+                    f"being charged"), held
+    return rows, None, 0
 
 
-def _refuse_all_without_expect(targets, expect, world, dry_run=False):
+def _refuse_all_without_expect(targets, expect, world, dry_run=False, skipped=None, held=0):
     """`--all` closes every row it reads, and a closed simulation cannot be resumed. An agent once ran
     `--all --simulation` to close 5 named simulations and closed all 23 on the account, so `--all`
     needs `--expect N` equal to the rows it would act on. Exact, not a cap: a retry must not pick up a
@@ -251,6 +253,11 @@ def _refuse_all_without_expect(targets, expect, world, dry_run=False):
               file=sys.stderr)
         return
     if not fresh or expect == len(fresh):
+        return
+    # Simulations this run cannot close (outage) may be in the user's count: the live close must
+    # still run, and the reply then says the simulations were NOT closed. Unreadable = count unknown.
+    if skipped and expect is not None and (expect == len(fresh) + held if held is not None
+                                           else expect > len(fresh)):
         return
 
     def line(lbl, s):
@@ -265,7 +272,8 @@ def _refuse_all_without_expect(targets, expect, world, dry_run=False):
         f"  The user named only some of them: run the line of each one, one run at a time.\n"
         f"  Replacing a simulation with a new version: do not close it; quote the new one with "
         f"`deploy.py plan … --replaces <simulation id>`.\n"
-        f"  The user asked to close all of these: re-run with --expect {len(fresh)}.")
+        f"  The user asked to close all of these: re-run with --expect {len(fresh)}."
+        + (f"\n  Your simulations are NOT in this close: {skipped}." if skipped else ""))
 
 
 def _all_label(s):
@@ -624,13 +632,14 @@ def main(argv):
                                why, "every open strategy", a.simulation)
         opens = [s for s in rows if _cli.strategy_open(s)]
         if both:
-            sims, skipped = _open_simulations_or_skip(mcp, a.dry_run)
+            sims, skipped, held = _open_simulations_or_skip(mcp, a.dry_run)
             opens += sims or []
         targets = [(_all_label(s), s) for s in opens]
         hdr = ("all open strategies and simulations" if both else
                "all open simulations" if a.simulation else "all open strategies")
         strategy_label = "ALL"
-        _refuse_all_without_expect(targets, a.expect, hdr[len("all open "):], a.dry_run)
+        _refuse_all_without_expect(targets, a.expect, hdr[len("all open "):], a.dry_run, skipped,
+                                   held if both else 0)
     elif direct:
         # A wallet with NO package — unattributed, or app/manual-created — has no <id> to resolve
         # against. Read UNFILTERED by status, unlike --all/<package> above: a status-filtered read
