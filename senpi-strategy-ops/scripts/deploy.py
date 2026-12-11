@@ -4042,8 +4042,11 @@ PLAN_ONE_NOTE = ("This plan is one simulation, with nothing beside it to compare
                  "one simulation is what they asked for: ")
 
 
-def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=None):
-    yes = ("Show it and end your turn. Only an explicit yes in their NEXT message starts them: \"yes\", "
+def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=None, card=None):
+    show = ("Call show_widget with the proposal_id on the last line before you write anything: the card shows "
+            "this plan and its cost, and the trader answers on it. Then ask in one line whether to start, and end "
+            "your turn." if card else "Show it and end your turn.")
+    yes = (show + " Only an explicit yes in their NEXT message starts them: \"yes\", "
            "\"simulate\", \"go\", a budget they tapped or typed; the request that asked for this plan is not "
            "the yes. "
            "\"Your call\", \"sounds good\", \"you pick\" and silence are not a yes: recommend simulating and ask "
@@ -4392,10 +4395,8 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     # agent relays it once, as given.
     block = plan_package_block(local, copy, a.forked_from) if PLAN_PACKAGE_BLOCK_AT_QUOTE else None
     lines[-1:-1] = ([block] if block else []) + ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
-    print("\n".join(lines))
-    if proposal_id and len(budgets) == 1:
-        print(f'NEXT: call show_widget {{"widget_type":"simulation_approval","proposal_id":"{proposal_id}"}} '
-              f'and end your turn.')
+    print("\n".join(lines), flush=True)
+    card = proposal_id if len(budgets) == 1 else None
     if short:
         print(f"Tell the user the line about their credits before you ask. On a yes, start-plan refuses the whole "
               f"plan and starts nothing unless their credits cover it then. They can top up credits at senpi.ai"
@@ -4405,7 +4406,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
                  + "." if short[0] else "."), file=sys.stderr)
     lone = not (variants or design_label or local or replaces or a.forked_from)
     print("\n" + (PLAN_ONE_NOTE.format(ref=shlex.quote(a.package)) if lone else "")
-          + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from), file=sys.stderr)
+          + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from, card), file=sys.stderr)
     if running:
         print("The strategy as it is already runs as a simulation, so this plan starts only the variations "
               "beside it. Never start the strategy as it is again for this plan.", file=sys.stderr)
@@ -4416,6 +4417,9 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     for rep in replaces if isinstance(replaces, list) else [replaces] if replaces else []:
         print(f"Never close {rep['id']} yourself, before or after: that start stops it once the new one "
               f"runs.", file=sys.stderr)
+    if card:
+        print(f'NEXT: call show_widget {{"widget_type":"simulation_approval","proposal_id":"{card}"}} '
+              f'and end your turn.', file=sys.stderr)
     _write_plan_record(a.package, list(quotes), variants, local, quotes, a.forked_from, design_label, replaces,
                        legs=len(books) or 1, baseline=with_design)
     return 0
