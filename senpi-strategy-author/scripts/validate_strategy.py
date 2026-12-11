@@ -460,12 +460,41 @@ def direction_literal_offenders(src):
 # A signal with `intent: "add"` or `intent: "reduce"` runs only when `risk.position_scaling.allow_add` /
 # `allow_reduce` is true. Off, every such signal is answered `add_not_enabled` / `reduce_not_enabled`. The
 # block is read only under `risk:`; at the top level or under `risk.guard_rails` it loads and is ignored.
-_INTENT_LITERAL = re.compile(r"""["']intent["']\s*(?::|\]\s*=)\s*["'](add|reduce)["']""")
+_SCALING_INTENTS = {"add", "reduce"}
+
+
+def _scaling_values(node):
+    """The `add` / `reduce` constants a value expression can yield, through conditional branches."""
+    if isinstance(node, ast.IfExp):
+        return _scaling_values(node.body) | _scaling_values(node.orelse)
+    if isinstance(node, ast.Constant) and node.value in _SCALING_INTENTS:
+        return {node.value}
+    return set()
 
 
 def intent_literal_offenders(src):
-    """The `add` / `reduce` values of `"intent"` literals in scanner source."""
-    return sorted({m.group(1) for m in _INTENT_LITERAL.finditer(src)})
+    """The `add` / `reduce` values given to an `intent` key in scanner source: a dict literal, a
+    `s["intent"] = …` assignment or `dict(intent=…)`. Comments and docstrings never match; source that
+    does not parse yields none (the runtime's import check reports it)."""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return []
+    found = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Dict):
+            for k, v in zip(n.keys, n.values):
+                if isinstance(k, ast.Constant) and k.value == "intent":
+                    found |= _scaling_values(v)
+        elif isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant) and t.slice.value == "intent":
+                    found |= _scaling_values(n.value)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "dict":
+            for kw in n.keywords:
+                if kw.arg == "intent":
+                    found |= _scaling_values(kw.value)
+    return sorted(found)
 
 
 def scaling_switch_errors(rt_doc, intents):

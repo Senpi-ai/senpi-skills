@@ -186,3 +186,17 @@ def test_a_scanner_with_no_add_or_reduce_needs_no_scaling_block(tmp_path):
     errs = vs.validate(_package(tmp_path))
     assert not _hits(errs, "risk.position_scaling"), errs
     assert vs.intent_literal_offenders("{'intent': 'open'}; s['intent'] = 'add'; x == 'reduce'") == ["add"]
+
+
+def test_intent_in_a_comment_or_docstring_is_not_an_offender():
+    src = ('"""Emits {"intent": "add"} once the position is under water."""\n'
+           "def scan(inputs, ctx):\n"
+           "    # s['intent'] = 'reduce' would trim it\n"
+           "    return []\n")
+    assert vs.intent_literal_offenders(src) == []
+
+
+def test_intent_built_with_dict_or_a_conditional_is_an_offender():
+    assert vs.intent_literal_offenders("s = dict(asset='BTC', intent='add')\n") == ["add"]
+    assert vs.intent_literal_offenders("s = {'intent': 'open' if fresh else 'reduce'}\n") == ["reduce"]
+    assert vs.intent_literal_offenders("def scan(:\n    {'intent': 'add'}\n") == []

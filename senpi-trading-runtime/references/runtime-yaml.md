@@ -310,22 +310,24 @@ risk:
 | `allow_reduce` | bool (default false) |
 | `max_adds_per_position` | integer 1–6. Adds per position; a new position on the asset starts at 0 |
 | `max_asset_margin_pct` | > 0, ≤ 35. The position's cost basis plus the add, as % of account value |
-| `min_liquidation_distance_pct` | ≥ 8, < 100. The estimated liquidation price after the add, % away from mark |
-| `min_seconds_between_adds` | integer 60–604800 |
+| `min_liquidation_distance_pct` | ≥ 8, < 100. The estimated liquidation price after the add, % away from mark; not checked when no liquidation price can be estimated |
+| `min_seconds_between_adds` | integer 60–604800. Between adds; the first add has no wait after the open |
 
 - With `allow_add: true` all four limits are required; they have no defaults. A limit that is set is always
   checked against its bounds.
 - The block is read only under `risk:`. At the top level or under `risk.guard_rails` it loads and is ignored,
-  and every add or reduce is answered `add_not_enabled` / `reduce_not_enabled`.
+  and every add or reduce is answered `add_not_enabled` / `reduce_not_enabled`. Inside it an unknown
+  (misspelled) key is rejected.
 - With either switch `true`, validation refuses the file unless `exit.dsl_preset` is set, there is an
   `OPEN_POSITION` action, and **every** `OPEN_POSITION` action uses `decision_mode: rule`.
 - Adds and reduces run on `OPEN_POSITION`, never on `CLOSE_POSITION`. List the scanner that emits them under an
   `OPEN_POSITION` action's `scanners:` (an action with no `scanners` list hears every scanner). From a scanner
-  only a `CLOSE_POSITION` action hears, the add or reduce is not run and is reported `intent_not_routed`.
+  no `OPEN_POSITION` action hears, a signal with an `intent` is not run and is reported `intent_not_routed`.
 - An add passes the same risk gates as an open and counts as one entry toward
   `guard_rails.max_entries_per_day`. A reduce passes no risk gate and is not an entry.
 - The runtime enforces `max_adds_per_position` and `min_seconds_between_adds` itself (`add_max_reached`,
-  `add_too_soon`); the scanner does not need to count adds.
+  `add_too_soon`); the scanner does not need to count adds. Reduces have no limits: the scanner must record
+  its reduces so a rule fires once (`scan-contract.md` → *Adding to and reducing a held position*).
 
 ---
 
