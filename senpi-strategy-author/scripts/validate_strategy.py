@@ -108,83 +108,203 @@ def candle_key_bug(text):
             if _CANDLE_ACCESS[lng].search(text) and not _CANDLE_ACCESS[sht].search(text)]
 
 
+def _names(node):
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _taint(tree, is_seed):
+    """A predicate: does an expression derive from one `is_seed` accepts? Followed per function scope through
+    assignments, for/with targets, comprehensions, a local function's return value, and a tainted argument
+    into a local function's parameter. A module-level name is seen from every function."""
+    funcs = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    scope_of = {}
+
+    def index(node, scope):
+        for c in ast.iter_child_nodes(node):
+            scope_of[c] = scope
+            index(c, c if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) else scope)
+    index(tree, None)
+    names, tfuncs = set(), set()
+
+    def hot(e):
+        return e is not None and any(
+            is_seed(n)
+            or (isinstance(n, ast.Name) and ((scope_of.get(n), n.id) in names or (None, n.id) in names))
+            or (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in tfuncs)
+            for n in ast.walk(e))
+
+    def mark(target, scope):
+        new = {(scope, i) for i in _names(target)} - names
+        names.update(new)
+        return bool(new)
+
+    grew = True
+    while grew:
+        grew = False
+        for n in ast.walk(tree):
+            sc = scope_of.get(n)
+            if isinstance(n, ast.Assign) and hot(n.value):
+                for t in n.targets:
+                    grew |= mark(t, sc)
+            elif isinstance(n, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and hot(n.value):
+                grew |= mark(n.target, sc)
+            elif isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)) and hot(n.iter):
+                grew |= mark(n.target, sc)
+            elif isinstance(n, ast.withitem) and n.optional_vars is not None and hot(n.context_expr):
+                grew |= mark(n.optional_vars, sc)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name not in tfuncs:
+                if any(isinstance(r, ast.Return) and hot(r.value) for r in ast.walk(n)):
+                    tfuncs.add(n.name)
+                    grew = True
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in funcs:
+                callee = funcs[n.func.id]
+                plist = callee.args.posonlyargs + callee.args.args
+                for i, arg in enumerate(n.args):
+                    if i < len(plist) and hot(arg):
+                        grew |= mark(ast.Name(id=plist[i].arg), callee)
+                for k in n.keywords:
+                    if k.arg and hot(k.value):
+                        grew |= mark(ast.Name(id=k.arg), callee)
+    return hot
+
+
+def _key_reads(tree, keys):
+    """(key, node) for every `X.get("key", ...)` / `X["key"]` in the tree with key in `keys`."""
+    for n in ast.walk(tree):
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" and n.args
+                and isinstance(n.args[0], ast.Constant) and n.args[0].value in keys):
+            yield n.args[0].value, n.func.value
+        elif isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) and n.slice.value in keys:
+            yield n.slice.value, n.value
+
+
 # `strategy_get_clearinghouse_state` replies `{main|xyz: {assetPositions: [{position: {coin, szi, entryPx,
 # marginUsed, ...}}], marginSummary, withdrawable}}`. There is no `positions` key and no entry time: a read of
 # either is always empty, so the scanner sees no position, every tick, with no error. Shipped 12/2026 on three
 # authored packages (position guards blind; an age cut that never ran).
-_CLEARINGHOUSE_CALL = re.compile(r"""['"]strategy_get_clearinghouse_state['"]""")
-_POSITIONS_KEY = re.compile(r"""(?:\.get\(|\[)\s*['"]positions['"]""")
-_ENTRY_TIME_KEY = re.compile(r"""(?:\.get\(|\[)\s*['"](entryTime|entryTimestamp|openTimestamp|openTime)['"]""")
+_ENTRY_TIME_KEYS = {"entryTime", "entryTimestamp", "openTimestamp", "openTime"}
+
+
+def _is_clearinghouse_call(n):
+    return isinstance(n, ast.Call) and any(
+        isinstance(a, ast.Constant) and a.value == "strategy_get_clearinghouse_state" for a in n.args)
 
 
 def clearinghouse_shape_bugs(text):
-    """Keys read in a file that calls strategy_get_clearinghouse_state that its reply never has.
-    `positions` counts only when `assetPositions` appears nowhere in the file (a file may read `positions`
-    off another tool's reply); an entry-time key counts unless the file also asks a tool that has one."""
-    if not _CLEARINGHOUSE_CALL.search(text):
-        return []
-    out = ["positions"] if _POSITIONS_KEY.search(text) and "assetPositions" not in text else []
-    if "open_position_details" not in text:
-        out += sorted({m.group(1) for m in _ENTRY_TIME_KEY.finditer(text)})
-    return out
-
-
-# A sim runs the package from a read-only copy (runtime >= 3.0.360): a file written next to `__file__` fails
-# with PermissionError(13) on every tick that writes. Memory belongs in `ctx.state`.
-def package_dir_writes(text):
-    """Line numbers of writes whose path is built from `__file__`: names assigned from an expression that
-    reads `__file__` (or such a name) are followed to `open(path, "w"|"a"|"x"...)` and `.write_text/_bytes`.
-    A file that only READS its folder and writes elsewhere (a temp dir, $SENPI_STATE_DIR) is not flagged."""
+    """Keys the clearinghouse reply never has, read on a value derived from that reply (the call's result,
+    followed through assignments, loops and local helpers). A `positions` read on another tool's reply or on
+    a local dict is not this reply's and is left alone."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return []
-    names = lambda node: {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}  # noqa: E731
-    tainted, grew = {"__file__"}, True
-    while grew:
-        grew = False
-        for a in ast.walk(tree):
-            if isinstance(a, (ast.Assign, ast.AnnAssign)) and a.value is not None and names(a.value) & tainted:
-                for t in (a.targets if isinstance(a, ast.Assign) else [a.target]):
-                    new = {n.id for n in ast.walk(t) if isinstance(n, ast.Name)} - tainted
-                    tainted |= new
-                    grew = grew or bool(new)
+    if not any(_is_clearinghouse_call(n) for n in ast.walk(tree)):
+        return []
+    hot = _taint(tree, _is_clearinghouse_call)
+    return sorted({k for k, base in _key_reads(tree, {"positions"} | _ENTRY_TIME_KEYS) if hot(base)},
+                  key=lambda k: (k != "positions", k))
+
+
+# A sim runs the package from a read-only copy (runtime >= 3.0.360): a file written into the package folder
+# fails with PermissionError(13) on every tick that writes. Memory belongs in `ctx.state`.
+def _is_package_dir(n):
+    """`dirname(...__file__...)` or `Path(__file__)...parent` — the folder, not the file's name (`.stem`)."""
+    has_file = lambda e: "__file__" in _names(e)  # noqa: E731
+    if isinstance(n, ast.Call) and n.args and has_file(n.args[0]):
+        f = n.func
+        return (isinstance(f, ast.Attribute) and f.attr == "dirname") or (isinstance(f, ast.Name) and f.id == "dirname")
+    return isinstance(n, ast.Attribute) and n.attr in ("parent", "parents") and has_file(n.value)
+
+
+def _write_mode(node):
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(set(node.value) & set("wax"))
+
+
+def package_dir_writes(text):
+    """Line numbers of writes whose destination is built from the package folder: `open(p, "w"|"a"|"x")`,
+    `p.open("w")`, `p.write_text/write_bytes(...)`. A file named after `__file__` but placed in a temp dir or
+    $SENPI_STATE_DIR is not flagged."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    hot = _taint(tree, _is_package_dir)
     out = []
     for c in ast.walk(tree):
         if not isinstance(c, ast.Call):
             continue
         f = c.func
+        mode_kw = next((k.value for k in c.keywords if k.arg == "mode"), None)
         if isinstance(f, ast.Name) and f.id == "open" and c.args:
-            mode = c.args[1] if len(c.args) > 1 else next((k.value for k in c.keywords if k.arg == "mode"), None)
-            if (isinstance(mode, ast.Constant) and isinstance(mode.value, str) and set(mode.value) & set("wax")
-                    and names(c.args[0]) & tainted):
+            if _write_mode(c.args[1] if len(c.args) > 1 else mode_kw) and hot(c.args[0]):
                 out.append(c.lineno)
-        elif isinstance(f, ast.Attribute) and f.attr in ("write_text", "write_bytes") and names(f.value) & tainted:
-            out.append(c.lineno)
+        elif isinstance(f, ast.Attribute) and hot(f.value):
+            if f.attr in ("write_text", "write_bytes") or (
+                    f.attr == "open" and _write_mode(c.args[0] if c.args else mode_kw)):
+                out.append(c.lineno)
     return sorted(set(out))
 
 
-# A strategy id literal in a scanner reads ONE strategy, usually the live one the package was first written
-# for. A sim (and every redeploy) runs under its own id and wallet, so the read finds nothing (or the wrong
-# book). Key reads on `ctx.wallet`, or keep the value in `ctx.state`.
-_UUID_LITERAL = re.compile(r"""['"][0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}['"]""")
+# A strategy id literal reads ONE strategy, usually the live one the package was first written for. A sim (and
+# every redeploy) runs under its own id and wallet, so the read finds nothing (or the wrong book). Key reads on
+# `ctx.wallet`, or keep the value in `ctx.state`. Only a UUID that reaches a strategy-id slot counts: a name or
+# a dict/keyword key spelled strategy_id / strategyId / STRATEGY_ID (a UUID used as a cache namespace does not).
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
 def strategy_id_literals(text):
-    return sorted({m.group(0).strip("'\"") for m in _UUID_LITERAL.finditer(text)})
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    is_sid = lambda k: isinstance(k, str) and "strategyid" in k.replace("_", "").lower()  # noqa: E731
+    is_uuid = lambda v: isinstance(v, ast.Constant) and isinstance(v.value, str) and bool(_UUID.fullmatch(v.value))  # noqa: E731
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and is_uuid(n.value):
+            if any(is_sid(t.id) for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)):
+                out.add(n.value.value)
+        elif isinstance(n, ast.Dict):
+            out |= {v.value for k, v in zip(n.keys, n.values)
+                    if isinstance(k, ast.Constant) and is_sid(k.value) and is_uuid(v)}
+        elif isinstance(n, ast.keyword) and is_sid(n.arg) and is_uuid(n.value):
+            out.add(n.value.value)
+    return sorted(out)
 
 
 _INPUT_READ = re.compile(r"""inputs(?:\.get\(|\[)\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]""")
 
 
 def input_spelling_offenders(src, declared):
-    """[(read, declared)] for an `inputs` key the code reads that runtime.yaml sets under another spelling
-    (`require_trend_filter` vs `requireTrendFilter`): the read always gets its default, so the
+    """[(read, declared)] for an `inputs` key the code reads that ITS scanner's runtime.yaml `inputs` set under
+    another spelling (`require_trend_filter` vs `requireTrendFilter`): the read always gets its default, so the
     setting (and any variant that changes it) does nothing."""
+    declared = {k for k in declared if isinstance(k, str)}   # YAML allows `1: true`
     norm = lambda k: k.replace("_", "").lower()  # noqa: E731
     by_norm = {norm(k): k for k in declared}
     return [(k, by_norm[norm(k)]) for k in sorted({m.group(1) for m in _INPUT_READ.finditer(src)})
             if k not in declared and norm(k) in by_norm]
+
+
+def scanner_code(pkg: Path):
+    """{file: declared inputs or None} for the code each external_scanner runs: every .py under its configured
+    `path` (runtime.yaml dir / path, as the runtime resolves it) carries the union of the `inputs` of the
+    scanners on that path; other scanners/ files carry None (code, but no scanner config to compare)."""
+    out = {}
+    for rt, rt_doc in _runtime_docs(pkg):
+        for sc in (rt_doc.get("scanners") or []):
+            if not isinstance(sc, dict) or sc.get("type") != "external_scanner":
+                continue
+            d = rt.parent / str(sc.get("path") or "scanners")
+            files = [d / str(sc.get("entrypoint") or "scan.py")] + (sorted(d.rglob("*.py")) if d.is_dir() else [])
+            ins = sc.get("inputs") if isinstance(sc.get("inputs"), dict) else {}
+            for f in files:
+                if f.is_file() and "tests" not in f.relative_to(pkg).parts:
+                    out[f] = (out.get(f) or set()) | set(ins)
+    for f in pkg.rglob("*.py"):
+        if "scanners" in f.relative_to(pkg).parts and "tests" not in f.relative_to(pkg).parts:
+            out.setdefault(f, None)
+    return out
 
 
 # A signal `data` field declared `type: number|string|...` in signal_data_schema is REJECTED by the
@@ -841,8 +961,6 @@ def validate(pkg: Path) -> list:
         errs.append("multi-instance strategy must declare a distinct wallet_env per instance")
 
     # scanner present + parses; candle-key sanity; no '@senpi/runtime' without -ai anywhere
-    declared_inputs = {k for _, d in _runtime_docs(pkg) for sc in (d.get("scanners") or [])
-                       if isinstance(sc, dict) and isinstance(sc.get("inputs"), dict) for k in sc["inputs"]}
     for py in pkg.rglob("*.py"):
         src = py.read_text()
         try:
@@ -873,29 +991,6 @@ def validate(pkg: Path) -> list:
             for fld in pnl_sign_directions(src):
                 errs.append(f"{py.name}: direction from a PnL sign (`{fld}`) is not a direction — use the "
                             f"position's side (szi sign)")
-        if "scanners" in py.parts and "tests" not in py.parts:
-            bad = clearinghouse_shape_bugs(src)
-            shape = "`{main|xyz: {assetPositions: [{position: {coin, szi, entryPx, marginUsed, ...}}]}}`"
-            if "positions" in bad:
-                errs.append(f"{py.name}: reads `positions` off strategy_get_clearinghouse_state, which has no such "
-                            f"key → always empty, so the scanner never sees a position. The reply is {shape}")
-            if [k for k in bad if k != "positions"]:
-                errs.append(f"{py.name}: reads an entry time ({', '.join(k for k in bad if k != 'positions')}) off "
-                            f"strategy_get_clearinghouse_state, which carries none → always None, so a cut by "
-                            f"position age never runs. Keep the first-seen time per coin in ctx.state")
-            lines = package_dir_writes(src)
-            if lines:
-                errs.append(f"{py.name}: line {lines[0]} writes a file in its own package folder (a path built "
-                            f"from __file__). A sim runs "
-                            f"the package read-only, so every write fails with PermissionError(13) — keep "
-                            f"memory in ctx.state (state_history_max_count > 0)")
-            for sid in strategy_id_literals(src):
-                errs.append(f"{py.name}: hardcodes the id {sid!r}. A sim and every redeploy run under their own "
-                            f"strategy id and wallet, so this reads another strategy (often the live one). Key "
-                            f"reads on ctx.wallet, or keep the value (e.g. a peak ROE) in ctx.state")
-            for read, decl in input_spelling_offenders(src, declared_inputs):
-                errs.append(f"{py.name}: reads inputs[{read!r}] but runtime.yaml sets {decl!r} → the read always "
-                            f"gets its default and the setting (and any variant of it) does nothing. Use one spelling")
 
     # momentum is not smart money: a side taken from the 4h board, no proven-cohort read anywhere in the
     # package, and text that says smart money. One line per package, naming the first mention. The board
@@ -927,6 +1022,33 @@ def validate(pkg: Path) -> list:
                         f"None — OMIT it when it doesn't apply (a null fails schema validation and the "
                         f"runtime drops the whole candidate silently). Build data as "
                         f"`{{k: v for k, v in {{...}}.items() if v is not None}}`.")
+    # API-shape mistakes that tick clean and do nothing — every file a configured external_scanner runs
+    # (its own `path`, not only scanners/), plus any other scanners/ module.
+    for py, declared in sorted(scanner_code(pkg).items()):
+        src, rel = py.read_text(), py.relative_to(pkg)
+        bad = clearinghouse_shape_bugs(src)
+        if "positions" in bad:
+            errs.append(f"{rel}: reads `positions` off the strategy_get_clearinghouse_state reply, which has no "
+                        f"such key → always empty, so the scanner never sees a position. The reply is "
+                        f"`{{main|xyz: {{assetPositions: [{{position: {{coin, szi, entryPx, marginUsed, ...}}}}]}}}}`")
+        if [k for k in bad if k != "positions"]:
+            errs.append(f"{rel}: reads an entry time ({', '.join(k for k in bad if k != 'positions')}) off the "
+                        f"strategy_get_clearinghouse_state reply, which carries none → always None, so a cut by "
+                        f"position age never runs. Keep the first-seen time per coin in ctx.state "
+                        f"(state_history_max_count > 0)")
+        lines = package_dir_writes(src)
+        if lines:
+            errs.append(f"{rel}: line {lines[0]} writes a file into its own package folder. A sim runs the package "
+                        f"read-only, so every write fails with PermissionError(13) — keep memory in ctx.state "
+                        f"(state_history_max_count > 0)")
+        for sid in strategy_id_literals(src):
+            errs.append(f"{rel}: hardcodes the strategy id {sid!r}. A sim and every redeploy run under their own "
+                        f"strategy id and wallet, so this reads another strategy (often the live one). Key reads "
+                        f"on ctx.wallet, or keep the value (e.g. a peak ROE) in ctx.state")
+        for read, decl in input_spelling_offenders(src, declared or set()):
+            errs.append(f"{rel}: reads inputs[{read!r}] but its scanner's runtime.yaml sets {decl!r} → the read "
+                        f"always gets its default and the setting (and any variant of it) does nothing. Use one "
+                        f"spelling")
     # undeclared `data` keys — each scanner against ITS OWN file, resolved as the runtime does
     # (runtime.yaml dir / path / entrypoint): a package can ship two external_scanners on one `path`
     # (e.g. scan.py + close_all.py), and spider's swing + scalp each ship a scanners/scan.py — pairing

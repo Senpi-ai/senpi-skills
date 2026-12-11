@@ -3,19 +3,20 @@ that ran as simulations for days:
 
 - reading `positions` (or an entry time) off strategy_get_clearinghouse_state, whose reply is
   `{main|xyz: {assetPositions: [{position: {...}}]}}` — the scanner never saw a position;
-- writing a state or journal file next to `__file__` — a sim runs the package read-only, PermissionError(13)
-  on every write;
+- writing a state or journal file into the package folder — a sim runs the package read-only,
+  PermissionError(13) on every write;
 - a hardcoded strategy id — the user's LIVE strategy, read from a sim;
-- reading `inputs["require_trend_filter"]` while runtime.yaml sets `requireTrendFilter` — the
-  variant that changed the setting ran exactly like control."""
+- reading `inputs["require_trend_filter"]` while runtime.yaml sets `requireTrendFilter` — the variant that
+  changed the setting ran exactly like control."""
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from validate_strategy import (  # noqa: E402
-    clearinghouse_shape_bugs, input_spelling_offenders, package_dir_writes, strategy_id_literals)
+    clearinghouse_shape_bugs, input_spelling_offenders, package_dir_writes, scanner_code, strategy_id_literals)
 
 _CH = 'ch = ctx.senpi_mcp.call_tool("strategy_get_clearinghouse_state", {})\n'
 
@@ -25,17 +26,37 @@ class ClearinghouseShape(unittest.TestCase):
         src = _CH + 'held = ch.get("data", {}).get("positions", [])\n'
         assert clearinghouse_shape_bugs(src) == ["positions"]
 
-    def test_asset_positions_clears_it(self):
-        """A file that reads assetPositions may read `positions` off another tool's reply."""
-        src = _CH + 'a = ch["main"].get("assetPositions", [])\nt = trader.get("positions", [])\n'
+    def test_through_a_helper_and_a_loop(self):
+        """The shipped shape: a helper returns the reply in a tuple; a loop walks main/xyz."""
+        src = ('def _state(ctx):\n'
+               '    d = ctx.senpi_mcp.call_tool("strategy_get_clearinghouse_state", {})\n'
+               '    return 1.0, d\n'
+               'def scan(inputs, ctx):\n'
+               '    bank, data = _state(ctx)\n'
+               '    for k in ("main", "xyz"):\n'
+               '        dex = data.get(k, {}) or {}\n'
+               '        for p in dex.get("positions", []):\n'
+               '            pass\n')
+        assert clearinghouse_shape_bugs(src) == ["positions"]
+
+    def test_mixed_reads_on_the_reply_still_report_positions(self):
+        """`xyz.assetPositions` beside `main.positions` does not hide the bad read."""
+        src = _CH + 'a = ch["main"].get("positions", [])\nb = ch["xyz"].get("assetPositions", [])\n'
+        assert clearinghouse_shape_bugs(src) == ["positions"]
+
+    def test_positions_on_another_reply_or_a_local_dict_is_left_alone(self):
+        src = (_CH + 'a = ch["main"].get("assetPositions", [])\n'
+               'trader = ctx.senpi_mcp.call_tool("discovery_get_trader_state", {})\n'
+               't = trader.get("positions", [])\nmine = {"positions": []}\nm = mine["positions"]\n')
         assert clearinghouse_shape_bugs(src) == []
 
-    def test_entry_time_is_reported(self):
-        src = _CH + 'for ap in ch["main"]["assetPositions"]:\n    et = ap["position"].get("entryTime")\n'
+    def test_entry_time_through_a_helper_parameter_is_reported(self):
+        src = (_CH + 'def age(pos):\n    return pos.get("entryTime")\n'
+               'for ap in ch["main"]["assetPositions"]:\n    age(ap.get("position", {}))\n')
         assert clearinghouse_shape_bugs(src) == ["entryTime"]
 
-    def test_entry_time_from_open_position_details_is_left_alone(self):
-        src = _CH + 'd = call("execution_get_open_position_details", {})\net = d.get("entryTime")\n'
+    def test_entry_time_from_another_tool_is_left_alone(self):
+        src = _CH + 'd = call_tool("execution_get_open_position_details", {})\net = d.get("entryTime")\n'
         assert clearinghouse_shape_bugs(src) == []
 
     def test_no_clearinghouse_call_no_finding(self):
@@ -52,13 +73,14 @@ class PackageDirWrites(unittest.TestCase):
                '        json.dump(s, f)\n')
         assert package_dir_writes(src) == [5]
 
-    def test_append_mode_and_path_write_text_are_reported(self):
+    def test_append_write_text_and_path_open_are_reported(self):
         src = ('import os\nfrom pathlib import Path\n'
                'PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n'
                'LOG = os.path.join(PKG, "journal.jsonl")\n'
                'def j(x):\n    open(LOG, "a").write(x)\n'
-               'def k(x):\n    Path(PKG, "k.txt").write_text(x)\n')
-        assert package_dir_writes(src) == [6, 8]
+               'def k(x):\n    Path(PKG, "k.txt").write_text(x)\n'
+               'def m(x):\n    (Path(__file__).resolve().parent / "m.txt").open("w").write(x)\n')
+        assert package_dir_writes(src) == [6, 8, 10]
 
     def test_reading_the_package_and_writing_a_temp_dir_is_left_alone(self):
         """puffin: HERE is read for fixtures; state goes to the temp dir."""
@@ -70,14 +92,24 @@ class PackageDirWrites(unittest.TestCase):
                'with open(path, "w") as fh:\n    fh.write(rows)\n')
         assert package_dir_writes(src) == []
 
+    def test_a_name_taken_from_file_in_a_temp_dir_is_left_alone(self):
+        src = ('import tempfile\nfrom pathlib import Path\n'
+               'p = Path(tempfile.gettempdir()) / (Path(__file__).stem + ".json")\n'
+               'p.write_text("{}")\nopen(p, "w").close()\n')
+        assert package_dir_writes(src) == []
+
 
 class StrategyIdLiteral(unittest.TestCase):
-    def test_a_uuid_literal_is_reported(self):
-        assert strategy_id_literals('_STRATEGY_ID = "0f0e0d0c-1111-4222-8333-444455556666"\n') == [
-            "0f0e0d0c-1111-4222-8333-444455556666"]
+    _ID = "0f0e0d0c-1111-4222-8333-444455556666"
 
-    def test_no_literal_no_finding(self):
-        assert strategy_id_literals('call("ratchet_stop_list", {"strategyWalletAddress": ctx.wallet})\n') == []
+    def test_an_id_constant_and_an_id_argument_are_reported(self):
+        assert strategy_id_literals(f'_STRATEGY_ID = "{self._ID}"\n') == [self._ID]
+        assert strategy_id_literals(f'call("ratchet_stop_list", {{"strategyId": "{self._ID}"}})\n') == [self._ID]
+        assert strategy_id_literals(f'get(strategy_id="{self._ID}")\n') == [self._ID]
+
+    def test_a_uuid_that_is_not_a_strategy_id_is_left_alone(self):
+        src = f'# old id {self._ID}\nCACHE_NS = "{self._ID}"\nk = {{"namespace": "{self._ID}"}}\n'
+        assert strategy_id_literals(src) == []
 
 
 class InputSpelling(unittest.TestCase):
@@ -89,6 +121,30 @@ class InputSpelling(unittest.TestCase):
     def test_same_spelling_and_undeclared_optional_keys_are_left_alone(self):
         src = 'a = inputs.get("minScore", 7)\nb = inputs.get("lookback", 20)\n'
         assert input_spelling_offenders(src, {"minScore"}) == []
+
+    def test_a_non_string_yaml_key_does_not_crash(self):
+        assert input_spelling_offenders('a = inputs.get("x", 1)\n', {1, "y"}) == []
+
+    def test_each_scanner_is_compared_with_its_own_inputs_and_path(self):
+        """A sibling scanner's `require_x` must not hide (or invent) this one's typo; a scanner registered
+        outside scanners/ is still checked."""
+        with tempfile.TemporaryDirectory() as t:
+            pkg = Path(t)
+            (pkg / "scanners").mkdir()
+            (pkg / "signals").mkdir()
+            (pkg / "scanners" / "scan.py").write_text('a = inputs.get("require_x", True)\n')
+            (pkg / "signals" / "close.py").write_text('b = inputs.get("require_x", True)\n')
+            (pkg / "runtime.yaml").write_text(
+                "scanners:\n"
+                "  - {name: a, type: external_scanner, path: ./scanners, entrypoint: scan.py,"
+                " inputs: {require_x: true}}\n"
+                "  - {name: b, type: external_scanner, path: ./signals, entrypoint: close.py,"
+                " inputs: {requireX: true}}\n")
+            code = {str(f.relative_to(pkg)): d for f, d in scanner_code(pkg).items()}
+            assert code == {"scanners/scan.py": {"require_x"}, "signals/close.py": {"requireX"}}
+            assert input_spelling_offenders('a = inputs.get("require_x", True)\n', code["scanners/scan.py"]) == []
+            assert input_spelling_offenders('b = inputs.get("require_x", True)\n', code["signals/close.py"]) == [
+                ("require_x", "requireX")]
 
 
 if __name__ == "__main__":
