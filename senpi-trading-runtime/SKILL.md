@@ -57,10 +57,10 @@ division of labor is fixed:
   so plainly, offer the closest supported config, and ask them to send the feature request to Senpi support
   (you can't send it).
 - **Adding to and reducing a held position is a signal, not a tool call.** The DSL and `CLOSE_POSITION`
-  close the WHOLE position, and `edit_position` is blocked to scanners (`PermissionError` every tick). A
-  rule like "take 25% off at +10% ROE" or "add on a dip" is a signal with `intent: "reduce"` + `reducePct`
-  or `intent: "add"`, turned on under `risk.position_scaling`: `references/scan-contract.md` → *Adding to
-  and reducing a held position*.
+  close the WHOLE position, and `edit_position` is blocked to scanners (`PermissionError` every tick while
+  the log reads as if the rule fired). A rule like "take 25% off at +10% ROE" or "add on a dip" is a signal
+  with `intent: "reduce"` + `reducePct` or `intent: "add"`, turned on under `risk.position_scaling`:
+  `references/position-scaling.md`.
 
 ## How your code talks to the runtime
 

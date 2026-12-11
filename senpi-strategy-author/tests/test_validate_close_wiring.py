@@ -134,7 +134,8 @@ def test_direction_close_assigned_after_the_literal_is_refused():
 
 # An add or a reduce is a signal with `intent: "add"` / `intent: "reduce"`, run only when the recipe turns it
 # on under `risk.position_scaling`. Off, or with the block anywhere but under `risk:` (it loads and is
-# ignored there), every such signal answers `add_not_enabled` / `reduce_not_enabled` and nothing changes.
+# ignored there), a rule-mode OPEN_POSITION action answers every such signal `add_not_enabled` /
+# `reduce_not_enabled` and nothing changes.
 _SCALING = {
     "add": "allow_add: {on}, max_adds_per_position: 2, max_asset_margin_pct: 30, "
            "min_liquidation_distance_pct: 10, min_seconds_between_adds: 300",
@@ -162,7 +163,9 @@ def _scaling_package(tmp_path, intent, placement, on="true"):
 
 def test_add_and_reduce_signals_with_their_switch_on_pass(tmp_path):
     for intent in ("add", "reduce"):
-        errs = vs.validate(_scaling_package(tmp_path / intent, intent, "risk"))
+        d = _scaling_package(tmp_path / intent, intent, "risk")
+        assert vs.scaling_intents((d / "main" / "scanners" / "scan.py").read_text()) == [intent]
+        errs = vs.validate(d)
         assert not _hits(errs, "risk.position_scaling.allow_"), (intent, errs)
 
 
@@ -185,18 +188,37 @@ def test_a_misplaced_scaling_block_is_named(tmp_path):
 def test_a_scanner_with_no_add_or_reduce_needs_no_scaling_block(tmp_path):
     errs = vs.validate(_package(tmp_path))
     assert not _hits(errs, "risk.position_scaling"), errs
-    assert vs.intent_literal_offenders("{'intent': 'open'}; s['intent'] = 'add'; x == 'reduce'") == ["add"]
+    assert vs.scaling_intents("s = {'asset': 'BTC', 'intent': 'open'}\n") == []
+    assert vs.scaling_intents("s = {'asset': 'BTC', 'kind': 'add'}\n") == []
 
 
-def test_intent_in_a_comment_or_docstring_is_not_an_offender():
+def test_intent_in_a_comment_or_docstring_is_not_an_add_or_reduce():
     src = ('"""Emits {"intent": "add"} once the position is under water."""\n'
            "def scan(inputs, ctx):\n"
            "    # s['intent'] = 'reduce' would trim it\n"
            "    return []\n")
-    assert vs.intent_literal_offenders(src) == []
+    assert vs.scaling_intents(src) == []
+    assert vs.scaling_intents("def scan(:\n    {'intent': 'add'}\n") == []
 
 
-def test_intent_built_with_dict_or_a_conditional_is_an_offender():
-    assert vs.intent_literal_offenders("s = dict(asset='BTC', intent='add')\n") == ["add"]
-    assert vs.intent_literal_offenders("s = {'intent': 'open' if fresh else 'reduce'}\n") == ["reduce"]
-    assert vs.intent_literal_offenders("def scan(:\n    {'intent': 'add'}\n") == []
+def test_a_computed_intent_is_an_add_or_reduce():
+    cases = {
+        "s = dict(asset='BTC', intent='add')\n": ["add"],
+        "s = {'intent': 'open' if fresh else 'reduce'}\n": ["reduce"],
+        "kind = 'add' if held else 'open'\ns = {'intent': kind}\n": ["add"],
+        "ADD = 'add'\ndef sig(a):\n    return {'asset': a, 'intent': ADD}\n": ["add"],
+        "def sig(a, intent):\n    return {'asset': a, 'intent': intent}\nx = sig('BTC', 'reduce')\n": ["reduce"],
+        "s = {'asset': 'BTC'}\ns.update(intent='add')\n": ["add"],
+        "s = {'asset': 'BTC', 'reducePct': 25}\n": ["reduce"],
+    }
+    for src, want in cases.items():
+        assert vs.scaling_intents(src) == want, src
+
+
+def test_an_add_built_in_a_scanner_subfolder_needs_its_switch(tmp_path):
+    d = _package(tmp_path)
+    (d / "main" / "scanners" / "lib").mkdir()
+    (d / "main" / "scanners" / "lib" / "build.py").write_text(
+        "def add_signal(asset):\n    return {'asset': asset, 'direction': 'LONG', 'intent': 'add'}\n")
+    hit = _hits(vs.validate(d), "risk.position_scaling.allow_add")
+    assert len(hit) == 1, hit

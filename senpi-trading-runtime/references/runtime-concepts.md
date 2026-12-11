@@ -129,9 +129,9 @@ three time cuts close 100% of the position (`closePosition(coin, reason, …)` t
 `lock_hw_pct: 60` does **not** sell 60% — it moves the floor to 60% of high-water ROE and still exits
 everything. The `CLOSE_POSITION` action also closes by coin (no size), and `edit_position` is blocked
 to scanners (`scan-contract.md` → Read-only MCP boundary), so a scanner that calls it raises
-`PermissionError` every tick. "Take 25% off at +10% ROE" is a scan signal with `intent: "reduce"` and
-`reducePct: 25`, turned on by `risk.position_scaling` (`scan-contract.md` → *Adding to and reducing a
-held position*).
+`PermissionError` every tick while its log reads as if the rule fired. "Take 25% off at +10% ROE" is a scan
+signal with `intent: "reduce"` and `reducePct: 25`, turned on by `risk.position_scaling`
+([position-scaling.md](position-scaling.md)).
 
 ### How a tick works
 

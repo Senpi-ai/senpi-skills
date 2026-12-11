@@ -458,42 +458,35 @@ def direction_literal_offenders(src):
 
 # ── add / reduce need their switch ─────────────────────────────────────────────
 # A signal with `intent: "add"` or `intent: "reduce"` runs only when `risk.position_scaling.allow_add` /
-# `allow_reduce` is true. Off, every such signal is answered `add_not_enabled` / `reduce_not_enabled`. The
-# block is read only under `risk:`; at the top level or under `risk.guard_rails` it loads and is ignored.
+# `allow_reduce` is true; a rule-mode OPEN_POSITION action answers it `add_not_enabled` / `reduce_not_enabled`
+# otherwise. The block is read only under `risk:`; at the top level or under `risk.guard_rails` it loads and is
+# ignored. An intent is often computed (a variable, a constant, a helper's argument), so a module that names
+# `intent` in code and holds an "add" / "reduce" string uses that intent; a `reducePct` means a reduce.
 _SCALING_INTENTS = {"add", "reduce"}
 
 
-def _scaling_values(node):
-    """The `add` / `reduce` constants a value expression can yield, through conditional branches."""
-    if isinstance(node, ast.IfExp):
-        return _scaling_values(node.body) | _scaling_values(node.orelse)
-    if isinstance(node, ast.Constant) and node.value in _SCALING_INTENTS:
-        return {node.value}
-    return set()
+def _named(n, name):
+    """Whether node `n` names `name` in code: a string constant, a variable, a parameter or a keyword."""
+    return ((isinstance(n, ast.Constant) and n.value == name) or (isinstance(n, ast.Name) and n.id == name)
+            or (isinstance(n, ast.arg) and n.arg == name) or (isinstance(n, ast.keyword) and n.arg == name))
 
 
-def intent_literal_offenders(src):
-    """The `add` / `reduce` values given to an `intent` key in scanner source: a dict literal, a
-    `s["intent"] = …` assignment or `dict(intent=…)`. Comments and docstrings never match; source that
+def scaling_intents(src):
+    """The intents (`add`, `reduce`) a scanner module uses. Comments and docstrings never count; source that
     does not parse yields none (the runtime's import check reports it)."""
     try:
         tree = ast.parse(src)
     except SyntaxError:
         return []
+    docstrings = {id(b[0].value) for b in (getattr(n, "body", None) for n in ast.walk(tree))
+                  if isinstance(b, list) and b and isinstance(b[0], ast.Expr) and isinstance(b[0].value, ast.Constant)
+                  and isinstance(b[0].value.value, str)}
+    nodes = [n for n in ast.walk(tree) if id(n) not in docstrings]
     found = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Dict):
-            for k, v in zip(n.keys, n.values):
-                if isinstance(k, ast.Constant) and k.value == "intent":
-                    found |= _scaling_values(v)
-        elif isinstance(n, ast.Assign):
-            for t in n.targets:
-                if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant) and t.slice.value == "intent":
-                    found |= _scaling_values(n.value)
-        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "dict":
-            for kw in n.keywords:
-                if kw.arg == "intent":
-                    found |= _scaling_values(kw.value)
+    if any(_named(n, "intent") for n in nodes):
+        found = {n.value for n in nodes if isinstance(n, ast.Constant) and n.value in _SCALING_INTENTS}
+    if any(_named(n, "reducePct") for n in nodes):
+        found.add("reduce")
     return sorted(found)
 
 
@@ -1198,16 +1191,17 @@ def validate(pkg: Path) -> list:
         for sc in (rt_doc.get("scanners") or []):
             if isinstance(sc, dict) and sc.get("type") == "external_scanner":
                 sdir = rt.parent / str(sc.get("path") or "scanners")
-                for py in (sorted(sdir.glob("*.py")) if sdir.is_dir() else []):
-                    intents.update(intent_literal_offenders(py.read_text()))
+                for py in (sorted(sdir.rglob("*.py")) if sdir.is_dir() else []):
+                    intents.update(scaling_intents(py.read_text()))
         for intent, switch, misplaced in scaling_switch_errors(rt_doc, intents):
             where = (f" Your `position_scaling` block sits at {misplaced}, where it loads and is ignored: "
                      f"move it under `risk:`." if misplaced else "")
             errs.append(
                 f"{rt.relative_to(pkg)}: a scanner emits `intent: \"{intent}\"` but "
-                f"`risk.position_scaling.{switch}` is not true — the runtime answers every such signal "
-                f"`{intent}_not_enabled` and the position never changes. Set `{switch}: true` under "
-                f"`risk.position_scaling` (runtime-yaml.md → `risk` block), or stop emitting it.{where}")
+                f"`risk.position_scaling.{switch}` is not true — the runtime runs no such signal (a rule-mode "
+                f"OPEN_POSITION action answers `{intent}_not_enabled`; other outcomes: position-scaling.md). "
+                f"Set `{switch}: true` under `risk.position_scaling` (senpi-trading-runtime/references/"
+                f"position-scaling.md), or stop emitting it.{where}")
     for f in pkg.rglob("*"):
         if f.is_file() and f.suffix in (".py", ".yaml", ".md"):
             t = f.read_text(errors="ignore")

@@ -173,9 +173,6 @@ raises `PermissionError` (loud, fail-fast — never a silent `None`).
 The allowlist is scaffold-owned in source and **empty by default** — there is no env/operator/author
 knob. As an author: **assume you cannot mutate anything.** Produce signals; the runtime executes.
 
-To add to or reduce a held position, emit a signal with `intent` (see *The signal dict*); the runtime
-runs it. Every DSL and `CLOSE_POSITION` exit closes the whole position (`runtime-concepts.md` → DSL Exit Engine).
-
 ---
 
 ## Market data types
@@ -243,9 +240,7 @@ Return a `list[dict]`, one per candidate. Keys:
 | `valid_for_seconds` | — | per-signal TTL (relative); a non-positive/non-int falls back to `default_signal_validity_seconds` |
 | `signal_id` | — | a stable string for your own dedup; **omit and the scaffold mints a uuid**. It is the intake dedup key |
 | `signal_type` | — | optional label |
-| `intent` | — | **top-level**: `open` (the default when absent), `add` or `reduce`. Says what the signal does to the asset's position; unrelated to `marginPct` as a sizing intent. Set it only on add/reduce signals: `CLOSE_POSITION` never closes on a signal with any `intent`, `open` included. `add`/`reduce`: see below |
-| `reducePct` | — | **top-level**, required with `intent: "reduce"` and refused with any other intent: the percent of the position to close, in (0,100) |
-| `addMarginMultiple` | — | **top-level**, only with `intent: "add"`, in (0,64], not together with `marginPct` |
+| `intent`, `reducePct`, `addMarginMultiple` | — | **top-level**, only to add to or reduce a held position: [position-scaling.md](position-scaling.md) |
 
 **The scaffold owns:** `produced_at`, `valid_until` (= `produced_at + (valid_for_seconds or
 default_signal_validity_seconds)`), the wire envelope, delivery, and dedup. **Do not set
@@ -259,39 +254,6 @@ default_signal_validity_seconds)`), the wire envelope, delivery, and dedup. **Do
 > with only a stderr warning**, and sizing falls back to the recipe's configured margin — so an
 > invented sizing field does not fail loudly, it quietly sizes the position differently than you
 > intended.
-
-### Adding to and reducing a held position
-
-Needs `risk.position_scaling` in the runtime.yaml (`runtime-yaml.md` → `risk` block), and the scanner must be
-listed under an `OPEN_POSITION` action in `decision_mode: rule`.
-
-- **A signal with no `intent` on an asset already held is skipped** (`position_already_exists`). To add, emit
-  `intent: "add"`. An add or a reduce on an asset not held is skipped (`add_no_position` / `no_open_position`).
-- `direction` is still required and must be the held side (`add_direction_mismatch` /
-  `reduce_direction_mismatch`). Read what is held from `strategy_get_clearinghouse_state`
-  `{"strategy_wallet": ctx.wallet}`: its `data` is `{"main": …, "xyz": …}`, each with
-  `assetPositions[].position.{coin, szi}`; the side is the sign of `szi`.
-- Never set `leverage` on an add or a reduce: the held position's leverage is used. Never set `marginPct` on a
-  reduce. A broken rule rejects the whole candidate at the scaffold.
-- **Add size:** `addMarginMultiple` × the position's cost-basis margin before its first add; else `marginPct`,
-  sized as for an open; else the recipe's margin config.
-- **Reduce size:** `reducePct` percent of the position. A reduce never closes it fully: a full exit stays the
-  DSL or a `CLOSE_POSITION` signal.
-- An add or a reduce under 5% of the position's current margin is refused (`add_below_min_change` /
-  `reduce_below_min_change`; at 0.2% or less `add_too_small` / `reduce_too_small`). An add, the part a reduce
-  closes and the part it leaves must each be at least $10 notional (`below_min_notional`, `reduce_leaves_dust`).
-- An add is refused once a DSL tier has locked (`add_profit_locked`). An add or a reduce is refused while the
-  DSL is exiting the position (`add_exit_pending` / `reduce_exit_pending`).
-- The runtime enforces the add count and spacing (`add_max_reached`, `add_too_soon`) and the add caps
-  (`add_asset_margin_cap`, `add_liquidation_too_close`). The scanner does not need to count adds.
-- **Reduces have no count or spacing.** A reduce rule that still holds fires again every tick until the
-  floors above stop it. Record each reduce in `ctx.state`, keyed by asset and position, and reduce once per
-  condition.
-- `scan()` cannot read the outcome. Operators read it with `senpi events -r <id> --name signal.outcome`:
-  `added` / `reduced` on success; `add_not_enabled` / `reduce_not_enabled` (switch off or block misplaced);
-  `intent_not_supported` (an `OPEN_POSITION` action not in rule mode); `intent_not_routed` (no
-  `OPEN_POSITION` action hears the scanner); `add_dsl_state_missing` / `add_position_unreadable` (can follow
-  right after an open); the refusals above.
 
 ---
 

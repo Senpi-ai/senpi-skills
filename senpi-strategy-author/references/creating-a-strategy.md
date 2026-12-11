@@ -265,9 +265,8 @@ The lint refuses a scanner no action lists and a `direction` literal that names 
 **Adding to or reducing a held position.** Not a close and not a new open: the entry scanner, heard by the
 `OPEN_POSITION` action in `decision_mode: rule`, emits `intent: "add"` or `intent: "reduce"` + `reducePct`
 for an asset it holds, and the recipe turns it on under `risk.position_scaling`. Copy the keys and rules from
-`senpi-trading-runtime/references/scan-contract.md` → *Adding to and reducing a held position* and
-`runtime-yaml.md` → `risk` block. The lint refuses an `intent: "add"`/`"reduce"` literal whose switch is not
-`true` under `risk.position_scaling`.
+`senpi-trading-runtime/references/position-scaling.md`. The lint refuses a scanner that emits `intent: "add"` /
+`"reduce"` while that switch is not `true` under `risk.position_scaling`.
 
 ### `strategy.yaml` — the manifest
 ```yaml
