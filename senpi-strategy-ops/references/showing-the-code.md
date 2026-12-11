@@ -39,7 +39,7 @@ say so, and never show another strategy's files in its place.
   the call's `files` already does.
 - "Export" and "download" get the same: the files in full in the chat, for them to copy out.
 - An ask to see the code is not a yes to a plan. Show it, then ask the plan's question again.
-- A plan of the user's own package carries one fenced `senpi_package` block naming its base dir
+- A plan of the user's own package may carry one fenced `senpi_package` block naming its base dir
   (`strategies/<dir>`): the files card of the package being quoted, where the app shows its files. It asks
   nothing (the plan's question, and any approval card, ask the yes) and never stands in for one. Relay it
   once with the plan, as printed, and never a second: not when you ask the plan's question again after
