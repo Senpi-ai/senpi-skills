@@ -460,8 +460,9 @@ def direction_literal_offenders(src):
 # A signal with `intent: "add"` or `intent: "reduce"` runs only when `risk.position_scaling.allow_add` /
 # `allow_reduce` is true; a rule-mode OPEN_POSITION action answers it `add_not_enabled` / `reduce_not_enabled`
 # otherwise. The block is read only under `risk:`; at the top level or under `risk.guard_rails` it loads and is
-# ignored. An intent is often computed (a variable, a constant, a helper's argument), so a module that names
-# `intent` in code and holds an "add" / "reduce" string uses that intent; a `reducePct` means a reduce.
+# ignored. An intent is often computed (a variable, a constant, a helper's argument, a name from another
+# module), so scanner code that names `intent` and holds an "add" / "reduce" string uses that intent; a
+# `reducePct` means a reduce. The modules of one scanner folder are judged together.
 _SCALING_INTENTS = {"add", "reduce"}
 
 
@@ -471,17 +472,19 @@ def _named(n, name):
             or (isinstance(n, ast.arg) and n.arg == name) or (isinstance(n, ast.keyword) and n.arg == name))
 
 
-def scaling_intents(src):
-    """The intents (`add`, `reduce`) a scanner module uses. Comments and docstrings never count; source that
-    does not parse yields none (the runtime's import check reports it)."""
-    try:
-        tree = ast.parse(src)
-    except SyntaxError:
-        return []
-    docstrings = {id(b[0].value) for b in (getattr(n, "body", None) for n in ast.walk(tree))
-                  if isinstance(b, list) and b and isinstance(b[0], ast.Expr) and isinstance(b[0].value, ast.Constant)
-                  and isinstance(b[0].value.value, str)}
-    nodes = [n for n in ast.walk(tree) if id(n) not in docstrings]
+def scaling_intents(*srcs):
+    """The intents (`add`, `reduce`) the scanner modules `srcs` use, taken together. Comments and docstrings
+    never count; source that does not parse yields none (the runtime's import check reports it)."""
+    nodes = []
+    for src in srcs:
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            continue
+        docstrings = {id(b[0].value) for b in (getattr(n, "body", None) for n in ast.walk(tree))
+                      if isinstance(b, list) and b and isinstance(b[0], ast.Expr)
+                      and isinstance(b[0].value, ast.Constant) and isinstance(b[0].value.value, str)}
+        nodes += [n for n in ast.walk(tree) if id(n) not in docstrings]
     found = set()
     if any(_named(n, "intent") for n in nodes):
         found = {n.value for n in nodes if isinstance(n, ast.Constant) and n.value in _SCALING_INTENTS}
@@ -1191,8 +1194,8 @@ def validate(pkg: Path) -> list:
         for sc in (rt_doc.get("scanners") or []):
             if isinstance(sc, dict) and sc.get("type") == "external_scanner":
                 sdir = rt.parent / str(sc.get("path") or "scanners")
-                for py in (sorted(sdir.rglob("*.py")) if sdir.is_dir() else []):
-                    intents.update(scaling_intents(py.read_text()))
+                if sdir.is_dir():
+                    intents.update(scaling_intents(*(py.read_text() for py in sorted(sdir.rglob("*.py")))))
         for intent, switch, misplaced in scaling_switch_errors(rt_doc, intents):
             where = (f" Your `position_scaling` block sits at {misplaced}, where it loads and is ignored: "
                      f"move it under `risk:`." if misplaced else "")

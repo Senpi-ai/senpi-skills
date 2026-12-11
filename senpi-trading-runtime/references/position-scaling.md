@@ -41,6 +41,7 @@ risk:
 
 ## The signals
 
+- `intent` is `open` (the default when absent), `add` or `reduce`. It is unrelated to `marginPct` sizing.
 - **A signal with no `intent` on an asset already held is skipped** (`position_already_exists`). To add, emit
   `intent: "add"`. An add or a reduce on an asset not held is skipped (`add_no_position` / `no_open_position`).
 - `direction` is still required and must be the held side (`add_direction_mismatch` /

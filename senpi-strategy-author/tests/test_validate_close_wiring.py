@@ -222,3 +222,21 @@ def test_an_add_built_in_a_scanner_subfolder_needs_its_switch(tmp_path):
         "def add_signal(asset):\n    return {'asset': asset, 'direction': 'LONG', 'intent': 'add'}\n")
     hit = _hits(vs.validate(d), "risk.position_scaling.allow_add")
     assert len(hit) == 1, hit
+
+
+def test_an_intent_split_across_scanner_modules_needs_its_switch(tmp_path):
+    splits = {
+        "kinds": ("ADD = 'add'\n", "from lib.kinds import ADD\n", "'intent': ADD"),
+        "keys": ("INTENT = 'intent'\n", "from lib.keys import INTENT\n", "INTENT: 'add'"),
+    }
+    for name, (lib_src, imp, field) in splits.items():
+        d = _package(tmp_path / name)
+        scanners = d / "main" / "scanners"
+        (scanners / "lib").mkdir()
+        (scanners / "lib" / f"{name}.py").write_text(lib_src)
+        scan_src = (f"{imp}def scan(inputs, ctx):\n"
+                    f"    return [{{'asset': 'BTC', 'direction': 'LONG', {field}}}]\n")
+        (scanners / "scan.py").write_text(scan_src)
+        assert vs.scaling_intents(lib_src, scan_src) == ["add"], name
+        hit = _hits(vs.validate(d), "risk.position_scaling.allow_add")
+        assert len(hit) == 1, (name, hit)

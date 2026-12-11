@@ -121,9 +121,8 @@ notifications:
 | `risk` | — | Risk guard-rails |
 | `notifications` | — | Telegram + lifecycle toggles |
 
-> Every block is **passthrough** — unknown keys are accepted but ignored — except `risk` and
-> `risk.position_scaling`, which reject them, and `exit.dsl_preset`, whose unknown keys stop the load
-> (`UNKNOWN_DSL_CONFIG_KEY`). Do not rely on undeclared
+> Unknown keys are accepted but ignored everywhere except `risk`, `risk.position_scaling` and `exit`
+> (including `exit.dsl_preset`), which reject them (`exit`: `UNKNOWN_DSL_CONFIG_KEY`). Do not rely on undeclared
 > fields (e.g. there is no `budget` field). Use `strategy:` (singular); plural `strategies:` is rejected.
 
 ### Environment substitution
