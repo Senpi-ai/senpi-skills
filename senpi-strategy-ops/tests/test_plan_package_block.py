@@ -195,7 +195,7 @@ class AnOwnPackagePlanCarriesItsPath(unittest.TestCase):
 
 
 class TheSwitchStopsTheBlockAtQuoteTime(unittest.TestCase):
-    """`PLAN_PACKAGE_BLOCK_AT_QUOTE` (env SENPI_PACKAGE_BLOCK_AT_QUOTE, default on) is the one switch."""
+    """`PLAN_PACKAGE_BLOCK_AT_QUOTE` (env SENPI_PACKAGE_BLOCK_AT_QUOTE, default off) is the one switch."""
 
     def setUp(self):
         AnOwnPackagePlanCarriesItsPath.setUp(self)
@@ -207,8 +207,8 @@ class TheSwitchStopsTheBlockAtQuoteTime(unittest.TestCase):
     _plan = AnOwnPackagePlanCarriesItsPath._plan
     VARIANTS = AnOwnPackagePlanCarriesItsPath.VARIANTS
 
-    def test_on_by_default(self):
-        self.assertIs(deploy.PLAN_PACKAGE_BLOCK_AT_QUOTE, True)
+    def test_on_prints_the_block(self):
+        self.assertIs(deploy.PLAN_PACKAGE_BLOCK_AT_QUOTE, True)  # conftest turns it on for the block tests
         pkg = tdp._write_pkg(self.root, "dip-gift")
         code, out, err = self._plan(pkg)
         self.assertEqual(code, 0, err)
@@ -223,16 +223,16 @@ class TheSwitchStopsTheBlockAtQuoteTime(unittest.TestCase):
         self.assertEqual(out.strip().splitlines()[-3:], [tdp.CODE_OFFER, tdp.LIVE_COST, tdp.START_THEM])
 
     def test_the_env_value_reads_as_on_or_off(self):
-        for raw in (None, "", "1", "true", "on", "yes"):
+        for raw in ("1", "true", "ON", " yes "):
             self.assertIs(deploy._switch_on(raw), True, raw)
-        for raw in ("0", "false", "OFF", " no "):
+        for raw in (None, "", "0", "false", "OFF", " no ", "maybe"):
             self.assertIs(deploy._switch_on(raw), False, raw)
 
     def test_the_env_var_sets_the_switch_at_import(self):
         # a fresh interpreter, so this module's `deploy` (and its patches) is never reloaded
         import subprocess
         scripts = str(Path(deploy.__file__).resolve().parent)
-        for raw, want in (("0", "False"), ("off", "False"), ("1", "True"), (None, "True")):
+        for raw, want in (("0", "False"), ("off", "False"), ("1", "True"), (None, "False")):
             env = {k: v for k, v in os.environ.items() if k != "SENPI_PACKAGE_BLOCK_AT_QUOTE"}
             if raw is not None:
                 env["SENPI_PACKAGE_BLOCK_AT_QUOTE"] = raw
