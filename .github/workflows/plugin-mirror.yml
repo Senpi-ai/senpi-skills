@@ -8,6 +8,11 @@ on:
     branches: [main]
     types: [opened, edited, synchronize, reopened]
 
+# The PR body comes from the event payload and the plugin PR's state from a public repo, so the token
+# only checks out this repo.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
