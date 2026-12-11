@@ -667,7 +667,7 @@ class NoBoxSideReplyGate(unittest.TestCase):
 
     def test_the_skill_version_is_above_the_previous_one(self):
         version = re.search(r'version: "(\d+)\.(\d+)\.(\d+)"', self.SKILL).groups()
-        self.assertGreater(tuple(int(p) for p in version), (3, 43, 101))
+        self.assertGreater(tuple(int(p) for p in version), (3, 43, 103))
 
 
 if __name__ == "__main__":
