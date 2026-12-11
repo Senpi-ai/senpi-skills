@@ -130,3 +130,59 @@ def test_direction_close_assigned_after_the_literal_is_refused():
            "    return [s]\n")
     assert vs.direction_literal_offenders(src) == ["CLOSE"]
     assert vs.direction_literal_offenders("if s['direction'] == 'CLOSE':\n    pass\n") == []
+
+
+# An add or a reduce is a signal with `intent: "add"` / `intent: "reduce"`, run only when the recipe turns it
+# on under `risk.position_scaling`. Off, or with the block anywhere but under `risk:` (it loads and is
+# ignored there), every such signal answers `add_not_enabled` / `reduce_not_enabled` and nothing changes.
+_SCALING = {
+    "add": "allow_add: {on}, max_adds_per_position: 2, max_asset_margin_pct: 30, "
+           "min_liquidation_distance_pct: 10, min_seconds_between_adds: 300",
+    "reduce": "allow_reduce: {on}",
+}
+
+
+def _scaling_package(tmp_path, intent, placement, on="true"):
+    d = _package(tmp_path)
+    extra = "'reducePct': 50" if intent == "reduce" else "'addMarginMultiple': 1"
+    (d / "main" / "scanners" / "scan.py").write_text(
+        "def scan(inputs, ctx):\n"
+        f"    return [{{'asset': 'BTC', 'direction': 'LONG', 'intent': '{intent}', {extra}, 'data': {{'score': 1.0}}}}]\n")
+    block = "position_scaling: {" + _SCALING[intent].format(on=on) + "}"
+    risk = {
+        "risk": f"risk:\n  {block}\n",
+        "top": f"{block}\n",
+        "guard_rails": f"risk:\n  guard_rails:\n    max_entries_per_day: 5\n    {block}\n",
+        "absent": "",
+    }[placement]
+    rt = d / "main" / "runtime.yaml"
+    rt.write_text(rt.read_text() + risk)
+    return d
+
+
+def test_add_and_reduce_signals_with_their_switch_on_pass(tmp_path):
+    for intent in ("add", "reduce"):
+        errs = vs.validate(_scaling_package(tmp_path / intent, intent, "risk"))
+        assert not _hits(errs, "risk.position_scaling.allow_"), (intent, errs)
+
+
+def test_add_and_reduce_signals_with_their_switch_off_are_refused(tmp_path):
+    for intent, switch in (("add", "allow_add"), ("reduce", "allow_reduce")):
+        for placement, on in (("absent", "true"), ("risk", "false")):
+            errs = vs.validate(_scaling_package(tmp_path / f"{intent}-{placement}", intent, placement, on))
+            hit = _hits(errs, f"risk.position_scaling.{switch}")
+            assert len(hit) == 1 and f"{intent}_not_enabled" in hit[0], (intent, placement, on, errs)
+
+
+def test_a_misplaced_scaling_block_is_named(tmp_path):
+    for intent, switch in (("add", "allow_add"), ("reduce", "allow_reduce")):
+        for placement, where in (("top", "the top level"), ("guard_rails", "risk.guard_rails")):
+            errs = vs.validate(_scaling_package(tmp_path / f"{intent}-{placement}", intent, placement))
+            hit = _hits(errs, f"risk.position_scaling.{switch}")
+            assert len(hit) == 1 and where in hit[0] and "move it under `risk:`" in hit[0], (intent, placement, errs)
+
+
+def test_a_scanner_with_no_add_or_reduce_needs_no_scaling_block(tmp_path):
+    errs = vs.validate(_package(tmp_path))
+    assert not _hits(errs, "risk.position_scaling"), errs
+    assert vs.intent_literal_offenders("{'intent': 'open'}; s['intent'] = 'add'; x == 'reduce'") == ["add"]

@@ -456,6 +456,29 @@ def direction_literal_offenders(src):
     return sorted({m.group(1) for m in _DIRECTION_LITERAL.finditer(src) if m.group(1).upper() in _CLOSE_WORDS})
 
 
+# ── add / reduce need their switch ─────────────────────────────────────────────
+# A signal with `intent: "add"` or `intent: "reduce"` runs only when `risk.position_scaling.allow_add` /
+# `allow_reduce` is true. Off, every such signal is answered `add_not_enabled` / `reduce_not_enabled`. The
+# block is read only under `risk:`; at the top level or under `risk.guard_rails` it loads and is ignored.
+_INTENT_LITERAL = re.compile(r"""["']intent["']\s*(?::|\]\s*=)\s*["'](add|reduce)["']""")
+
+
+def intent_literal_offenders(src):
+    """The `add` / `reduce` values of `"intent"` literals in scanner source."""
+    return sorted({m.group(1) for m in _INTENT_LITERAL.finditer(src)})
+
+
+def scaling_switch_errors(rt_doc, intents):
+    """For each intent in `intents` whose `risk.position_scaling.allow_<intent>` is not true: (intent, switch,
+    where the block sits instead, or None)."""
+    risk = rt_doc.get("risk") if isinstance(rt_doc.get("risk"), dict) else {}
+    scaling = risk.get("position_scaling") if isinstance(risk.get("position_scaling"), dict) else {}
+    rails = risk.get("guard_rails") if isinstance(risk.get("guard_rails"), dict) else {}
+    misplaced = ("the top level" if "position_scaling" in rt_doc else
+                 "risk.guard_rails" if "position_scaling" in rails else None)
+    return [(i, f"allow_{i}", misplaced) for i in sorted(intents) if scaling.get(f"allow_{i}") is not True]
+
+
 # ── momentum is not smart money ────────────────────────────────────────────────
 # `leaderboard_get_markets` is the 4h board: its `pct_of_top_traders_gain` / `longPct` say which side was
 # winning over the last four hours, so a direction taken from them is a momentum read of the board —
@@ -1140,6 +1163,22 @@ def validate(pkg: Path) -> list:
                         f"data has unknown key '{key}'), so the scanner logs a healthy EMIT and "
                         f"nothing reaches the venue. Declare `{key}` in `signal_data_schema`, or "
                         f"stop emitting it.")
+    # add / reduce intents against the switch of the recipe whose scanners emit them
+    for rt, rt_doc in _runtime_docs(pkg):
+        intents = set()
+        for sc in (rt_doc.get("scanners") or []):
+            if isinstance(sc, dict) and sc.get("type") == "external_scanner":
+                sdir = rt.parent / str(sc.get("path") or "scanners")
+                for py in (sorted(sdir.glob("*.py")) if sdir.is_dir() else []):
+                    intents.update(intent_literal_offenders(py.read_text()))
+        for intent, switch, misplaced in scaling_switch_errors(rt_doc, intents):
+            where = (f" Your `position_scaling` block sits at {misplaced}, where it loads and is ignored: "
+                     f"move it under `risk:`." if misplaced else "")
+            errs.append(
+                f"{rt.relative_to(pkg)}: a scanner emits `intent: \"{intent}\"` but "
+                f"`risk.position_scaling.{switch}` is not true — the runtime answers every such signal "
+                f"`{intent}_not_enabled` and the position never changes. Set `{switch}: true` under "
+                f"`risk.position_scaling` (runtime-yaml.md → `risk` block), or stop emitting it.{where}")
     for f in pkg.rglob("*"):
         if f.is_file() and f.suffix in (".py", ".yaml", ".md"):
             t = f.read_text(errors="ignore")

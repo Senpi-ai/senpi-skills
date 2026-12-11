@@ -121,7 +121,8 @@ notifications:
 | `risk` | — | Risk guard-rails |
 | `notifications` | — | Telegram + lifecycle toggles |
 
-> The schema is **passthrough** — unknown keys are accepted but ignored. Do not rely on undeclared
+> The top level and `risk.guard_rails` are **passthrough** — unknown keys there are accepted but ignored.
+> `risk` itself is strict: an unknown key directly under `risk` is rejected. Do not rely on undeclared
 > fields (e.g. there is no `budget` field). Use `strategy:` (singular); plural `strategies:` is rejected.
 
 ### Environment substitution
@@ -267,7 +268,7 @@ Schema only; for the exit *behavior* (phases, floors, breach counting, time cuts
 ## `risk` block
 
 All durations are in **seconds** (the `*_minutes`/`*_hours` forms were removed). Gates are checked on
-every `OPEN_POSITION`; if `risk` is absent, none are evaluated.
+every open and every add to a held position; if `risk` is absent, none are evaluated.
 
 | Field | Constraints |
 |---|---|
@@ -285,6 +286,46 @@ The two halt latches are saved in the strategy's state dir and survive runtime r
 threshold does not release one, removing the rail drops it. A latched halt is the user's call — never clear it or
 resume entries without their explicit approval. Release rules, status fields and events:
 `senpi-strategy-author/references/risk-gates.md` → *Halt latch*.
+
+### `risk.position_scaling` — add to or reduce a held position
+
+Both switches are off by default. With `allow_add: true`, a scan signal with `intent: "add"` adds margin to the
+held position. With `allow_reduce: true`, a scan signal with `intent: "reduce"` closes `reducePct` percent of
+it. The signal keys: [scan-contract.md](scan-contract.md) → *The signal dict*.
+
+```yaml
+risk:
+  position_scaling:
+    allow_add: true
+    allow_reduce: true
+    max_adds_per_position: 2          # integer 1–6
+    max_asset_margin_pct: 30          # >0, ≤35
+    min_liquidation_distance_pct: 10  # ≥8, <100
+    min_seconds_between_adds: 300     # integer 60–604800
+```
+
+| Field | Constraints |
+|---|---|
+| `allow_add` | bool (default false) |
+| `allow_reduce` | bool (default false) |
+| `max_adds_per_position` | integer 1–6. Adds per position; a new position on the asset starts at 0 |
+| `max_asset_margin_pct` | > 0, ≤ 35. The position's cost basis plus the add, as % of account value |
+| `min_liquidation_distance_pct` | ≥ 8, < 100. The estimated liquidation price after the add, % away from mark |
+| `min_seconds_between_adds` | integer 60–604800 |
+
+- With `allow_add: true` all four limits are required; they have no defaults. A limit that is set is always
+  checked against its bounds.
+- The block is read only under `risk:`. At the top level or under `risk.guard_rails` it loads and is ignored,
+  and every add or reduce is answered `add_not_enabled` / `reduce_not_enabled`.
+- With either switch `true`, validation refuses the file unless `exit.dsl_preset` is set, there is an
+  `OPEN_POSITION` action, and **every** `OPEN_POSITION` action uses `decision_mode: rule`.
+- Adds and reduces run on `OPEN_POSITION`, never on `CLOSE_POSITION`. List the scanner that emits them under an
+  `OPEN_POSITION` action's `scanners:` (an action with no `scanners` list hears every scanner). From a scanner
+  only a `CLOSE_POSITION` action hears, the add or reduce is not run and is reported `intent_not_routed`.
+- An add passes the same risk gates as an open and counts as one entry toward
+  `guard_rails.max_entries_per_day`. A reduce passes no risk gate and is not an entry.
+- The runtime enforces `max_adds_per_position` and `min_seconds_between_adds` itself (`add_max_reached`,
+  `add_too_soon`); the scanner does not need to count adds.
 
 ---
 
