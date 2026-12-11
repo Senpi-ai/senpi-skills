@@ -77,7 +77,7 @@ synthesis — a multi-instance package names each `wallet_env` in the manifest i
 
 Two invariants fall out of this:
 1. **`scan()` is read-only + pure + single-pass.** On *any* error, `return []` — never crash.
-2. **You emit a sizing *intent* (`marginPct`), not dollars.** The runtime converts it to a dollar amount off the reconciled account value. Do **not** read the clearinghouse to size — that's the runtime's job in 3.0. **`marginPct` is a PERCENT in (0,100]** — `10` = 10%, sized `(marginPct/100) × withdrawable` (not a fraction: `0.10` = 0.1%). **`marginPct` and `leverage` are the only two per-signal sizing keys** — any other top-level key is dropped with a stderr warning and sizing falls back to the configured margin.
+2. **You emit a sizing *intent* (`marginPct`), not dollars.** The runtime converts it to a dollar amount off the reconciled account value. Do **not** read the clearinghouse to size — that's the runtime's job in 3.0 (reading it to see what is held, for an add or a reduce, is fine). **`marginPct` is a PERCENT in (0,100]** — `10` = 10%, sized `(marginPct/100) × withdrawable` (not a fraction: `0.10` = 0.1%). **The per-signal sizing keys are `marginPct` and `leverage`, plus `addMarginMultiple` on an add** — any other top-level key outside the signal-key table (`scan-contract.md`) is dropped with a stderr warning and sizing falls back to the configured margin.
 
 ## 4. The design space — the 7 decisions that define *any* strategy
 
@@ -197,8 +197,8 @@ def _dynamic_from_board(ctx, inputs):
     return [name for _, name in sorted(ranked, reverse=True)[: inputs.get("maxAssets", 20)]]
 ```
 - **`ctx` is frozen:** `ctx.senpi_mcp.call_tool(name, args)` (read-only), `ctx.state` (`.last()/.recent(n)/.append()/len()`), `ctx.wallet`, `ctx.scanner_name`, `ctx.interval_seconds`. No logging handle — `print(..., file=sys.stderr)`.
-- **The package folder is read-only in a sim**, and the strategy id differs per sim and redeploy: keep memory in `ctx.state` with `state_history_max_count` > 0 on that scanner (it defaults to 0, and `ctx.state.append()` then raises) — never a file in the package folder, and key reads on `ctx.wallet` (never a strategy-id literal: it is usually the live strategy). `strategy_get_clearinghouse_state` replies `{main|xyz: {assetPositions: [{position: {coin, szi, entryPx, marginUsed, ...}}], marginSummary, withdrawable}}` — no `positions` key and no entry time. `validate_strategy.py` refuses all four, and an `inputs` key spelled differently from runtime.yaml (`require_x` vs `requireX`).
-- **Signal dict keys:** `asset`✅, `direction`✅ (LONG/SHORT), `marginPct` (intent), `leverage` (optional), `data{}` (validated against `signal_data_schema`), optional `valid_for_seconds` / `signal_id`. The scaffold owns `produced_at`/`valid_until`/dedup — don't set them.
+- **The package folder is read-only in a sim**, and the strategy id differs per sim and redeploy: keep memory in `ctx.state` with `state_history_max_count` > 0 on that scanner (it defaults to 0, and `ctx.state.append()` then raises) — never a file in the package folder, and key reads on `ctx.wallet` (never a strategy-id literal: it is usually the live strategy). `strategy_get_clearinghouse_state` replies `{success, data: {main|xyz: {assetPositions: [{position: {coin, szi, entryPx, marginUsed, ...}}], marginSummary, withdrawable}}}` — no `positions` key and no entry time. `validate_strategy.py` refuses all four, and an `inputs` key spelled differently from runtime.yaml (`require_x` vs `requireX`).
+- **Signal dict keys:** `asset`✅, `direction`✅ (LONG/SHORT), `marginPct` (sizing), `leverage` (optional), `data{}` (validated against `signal_data_schema`), optional `valid_for_seconds` / `signal_id`, and `intent` (`open`/`add`/`reduce`) with `reducePct` / `addMarginMultiple` to change a held position. The scaffold owns `produced_at`/`valid_until`/dedup — don't set them.
 - **Anchor every `call_tool` on the published MCP I/O reference** (`read_senpi_guide`). A guessed tool name, interval string, or output field = a silent dead scanner.
 - **Bind every name before the branch that reads it.** Python fixes a function's locals at compile time, so a read on a path that runs before the assignment raises `UnboundLocalError` — it does NOT fall back to a module-level name of the same spelling — and a nested `_persist()` defined above its free variable raises `NameError` the first time an early return calls it. Both compile, both pass a scan of the happy path, and both crash EVERY tick once the branch is first taken, which can be days later. `validate_strategy.py` now fails the package on either; keep the catalog's shape — give `_persist(result=None, signaled=None)` parameters rather than closing over values bound further down.
 - **`marginPct` is a PERCENT in (0, 100], and stays one.** Out of range, the runtime drops the whole candidate at delivery (`delivery_candidate_invalid`), so the strategy funds, ticks clean and never opens. Read it from `inputs` as a constant, as the catalog does. A percent recomputed from a live balance (`max(size, MIN_ORDER) / free_margin * 100`) is correct while the wallet is liquid and passes 100 the moment the floor binds — clamp it with `min(pct, 100.0)`, or emit nothing when the size cannot be funded. `validate_strategy.py` fails an out-of-range literal and warns on a division by a live balance with no clamp.
@@ -261,6 +261,12 @@ consumed by its own action:
     context: [ { type: signal, scanner: <id>_close_signals } ]
 ```
 The lint refuses a scanner no action lists and a `direction` literal that names a close (`CLOSE`, `FLAT`, `EXIT`).
+
+**Adding to or reducing a held position.** Not a close and not a new open: the entry scanner, heard by the
+`OPEN_POSITION` action in `decision_mode: rule`, emits `intent: "add"` or `intent: "reduce"` + `reducePct`
+for an asset it holds, and the recipe turns it on under `risk.position_scaling`. Copy the keys and rules from
+`senpi-trading-runtime/references/position-scaling.md`. The lint refuses a scanner that emits `intent: "add"` /
+`"reduce"` while that switch is not `true` under `risk.position_scaling`.
 
 ### `strategy.yaml` — the manifest
 ```yaml

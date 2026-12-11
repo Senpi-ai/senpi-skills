@@ -74,7 +74,7 @@ scanners:
                                         #   the adjustment instead: 10 x 3% notional = 30% gross, against 19 x
                                         #   1.5% = 28.5% at 1x. Same book size, half the margin behind it.
       # ── inventory scaling: one more clip per further addStepPct against an under-water position
-      #    (the runtime merges the add; the DSL re-anchors on the new average entry) ──
+      #    (sent with no `intent`, so the runtime skips it as position_already_exists) ──
       maxAddsPerAsset: 2
       addStepPct: 3.0
       # % of ACCOUNT VALUE per name, checked against the LIVE position's marginUsed, not against a

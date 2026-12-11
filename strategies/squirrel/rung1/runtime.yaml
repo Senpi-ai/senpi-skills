@@ -1,8 +1,8 @@
 # ── SQUIRREL · rung 1 of 3 — the BTC/ETH dip ladder's first step: buys 10% under the 60-day high ──
 # The ladder is three wallets running one engine (scanners/ is byte-identical in all three and in
 # chipmunk's): rung1 buys at 10% under the high, rung2 at 20%, rung3 at 30%, funded 17% / 33% / 50% of
-# the budget (sizes about 1:2:3). The runtime cannot add to an open position and has no partial exits,
-# so each step of the ladder is its own wallet.
+# the budget (sizes about 1:2:3). Each step of the ladder is its own wallet, so each rung keeps its
+# own entry and DSL exit.
 # At each UTC-midnight daily close, for BTC and ETH (main dex), a coin this wallet does not hold is
 # bought at 1x when its latest closed daily close is at least 10% under the highest close of the 60
 # completed days before it. Each position is a quarter of this wallet's account value, one per coin;

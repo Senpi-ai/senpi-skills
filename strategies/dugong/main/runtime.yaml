@@ -91,8 +91,8 @@ scanners:
       addMarginPct: 1.5
       leverage: 3
       # ── inventory scaling: one more clip once the next close is addStepPct further against an
-      #    under-water position (the runtime merges the add; the DSL re-anchors on the new average
-      #    entry). The replay behind this package modelled no adds and none fired live on manatee. ──
+      #    under-water position (sent with no `intent`, so the runtime skips it as
+      #    position_already_exists). The replay behind this package modelled no adds and none fired live on manatee. ──
       maxAddsPerAsset: 1
       addStepPct: 3.0
       # % of ACCOUNT VALUE per name, checked against the LIVE position's marginUsed, not against a

@@ -456,6 +456,54 @@ def direction_literal_offenders(src):
     return sorted({m.group(1) for m in _DIRECTION_LITERAL.finditer(src) if m.group(1).upper() in _CLOSE_WORDS})
 
 
+# ── add / reduce need their switch ─────────────────────────────────────────────
+# A signal with `intent: "add"` or `intent: "reduce"` runs only when `risk.position_scaling.allow_add` /
+# `allow_reduce` is true; a rule-mode OPEN_POSITION action answers it `add_not_enabled` / `reduce_not_enabled`
+# otherwise. The block is read only under `risk:`; at the top level or under `risk.guard_rails` it loads and is
+# ignored. An intent is often computed (a variable, a constant, a helper's argument, a name from another
+# module), so scanner code that names `intent` and holds an "add" / "reduce" string uses that intent; a
+# `reducePct` means a reduce. The modules of one scanner folder are judged together.
+_SCALING_INTENTS = {"add", "reduce"}
+
+
+def _named(n, name):
+    """Whether node `n` names `name` in code: a string constant, a variable, a parameter or a keyword."""
+    return ((isinstance(n, ast.Constant) and n.value == name) or (isinstance(n, ast.Name) and n.id == name)
+            or (isinstance(n, ast.arg) and n.arg == name) or (isinstance(n, ast.keyword) and n.arg == name))
+
+
+def scaling_intents(*srcs):
+    """The intents (`add`, `reduce`) the scanner modules `srcs` use, taken together. Comments and docstrings
+    never count; source that does not parse yields none (the runtime's import check reports it)."""
+    nodes = []
+    for src in srcs:
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            continue
+        docstrings = {id(b[0].value) for b in (getattr(n, "body", None) for n in ast.walk(tree))
+                      if isinstance(b, list) and b and isinstance(b[0], ast.Expr)
+                      and isinstance(b[0].value, ast.Constant) and isinstance(b[0].value.value, str)}
+        nodes += [n for n in ast.walk(tree) if id(n) not in docstrings]
+    found = set()
+    if any(_named(n, "intent") for n in nodes):
+        found = {n.value for n in nodes if isinstance(n, ast.Constant) and n.value in _SCALING_INTENTS}
+    if any(_named(n, "reducePct") for n in nodes):
+        found.add("reduce")
+    return sorted(found)
+
+
+def scaling_switch_errors(rt_doc, intents):
+    """For each intent in `intents` whose `risk.position_scaling.allow_<intent>` is not true: (intent, switch,
+    where the block sits instead, or None)."""
+    risk = rt_doc.get("risk") if isinstance(rt_doc.get("risk"), dict) else {}
+    scaling = risk.get("position_scaling") if isinstance(risk.get("position_scaling"), dict) else {}
+    rails = risk.get("guard_rails") if isinstance(risk.get("guard_rails"), dict) else {}
+    misplaced = ("the top level" if "position_scaling" in rt_doc else
+                 "risk.guard_rails" if "position_scaling" in rails else None)
+    return [(i, f"allow_{i}", misplaced) for i in sorted(intents) if scaling.get(f"allow_{i}") is not True]
+
+
 # ── momentum is not smart money ────────────────────────────────────────────────
 # `leaderboard_get_markets` is the 4h board: its `pct_of_top_traders_gain` / `longPct` say which side was
 # winning over the last four hours, so a direction taken from them is a momentum read of the board —
@@ -1140,6 +1188,23 @@ def validate(pkg: Path) -> list:
                         f"data has unknown key '{key}'), so the scanner logs a healthy EMIT and "
                         f"nothing reaches the venue. Declare `{key}` in `signal_data_schema`, or "
                         f"stop emitting it.")
+    # add / reduce intents against the switch of the recipe whose scanners emit them
+    for rt, rt_doc in _runtime_docs(pkg):
+        intents = set()
+        for sc in (rt_doc.get("scanners") or []):
+            if isinstance(sc, dict) and sc.get("type") == "external_scanner":
+                sdir = rt.parent / str(sc.get("path") or "scanners")
+                if sdir.is_dir():
+                    intents.update(scaling_intents(*(py.read_text() for py in sorted(sdir.rglob("*.py")))))
+        for intent, switch, misplaced in scaling_switch_errors(rt_doc, intents):
+            where = (f" Your `position_scaling` block sits at {misplaced}, where it loads and is ignored: "
+                     f"move it under `risk:`." if misplaced else "")
+            errs.append(
+                f"{rt.relative_to(pkg)}: a scanner emits `intent: \"{intent}\"` but "
+                f"`risk.position_scaling.{switch}` is not true — the runtime runs no such signal (a rule-mode "
+                f"OPEN_POSITION action answers `{intent}_not_enabled`; other outcomes: position-scaling.md). "
+                f"Set `{switch}: true` under `risk.position_scaling` (senpi-trading-runtime/references/"
+                f"position-scaling.md), or stop emitting it.{where}")
     for f in pkg.rglob("*"):
         if f.is_file() and f.suffix in (".py", ".yaml", ".md"):
             t = f.read_text(errors="ignore")
