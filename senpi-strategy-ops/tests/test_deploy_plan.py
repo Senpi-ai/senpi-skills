@@ -198,8 +198,22 @@ class Plan(unittest.TestCase):
         self.assertEqual(len(ids), 1)
         [pid] = ids
         self.assertRegex(pid, r"^sp_[0-9a-f]{16}$")
-        self.assertEqual(self.NEXT_LINE.findall(out), [pid])
+        self.assertEqual(self.NEXT_LINE.findall(out + err), [pid])
         self.assertTrue(all(q["dryRun"] is True for q in quotes))
+
+    def test_with_a_card_the_plan_ends_on_the_card_and_never_says_to_show_the_text(self):
+        with mock.patch.dict(CAPABILITIES, {"simulationProposals": True}):
+            code, out, err = self._catalog()
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("NEXT:", out)
+        self.assertRegex(err.strip().splitlines()[-1], self.NEXT_LINE)
+        self.assertNotIn("Show it and end your turn", err)
+        self.assertIn("Call show_widget with the proposal_id on the last line before you write anything", err)
+
+    def test_without_a_card_the_plan_still_says_to_show_it(self):
+        code, out, err = self._catalog()
+        self.assertEqual(code, 0, err)
+        self.assertIn("Show it and end your turn", err)
 
     def test_each_plan_mints_its_own_proposal_id(self):
         with mock.patch.dict(CAPABILITIES, {"simulationProposals": True}):
