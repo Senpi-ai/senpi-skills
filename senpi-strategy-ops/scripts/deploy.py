@@ -3410,12 +3410,13 @@ PLAN_PACKAGE_FENCE = "senpi_package"
 
 
 def _switch_on(raw):
-    """An on/off env switch: unset, empty or anything but 0/false/off/no is on."""
-    return (raw or "").strip().lower() not in ("0", "false", "off", "no")
+    """An off-by-default env switch: only 1/true/on/yes turns it on; unset, empty or anything else is off."""
+    return (raw or "").strip().lower() in ("1", "true", "on", "yes")
 
 
-# The one switch for printing that files card at quote time: SENPI_PACKAGE_BLOCK_AT_QUOTE=0 stops it (for
-# when the approval card renders on web and mobile and its "View files" opens the same files panel).
+# The one switch for printing that files card at quote time, off by default: the approval card lists the
+# quoted package's files and opens them in the app's files panel. SENPI_PACKAGE_BLOCK_AT_QUOTE=1 prints the
+# block again (a client without the approval card).
 PLAN_PACKAGE_BLOCK_AT_QUOTE = _switch_on(os.environ.get("SENPI_PACKAGE_BLOCK_AT_QUOTE"))
 # The runtime's own rule for a package dir name: no leading dot or space, at most 128 characters.
 _PLAN_PACKAGE_DIR = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9 _.-]{0,127}\Z")

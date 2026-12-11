@@ -70,3 +70,7 @@ Why: Routing reworked fork-first: strategy asks start in `senpi-strategy-author`
 
 Why: A hardcoded template pitch. A template is now offered only as a fit for the user's own idea (senpi-strategy-author, via the discover ranking, once), never from a fixed list.
 
+
+> - **Your own package's quote carries its files card.** `deploy.py plan` of your own package prints one fenced `senpi_package` block naming the base package dir (`strategies/<dir>`), where the app shows the files of the package being quoted; it asks nothing (the plan's question asks the yes).
+
+Why: Reworded in place to "may carry" / "may print": the quote-time `senpi_package` block prints only when `SENPI_PACKAGE_BLOCK_AT_QUOTE` is on (off by default). The new wording is in SKILL.md.
