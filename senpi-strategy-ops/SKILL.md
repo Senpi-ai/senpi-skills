@@ -39,7 +39,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.101"
+  version: "3.43.102"
   platform: senpi
   exchange: hyperliquid
   requires:
