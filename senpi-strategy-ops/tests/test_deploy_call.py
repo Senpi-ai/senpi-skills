@@ -9,8 +9,11 @@ through `openclaw gateway call`, which answers on a plugin-mode box as well as a
 import contextlib
 import io
 import json
+import os
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -30,6 +33,12 @@ def _gw(kind, payload=None, message=None, rc=0):
 
 class Call(unittest.TestCase):
     def setUp(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        old = os.environ.get("SENPI_STRATEGIES_DIR")
+        os.environ["SENPI_STRATEGIES_DIR"] = root
+        self.addCleanup(lambda: os.environ.__setitem__("SENPI_STRATEGIES_DIR", old) if old is not None
+                        else os.environ.pop("SENPI_STRATEGIES_DIR", None))
         self._orig = _cli.gateway_call
         self.calls = []
         self.answer = _gw("ok", payload={"strategyId": "hawk", "settings": {"leverage": 3}})
