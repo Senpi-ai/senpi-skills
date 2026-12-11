@@ -47,3 +47,10 @@ Why: The heading merged into the reference's "Host prerequisites and install" he
 > Stdlib only, no other runtime dependencies.
 
 Both state what the box needs installed; no chat turn acts on them.
+
+
+# senpi-strategy-ops 3.43.97 — a plan of the user's own package carries its `senpi_package` block
+
+> **A local package** (no catalog id): `deploy.py plan <dir>` (variations as `--variant` lines: the design and every variation are one batch; `--forked-from <id>` for a `Source strategy id`), relayed, end the turn; on the yes, `deploy.py start-plan <dir> --user-said-yes` (it refuses without that plan): one plan, one yes, one `start-plan`, not one per variation; never call `senpi.deploy.startSimulation` yourself.
+
+Why: "relayed" now names the one `senpi_package` block `plan` prints for the user's own package (SIM-BUG-380), and "(it refuses without that plan)" left to keep SKILL.md under its ceiling: `start-plan` says so itself (`[E_NO_PLAN]`, with what to run).
