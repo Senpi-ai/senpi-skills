@@ -1,0 +1,51 @@
+import importlib.util, pathlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("check_plugin_mirror", ROOT / "scripts" / "check_plugin_mirror.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+CHANGE = [("senpi-strategy-ops/references/control-copies.md", "skills/senpi-simulations")]
+
+
+def test_every_mapped_glob_matches_a_file():
+    for row in m.MAP["map"]:
+        for g in row["skills"]:
+            assert list(ROOT.glob(g)), f"{g} matches nothing: the map has drifted from the repo"
+
+
+def test_mapping():
+    assert m.plugin_for("senpi-strategy-ops/references/control-copies.md") == "skills/senpi-simulations"
+    assert m.plugin_for("quant-desk/references/scoring.md") == "skills/senpi-quant-desk"
+    assert m.plugin_for("senpi-strategy-ops/scripts/deploy.py") is None
+    assert m.plugin_for("senpi-trading-runtime/SKILL.md") is None
+
+
+def test_version_bump_alone_needs_no_line():
+    assert m.version_only('-  version: "2.63.0"\n+  version: "2.64.0"\n')
+    assert not m.version_only('-  version: "2.63.0"\n+  version: "2.64.0"\n+- a new rule\n')
+
+
+def test_missing_line_fails():
+    ok, out = m.check(CHANGE, "## Why\nNo plugin line here.", network=False)
+    assert not ok and any("Plugin: n/a <reason>" in l for l in out)
+
+
+def test_bare_na_fails():
+    assert not m.check(CHANGE, "Plugin: n/a", network=False)[0]
+
+
+def test_na_with_reason_passes():
+    assert m.check(CHANGE, "Plugin: n/a box-only deploy.py flag", network=False)[0]
+
+
+def test_plugin_pr_passes():
+    assert m.check(CHANGE, "## Why\nPlugin: https://github.com/Senpi-ai/senpi-plugin/pull/69\n", network=False)[0]
+
+
+def test_other_repo_link_fails():
+    assert not m.check(CHANGE, "Plugin: https://github.com/Senpi-ai/senpi-skills/pull/1", network=False)[0]
+
+
+def test_no_mapped_change_passes_without_line():
+    assert m.check([], "", network=False)[0]
