@@ -63,6 +63,8 @@ class OnePlanFitsTheCredits(unittest.TestCase):
             return _answer("ok", {"requestId": params["requestId"], "rows": []})
         if method == deploy.SETTINGS_METHOD:
             return _answer("unknown_method", None, "unknown method")
+        if method == "senpi.getHealthStatus":
+            return _answer("ok", {"deploy": {"capabilities": {}}})
         raise AssertionError(f"unexpected gateway call {method}")
 
     def _main(self, *argv, credits=None):

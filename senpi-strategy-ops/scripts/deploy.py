@@ -90,6 +90,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shlex
 import shutil
 import sys
@@ -3403,6 +3404,23 @@ PLAN_QUESTION = "Simulate these first, or take it live as it is now?"
 PLAN_LIVE_COST = "Cost: $0.00 to run live. A live strategy uses no credits."
 # Only a plan of the user's own package: it asks them to start code they have not been shown.
 PLAN_CODE_OFFER = "To read the code first, ask to see it: you get every file."
+# Only a plan of the user's own package: the FILES card of the package being quoted (the app shows its files;
+# it asks nothing, the plan's question and any approval card do). It names the base package dir as the
+# workspace sees it, so the agent never writes one of its own.
+PLAN_PACKAGE_FENCE = "senpi_package"
+
+
+def _switch_on(raw):
+    """An off-by-default env switch: only 1/true/on/yes turns it on; unset, empty or anything else is off."""
+    return (raw or "").strip().lower() in ("1", "true", "on", "yes")
+
+
+# The one switch for printing that files card at quote time, off by default: the approval card lists the
+# quoted package's files and opens them in the app's files panel. SENPI_PACKAGE_BLOCK_AT_QUOTE=1 prints the
+# block again (a client without the approval card).
+PLAN_PACKAGE_BLOCK_AT_QUOTE = _switch_on(os.environ.get("SENPI_PACKAGE_BLOCK_AT_QUOTE"))
+# The runtime's own rule for a package dir name: no leading dot or space, at most 128 characters.
+_PLAN_PACKAGE_DIR = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9 _.-]{0,127}\Z")
 PLAN_BUDGET_USD = 1000.0
 # Matches the runtime's per-batch limit (senpi-trading-runtime MAX_BATCH_SIMULATIONS): one quote and
 # one yes start up to 20 simulations; the user's credits and the box's room decide how many start.
@@ -3609,6 +3627,31 @@ SEVERAL_WALLETS_HINT = ("A strategy with several wallets cannot be simulated yet
                         "turn. Never start it another way.")
 
 
+def plan_package_block(local, copy=None, forked_from=None):
+    """The one fenced `senpi_package` block a plan of the user's own package carries, naming its base dir as
+    `strategies/<dir>`, else None: for a catalog strategy, a running simulation, an uploaded package (not
+    under the strategies root), a fork (made by this plan, recording `forked_from`, or quoted
+    `--forked-from`), or a dir whose name breaks the runtime's rule (`_PLAN_PACKAGE_DIR`, no trailing space)."""
+    if not local or copy or forked_from:
+        return None
+    try:
+        root = _pkg.strategies_root()
+        if root.name != "strategies":   # read before resolve: a symlinked `strategies` is still the workspace's
+            return None
+        pdir = Path(local).resolve()
+        if pdir.parent != root.resolve():
+            return None
+        if (getattr(_pkg.load(pdir), "manifest", None) or {}).get("forked_from"):
+            return None
+    except Exception:  # noqa: BLE001 — unreadable: no block rather than a wrong one
+        return None
+    name = pdir.name
+    if name != name.rstrip() or not _PLAN_PACKAGE_DIR.match(name):
+        return None
+    return "\n".join([f"```{PLAN_PACKAGE_FENCE}", json.dumps({"path": f"strategies/{name}"},
+                                                             separators=(",", ":")), "```"])
+
+
 def _plan_batch_source(ref, local, parent=None):
     """What names the batch a plan quotes and its yes starts: the package dir, else the simulation a
     replacement replaces (its own package and settings, so only the keys the user changed differ), else
@@ -3654,15 +3697,27 @@ def _plan_quote(ref, variants, budget, local, forked_from=None, design_label=Non
     return None, None, [], out[3] or "the quote named a different number of books each time", [], out[5]
 
 
+_quoted_proposal_id = None
+
+
 def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label, legs, baseline=None, parent=None):
     """`_plan_quote`'s answer for the batches split for `legs` books, and the book count the quote named
-    (None when it named none)."""
-    stamp, each, refusals, books = int(time.time()), [], [], []
+    (None when it named none).
+
+    A runtime with `simulationProposals` gets one `proposalId` on every batch of the pass; it is left in
+    `_quoted_proposal_id` when the pass would start a simulation, else None."""
+    global _quoted_proposal_id
+    _quoted_proposal_id = None
+    _kind, caps = _deploy_capabilities(False)
+    proposal_id = "sp_" + secrets.token_hex(8) if isinstance(caps, dict) and caps.get("simulationProposals") is True \
+        else None
+    stamp, each, refusals, books, would_start = int(time.time()), [], [], [], 0
     for n, batch in enumerate(_plan_batches(variants, design_label, bool(local), legs, baseline), start=1):
         params = {"requestId": f"quote-{_plan_key(ref)}-{stamp}-{legs}-{n}",
                   **_plan_batch_source(ref, local, _batch_parent(variants, n, parent)),
                   "budgetUsd": budget, "dryRun": True, "variants": batch,
-                  **({"forkedFrom": forked_from} if forked_from else {})}
+                  **({"forkedFrom": forked_from} if forked_from else {}),
+                  **({"proposalId": proposal_id} if proposal_id else {})}
         r = _gw("senpi.simulations.startBatch", params, QUOTE_RPC_MS, QUOTE_WALL_S)
         too_large = _TOO_LARGE_COUNT.search(r["message"] or "") if r["kind"] == "refused" else None
         if too_large and int(too_large.group(1)) % len(batch) == 0 and int(too_large.group(1)) // len(batch) > legs:
@@ -3679,6 +3734,7 @@ def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label,
                 return (None, None, [], None, books, False), len(books)
         box_gb = (payload.get("box") or {}).get("beforeGb") if isinstance(payload.get("box"), dict) else None
         fits = sum(row.get("status") == "would_start" for row in rows)
+        would_start += fits
         refusals += [{"label": row.get("label"), "reason": row.get("reason"), "detail": row.get("detail"),
                       "fits": fits, "boxGb": box_gb}
                      for row in rows if row.get("status") == "would_refuse"]
@@ -3686,6 +3742,7 @@ def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label,
         if n == 1:
             running_and_first, first_rows = payload.get("creditsPerHourAfter"), len(rows)
     learned = len(books) or None
+    _quoted_proposal_id = proposal_id if would_start else None
     if refusals or not all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in each):
         return (None, None, refusals, None if refusals else "the quote named no credits an hour", books, False), learned
     if not isinstance(running_and_first, (int, float)) or isinstance(running_and_first, bool):
@@ -4022,8 +4079,11 @@ PLAN_ONE_NOTE = ("This plan is one simulation, with nothing beside it to compare
                  "one simulation is what they asked for: ")
 
 
-def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=None):
-    yes = ("Show it and end your turn. Only an explicit yes in their NEXT message starts them: \"yes\", "
+def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=None, card=None):
+    show = ("Call show_widget with the proposal_id on the last line before you write anything: the card shows "
+            "this plan and its cost, and the trader answers on it. Showing it starts nothing, so show it even when "
+            "they said not to start anything. Then ask in one line whether to start, and end your turn." if card else "Show it and end your turn.")
+    yes = (show + " Only an explicit yes in their NEXT message starts them: \"yes\", "
            "\"simulate\", \"go\", a budget they tapped or typed; the request that asked for this plan is not "
            "the yes. "
            "\"Your call\", \"sounds good\", \"you pick\" and silence are not a yes: recommend simulating and ask "
@@ -4307,7 +4367,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
               file=sys.stderr)
         return EXIT_CODES["refused"]
     name = a.name or Path(a.package.rstrip("/")).name
-    quotes, names = {}, []
+    quotes, names, proposal_id = {}, [], None
     with_design = _plan_has_design(variants, design_label, local) and not running
     legs = _plan_legs(local)
     for b in budgets:
@@ -4315,6 +4375,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
                                                            design_label, legs, with_design,
                                                            None if local or not isinstance(replaces, dict) else replaces["id"])
         names = quoted or names
+        proposal_id = _quoted_proposal_id
         legs = max(len(names), 1) if names else legs
         if refusals:
             box = [r for r in refusals if r["reason"] in BOX_REFUSALS]
@@ -4367,8 +4428,12 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     if short:
         lines.insert(-1, f"These won't all start: your {left:,.0f} credits cover {_fit_words(*short)} for their "
                          f"first hour next to what already runs, and a plan starts all of them or none.")
-    lines[-1:-1] = ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
-    print("\n".join(lines))
+    # The files card: one a plan, for the base package, whatever its budgets, while the switch is on; the
+    # agent relays it once, as given.
+    block = plan_package_block(local, copy, a.forked_from) if PLAN_PACKAGE_BLOCK_AT_QUOTE else None
+    lines[-1:-1] = ([block] if block else []) + ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
+    print("\n".join(lines), flush=True)
+    card = proposal_id if len(budgets) == 1 else None
     if short:
         print(f"Tell the user the line about their credits before you ask. On a yes, start-plan refuses the whole "
               f"plan and starts nothing unless their credits cover it then. They can top up credits at senpi.ai"
@@ -4378,7 +4443,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
                  + "." if short[0] else "."), file=sys.stderr)
     lone = not (variants or design_label or local or replaces or a.forked_from)
     print("\n" + (PLAN_ONE_NOTE.format(ref=shlex.quote(a.package)) if lone else "")
-          + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from), file=sys.stderr)
+          + _plan_after_yes(a.package, variants, local, books, running or None, a.forked_from, card), file=sys.stderr)
     if running:
         print("The strategy as it is already runs as a simulation, so this plan starts only the variations "
               "beside it. Never start the strategy as it is again for this plan.", file=sys.stderr)
@@ -4389,6 +4454,9 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     for rep in replaces if isinstance(replaces, list) else [replaces] if replaces else []:
         print(f"Never close {rep['id']} yourself, before or after: that start stops it once the new one "
               f"runs.", file=sys.stderr)
+    if card:
+        print(f'NEXT: call show_widget {{"widget_type":"simulation_approval","proposal_id":"{card}"}} '
+              f'and end your turn.', file=sys.stderr)
     _write_plan_record(a.package, list(quotes), variants, local, quotes, a.forked_from, design_label, replaces,
                        legs=len(books) or 1, baseline=with_design)
     return 0
@@ -4430,8 +4498,7 @@ def _write_plan_record(ref, budgets, variants, quoted, quotes=None, forked_from=
              "at": time.time()}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with _started_lock(ref):
-            path.write_text(json.dumps(quote))
+        path.write_text(json.dumps(quote))
     except OSError as e:
         print(f"note: the plan could not be recorded ({e}); a start of this package will ask for plan again.",
               file=sys.stderr)
@@ -4563,8 +4630,8 @@ def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
 
 @contextlib.contextmanager
 def _started_lock(ref):
-    """Holds the plan record of `ref` while one start or `plan` writes it; another waits. Unlocked, two starts
-    that read the record at once each wrote it back without the other's id."""
+    """Holds the started ids of `ref` while one start writes them; another waits. Unlocked, two starts that
+    read the record at once each wrote it back without the other's id."""
     path = _plan_record_path(ref).with_suffix(".started.lock")
     try:
         import fcntl
@@ -4584,21 +4651,18 @@ def _note_started(ref, rec, request_ids, rows_by_rid=None, stops=()):
     """Keeps the request ids a start of this plan was sent as, so a re-run reads them instead of sending them
     again and `runtime --simulation` restarts them. It adds to the ids on record now (an overlapping start's
     included) and never drops one: the runtime reads a batch whose journal it cannot read as NOT_FOUND too, and
-    the id is the only way back to it. A new plan of `ref` is a new record: one quoted after this start read
-    `rec` is left as it is, and only the batch record of this start is written."""
+    the id is the only way back to it. A new plan of `ref` is a new record."""
     with _started_lock(ref):
-        newer = False
         with contextlib.suppress(OSError, ValueError):
             now = json.loads(_plan_record_path(ref).read_text())
-            if isinstance(now, dict):
-                newer, rec = now.get("at") != rec.get("at"), now
-        if not newer:
-            kept = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
-            ids = kept + [r for r in request_ids if r not in kept]
-            started = {"startedAs": ids[0], "startedBatches": ids} if ids else {}
-            with contextlib.suppress(OSError):
-                _plan_record_path(ref).write_text(json.dumps(
-                    {**{k: v for k, v in rec.items() if k not in ("startedAs", "startedBatches")}, **started}))
+            if isinstance(now, dict) and now.get("at") == rec.get("at"):
+                rec = now
+        kept = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
+        ids = kept + [r for r in request_ids if r not in kept]
+        started = {"startedAs": ids[0], "startedBatches": ids} if ids else {}
+        with contextlib.suppress(OSError):
+            _plan_record_path(ref).write_text(json.dumps(
+                {**{k: v for k, v in rec.items() if k not in ("startedAs", "startedBatches")}, **started}))
         _note_batch_started(_plan_key(ref), rows_by_rid or {}, stops)
 
 
