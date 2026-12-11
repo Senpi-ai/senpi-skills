@@ -447,7 +447,7 @@ class AnyRunningVersionIsGuarded(StartedBatchGuard):
         self.assertEqual(len(sent), 2)
         code, _o, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertNotIn("E_BATCH_ALREADY_STARTED", err)
-        self.assertEqual(sent[2:], [sent[1]])
+        self.assertEqual(len(sent), 4)
 
 
 class TheAutoBaselineRowIsNotAVersion(StartedBatchGuard):

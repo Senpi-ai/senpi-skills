@@ -1,5 +1,7 @@
 """Discover lists other users' public simulations, and its Fork button opens a chat with "Fork simulation
-<id> for me". Simulations are public from their start and their owner can hide one, a fork runs only after the forker's yes to
+<id> for me". Simulations are public from their start and an Advanced or Quant ($100 a month and up) owner can make
+one private, or all of them with one switch (Discover then shows its results only); a lower plan gets one upgrade
+message and no retry. A fork runs only after the forker's yes to
 its quote, and a simulation that cannot be forked says why. The box reads only the first 8,000 characters
 of a SKILL.md on its first read, so these rules must sit inside them."""
 
@@ -17,6 +19,7 @@ START = "**Public simulations and forks.**"
 RULE_AT = RAW.find(START)
 RULE_RAW = RAW[RULE_AT:RAW.find("\n", RULE_AT)]
 RULE = " ".join(RULE_RAW.split())
+PRIVATE = " ".join((OPS / "references" / "private-simulations.md").read_text().split())
 
 
 class TheRulesAreInTheFirstRead(unittest.TestCase):
@@ -25,7 +28,8 @@ class TheRulesAreInTheFirstRead(unittest.TestCase):
         self.assertLessEqual(RULE_AT + len(RULE_RAW), FIRST_READ)
 
     def test_the_description_routes_both_asks_here(self):
-        self.assertIn('"hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>";', HEAD)
+        self.assertIn('"make my simulation private"; "keep my simulations private"; "make my simulation public";', HEAD)
+        self.assertIn('"Fork simulation <id>"; "top simulations on Discover".', HEAD)
 
 
 class Publish(unittest.TestCase):
@@ -33,15 +37,43 @@ class Publish(unittest.TestCase):
         self.assertIn("Every simulation shows on Discover from its start; never offer to publish one.", RULE)
 
     def test_hide_and_show_call_the_tool_with_ids_or_the_group(self):
-        self.assertIn('"Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or '
-                      '"show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`)', RULE)
+        self.assertIn('"Make <sim / group> private" → `simulation_set_public` `public` false, "make it public" or '
+                      '"show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`)', PRIVATE)
 
     def test_publishing_is_free_so_it_takes_no_quote(self):
         self.assertIn("free, no quote.", RULE)
 
     def test_the_answer_says_what_is_shown_and_what_never_is(self):
-        self.assertIn("Say others see its name, settings, results and chart under an anonymous label, never its "
-                      "wallet, positions or fills.", RULE)
+        self.assertIn("Private: Discover shows its results only, under the owner's username; public adds name, "
+                      "settings, chart; never wallet, positions or fills.", PRIVATE)
+        self.assertNotIn("anonymous", RULE)
+        self.assertNotIn("anonymous", PRIVATE)
+
+
+class Private(unittest.TestCase):
+    def test_private_is_a_plan_feature_named_with_its_price_and_public_never_is(self):
+        self.assertIn("Private needs Advanced or Quant ($100 a month and up); public never does.", PRIVATE)
+
+    def test_the_account_switch_is_flipped_on_for_all_asks_and_off_for_new_ones(self):
+        self.assertIn('"Keep my sims private" → `simulation_set_private_default` `on` true '
+                      "(all private, new ones too)", PRIVATE)
+        self.assertIn('"stop making new ones private" → false (publishes nothing; old ones: '
+                      "`simulation_set_public` true).", PRIVATE)
+
+    def test_the_private_ones_are_told_from_the_list(self):
+        self.assertIn("`simulation_list` `is_public` false = private.", PRIVATE)
+
+    def test_the_plan_refusal_is_said_once_with_the_upgrade_pointer_and_never_retried(self):
+        self.assertIn("On `PLAN_REQUIRED` say once to upgrade on senpi.ai; never retry.", PRIVATE)
+
+    def test_every_tool_the_rule_names_is_a_tool_hl_mcp_lists(self):
+        for tool in ("simulation_set_public", "simulation_set_private_default", "simulation_list"):
+            self.assertIn(f"`{tool}`", RULE + " " + PRIVATE)
+
+    def test_a_private_or_public_ask_reads_the_reference_then_calls_the_tools(self):
+        self.assertIn('Private or public ("make <sim / group> private", "keep my sims private", "make it public"): read '
+                      "[`references/private-simulations.md`](references/private-simulations.md), then `simulation_set_public` "
+                      "or `simulation_set_private_default`; free, no quote.", RULE)
 
 
 class Fork(unittest.TestCase):
