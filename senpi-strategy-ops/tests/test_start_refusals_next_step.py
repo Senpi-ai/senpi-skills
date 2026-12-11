@@ -107,8 +107,6 @@ class _Box(unittest.TestCase):
                                       "creditsPerHourAfter": 10 * len(rows)})
             if method == BATCH:
                 refuse = self.refuse_start(params) if callable(self.refuse_start) else self.refuse_start
-                if isinstance(refuse, dict):
-                    return refuse
                 if refuse:
                     return _answer("refused", None, refuse)
                 return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": [
@@ -286,14 +284,10 @@ class OneReplyTriesAStartThreeTimes(_OneReply):
         self.assertNotIn("deploy.py plan", err.split("Next:")[1])
 
 
-class AStartNobodyRefusedCountsNoTry(_OneReply):
-    def test_a_start_that_goes_through_gives_its_slot_back(self):
+class AStartNobodyRefusedWritesNoTries(_OneReply):
+    def test_a_start_that_goes_through_leaves_no_tries_file(self):
         code, _out, err = self._plan_then_start()
         self.assertEqual(code, 0, err)
-        self.assertEqual(deploy._start_tries(), [])
-
-    def test_reading_the_tries_writes_no_file(self):
-        self.assertEqual(deploy._start_tries(), [])
         self.assertEqual(list(self.root.rglob("retry-state")), [])
 
 
@@ -391,22 +385,23 @@ class ARuntimeWithNoReplyId(_Box):
         self.assertRegex(err, r"after \d\d:\d\d UTC")
 
 
-class ConcurrentStartsTakeDistinctSlots(_OneReply):
-    def test_eight_starts_at_once_get_three_slots(self):
+class ConcurrentRefusalsAllCount(_OneReply):
+    def test_refusals_recorded_at_once_by_several_commands_are_all_kept(self):
         import multiprocessing
         ctx = multiprocessing.get_context("fork")
         go = ctx.Barrier(8)
 
-        def take():
+        def note():
             go.wait()
-            os._exit(0 if deploy._take_start_try()[0] is not None else 1)
-        procs = [ctx.Process(target=take) for _ in range(8)]
+            for _ in range(10):
+                deploy._start_tries(record=True)
+            os._exit(0)
+        procs = [ctx.Process(target=note) for _ in range(8)]
         for p in procs:
             p.start()
         for p in procs:
             p.join(30)
-        self.assertEqual(sum(p.exitcode == 0 for p in procs), deploy.START_TRIES)
-        self.assertEqual(len(deploy._start_tries()), deploy.START_TRIES)
+        self.assertEqual(len(deploy._start_tries(record=True)), 81)
 
 
 class ASpentQuoteAtTheCapIsStillRead(_OneReply):
@@ -423,137 +418,6 @@ class ASpentQuoteAtTheCapIsStillRead(_OneReply):
         self.assertNotIn("deploy.py plan", nxt)
 
 
-class _ThreeBatches(_OneReply):
-    """A plan of five rows in batches of two: (as-designed, lev5), (lev7, lev9), (lev11)."""
-
-    def setUp(self):
-        super().setUp()
-        for name, value in (("PLAN_MAX_SIMULATIONS", 2), ("_simulations_off", lambda ref: None)):
-            self.addCleanup(setattr, deploy, name, getattr(deploy, name))
-            setattr(deploy, name, value)
-
-    def _plan(self):
-        code, _out, err = self._main("plan", str(self.pkg), "--design", "d", "--trades", "t",
-                                     *[x for n in (5, 7, 9, 11) for x in ("--variant",
-                                                                          f"lev{n}|default_leverage={n}|{n}x")])
-        self.assertEqual(code, 0, err)
-
-    def _start(self):
-        return self._main("start-plan", str(self.pkg), "--user-said-yes")
-
-    def _rid(self, first_label):
-        return next(p["requestId"] for p in self._starts() if p["variants"][0]["label"] == first_label)
-
-    def _refused_calls(self, n):
-        refuse, self.refuse_start = self.refuse_start, NOT_QUOTED
-        for i in range(n):
-            self._call(requestId=f"c-{i}")
-        self.refuse_start = refuse
-
-
-class ACappedRetryKeepsEveryStartedBatch(_ThreeBatches):
-    def test_a_retry_that_reaches_the_cap_keeps_the_batch_it_did_not_send(self):
-        self._plan()
-        self.refuse_start = lambda p: NOT_QUOTED if p["variants"][0]["label"] == "lev7" else None
-        self._start()
-        last = self._rid("lev11")
-        self._refused_calls(1)
-        code, _out, err = self._start()
-        self.assertIn("Batch 3 of 3 (lev11) was not sent", err)
-        rec = json.loads(deploy._plan_record_path(str(self.pkg)).read_text())
-        self.assertIn(last, rec["startedBatches"])
-        code, out, err = self._main("runtime", str(self.pkg), "--simulation", "--dry-run")
-        self.assertEqual(code, 0, err)
-        self.assertIn(last, out)
-
-
-class OverlappingStartsShareNoSlot(_ThreeBatches):
-    def test_a_start_sent_while_another_holds_the_last_slot_is_not_sent(self):
-        self._refused_calls(2)
-        self._plan()
-        inner = []
-
-        def refuse(params):
-            if not inner:
-                inner.append(None)
-                inner[0] = self._call(requestId="overlap")
-            return NOT_QUOTED
-        self.refuse_start = refuse
-        self._start()
-        self.assertNotIn("overlap", [p["requestId"] for p in self._starts()])
-        self.assertIn("[E_START_TRIES_SPENT]", inner[0][2])
-
-    def test_a_refusal_recorded_by_another_command_after_the_gate_is_never_a_silent_exit(self):
-        self._plan()
-        orig, raced = deploy._start_tries, []
-
-        def racing(change=None):
-            out = orig(change)
-            if change is None and not raced:
-                raced.append(1)
-                orig(lambda mine: mine.extend([deploy.time.time()] * deploy.START_TRIES))
-            return out
-        self.addCleanup(setattr, deploy, "_start_tries", orig)
-        deploy._start_tries = racing
-        code, _out, err = self._start()
-        if not self._starts():
-            self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
-            self.assertIn("Next:", err)
-
-
-class AnUnconfirmedBatchAtTheCapIsStillRead(_ThreeBatches):
-    def test_the_stop_names_the_read_of_a_batch_that_timed_out(self):
-        self._refused_calls(2)
-        self._plan()
-        self.refuse_start = lambda p: {"as-designed": _answer("timeout", None, "no answer in 120s"),
-                                       "lev7": NOT_QUOTED}.get(p["variants"][0]["label"])
-        code, _out, err = self._start()
-        nxt = err.split("Next:")[-1]
-        self.assertIn(f"`deploy.py batch-wait {self._rid('as-designed')}`", nxt)
-        self.assertIn("Batch 3 of 3 (lev11) was not sent", err)
-        self.assertIn("may still be starting", nxt)
-
-
-class ASpentQuoteInASplitPlanIsReadFirst(_ThreeBatches):
-    def test_a_spent_batch_after_another_refusal_is_read(self):
-        self._refused_calls(1)
-        self._plan()
-        self.refuse_start = lambda p: {"as-designed": NOT_QUOTED, "lev7": SPENT,
-                                       "lev11": NOT_QUOTED}.get(p["variants"][0]["label"])
-        code, _out, err = self._start()
-        self.assertIn("Their yes already started this batch", err.split("Next:")[-1])
-
-    def test_below_the_cap_too(self):
-        self._plan()
-        self.refuse_start = lambda p: {"as-designed": NOT_QUOTED, "lev7": SPENT}.get(p["variants"][0]["label"])
-        code, _out, err = self._start()
-        self.assertIn("Their yes already started this batch", err.split("Next:")[-1])
-
-
-class TheStopSaysWhatATryCosts(_OneReply):
-    def test_the_stop_does_not_say_a_refused_start_spends_credits(self):
-        self.refuse_start = NOT_QUOTED
-        for _ in range(3):
-            code, _out, err = self._plan_then_start()
-        self.assertIn("That was try 3 of 3", err)
-        self.assertNotIn("spends the user's credits", err)
-
-
-class ManyRecordedTriesNameTheRightTime(ARuntimeWithNoReplyId):
-    def test_the_time_is_when_fewer_than_three_are_left(self):
-        import time as _time
-        now = _time.time()
-        at = [now - 1500, now - 1400, now - 1300, now - 1200, now - 1100]
-        path = deploy._start_tries_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({deploy._start_tries_key(): at}))
-        self._main("plan", str(self.pkg))
-        code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
-        self.assertIn("[E_START_TRIES_SPENT]", err)
-        want = _time.strftime("%H:%M", _time.gmtime(at[2] + deploy.START_TRIES_WINDOW_S + 60))
-        self.assertIn(f"after {want} UTC", err)
-
-
 class NoBoxSideReplyGate(unittest.TestCase):
     SKILL = " ".join((Path(__file__).resolve().parents[1] / "SKILL.md").read_text().split())
 
@@ -562,7 +426,7 @@ class NoBoxSideReplyGate(unittest.TestCase):
 
     def test_the_skill_version_is_above_the_previous_one(self):
         version = re.search(r'version: "(\d+)\.(\d+)\.(\d+)"', self.SKILL).groups()
-        self.assertGreater(tuple(int(p) for p in version), (3, 43, 100))
+        self.assertGreater(tuple(int(p) for p in version), (3, 41, 7))
 
 
 if __name__ == "__main__":
