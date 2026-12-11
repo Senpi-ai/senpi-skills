@@ -33,7 +33,7 @@ def _simulations_on(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _package_block_switch_on(monkeypatch):
-    """The senpi_package switch is on whatever the shell sets: a test that reads the env var does so itself."""
+    """The senpi_package switch (off by default) is on for every test, whatever the shell sets: a test that reads the env var or the default does so itself."""
     import deploy
     monkeypatch.delenv("SENPI_PACKAGE_BLOCK_AT_QUOTE", raising=False)
     monkeypatch.setattr(deploy, "PLAN_PACKAGE_BLOCK_AT_QUOTE", True)
