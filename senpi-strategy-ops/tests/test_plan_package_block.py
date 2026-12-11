@@ -66,21 +66,23 @@ class AnOwnPackagePlanCarriesItsPath(unittest.TestCase):
         self.assertEqual(_blocks(out), [{"path": "strategies/dip-gift"}])
         self.assertEqual(out.strip().splitlines()[-1], "Start it?")
 
-    def test_budget_choices_carry_none(self):
-        # a quote that asks which budget is not one quote yet: no files card beside it
+    def test_budget_choices_carry_exactly_one_block(self):
+        # every budget is quoted, but the files card is the base package's, once a plan
         pkg = tdp._write_pkg(self.root, "dip-gift")
-        code, out, err = self._plan(pkg, "--budget-choices", "100,500")
+        code, out, err = self._plan(pkg, "--budget-choices", "100,500,1000")
         self.assertEqual(code, 0, err)
+        self.assertEqual(len([p for m, p in self.calls if m == tdp.BATCH]), 3)
         self.assertEqual(out.strip().splitlines()[-1], "Which budget?")
-        self.assertNotIn("senpi_package", out)
+        self.assertEqual(out.count("senpi_package"), 1)
+        self.assertEqual(_blocks(out), [{"path": "strategies/dip-gift"}])
 
-    def test_credits_that_cover_none_of_the_rows_carry_none(self):
+    def test_credits_that_cover_none_of_the_rows_carry_exactly_one_block(self):
         pkg = tdp._write_pkg(self.root, "dip-gift")
         with mock.patch.object(deploy, "_credits_balance", return_value=5):
             code, out, err = self._plan(pkg)
         self.assertEqual(code, 0, err)
         self.assertIn("your 5 credits cover none of these 3 simulations", out)
-        self.assertNotIn("senpi_package", out)
+        self.assertEqual(_blocks(out), [{"path": "strategies/dip-gift"}])
 
     def test_credits_that_cover_some_rows_still_carry_it(self):
         pkg = tdp._write_pkg(self.root, "dip-gift")

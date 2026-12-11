@@ -4240,10 +4240,9 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     if short:
         lines.insert(-1, f"These won't all start: your {left:,.0f} credits cover {_fit_words(*short)} for their "
                          f"first hour next to what already runs, and a plan starts all of them or none.")
-    # The files card rides only a quote at one budget whose credits cover at least one row, while the switch
-    # is on; the agent relays it once, as given.
-    block = (plan_package_block(local, copy, a.forked_from)
-             if PLAN_PACKAGE_BLOCK_AT_QUOTE and len(budgets) == 1 and not (short and short[0] == 0) else None)
+    # The files card: one a plan, for the base package, whatever its budgets, while the switch is on; the
+    # agent relays it once, as given.
+    block = plan_package_block(local, copy, a.forked_from) if PLAN_PACKAGE_BLOCK_AT_QUOTE else None
     lines[-1:-1] = ([block] if block else []) + ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
     print("\n".join(lines))
     if short:
