@@ -190,7 +190,7 @@ def _is_clearinghouse_call(n):
     tool name as a keyword (call_tool(name=..., args=...))."""
     return isinstance(n, ast.Call) and any(
         isinstance(a, ast.Constant) and a.value == "strategy_get_clearinghouse_state"
-        for a in list(n.args) + [k.value for k in n.keywords])
+        for a in list(n.args) + [k.value for k in n.keywords if k.arg in ("name", "tool", "tool_name")])
 
 
 def clearinghouse_shape_bugs(text):
@@ -334,19 +334,33 @@ def scanner_code(pkg: Path):
     scanners/ modules carry []. `outside` lists configured scanner paths that leave the package."""
     root = pkg.resolve()
     files, entry, outside = {}, {}, []
+
+    def inside(f, label):
+        try:
+            r = f.resolve()
+        except (OSError, RuntimeError):
+            r = None
+        if r is None or (r != root and root not in r.parents):
+            outside.append(label)
+            return None
+        return r
+
     for rt, rt_doc in _runtime_docs(pkg):
         for sc in (rt_doc.get("scanners") or []):
             if not isinstance(sc, dict) or sc.get("type") != "external_scanner":
                 continue
-            d = (rt.parent / str(sc.get("path") or "scanners")).resolve()
-            if root != d and root not in d.parents:
-                outside.append(f"{sc.get('name', '?')}: {sc.get('path')}")
+            name = sc.get("name", "?")
+            d = inside(rt.parent / str(sc.get("path") or "scanners"), f"{name}: {sc.get('path')}")
+            if d is None:
                 continue
             ins = set(sc["inputs"]) if isinstance(sc.get("inputs"), dict) else set()
-            ep = (d / str(sc.get("entrypoint") or "scan.py")).resolve()
-            entry.setdefault(ep, []).append(ins)
+            ep = inside(d / str(sc.get("entrypoint") or "scan.py"), f"{name}: {sc.get('entrypoint')}")
+            if ep is not None:
+                entry.setdefault(ep, []).append(ins)
             for f in (sorted(d.rglob("*.py")) if d.is_dir() else []):
-                files.setdefault(f.resolve(), []).append(ins)
+                r = inside(f, f"{name}: {f.relative_to(d)}")
+                if r is not None:
+                    files.setdefault(r, []).append(ins)
     out = {}
     for f, sets in files.items():
         if "tests" not in f.relative_to(root).parts:
@@ -355,10 +369,10 @@ def scanner_code(pkg: Path):
         if f.is_file():
             out[f] = sets
     for f in pkg.rglob("*.py"):
-        rel = f.resolve().relative_to(root).parts
-        if "scanners" in rel and "tests" not in rel:
-            out.setdefault(f.resolve(), [])
-    return out, outside
+        r = inside(f, f"{f.relative_to(pkg)}")
+        if r is not None and "scanners" in r.relative_to(root).parts and "tests" not in r.relative_to(root).parts:
+            out.setdefault(r, [])
+    return out, sorted(set(outside))
 
 
 # A signal `data` field declared `type: number|string|...` in signal_data_schema is REJECTED by the
@@ -1080,8 +1094,8 @@ def validate(pkg: Path) -> list:
     # (its own `path`, not only scanners/), plus any other scanners/ module.
     code, outside = scanner_code(pkg)
     for o in outside:
-        errs.append(f"scanner {o}: the path leaves the package — a sim runs only the package's own files. "
-                    f"Put the scanner code inside the package and point `path` at it")
+        errs.append(f"scanner {o}: resolves outside the package — a sim runs only the package's own files. "
+                    f"Put the scanner code inside the package and point `path`/`entrypoint` at it")
     for py, declared in sorted(code.items()):
         src, rel = py.read_text(), py.relative_to(pkg.resolve())
         bad = clearinghouse_shape_bugs(src)

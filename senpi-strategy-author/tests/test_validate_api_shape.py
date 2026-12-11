@@ -72,6 +72,10 @@ class ClearinghouseShape(unittest.TestCase):
         assert clearinghouse_shape_bugs(src) == ["positions"]
 
 
+    def test_the_tool_name_in_an_unrelated_keyword_is_not_a_call(self):
+        src = 'b = load_fixture(label="strategy_get_clearinghouse_state")\nx = b["positions"]\n'
+        assert clearinghouse_shape_bugs(src) == []
+
 class PackageDirWrites(unittest.TestCase):
     def test_state_file_next_to_file_is_reported(self):
         src = ('import os, json\n'
@@ -207,6 +211,17 @@ class InputSpelling(unittest.TestCase):
             files, outside = scanner_code(pkg)
             assert files == {} and outside == [f"a: {other}"]
 
+
+    def test_an_escaping_entrypoint_and_symlink_are_reported_not_raised(self):
+        with tempfile.TemporaryDirectory() as t, tempfile.TemporaryDirectory() as other:
+            pkg = Path(t)
+            (pkg / "scanners").mkdir()
+            (Path(other) / "scan.py").write_text("x = 1\n")
+            (pkg / "scanners" / "link.py").symlink_to(Path(other) / "scan.py")
+            (pkg / "runtime.yaml").write_text(
+                f"scanners:\n  - {{name: a, type: external_scanner, path: ./scanners, entrypoint: {other}/scan.py}}\n")
+            files, outside = scanner_code(pkg)
+            assert files == {} and len(outside) == 3  # the entrypoint, the symlink (as scanner file and module)
 
 if __name__ == "__main__":
     unittest.main()
