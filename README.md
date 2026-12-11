@@ -61,8 +61,8 @@ A Senpi agent's abilities are **skills**. Each one packages a tested multi-step 
 | [`senpi-account-status`](senpi-account-status/) | 1.11.15 | Points and rank, the Senpi trading fee (none on a paid plan or with credits), referrals, and the AI credits meter with the live credit balance and what was used this cycle on simulations and AI chat (chat and tool turns spend plan credits, never trading money); the plan catalog, what running out of credits stops (AI chat and simulations; on an active plan an agent with money on it keeps trading, one with none pauses within the hour until credits are added; with no plan the agent and its strategies pause) and what a lapsed plan pauses |
 | **Run a strategy** | | |
 | [`senpi-strategy-discover`](senpi-strategy-discover/) | 2.64.0 | Picks strategies for you: ranks the catalog against your view of the market and quotes each pick's exits and position size from its card; your holdings are context (saved wallets read-only, never a budget) |
-| [`senpi-strategy-author`](senpi-strategy-author/) | 3.31.1 | Builds or edits a strategy package with DSL exits, one decision at a time |
-| [`senpi-strategy-ops`](senpi-strategy-ops/) | 3.43.103 | Deploys, monitors and closes a named strategy (`deploy.py`, `close.py`) |
+| [`senpi-strategy-author`](senpi-strategy-author/) | 3.31.2 | Builds or edits a strategy package with DSL exits, one decision at a time |
+| [`senpi-strategy-ops`](senpi-strategy-ops/) | 3.43.104 | Deploys, monitors and closes a named strategy (`deploy.py`, `close.py`) |
 | [`senpi-trade`](senpi-trade/) | 1.13.0 | Direct trades, and copy trading of a specific trader, one decision at a time |
 | [`senpi-trading-runtime`](senpi-trading-runtime/) | 4.2.5 | The runtime contract: `scan(inputs, ctx)`, `runtime.yaml` and the DSL |
 | **Move money / positioning** | | |
