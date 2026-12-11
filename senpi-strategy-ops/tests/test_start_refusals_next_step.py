@@ -284,6 +284,13 @@ class OneReplyTriesAStartThreeTimes(_OneReply):
         self.assertNotIn("deploy.py plan", err.split("Next:")[1])
 
 
+class AStartNobodyRefusedWritesNoTries(_OneReply):
+    def test_a_start_that_goes_through_leaves_no_tries_file(self):
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(list(self.root.rglob("retry-state")), [])
+
+
 class OneReplyTriesASplitPlanThreeTimes(_OneReply):
     """A plan of two batches: every refused batch is a try, counted before the next one is sent."""
 

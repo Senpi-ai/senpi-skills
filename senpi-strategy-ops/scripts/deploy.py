@@ -1046,8 +1046,10 @@ def _start_tries(record=False):
     Every command reads and rewrites the file under one lock, so refusals that overlap all count."""
     since, key = time.time() - START_TRIES_WINDOW_S, _start_tries_key()
     tries = {}
+    path = _start_tries_path()
+    if not record and not path.exists():
+        return []
     try:
-        path = _start_tries_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a+") as f:
             try:
