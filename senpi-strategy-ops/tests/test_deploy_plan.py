@@ -1492,13 +1492,15 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
                          [f"plan-hawk-{at}-1000-{n}" for n in range(1, 5)])
         self.assertEqual(out.count("as-designed: running (simulation-1)"), 4)
 
-    def test_the_same_plan_started_twice_sends_the_same_requests(self):
+    def test_the_same_plan_started_twice_reads_the_same_requests_and_sends_none(self):
         self._plan_twenty()
         self._main("start-plan", "hawk", "--user-said-yes")
         first = [s["requestId"] for s in self._starts()]
         self.calls.clear()
         self._main("start-plan", "hawk", "--user-said-yes")
-        self.assertEqual([s["requestId"] for s in self._starts()], first)
+        self.assertEqual(self._starts(), [])
+        read = [p["requestId"] for m, p in self.calls if m == "senpi.simulations.batchStatus"]
+        self.assertEqual(list(dict.fromkeys(read)), first)
 
     @SMALL_BATCHES
     def test_one_batch_refused_at_start_leaves_the_others_started_and_says_which(self):
