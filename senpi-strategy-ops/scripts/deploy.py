@@ -4560,24 +4560,42 @@ def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
     return EXIT_CODES["refused"]
 
 
-def _note_started(ref, rec, request_ids, rows_by_rid=None, stops=(), gone=()):
+@contextlib.contextmanager
+def _started_lock(ref):
+    """Holds the started ids of `ref` while one start writes them; another waits. Unlocked, two starts that
+    read the record at once each wrote it back without the other's id."""
+    path = _plan_record_path(ref).with_suffix(".started.lock")
+    try:
+        import fcntl
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except (ImportError, OSError):
+        yield
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _note_started(ref, rec, request_ids, rows_by_rid=None, stops=()):
     """Keeps the request ids a start of this plan was sent as, so a re-run reads them instead of sending them
     again and `runtime --simulation` restarts them. It adds to the ids on record now (an overlapping start's
-    included) and drops only `gone`, the ones the runtime read as holding no batch."""
-    with contextlib.suppress(OSError, ValueError):
-        now = json.loads(_plan_record_path(ref).read_text())
-        if isinstance(now, dict) and now.get("at") == rec.get("at"):
-            rec = now
-    kept = [r for r in rec.get("startedBatches") or [rec.get("startedAs")]
-            if isinstance(r, str) and r and r not in gone]
-    ids = kept + [r for r in request_ids if r not in kept]
-    started = {"startedAs": ids[0], "startedBatches": ids} if ids else {}
-    try:
-        _plan_record_path(ref).write_text(json.dumps(
-            {**{k: v for k, v in rec.items() if k not in ("startedAs", "startedBatches")}, **started}))
-    except OSError:
-        pass
-    _note_batch_started(_plan_key(ref), rows_by_rid or {}, stops)
+    included) and never drops one: the runtime reads a batch whose journal it cannot read as NOT_FOUND too, and
+    the id is the only way back to it. A new plan of `ref` is a new record."""
+    with _started_lock(ref):
+        with contextlib.suppress(OSError, ValueError):
+            now = json.loads(_plan_record_path(ref).read_text())
+            if isinstance(now, dict) and now.get("at") == rec.get("at"):
+                rec = now
+        kept = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
+        ids = kept + [r for r in request_ids if r not in kept]
+        started = {"startedAs": ids[0], "startedBatches": ids} if ids else {}
+        with contextlib.suppress(OSError):
+            _plan_record_path(ref).write_text(json.dumps(
+                {**{k: v for k, v in rec.items() if k not in ("startedAs", "startedBatches")}, **started}))
+        _note_batch_started(_plan_key(ref), rows_by_rid or {}, stops)
 
 
 # A batch this box started is remembered (strategy, request ids, each request's rows by hash and label, the
@@ -4845,14 +4863,14 @@ def _batch_held(request_id):
     return None, r
 
 
-def _spent_reads(key, rows, mine, gone=()):
+def _spent_reads(key, rows, mine):
     """The reads of the batches this box recorded with these same rows at the budget of plan request `mine`:
     what a spent quote's yes started. A plan's request id ends `-<budget>-<n>`; one sent through `call` names
     no budget."""
     want = sorted(_row_hash(r) for r in rows)
     budget = mine.rsplit("-", 2)[1]
     rids = [rid for _p, rec in _fresh_batch_records(key) for rid, got in rec["batches"].items()
-            if rid not in gone and sorted(x["hash"] for x in got) == want
+            if sorted(x["hash"] for x in got) == want
             and (not rid.startswith(f"plan-{key}-") or rid.rsplit("-", 2)[1] == budget)]
     return " and ".join(f"`deploy.py batch-wait {r}`" for r in dict.fromkeys(rids)) or None
 
@@ -4931,10 +4949,7 @@ def cmd_start_plan(a):
             return refusal
         if not earlier and _credits_refusal(a.package, rec, budget, budget_flag, plan_flag):
             return EXIT_CODES["refused"]
-        spent = _start_tries_spent()
-        if spent is not None:
-            return spent
-        sent, refused, unconfirmed, unsent, ids, rows_by_rid, gone = [], [], [], [], [], {}, []
+        sent, refused, unconfirmed, unsent, ids, rows_by_rid = [], [], [], [], [], {}
         for n, batch in enumerate(batches, start=1):
             rid = _plan_request_id(key, rec, budget, n)
             what = f"Batch {n} of {k} ({', '.join(str(v.get('label')) for v in batch)})"
@@ -4945,6 +4960,9 @@ def cmd_start_plan(a):
                     return _cli.emit_oom("  " + _cli.oom_stop(
                         f"Batch {n} of {k} and every batch after it were not sent.", "the box is out of memory"))
                 if held:
+                    ids.append(rid)
+                    rows_by_rid[rid] = rows
+                    _note_started(a.package, rec, ids, rows_by_rid, stops)
                     sent.append((what, rid, True))
                     continue
                 if held is None:
@@ -4952,8 +4970,6 @@ def cmd_start_plan(a):
                                         f"({r['message'] or r['kind']}). Read `deploy.py batch-wait {rid}` before "
                                         f"anything else; never start it again.", rid))
                     continue
-                gone.append(rid)
-                _note_started(a.package, rec, ids, rows_by_rid, stops, gone)
             slot, tries = (None, None) if unsent else _take_start_try()
             if slot is None:
                 unsent.append(f"{what} was not sent: this reply already had {START_TRIES} start tries.")
@@ -4966,7 +4982,7 @@ def cmd_start_plan(a):
             if r["kind"] not in NOT_DISPATCHED and r["kind"] != "refused":
                 ids.append(rid)
                 rows_by_rid[rid] = rows
-                _note_started(a.package, rec, ids, rows_by_rid, stops, gone)
+                _note_started(a.package, rec, ids, rows_by_rid, stops)
             if _cli.is_sigkill(r["rc"]):
                 return _cli.emit_oom("  " + _cli.oom_stop(
                     f"Whether batch {n} of {k} started is not known, and no batch after it was sent.",
@@ -4996,7 +5012,7 @@ def cmd_start_plan(a):
             if codes[-1] == _cli.EXIT_OOM:
                 break
         # A spent quote is read before anything else is said: its batch may run.
-        spent_by = [_spent_reads(key, rows, rid, gone) for _w, m, rid, rows in refused
+        spent_by = [_spent_reads(key, rows, rid) for _w, m, rid, rows in refused
                     if re.match(r"\s*\[E_QUOTE_SPENT\]", m)]
         started = " and ".join(dict.fromkeys(r for r in spent_by if r)) or None
         spent_read = f"{_read_the_spent_start(started)}. " if spent_by else ""
