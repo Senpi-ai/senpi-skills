@@ -387,14 +387,14 @@ class ConcurrentRefusalsAllCount(_OneReply):
         def note():
             go.wait()
             for _ in range(10):
-                deploy._note_refused_start()
+                deploy._start_tries(record=True)
             os._exit(0)
         procs = [ctx.Process(target=note) for _ in range(8)]
         for p in procs:
             p.start()
         for p in procs:
             p.join(30)
-        self.assertEqual(deploy._note_refused_start(), 81)
+        self.assertEqual(len(deploy._start_tries(record=True)), 81)
 
 
 class ASpentQuoteAtTheCapIsStillRead(_OneReply):
