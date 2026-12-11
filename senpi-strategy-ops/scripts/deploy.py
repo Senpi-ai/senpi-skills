@@ -4430,7 +4430,8 @@ def _write_plan_record(ref, budgets, variants, quoted, quotes=None, forked_from=
              "at": time.time()}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(quote))
+        with _started_lock(ref):
+            path.write_text(json.dumps(quote))
     except OSError as e:
         print(f"note: the plan could not be recorded ({e}); a start of this package will ask for plan again.",
               file=sys.stderr)
@@ -4562,8 +4563,8 @@ def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
 
 @contextlib.contextmanager
 def _started_lock(ref):
-    """Holds the started ids of `ref` while one start writes them; another waits. Unlocked, two starts that
-    read the record at once each wrote it back without the other's id."""
+    """Holds the plan record of `ref` while one start or `plan` writes it; another waits. Unlocked, two starts
+    that read the record at once each wrote it back without the other's id."""
     path = _plan_record_path(ref).with_suffix(".started.lock")
     try:
         import fcntl
@@ -4583,18 +4584,21 @@ def _note_started(ref, rec, request_ids, rows_by_rid=None, stops=()):
     """Keeps the request ids a start of this plan was sent as, so a re-run reads them instead of sending them
     again and `runtime --simulation` restarts them. It adds to the ids on record now (an overlapping start's
     included) and never drops one: the runtime reads a batch whose journal it cannot read as NOT_FOUND too, and
-    the id is the only way back to it. A new plan of `ref` is a new record."""
+    the id is the only way back to it. A new plan of `ref` is a new record: one quoted after this start read
+    `rec` is left as it is, and only the batch record of this start is written."""
     with _started_lock(ref):
+        newer = False
         with contextlib.suppress(OSError, ValueError):
             now = json.loads(_plan_record_path(ref).read_text())
-            if isinstance(now, dict) and now.get("at") == rec.get("at"):
-                rec = now
-        kept = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
-        ids = kept + [r for r in request_ids if r not in kept]
-        started = {"startedAs": ids[0], "startedBatches": ids} if ids else {}
-        with contextlib.suppress(OSError):
-            _plan_record_path(ref).write_text(json.dumps(
-                {**{k: v for k, v in rec.items() if k not in ("startedAs", "startedBatches")}, **started}))
+            if isinstance(now, dict):
+                newer, rec = now.get("at") != rec.get("at"), now
+        if not newer:
+            kept = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
+            ids = kept + [r for r in request_ids if r not in kept]
+            started = {"startedAs": ids[0], "startedBatches": ids} if ids else {}
+            with contextlib.suppress(OSError):
+                _plan_record_path(ref).write_text(json.dumps(
+                    {**{k: v for k, v in rec.items() if k not in ("startedAs", "startedBatches")}, **started}))
         _note_batch_started(_plan_key(ref), rows_by_rid or {}, stops)
 
 
