@@ -63,6 +63,15 @@ class ClearinghouseShape(unittest.TestCase):
         assert clearinghouse_shape_bugs('x = trader.get("positions", [])\n') == []
 
 
+    def test_a_dict_the_scanner_builds_with_that_key_is_left_alone(self):
+        src = _CH + 'book = {"positions": ch["main"]["assetPositions"]}\nfor p in book["positions"]:\n    pass\n'
+        assert clearinghouse_shape_bugs(src) == []
+
+    def test_the_keyword_call_form_is_recognised(self):
+        src = 'ch = ctx.senpi_mcp.call_tool(name="strategy_get_clearinghouse_state", args={})\nx = ch["positions"]\n'
+        assert clearinghouse_shape_bugs(src) == ["positions"]
+
+
 class PackageDirWrites(unittest.TestCase):
     def test_state_file_next_to_file_is_reported(self):
         src = ('import os, json\n'
@@ -99,17 +108,39 @@ class PackageDirWrites(unittest.TestCase):
         assert package_dir_writes(src) == []
 
 
+    def test_the_file_path_itself_and_a_stored_path_are_reported(self):
+        src = ('from pathlib import Path\n'
+               'Path(__file__).with_suffix(".json").write_text("{}")\n'
+               'p = Path(__file__)\n'
+               '(p.parent / "s.json").write_text("{}")\n')
+        assert package_dir_writes(src) == [2, 4]
+
+    def test_the_folder_name_in_a_temp_dir_is_left_alone(self):
+        src = ('import tempfile\nfrom pathlib import Path\n'
+               'p = Path(tempfile.gettempdir()) / Path(__file__).parent.name\np.write_text("x")\n')
+        assert package_dir_writes(src) == []
+
+
 class StrategyIdLiteral(unittest.TestCase):
     _ID = "0f0e0d0c-1111-4222-8333-444455556666"
 
     def test_an_id_constant_and_an_id_argument_are_reported(self):
-        assert strategy_id_literals(f'_STRATEGY_ID = "{self._ID}"\n') == [self._ID]
+        src = f'_STRATEGY_ID = "{self._ID}"\ncall_tool("ratchet_stop_list", {{"strategyId": _STRATEGY_ID}})\n'
+        assert strategy_id_literals(src) == [self._ID]
         assert strategy_id_literals(f'call("ratchet_stop_list", {{"strategyId": "{self._ID}"}})\n') == [self._ID]
         assert strategy_id_literals(f'get(strategy_id="{self._ID}")\n') == [self._ID]
 
     def test_a_uuid_that_is_not_a_strategy_id_is_left_alone(self):
         src = f'# old id {self._ID}\nCACHE_NS = "{self._ID}"\nk = {{"namespace": "{self._ID}"}}\n'
         assert strategy_id_literals(src) == []
+
+
+    def test_an_alias_passed_as_the_strategy_id_is_reported(self):
+        src = f'TARGET = "{self._ID}"\nstrategy_get(strategy_id=TARGET)\n'
+        assert strategy_id_literals(src) == [self._ID]
+
+    def test_a_uuid_name_that_never_reaches_a_strategy_id_argument_is_left_alone(self):
+        assert strategy_id_literals(f'strategy_id_cache_namespace = "{self._ID}"\n') == []
 
 
 class InputSpelling(unittest.TestCase):
@@ -140,11 +171,41 @@ class InputSpelling(unittest.TestCase):
                 " inputs: {require_x: true}}\n"
                 "  - {name: b, type: external_scanner, path: ./signals, entrypoint: close.py,"
                 " inputs: {requireX: true}}\n")
-            code = {str(f.relative_to(pkg)): d for f, d in scanner_code(pkg).items()}
-            assert code == {"scanners/scan.py": {"require_x"}, "signals/close.py": {"requireX"}}
+            files, outside = scanner_code(pkg)
+            code = {str(f.relative_to(pkg.resolve())): d for f, d in files.items()}
+            assert outside == []
+            assert code == {"scanners/scan.py": [{"require_x"}], "signals/close.py": [{"requireX"}]}
             assert input_spelling_offenders('a = inputs.get("require_x", True)\n', code["scanners/scan.py"]) == []
             assert input_spelling_offenders('b = inputs.get("require_x", True)\n', code["signals/close.py"]) == [
                 ("require_x", "requireX")]
+
+
+    def test_two_entrypoints_in_one_folder_each_use_their_own_inputs(self):
+        with tempfile.TemporaryDirectory() as t:
+            pkg = Path(t)
+            (pkg / "scanners").mkdir()
+            (pkg / "scanners" / "scan.py").write_text('a = inputs.get("require_x", True)\n')
+            (pkg / "scanners" / "close.py").write_text('b = inputs.get("require_x", True)\n')
+            (pkg / "scanners" / "helper.py").write_text('c = inputs.get("require_x", True)\n')
+            (pkg / "runtime.yaml").write_text(
+                "scanners:\n"
+                "  - {name: a, type: external_scanner, path: ./scanners, entrypoint: scan.py, inputs: {requireX: true}}\n"
+                "  - {name: b, type: external_scanner, path: ./scanners, entrypoint: close.py, inputs: {require_x: true}}\n")
+            files, _ = scanner_code(pkg)
+            code = {f.name: d for f, d in files.items()}
+            assert input_spelling_offenders("a = inputs.get('require_x')", code["scan.py"]) == [("require_x", "requireX")]
+            assert input_spelling_offenders("b = inputs.get('require_x')", code["close.py"]) == []
+            # a helper both scanners run is wrong for scanner a
+            assert input_spelling_offenders("c = inputs.get('require_x')", code["helper.py"]) == [("require_x", "requireX")]
+
+    def test_a_path_outside_the_package_is_reported_not_raised(self):
+        with tempfile.TemporaryDirectory() as t, tempfile.TemporaryDirectory() as other:
+            pkg = Path(t)
+            (Path(other) / "scan.py").write_text("x = 1\n")
+            (pkg / "runtime.yaml").write_text(
+                f"scanners:\n  - {{name: a, type: external_scanner, path: {other}, entrypoint: scan.py}}\n")
+            files, outside = scanner_code(pkg)
+            assert files == {} and outside == [f"a: {other}"]
 
 
 if __name__ == "__main__":

@@ -112,7 +112,7 @@ def _names(node):
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
 
-def _taint(tree, is_seed):
+def _taint(tree, is_seed, masked=frozenset()):
     """A predicate: does an expression derive from one `is_seed` accepts? Followed per function scope through
     assignments, for/with targets, comprehensions, a local function's return value, and a tainted argument
     into a local function's parameter. A module-level name is seen from every function."""
@@ -128,9 +128,9 @@ def _taint(tree, is_seed):
 
     def hot(e):
         return e is not None and any(
-            is_seed(n)
+            id(n) not in masked and (is_seed(n)
             or (isinstance(n, ast.Name) and ((scope_of.get(n), n.id) in names or (None, n.id) in names))
-            or (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in tfuncs)
+            or (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in tfuncs))
             for n in ast.walk(e))
 
     def mark(target, scope):
@@ -186,34 +186,66 @@ _ENTRY_TIME_KEYS = {"entryTime", "entryTimestamp", "openTimestamp", "openTime"}
 
 
 def _is_clearinghouse_call(n):
+    """The call in either published form: call_tool("strategy_get_clearinghouse_state", {...}) or with the
+    tool name as a keyword (call_tool(name=..., args=...))."""
     return isinstance(n, ast.Call) and any(
-        isinstance(a, ast.Constant) and a.value == "strategy_get_clearinghouse_state" for a in n.args)
+        isinstance(a, ast.Constant) and a.value == "strategy_get_clearinghouse_state"
+        for a in list(n.args) + [k.value for k in n.keywords])
 
 
 def clearinghouse_shape_bugs(text):
     """Keys the clearinghouse reply never has, read on a value derived from that reply (the call's result,
-    followed through assignments, loops and local helpers). A `positions` read on another tool's reply or on
-    a local dict is not this reply's and is left alone."""
+    followed per scope through assignments, loops and local helpers). A read on another tool's reply, or on a
+    dict the scanner built itself with that key (`book = {"positions": ...}`), is left alone."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return []
     if not any(_is_clearinghouse_call(n) for n in ast.walk(tree)):
         return []
+    keys = {"positions"} | _ENTRY_TIME_KEYS
+    built = {}   # name -> keys its own dict literal / dict(...) defines
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            v = n.value
+            if isinstance(v, ast.Dict):
+                lits = {k.value for k in v.keys if isinstance(k, ast.Constant)}
+            elif isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id == "dict":
+                lits = {k.arg for k in v.keywords if k.arg}
+            else:
+                continue
+            built.setdefault(n.targets[0].id, set()).update(lits)
     hot = _taint(tree, _is_clearinghouse_call)
-    return sorted({k for k, base in _key_reads(tree, {"positions"} | _ENTRY_TIME_KEYS) if hot(base)},
-                  key=lambda k: (k != "positions", k))
+    out = set()
+    for k, base in _key_reads(tree, keys):
+        own = (isinstance(base, ast.Name) and k in built.get(base.id, ())) or (
+            isinstance(base, ast.Dict) and any(isinstance(x, ast.Constant) and x.value == k for x in base.keys))
+        if not own and hot(base):
+            out.add(k)
+    return sorted(out, key=lambda k: (k != "positions", k))
 
 
 # A sim runs the package from a read-only copy (runtime >= 3.0.360): a file written into the package folder
 # fails with PermissionError(13) on every tick that writes. Memory belongs in `ctx.state`.
-def _is_package_dir(n):
-    """`dirname(...__file__...)` or `Path(__file__)...parent` — the folder, not the file's name (`.stem`)."""
-    has_file = lambda e: "__file__" in _names(e)  # noqa: E731
-    if isinstance(n, ast.Call) and n.args and has_file(n.args[0]):
-        f = n.func
-        return (isinstance(f, ast.Attribute) and f.attr == "dirname") or (isinstance(f, ast.Name) and f.id == "dirname")
-    return isinstance(n, ast.Attribute) and n.attr in ("parent", "parents") and has_file(n.value)
+_NAME_PARTS = {"name", "stem", "suffix", "suffixes"}
+
+
+def _file_name_only(tree):
+    """ids of nodes whose value is only a file NAME (`.stem`, `.name`, `basename()`, `splitext()`): a path
+    built from those is not in the package folder."""
+    out = set()
+    for n in ast.walk(tree):
+        inner = []
+        if isinstance(n, ast.Attribute) and n.attr in _NAME_PARTS:
+            inner = [n.value]
+        elif isinstance(n, ast.Call):
+            f = n.func
+            fname = f.attr if isinstance(f, ast.Attribute) else (f.id if isinstance(f, ast.Name) else "")
+            if fname in ("basename", "splitext"):
+                inner = list(n.args)
+        for e in inner:
+            out |= {id(x) for x in ast.walk(e)}
+    return out
 
 
 def _write_mode(node):
@@ -221,14 +253,15 @@ def _write_mode(node):
 
 
 def package_dir_writes(text):
-    """Line numbers of writes whose destination is built from the package folder: `open(p, "w"|"a"|"x")`,
-    `p.open("w")`, `p.write_text/write_bytes(...)`. A file named after `__file__` but placed in a temp dir or
-    $SENPI_STATE_DIR is not flagged."""
+    """Line numbers of writes whose destination is built from `__file__` — its folder (`dirname`, `.parent`)
+    or the file path itself (`with_suffix`, `__file__ + ".json"`) — followed through assignments:
+    `open(p, "w"|"a"|"x")`, `p.open("w")`, `p.write_text/write_bytes(...)`. A name taken from `__file__`
+    (`.stem`, `.name`, `basename`) and placed in a temp dir or $SENPI_STATE_DIR is not flagged."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return []
-    hot = _taint(tree, _is_package_dir)
+    hot = _taint(tree, lambda n: isinstance(n, ast.Name) and n.id == "__file__", _file_name_only(tree))
     out = []
     for c in ast.walk(tree):
         if not isinstance(c, ast.Call):
@@ -247,8 +280,8 @@ def package_dir_writes(text):
 
 # A strategy id literal reads ONE strategy, usually the live one the package was first written for. A sim (and
 # every redeploy) runs under its own id and wallet, so the read finds nothing (or the wrong book). Key reads on
-# `ctx.wallet`, or keep the value in `ctx.state`. Only a UUID that reaches a strategy-id slot counts: a name or
-# a dict/keyword key spelled strategy_id / strategyId / STRATEGY_ID (a UUID used as a cache namespace does not).
+# `ctx.wallet`, or keep the value in `ctx.state`. Counts only a UUID that reaches a strategy-id argument — a
+# dict key or keyword spelled strategy_id / strategyId — inline or through a name it was assigned to.
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
@@ -259,52 +292,73 @@ def strategy_id_literals(text):
         return []
     is_sid = lambda k: isinstance(k, str) and "strategyid" in k.replace("_", "").lower()  # noqa: E731
     is_uuid = lambda v: isinstance(v, ast.Constant) and isinstance(v.value, str) and bool(_UUID.fullmatch(v.value))  # noqa: E731
-    out = set()
+    consts = {}
     for n in ast.walk(tree):
         if isinstance(n, (ast.Assign, ast.AnnAssign)) and is_uuid(n.value):
-            if any(is_sid(t.id) for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)):
-                out.add(n.value.value)
-        elif isinstance(n, ast.Dict):
-            out |= {v.value for k, v in zip(n.keys, n.values)
-                    if isinstance(k, ast.Constant) and is_sid(k.value) and is_uuid(v)}
-        elif isinstance(n, ast.keyword) and is_sid(n.arg) and is_uuid(n.value):
-            out.add(n.value.value)
-    return sorted(out)
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                if isinstance(t, ast.Name):
+                    consts[t.id] = n.value.value
+    value = lambda v: v.value if is_uuid(v) else (consts.get(v.id) if isinstance(v, ast.Name) else None)  # noqa: E731
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Dict):
+            out |= {value(v) for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant) and is_sid(k.value)}
+        elif isinstance(n, ast.keyword) and is_sid(n.arg):
+            out.add(value(n.value))
+    return sorted(x for x in out if x)
 
 
 _INPUT_READ = re.compile(r"""inputs(?:\.get\(|\[)\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]""")
 
 
 def input_spelling_offenders(src, declared):
-    """[(read, declared)] for an `inputs` key the code reads that ITS scanner's runtime.yaml `inputs` set under
-    another spelling (`require_trend_filter` vs `requireTrendFilter`): the read always gets its default, so the
-    setting (and any variant that changes it) does nothing."""
-    declared = {k for k in declared if isinstance(k, str)}   # YAML allows `1: true`
+    """[(read, declared)] for an `inputs` key the code reads that a scanner running this file sets under
+    another spelling (`require_trend_filter` vs `requireTrendFilter`): for that scanner the read always gets
+    its default, so the setting (and any variant that changes it) does nothing. `declared` is one scanner's
+    `inputs` keys, or a list of them (one per scanner that runs a shared helper): each is checked on its own."""
+    sets = declared if isinstance(declared, list) else [declared]
     norm = lambda k: k.replace("_", "").lower()  # noqa: E731
-    by_norm = {norm(k): k for k in declared}
-    return [(k, by_norm[norm(k)]) for k in sorted({m.group(1) for m in _INPUT_READ.finditer(src)})
-            if k not in declared and norm(k) in by_norm]
+    reads = sorted({m.group(1) for m in _INPUT_READ.finditer(src)})
+    out = []
+    for keys in sets:
+        keys = {k for k in (keys or ()) if isinstance(k, str)}   # YAML allows `1: true`
+        by_norm = {norm(k): k for k in keys}
+        out += [(k, by_norm[norm(k)]) for k in reads if k not in keys and norm(k) in by_norm]
+    return sorted(set(out))
 
 
 def scanner_code(pkg: Path):
-    """{file: declared inputs or None} for the code each external_scanner runs: every .py under its configured
-    `path` (runtime.yaml dir / path, as the runtime resolves it) carries the union of the `inputs` of the
-    scanners on that path; other scanners/ files carry None (code, but no scanner config to compare)."""
-    out = {}
+    """({file: [inputs keys of each scanner that runs it]}, [outside]) for the code external_scanners run, the
+    path resolved as the runtime does (runtime.yaml dir / path / entrypoint). A scanner's entrypoint carries only
+    the scanners whose entrypoint it is; a helper on the path carries every scanner on that path. Other
+    scanners/ modules carry []. `outside` lists configured scanner paths that leave the package."""
+    root = pkg.resolve()
+    files, entry, outside = {}, {}, []
     for rt, rt_doc in _runtime_docs(pkg):
         for sc in (rt_doc.get("scanners") or []):
             if not isinstance(sc, dict) or sc.get("type") != "external_scanner":
                 continue
-            d = rt.parent / str(sc.get("path") or "scanners")
-            files = [d / str(sc.get("entrypoint") or "scan.py")] + (sorted(d.rglob("*.py")) if d.is_dir() else [])
-            ins = sc.get("inputs") if isinstance(sc.get("inputs"), dict) else {}
-            for f in files:
-                if f.is_file() and "tests" not in f.relative_to(pkg).parts:
-                    out[f] = (out.get(f) or set()) | set(ins)
+            d = (rt.parent / str(sc.get("path") or "scanners")).resolve()
+            if root != d and root not in d.parents:
+                outside.append(f"{sc.get('name', '?')}: {sc.get('path')}")
+                continue
+            ins = set(sc["inputs"]) if isinstance(sc.get("inputs"), dict) else set()
+            ep = (d / str(sc.get("entrypoint") or "scan.py")).resolve()
+            entry.setdefault(ep, []).append(ins)
+            for f in (sorted(d.rglob("*.py")) if d.is_dir() else []):
+                files.setdefault(f.resolve(), []).append(ins)
+    out = {}
+    for f, sets in files.items():
+        if "tests" not in f.relative_to(root).parts:
+            out[f] = entry.get(f, sets)
+    for f, sets in entry.items():
+        if f.is_file():
+            out[f] = sets
     for f in pkg.rglob("*.py"):
-        if "scanners" in f.relative_to(pkg).parts and "tests" not in f.relative_to(pkg).parts:
-            out.setdefault(f, None)
-    return out
+        rel = f.resolve().relative_to(root).parts
+        if "scanners" in rel and "tests" not in rel:
+            out.setdefault(f.resolve(), [])
+    return out, outside
 
 
 # A signal `data` field declared `type: number|string|...` in signal_data_schema is REJECTED by the
@@ -1024,8 +1078,12 @@ def validate(pkg: Path) -> list:
                         f"`{{k: v for k, v in {{...}}.items() if v is not None}}`.")
     # API-shape mistakes that tick clean and do nothing — every file a configured external_scanner runs
     # (its own `path`, not only scanners/), plus any other scanners/ module.
-    for py, declared in sorted(scanner_code(pkg).items()):
-        src, rel = py.read_text(), py.relative_to(pkg)
+    code, outside = scanner_code(pkg)
+    for o in outside:
+        errs.append(f"scanner {o}: the path leaves the package — a sim runs only the package's own files. "
+                    f"Put the scanner code inside the package and point `path` at it")
+    for py, declared in sorted(code.items()):
+        src, rel = py.read_text(), py.relative_to(pkg.resolve())
         bad = clearinghouse_shape_bugs(src)
         if "positions" in bad:
             errs.append(f"{rel}: reads `positions` off the strategy_get_clearinghouse_state reply, which has no "
@@ -1045,7 +1103,7 @@ def validate(pkg: Path) -> list:
             errs.append(f"{rel}: hardcodes the strategy id {sid!r}. A sim and every redeploy run under their own "
                         f"strategy id and wallet, so this reads another strategy (often the live one). Key reads "
                         f"on ctx.wallet, or keep the value (e.g. a peak ROE) in ctx.state")
-        for read, decl in input_spelling_offenders(src, declared or set()):
+        for read, decl in input_spelling_offenders(src, declared):
             errs.append(f"{rel}: reads inputs[{read!r}] but its scanner's runtime.yaml sets {decl!r} → the read "
                         f"always gets its default and the setting (and any variant of it) does nothing. Use one "
                         f"spelling")
