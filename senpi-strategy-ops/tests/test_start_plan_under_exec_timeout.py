@@ -56,6 +56,8 @@ def _gateway(calls):
                 {"label": "as-designed", "status": "started", "phase": "validating"}]})
         if method == "sessions.list":
             return _answer("ok", {"sessions": [{"key": "agent:main:dashboard:x", "lastInteractionAt": time.time() * 1000}]})
+        if method == "senpi.getHealthStatus":
+            return _answer("ok", {"deploy": {"capabilities": {}}})
         raise AssertionError(f"unexpected gateway call {method}")
     return call
 
