@@ -108,6 +108,85 @@ def candle_key_bug(text):
             if _CANDLE_ACCESS[lng].search(text) and not _CANDLE_ACCESS[sht].search(text)]
 
 
+# `strategy_get_clearinghouse_state` replies `{main|xyz: {assetPositions: [{position: {coin, szi, entryPx,
+# marginUsed, ...}}], marginSummary, withdrawable}}`. There is no `positions` key and no entry time: a read of
+# either is always empty, so the scanner sees no position, every tick, with no error. Shipped 12/2026 on three
+# authored packages (position guards blind; an age cut that never ran).
+_CLEARINGHOUSE_CALL = re.compile(r"""['"]strategy_get_clearinghouse_state['"]""")
+_POSITIONS_KEY = re.compile(r"""(?:\.get\(|\[)\s*['"]positions['"]""")
+_ENTRY_TIME_KEY = re.compile(r"""(?:\.get\(|\[)\s*['"](entryTime|entryTimestamp|openTimestamp|openTime)['"]""")
+
+
+def clearinghouse_shape_bugs(text):
+    """Keys read in a file that calls strategy_get_clearinghouse_state that its reply never has.
+    `positions` counts only when `assetPositions` appears nowhere in the file (a file may read `positions`
+    off another tool's reply); an entry-time key counts unless the file also asks a tool that has one."""
+    if not _CLEARINGHOUSE_CALL.search(text):
+        return []
+    out = ["positions"] if _POSITIONS_KEY.search(text) and "assetPositions" not in text else []
+    if "open_position_details" not in text:
+        out += sorted({m.group(1) for m in _ENTRY_TIME_KEY.finditer(text)})
+    return out
+
+
+# A sim runs the package from a read-only copy (runtime >= 3.0.360): a file written next to `__file__` fails
+# with PermissionError(13) on every tick that writes. Memory belongs in `ctx.state`.
+def package_dir_writes(text):
+    """Line numbers of writes whose path is built from `__file__`: names assigned from an expression that
+    reads `__file__` (or such a name) are followed to `open(path, "w"|"a"|"x"...)` and `.write_text/_bytes`.
+    A file that only READS its folder and writes elsewhere (a temp dir, $SENPI_STATE_DIR) is not flagged."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    names = lambda node: {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}  # noqa: E731
+    tainted, grew = {"__file__"}, True
+    while grew:
+        grew = False
+        for a in ast.walk(tree):
+            if isinstance(a, (ast.Assign, ast.AnnAssign)) and a.value is not None and names(a.value) & tainted:
+                for t in (a.targets if isinstance(a, ast.Assign) else [a.target]):
+                    new = {n.id for n in ast.walk(t) if isinstance(n, ast.Name)} - tainted
+                    tainted |= new
+                    grew = grew or bool(new)
+    out = []
+    for c in ast.walk(tree):
+        if not isinstance(c, ast.Call):
+            continue
+        f = c.func
+        if isinstance(f, ast.Name) and f.id == "open" and c.args:
+            mode = c.args[1] if len(c.args) > 1 else next((k.value for k in c.keywords if k.arg == "mode"), None)
+            if (isinstance(mode, ast.Constant) and isinstance(mode.value, str) and set(mode.value) & set("wax")
+                    and names(c.args[0]) & tainted):
+                out.append(c.lineno)
+        elif isinstance(f, ast.Attribute) and f.attr in ("write_text", "write_bytes") and names(f.value) & tainted:
+            out.append(c.lineno)
+    return sorted(set(out))
+
+
+# A strategy id literal in a scanner reads ONE strategy, usually the live one the package was first written
+# for. A sim (and every redeploy) runs under its own id and wallet, so the read finds nothing (or the wrong
+# book). Key reads on `ctx.wallet`, or keep the value in `ctx.state`.
+_UUID_LITERAL = re.compile(r"""['"][0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}['"]""")
+
+
+def strategy_id_literals(text):
+    return sorted({m.group(0).strip("'\"") for m in _UUID_LITERAL.finditer(text)})
+
+
+_INPUT_READ = re.compile(r"""inputs(?:\.get\(|\[)\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]""")
+
+
+def input_spelling_offenders(src, declared):
+    """[(read, declared)] for an `inputs` key the code reads that runtime.yaml sets under another spelling
+    (`require_trend_filter` vs `requireTrendFilter`): the read always gets its default, so the
+    setting (and any variant that changes it) does nothing."""
+    norm = lambda k: k.replace("_", "").lower()  # noqa: E731
+    by_norm = {norm(k): k for k in declared}
+    return [(k, by_norm[norm(k)]) for k in sorted({m.group(1) for m in _INPUT_READ.finditer(src)})
+            if k not in declared and norm(k) in by_norm]
+
+
 # A signal `data` field declared `type: number|string|...` in signal_data_schema is REJECTED by the
 # runtime when its value is null — even with `required: false`. The whole candidate is dropped
 # (`candidate_rejected`), silently, so the strategy funds and never trades. An optional field that
@@ -762,6 +841,8 @@ def validate(pkg: Path) -> list:
         errs.append("multi-instance strategy must declare a distinct wallet_env per instance")
 
     # scanner present + parses; candle-key sanity; no '@senpi/runtime' without -ai anywhere
+    declared_inputs = {k for _, d in _runtime_docs(pkg) for sc in (d.get("scanners") or [])
+                       if isinstance(sc, dict) and isinstance(sc.get("inputs"), dict) for k in sc["inputs"]}
     for py in pkg.rglob("*.py"):
         src = py.read_text()
         try:
@@ -792,6 +873,29 @@ def validate(pkg: Path) -> list:
             for fld in pnl_sign_directions(src):
                 errs.append(f"{py.name}: direction from a PnL sign (`{fld}`) is not a direction — use the "
                             f"position's side (szi sign)")
+        if "scanners" in py.parts and "tests" not in py.parts:
+            bad = clearinghouse_shape_bugs(src)
+            shape = "`{main|xyz: {assetPositions: [{position: {coin, szi, entryPx, marginUsed, ...}}]}}`"
+            if "positions" in bad:
+                errs.append(f"{py.name}: reads `positions` off strategy_get_clearinghouse_state, which has no such "
+                            f"key → always empty, so the scanner never sees a position. The reply is {shape}")
+            if [k for k in bad if k != "positions"]:
+                errs.append(f"{py.name}: reads an entry time ({', '.join(k for k in bad if k != 'positions')}) off "
+                            f"strategy_get_clearinghouse_state, which carries none → always None, so a cut by "
+                            f"position age never runs. Keep the first-seen time per coin in ctx.state")
+            lines = package_dir_writes(src)
+            if lines:
+                errs.append(f"{py.name}: line {lines[0]} writes a file in its own package folder (a path built "
+                            f"from __file__). A sim runs "
+                            f"the package read-only, so every write fails with PermissionError(13) — keep "
+                            f"memory in ctx.state (state_history_max_count > 0)")
+            for sid in strategy_id_literals(src):
+                errs.append(f"{py.name}: hardcodes the id {sid!r}. A sim and every redeploy run under their own "
+                            f"strategy id and wallet, so this reads another strategy (often the live one). Key "
+                            f"reads on ctx.wallet, or keep the value (e.g. a peak ROE) in ctx.state")
+            for read, decl in input_spelling_offenders(src, declared_inputs):
+                errs.append(f"{py.name}: reads inputs[{read!r}] but runtime.yaml sets {decl!r} → the read always "
+                            f"gets its default and the setting (and any variant of it) does nothing. Use one spelling")
 
     # momentum is not smart money: a side taken from the 4h board, no proven-cohort read anywhere in the
     # package, and text that says smart money. One line per package, naming the first mention. The board
