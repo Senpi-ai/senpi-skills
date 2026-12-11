@@ -3868,8 +3868,8 @@ PLAN_ONE_NOTE = ("This plan is one simulation, with nothing beside it to compare
 
 def _plan_after_yes(ref, variants, local, books=(), running=None, forked_from=None, card=None):
     show = ("Call show_widget with the proposal_id on the last line before you write anything: the card shows "
-            "this plan and its cost, and the trader answers on it. Then ask in one line whether to start, and end "
-            "your turn." if card else "Show it and end your turn.")
+            "this plan and its cost, and the trader answers on it. Showing it starts nothing, so show it even when "
+            "they said not to start anything. Then ask in one line whether to start, and end your turn." if card else "Show it and end your turn.")
     yes = (show + " Only an explicit yes in their NEXT message starts them: \"yes\", "
            "\"simulate\", \"go\", a budget they tapped or typed; the request that asked for this plan is not "
            "the yes. "
