@@ -31,7 +31,7 @@ description: >-
   (senpi-strategy-discover) or authoring / editing the strategy files themselves, nor for a user who
   wants their own (senpi-strategy-author).
   ONE SIMULATION OR SEVERAL: relay `deploy.py plan` as given (budget choices only from its
-  `--budget-choices`); no start (batch, `create`, fork) before "yes", "simulate", "go" or a tapped
+  `--budget-choices`; its `NEXT: call show_widget` line: make that call first); no start (batch, `create`, fork) before "yes", "simulate", "go" or a tapped
   budget ("your call" is not one); then one `deploy.py start-plan --user-said-yes` starts what it quoted.
   "Just timing noise?" → rerun beside the original control's copies; `copy_spread` is the noise.
   "show me the code"; "hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>";
@@ -39,7 +39,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.98"
+  version: "3.43.99"
   platform: senpi
   exchange: hyperliquid
   requires:
