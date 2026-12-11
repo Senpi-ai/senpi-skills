@@ -286,10 +286,14 @@ class OneReplyTriesAStartThreeTimes(_OneReply):
         self.assertNotIn("deploy.py plan", err.split("Next:")[1])
 
 
-class AStartNobodyRefusedWritesNoTries(_OneReply):
-    def test_a_start_that_goes_through_leaves_no_tries_file(self):
+class AStartNobodyRefusedCountsNoTry(_OneReply):
+    def test_a_start_that_goes_through_gives_its_slot_back(self):
         code, _out, err = self._plan_then_start()
         self.assertEqual(code, 0, err)
+        self.assertEqual(deploy._start_tries(), [])
+
+    def test_reading_the_tries_writes_no_file(self):
+        self.assertEqual(deploy._start_tries(), [])
         self.assertEqual(list(self.root.rglob("retry-state")), [])
 
 
@@ -387,23 +391,22 @@ class ARuntimeWithNoReplyId(_Box):
         self.assertRegex(err, r"after \d\d:\d\d UTC")
 
 
-class ConcurrentRefusalsAllCount(_OneReply):
-    def test_refusals_recorded_at_once_by_several_commands_are_all_kept(self):
+class ConcurrentStartsTakeDistinctSlots(_OneReply):
+    def test_eight_starts_at_once_get_three_slots(self):
         import multiprocessing
         ctx = multiprocessing.get_context("fork")
         go = ctx.Barrier(8)
 
-        def note():
+        def take():
             go.wait()
-            for _ in range(10):
-                deploy._start_tries(record=True)
-            os._exit(0)
-        procs = [ctx.Process(target=note) for _ in range(8)]
+            os._exit(0 if deploy._take_start_try()[0] is not None else 1)
+        procs = [ctx.Process(target=take) for _ in range(8)]
         for p in procs:
             p.start()
         for p in procs:
             p.join(30)
-        self.assertEqual(len(deploy._start_tries(record=True)), 81)
+        self.assertEqual(sum(p.exitcode == 0 for p in procs), deploy.START_TRIES)
+        self.assertEqual(len(deploy._start_tries()), deploy.START_TRIES)
 
 
 class ASpentQuoteAtTheCapIsStillRead(_OneReply):
@@ -484,12 +487,11 @@ class OverlappingStartsShareNoSlot(_ThreeBatches):
         self._plan()
         orig, raced = deploy._start_tries, []
 
-        def racing(record=False):
-            out = orig(record)
-            if not record and not raced:
+        def racing(change=None):
+            out = orig(change)
+            if change is None and not raced:
                 raced.append(1)
-                for _ in range(deploy.START_TRIES):
-                    orig(record=True)
+                orig(lambda mine: mine.extend([deploy.time.time()] * deploy.START_TRIES))
             return out
         self.addCleanup(setattr, deploy, "_start_tries", orig)
         deploy._start_tries = racing
