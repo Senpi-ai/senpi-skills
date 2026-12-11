@@ -554,6 +554,111 @@ class ManyRecordedTriesNameTheRightTime(ARuntimeWithNoReplyId):
         self.assertIn(f"after {want} UTC", err)
 
 
+class ARetryForgetsABatchTheRuntimeRefused(_ThreeBatches):
+    def test_a_batch_refused_on_retry_leaves_the_record_and_the_rest_restart(self):
+        self._plan()
+        self.refuse_start = lambda p: (_answer("timeout", None, "no answer in 40s")
+                                       if p["variants"][0]["label"] == "as-designed" else None)
+        self._start()
+        first, second, third = self._rid("as-designed"), self._rid("lev7"), self._rid("lev11")
+        self.refuse_start = lambda p: NOT_QUOTED if p["requestId"] == first else None
+        self._start()
+        rec = json.loads(deploy._plan_record_path(str(self.pkg)).read_text())
+        self.assertEqual(rec["startedBatches"], [second, third])
+
+    def test_a_spent_batch_on_retry_stays_on_record(self):
+        self._plan()
+        self._start()
+        first = self._rid("as-designed")
+        self.refuse_start = lambda p: SPENT if p["requestId"] == first else None
+        self._start()
+        rec = json.loads(deploy._plan_record_path(str(self.pkg)).read_text())
+        self.assertIn(first, rec["startedBatches"])
+
+
+class AResumeGoesPastARefusedSibling(_ThreeBatches):
+    def test_the_batches_after_a_refused_one_are_restarted(self):
+        CAPABILITIES["simulationBatchResume"] = True
+        self.addCleanup(CAPABILITIES.pop, "simulationBatchResume", None)
+        self._plan()
+        self._start()
+        rids = [self._rid(x) for x in ("as-designed", "lev7", "lev11")]
+        self.calls.clear()
+        self.refuse_start = lambda p: (NOT_QUOTED if p["requestId"] == rids[0]
+                                       else _answer("ok", {"restarted": []}))
+        code, _out, err = self._main("runtime", str(self.pkg), "--simulation")
+        self.assertEqual([p["requestId"] for p in self._starts()], rids)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+
+
+class AWithheldBatchIsNeverASilentSuccess(_ThreeBatches):
+    def test_a_batch_held_back_by_the_cap_after_one_started_exits_nonzero_with_next(self):
+        self._refused_calls(2)
+        self._plan()
+        orig = deploy._end_start_try
+
+        def end(slot, refused):
+            orig(slot, refused)
+            deploy._start_tries(lambda mine: mine.append(deploy.time.time()))
+        self.addCleanup(setattr, deploy, "_end_start_try", orig)
+        deploy._end_start_try = end
+        code, _out, err = self._start()
+        self.assertEqual([p["variants"][0]["label"] for p in self._starts() if p["requestId"].startswith("plan-")],
+                         ["as-designed"])
+        self.assertIn("Batch 2 of 3 (lev7, lev9) was not sent", err)
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        nxt = err.split("Next:")[-1]
+        self.assertIn(f"`deploy.py start-plan {self.pkg} --user-said-yes`", nxt)
+        self.assertIn("in a later message", nxt)
+
+
+class _Later:
+    """The time module, `shift` seconds ahead."""
+
+    def __init__(self, real):
+        self.real, self.shift = real, 0
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+    def time(self):
+        return self.real.time() + self.shift
+
+
+class AnAbandonedSlotIsFreedSoon(ARuntimeWithNoReplyId):
+    def setUp(self):
+        super().setUp()
+        self.clock = _Later(deploy.time)
+        self.addCleanup(setattr, deploy, "time", deploy.time)
+        deploy.time = self.clock
+
+    def test_a_slot_whose_command_died_before_it_answered_stops_counting(self):
+        self._refused_calls = _ThreeBatches._refused_calls.__get__(self)
+        self._refused_calls(2)
+        slot, _tries = deploy._take_start_try()
+        self.assertIsNotNone(slot)
+        code, _out, err = self._call(requestId="blocked")
+        self.assertIn("[E_START_TRIES_SPENT]", err)
+        self.clock.shift = deploy.START_WALL_S * 3
+        code, _out, err = self._call(requestId="after")
+        self.assertEqual(code, 0, err)
+        self.refuse_start = NOT_QUOTED
+        code, _out, err = self._call(requestId="refused-after")
+        self.assertIn("That was try 3 of 3", err)
+
+
+class HeldSlotsAreNotCalledRefusals(_OneReply):
+    def test_starts_still_being_sent_are_not_reported_as_refused(self):
+        for _ in range(deploy.START_TRIES):
+            self.assertIsNotNone(deploy._take_start_try()[0])
+        code, _out, err = self._call()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertIn("[E_START_TRIES_SPENT] Nothing was sent", err)
+        self.assertIn("3 other starts of this reply are being sent right now", err)
+        self.assertNotIn("the last refusal", err)
+        self.assertEqual(self._starts(), [])
+
+
 class NoBoxSideReplyGate(unittest.TestCase):
     SKILL = " ".join((Path(__file__).resolve().parents[1] / "SKILL.md").read_text().split())
 
@@ -562,7 +667,7 @@ class NoBoxSideReplyGate(unittest.TestCase):
 
     def test_the_skill_version_is_above_the_previous_one(self):
         version = re.search(r'version: "(\d+)\.(\d+)\.(\d+)"', self.SKILL).groups()
-        self.assertGreater(tuple(int(p) for p in version), (3, 43, 100))
+        self.assertGreater(tuple(int(p) for p in version), (3, 43, 101))
 
 
 if __name__ == "__main__":
