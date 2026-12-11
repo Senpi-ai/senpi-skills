@@ -67,7 +67,7 @@ class AnOwnPackagePlanCarriesItsPath(unittest.TestCase):
         self.assertEqual(out.strip().splitlines()[-1], "Start it?")
 
     def test_budget_choices_carry_none(self):
-        # the app's Start sends no budget, so a plan that asks which budget shows no Start panel
+        # a quote that asks which budget is not one quote yet: no files card beside it
         pkg = tdp._write_pkg(self.root, "dip-gift")
         code, out, err = self._plan(pkg, "--budget-choices", "100,500")
         self.assertEqual(code, 0, err)
@@ -190,6 +190,53 @@ class AnOwnPackagePlanCarriesItsPath(unittest.TestCase):
                 code, out, err = self._plan(pkg, "--new-request")
                 self.assertEqual(code, 0, err)
                 self.assertNotIn("senpi_package", out)
+
+
+class TheSwitchStopsTheBlockAtQuoteTime(unittest.TestCase):
+    """`PLAN_PACKAGE_BLOCK_AT_QUOTE` (env SENPI_PACKAGE_BLOCK_AT_QUOTE, default on) is the one switch."""
+
+    def setUp(self):
+        AnOwnPackagePlanCarriesItsPath.setUp(self)
+
+    def tearDown(self):
+        tdp.Plan.tearDown(self)
+
+    _run = tdp.Plan._run
+    _plan = AnOwnPackagePlanCarriesItsPath._plan
+    VARIANTS = AnOwnPackagePlanCarriesItsPath.VARIANTS
+
+    def test_on_by_default(self):
+        self.assertIs(deploy.PLAN_PACKAGE_BLOCK_AT_QUOTE, True)
+        pkg = tdp._write_pkg(self.root, "dip-gift")
+        code, out, err = self._plan(pkg)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(_blocks(out), [{"path": "strategies/dip-gift"}])
+
+    def test_off_prints_no_block_and_the_rest_of_the_plan_as_before(self):
+        pkg = tdp._write_pkg(self.root, "dip-gift")
+        with mock.patch.object(deploy, "PLAN_PACKAGE_BLOCK_AT_QUOTE", False):
+            code, out, err = self._plan(pkg)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("senpi_package", out)
+        self.assertEqual(out.strip().splitlines()[-3:], [tdp.CODE_OFFER, tdp.LIVE_COST, tdp.START_THEM])
+
+    def test_the_env_value_reads_as_on_or_off(self):
+        for raw in (None, "", "1", "true", "on", "yes"):
+            self.assertIs(deploy._switch_on(raw), True, raw)
+        for raw in ("0", "false", "OFF", " no "):
+            self.assertIs(deploy._switch_on(raw), False, raw)
+
+    def test_the_env_var_sets_the_switch_at_import(self):
+        # a fresh interpreter, so this module's `deploy` (and its patches) is never reloaded
+        import subprocess
+        scripts = str(Path(deploy.__file__).resolve().parent)
+        for raw, want in (("0", "False"), ("off", "False"), ("1", "True"), (None, "True")):
+            env = {k: v for k, v in os.environ.items() if k != "SENPI_PACKAGE_BLOCK_AT_QUOTE"}
+            if raw is not None:
+                env["SENPI_PACKAGE_BLOCK_AT_QUOTE"] = raw
+            got = subprocess.run([sys.executable, "-c", "import deploy; print(deploy.PLAN_PACKAGE_BLOCK_AT_QUOTE)"],
+                                 cwd=scripts, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(got.stdout.strip().splitlines()[-1:], [want], got.stderr)
 
 
 class TheBlockItself(unittest.TestCase):

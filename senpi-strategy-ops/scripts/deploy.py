@@ -3235,9 +3235,20 @@ PLAN_QUESTION = "Simulate these first, or take it live as it is now?"
 PLAN_LIVE_COST = "Cost: $0.00 to run live. A live strategy uses no credits."
 # Only a plan of the user's own package: it asks them to start code they have not been shown.
 PLAN_CODE_OFFER = "To read the code first, ask to see it: you get every file."
-# Only a plan of the user's own package: the block the app reads to show that package's files beside the
-# quote. It names the base package dir as the workspace sees it, so the agent never writes one of its own.
+# Only a plan of the user's own package: the FILES card of the package being quoted (the app shows its files;
+# it asks nothing, the plan's question and any approval card do). It names the base package dir as the
+# workspace sees it, so the agent never writes one of its own.
 PLAN_PACKAGE_FENCE = "senpi_package"
+
+
+def _switch_on(raw):
+    """An on/off env switch: unset, empty or anything but 0/false/off/no is on."""
+    return (raw or "").strip().lower() not in ("0", "false", "off", "no")
+
+
+# The one switch for printing that files card at quote time: SENPI_PACKAGE_BLOCK_AT_QUOTE=0 stops it (for
+# when the approval card renders on web and mobile and its "View files" opens the same files panel).
+PLAN_PACKAGE_BLOCK_AT_QUOTE = _switch_on(os.environ.get("SENPI_PACKAGE_BLOCK_AT_QUOTE"))
 # The runtime's own rule for a package dir name: no leading dot or space, at most 128 characters.
 _PLAN_PACKAGE_DIR = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9 _.-]{0,127}\Z")
 PLAN_BUDGET_USD = 1000.0
@@ -4229,10 +4240,10 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     if short:
         lines.insert(-1, f"These won't all start: your {left:,.0f} credits cover {_fit_words(*short)} for their "
                          f"first hour next to what already runs, and a plan starts all of them or none.")
-    # The block rides only a plan that asks one yes at one budget (the app's Start sends no budget) and whose
-    # credits cover at least one row; the agent relays it once, as given.
+    # The files card rides only a quote at one budget whose credits cover at least one row, while the switch
+    # is on; the agent relays it once, as given.
     block = (plan_package_block(local, copy, a.forked_from)
-             if len(budgets) == 1 and not (short and short[0] == 0) else None)
+             if PLAN_PACKAGE_BLOCK_AT_QUOTE and len(budgets) == 1 and not (short and short[0] == 0) else None)
     lines[-1:-1] = ([block] if block else []) + ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
     print("\n".join(lines))
     if short:
