@@ -209,6 +209,7 @@ class Plan(unittest.TestCase):
         self.assertRegex(err.strip().splitlines()[-1], self.NEXT_LINE)
         self.assertNotIn("Show it and end your turn", err)
         self.assertIn("Call show_widget with the proposal_id on the last line before you write anything", err)
+        self.assertIn("Showing it starts nothing, so show it even when they said not to start anything", err)
 
     def test_without_a_card_the_plan_still_says_to_show_it(self):
         code, out, err = self._catalog()
