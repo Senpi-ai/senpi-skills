@@ -106,8 +106,9 @@ class _Box(unittest.TestCase):
                 return _answer("ok", {"requestId": params["requestId"], "dryRun": True, "rows": rows,
                                       "creditsPerHourAfter": 10 * len(rows)})
             if method == BATCH:
-                if self.refuse_start:
-                    return _answer("refused", None, self.refuse_start)
+                refuse = self.refuse_start(params) if callable(self.refuse_start) else self.refuse_start
+                if refuse:
+                    return _answer("refused", None, refuse)
                 return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": [
                     {"label": v["label"], "status": "started", "phase": "queued"} for v in params["variants"]]})
             if method == "senpi.simulations.batchStatus":
@@ -236,13 +237,16 @@ class TheRuntimeHoldsTheYes(_Box):
 PLAN_REFUSED = ("[E_SIM_NOT_IN_PLAN] Nothing was started: simulations are not part of the user's plan.")
 
 
-class OneReplyTriesAStartThreeTimes(_Box):
+class _OneReply(_Box):
     def setUp(self):
         super().setUp()
         old = os.environ.get(deploy.CHAT_RUN_ENV)
         self.addCleanup(lambda: os.environ.__setitem__(deploy.CHAT_RUN_ENV, old) if old is not None
                         else os.environ.pop(deploy.CHAT_RUN_ENV, None))
         os.environ[deploy.CHAT_RUN_ENV] = "run-1"
+
+
+class OneReplyTriesAStartThreeTimes(_OneReply):
 
     def test_the_third_refused_start_says_stop_and_a_fourth_is_not_sent(self):
         self.refuse_start = NOT_QUOTED
@@ -278,6 +282,140 @@ class OneReplyTriesAStartThreeTimes(_Box):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("Do not quote it or start it again", err)
         self.assertNotIn("deploy.py plan", err.split("Next:")[1])
+
+
+class AStartNobodyRefusedWritesNoTries(_OneReply):
+    def test_a_start_that_goes_through_leaves_no_tries_file(self):
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(list(self.root.rglob("retry-state")), [])
+
+
+class OneReplyTriesASplitPlanThreeTimes(_OneReply):
+    """A plan of two batches: every refused batch is a try, counted before the next one is sent."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("PLAN_MAX_SIMULATIONS", 2), ("_simulations_off", lambda ref: None)):
+            self.addCleanup(setattr, deploy, name, getattr(deploy, name))
+            setattr(deploy, name, value)
+
+    def _plan_then_start(self):
+        return super()._plan_then_start("--design", "d", "--trades", "t", "--variant",
+                                        "lev5|default_leverage=5|5x", "--variant", "lev7|default_leverage=7|7x")
+
+    def _starts_of(self, *labels):
+        return [p for p in self._starts() if [v["label"] for v in p["variants"]] == list(labels)]
+
+    def test_a_fully_refused_split_plan_sends_three_starts_not_six(self):
+        self.refuse_start = NOT_QUOTED
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(len(self._starts()), 2, err)
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(len(self._starts()), 3)
+        self.assertIn("That was try 3 of 3 in this reply", err)
+        self.assertIn("Batch 2 of 2 (lev7) was not sent", err)
+        code, _out, err = self._plan_then_start()
+        self.assertIn("[E_START_TRIES_SPENT] Nothing was sent", err)
+        self.assertEqual(len(self._starts()), 3)
+
+    def test_a_split_plan_with_one_batch_started_counts_the_refused_one(self):
+        self.refuse_start = lambda params: NOT_QUOTED if params["variants"][0]["label"] == "lev7" else None
+        for _ in range(2):
+            code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes") if self._starts() \
+                else self._plan_then_start()
+            self.assertIn("re-run this same `deploy.py start-plan", err)
+        code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertIn("That was try 3 of 3 in this reply", err)
+        self.assertNotIn("re-run this same `deploy.py start-plan", err)
+        self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertEqual(len(self._starts_of("lev7")), 3)
+        [first] = {p["requestId"] for p in self._starts_of("as-designed", "lev5")}
+        self.assertIn(first, json.loads(deploy._plan_record_path(str(self.pkg)).read_text())["startedBatches"])
+
+
+class TheTriesCountIsNotAPlan(_OneReply):
+    def test_a_package_named_start_tries_keeps_its_plan_through_a_refusal(self):
+        other = self.root / "start-tries"
+        shutil.copytree(self.pkg, other)
+        code, _out, err = self._main("plan", str(other))
+        self.assertEqual(code, 0, err)
+        self.refuse_start = NOT_QUOTED
+        self._plan_then_start()
+        self.refuse_start = None
+        code, _out, err = self._main("start-plan", str(other), "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("E_NO_PLAN", err)
+
+    def test_quoting_a_package_named_start_tries_does_not_reset_the_tries(self):
+        self.refuse_start = NOT_QUOTED
+        for _ in range(3):
+            self._plan_then_start()
+        other = self.root / "start-tries"
+        shutil.copytree(self.pkg, other)
+        self._main("plan", str(other))
+        code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertIn("[E_START_TRIES_SPENT]", err)
+
+
+class ARuntimeWithNoReplyId(_Box):
+    """Without SENPI_CHAT_RUN the tries are the chat's over START_TRIES_WINDOW_S: a later message does not
+    reset them, so the refusal names when they do."""
+
+    def setUp(self):
+        super().setUp()
+        for env, value in ((deploy.CHAT_RUN_ENV, None), (_cli.CHAT_SESSION_ENV, "agent:main:chat-1")):
+            old = os.environ.get(env)
+            self.addCleanup(lambda e=env, o=old: os.environ.__setitem__(e, o) if o is not None
+                            else os.environ.pop(e, None))
+            os.environ.pop(env, None) if value is None else os.environ.__setitem__(env, value)
+
+    def test_the_stop_names_when_a_start_can_be_tried_again(self):
+        self.refuse_start = UNAVAILABLE
+        code, _out, err = self._plan_then_start()
+        for _ in range(2):
+            code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertIn("That was try 3 of 3", err)
+        self.assertNotIn("in a later message", err)
+        self.assertRegex(err, r"after \d\d:\d\d UTC")
+        code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertIn("[E_START_TRIES_SPENT]", err)
+        self.assertNotIn("in a later message", err)
+        self.assertRegex(err, r"after \d\d:\d\d UTC")
+
+
+class ConcurrentRefusalsAllCount(_OneReply):
+    def test_refusals_recorded_at_once_by_several_commands_are_all_kept(self):
+        import multiprocessing
+        ctx = multiprocessing.get_context("fork")
+        go = ctx.Barrier(8)
+
+        def note():
+            go.wait()
+            for _ in range(10):
+                deploy._start_tries(record=True)
+            os._exit(0)
+        procs = [ctx.Process(target=note) for _ in range(8)]
+        for p in procs:
+            p.start()
+        for p in procs:
+            p.join(30)
+        self.assertEqual(len(deploy._start_tries(record=True)), 81)
+
+
+class ASpentQuoteAtTheCapIsStillRead(_OneReply):
+    def test_the_third_try_answered_spent_reads_what_it_started(self):
+        self.refuse_start = NOT_QUOTED
+        for _ in range(2):
+            self._plan_then_start()
+        self.refuse_start = SPENT
+        code, _out, err = self._plan_then_start()
+        self.assertIn("[E_QUOTE_SPENT]", err)
+        nxt = err.split("Next:")[1]
+        self.assertIn("read what it started with `strategy_list {simulation: true}` and report it", nxt)
+        self.assertNotIn("no simulation was started", nxt)
+        self.assertNotIn("deploy.py plan", nxt)
 
 
 class NoBoxSideReplyGate(unittest.TestCase):
