@@ -237,8 +237,8 @@ Example: at `interval_seconds: 30`, `1` closes on the first tick below the floor
 | `hard_timeout` | Time-since-open exceeded `hard_timeout.interval_in_minutes` (fires in both phases). |
 | `weak_peak_cut` | Peak ROE stayed below `min_value` and current ROE has retreated from peak (fires in both phases; practically Phase 1 only when `min_value` < first tier `trigger_pct`). |
 | `dead_weight_cut` | `currentROE ≤ 0` for at least `dead_weight_cut.interval_in_minutes` since the last positive-ROE tick (fires in both phases). |
-| `position_increased` | Position size increased (size-change event). |
-| `position_decreased` | Position size decreased (size-change event). |
+| `position_increased` | An increase that rebuilt the state (most are resized in place). |
+| `position_decreased` | A decrease that rebuilt the state. |
 | `dsl_deleted` | DSL state purged. |
 
 ---

@@ -1,6 +1,6 @@
 {
   "_version": "2.1",
-  "_updated": "2026-12-07",
+  "_updated": "2026-12-11",
   "_generated": true,
   "_instructions": "GENERATED from each strategy package's strategy.yaml — do not hand-edit; run senpi-trading-runtime/scripts/gen_catalog.py. Agents read this via senpi-strategy-discover (scripts/discover.py). DECLARED fields (archetype, sub_style, asset_classes, asset_scope, risk_level, tier, belief_plain, direction) are author-set in strategy.yaml `catalog:`; DERIVED fields (assets, leverage_max, funding_split, instance_count, cadence_seconds, time_horizon, max_slots) are computed from instances/params. Labels/glosses come from senpi-strategy-discover/references/glossary.yaml. 'min_budget' is the machine-COMPUTED minimum total budget at which the design functions (min_budget.py) — the smallest budget where every wallet funds and its smallest slot clears the $12 bumped notional; 'wallet_count' + 'min_budget_binding_wallet' explain it. It is NOT authored — deleting an authored min_budget is a no-op; use min_budget_floor to RAISE it. Positions scale with budget above the min. A strategy is a deployable package; install via senpi-strategy-ops.",
   "skills": [
@@ -1030,7 +1030,7 @@
       "files": [
         {
           "path": "rung1/runtime.yaml",
-          "sha256": "10ba0f04d00e7b5d4dde81a0b5df63269c710c0d1c28f6fe9bbb3f5889ba955a"
+          "sha256": "8bdd8bffea5a9a46c111910404db853621c0ceeeecb12fea67f471e3caba7610"
         },
         {
           "path": "rung1/scanners/scan.py",
@@ -1042,7 +1042,7 @@
         },
         {
           "path": "rung2/runtime.yaml",
-          "sha256": "0a534ba88eb56443b51a3a7315975cdedac5f1e7bb50c3961eace81e7d8f4dce"
+          "sha256": "9ed19b89f1b35cc28f1f41f5aeb2b83bed98b0393df19013d51a8f2efa04368a"
         },
         {
           "path": "rung2/scanners/scan.py",
@@ -1054,7 +1054,7 @@
         },
         {
           "path": "rung3/runtime.yaml",
-          "sha256": "71508ff18cac880d91f31a83801449428b546a89c166d10b54d6df6cb04fe356"
+          "sha256": "8a01bc7538e7d325252feed81f81321e08e419602417512ddb40f28ca85e7707"
         },
         {
           "path": "rung3/scanners/scan.py",
@@ -1145,7 +1145,7 @@
       "files": [
         {
           "path": "rung1/runtime.yaml",
-          "sha256": "9c45ed5d8eeef3547c7095a540160a1ed97336d1704d78e53efc722f38b1e7f6"
+          "sha256": "45d488a027b84e0a4d89ab2138e505c1bdaaddeb9bdc58bfa7356187e2151660"
         },
         {
           "path": "rung1/scanners/scan.py",
@@ -1157,7 +1157,7 @@
         },
         {
           "path": "rung2/runtime.yaml",
-          "sha256": "eb23215d0c89054ccae1004704b6a4a9d251a6b39c3544e1e0094b02c7b21611"
+          "sha256": "6671260aa8d432145c08322ab083d4ae84719ee707801d9d9c1ae0a32055c542"
         },
         {
           "path": "rung2/scanners/scan.py",
@@ -1169,7 +1169,7 @@
         },
         {
           "path": "rung3/runtime.yaml",
-          "sha256": "48344ef0fbab7cbcca4a8965e02b0f4b53c95b06dfef468a842a47db80c83ba6"
+          "sha256": "c32da74abe890d5c1d292d23d9e97eeb268820266b032633fae74303fe80d5d8"
         },
         {
           "path": "rung3/scanners/scan.py",
@@ -1181,7 +1181,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "d1cbb44ceccdc5c789c3fd99612478b32df7eac237907366826f9ce184963f84"
+          "sha256": "191f4211bf9c11e97aa695d2ea4e844cc66bea17914d38151597348971276bb0"
         },
         {
           "path": "tests/test_engine_parity.py",
@@ -1200,8 +1200,8 @@
       "varies": null,
       "tagline": "A clock, not a chart: holds one long position each in BTC, ETH and SOL, buying a name on its schedule whenever it is flat — on deploy, and again a full interval (24 hours by default) after its position has exited. Not DCA: it never adds to an open position. Predicts nothing; each holding sits behind a wide stop — 30% of margin, 15% of price at 2x — with a ratchet that only locks gains, and nothing is closed for being old.",
       "belief_plain": "Buys one position each in BTC, ETH and SOL (25% of the wallet apiece at 2x) and holds them. It does not time the market and it does not add to a position: if a holding is stopped out, it waits a full day and then buys that coin again on its schedule. The stop is wide — a 15% fall in price — so an ordinary dip is held through rather than sold, and a ratchet banks part of a big run. Nothing is closed just for being old.",
-      "version": "2.0.0",
-      "thesis": "The most accessible trade in crypto is to own the majors and not fiddle. Tortoise does that on a clock: it predicts nothing, buys whichever eligible name has been flat the longest, and leaves the exit to the DSL. It is not dollar-cost averaging — the runtime has no way to add to an open position, so each coin is one position, re-bought only after it has exited and a full interval has passed. That re-buy clock is keyed to the exit, not the buy, so a stop-out is not bought straight back into the same move. The stop is 30% of margin, 15% of price at 2x: wide enough to hold the ordinary dips a buyer like this exists to hold through, which a tighter stop sold.",
+      "version": "2.0.1",
+      "thesis": "The most accessible trade in crypto is to own the majors and not fiddle. Tortoise does that on a clock: it predicts nothing, buys whichever eligible name has been flat the longest, and leaves the exit to the DSL. It is not dollar-cost averaging: it never adds to an open position, so each coin is one position, re-bought only after it has exited and a full interval has passed. That re-buy clock is keyed to the exit, not the buy, so a stop-out is not bought straight back into the same move. The stop is 30% of margin, 15% of price at 2x: wide enough to hold the ordinary dips a buyer like this exists to hold through, which a tighter stop sold.",
       "tags": [
         "btc",
         "eth",
@@ -1262,11 +1262,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "c5e44c2b4eaa7ac960f0829a3810bf14062b3406f8dd0f84a1936a7e4879bba4"
+          "sha256": "a6f0361068de5c216bf9ddfca602b53e0268aeada054a40c87c1c7a362075be6"
         },
         {
           "path": "tests/test_tortoise.py",
-          "sha256": "4c0dc86fd4fe4c5d860a2f6b502a132acc777f147724221db06c29cd2e5ecb38"
+          "sha256": "b13b14c549ec12f7f21847b485f1958ed2147412b00b02cc93409b7d0bea7e32"
         }
       ]
     },
@@ -7187,8 +7187,8 @@
       "emoji": "🐋",
       "varies": "manatee",
       "tagline": "Manatee's two-sided mean reversion at 3x: buys a liquid name that closed well below its one-week average and shorts one that closed well above it, across perpetuals and the xyz board's equities, indices and commodities, with a profit lock that arms at +1.4% of price. Up to 10 positions at 3x, each with a stop at 20% of price, inside the venue's liquidation distance, on names the venue allows at 10x or more.",
-      "belief_plain": "Liquid markets overshoot in both directions and come back toward their recent average. Dugong is Manatee's engine with the leverage raised to 3x: the same signal, the same 1.4% profit lock in price, one add instead of two, and a stop at 20% of price instead of 30%. The stop moves in because it has to: at 3x the venue would liquidate a position before a 30% stop could fire. Each clip is half again Manatee's size, so every move counts half again as much, in both directions; a clip that reaches its stop costs the same dollars as one of Manatee's, and a full name at most 1.8% of the account against Manatee's 2.7%. It trades only names the venue allows at 10x or more, so a stop has room to fill before liquidation. The risk is a one-way market that keeps stretching through the stops, and at 3x positions stop out sooner than Manatee's.",
-      "version": "1.1.0",
+      "belief_plain": "Liquid markets overshoot in both directions and come back toward their recent average. Dugong is Manatee's engine with the leverage raised to 3x: the same signal, the same 1.4% profit lock in price, and a stop at 20% of price instead of 30%. The stop moves in because it has to: at 3x the venue would liquidate a position before a 30% stop could fire. Each clip is half again Manatee's size, so every move counts half again as much, in both directions; a clip that reaches its stop costs the same dollars as one of Manatee's, and a full name at most 1.8% of the account against Manatee's 2.7%. It trades only names the venue allows at 10x or more, so a stop has room to fill before liquidation. The risk is a one-way market that keeps stretching through the stops, and at 3x positions stop out sooner than Manatee's.",
+      "version": "1.1.1",
       "thesis": "Manatee's engine at 3x, backtested side by side with Manatee minute by minute over 27 April to 22 October 2026: every qualifying daily close in the derived top 24, one position per name, positions still open at 45 days marked to market. In that backtest Manatee (2x, 30% stop) closed 96.6% of its 1,009 positions at the profit lock and Dugong (3x, 20% stop, names allowed 10x or more) 94.5% of 920. Per position, after exchange fees, Dugong averaged about 1.0 ROE against Manatee's 0.62, with fewer losing months. Two findings in the backtest set its shape. The stop sits at 20% of price: of the 55 positions that fell that far against Manatee, 14 came back to the profit lock. And it trades only names the venue allows at 10x or more, because at 3x a short on a name capped lower would liquidate barely past that stop. A backtest describes one past window under stated assumptions; it is not a forecast and not a promise of returns. Adds, the 10-slot limit and stop slippage were not modelled.",
       "tags": [
         "mean-reversion",
@@ -7243,11 +7243,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "130336422c93a4318bff798c9c1745144094179d626801fb919231ba4ad5a335"
+          "sha256": "c9142aa89a4967d18ccafdd597596c8c872821a9b4cbe6d273921a3ce819a867"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "25bcbc349fa0861049773cc462e6b46bef1f7337b40e43745074cea474e9e40c"
+          "sha256": "17b6f1aef28c19992aeceae41c6fe36beb14fc436663343ae469a0a6f27a5ad3"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -7255,7 +7255,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "75732d11f2cd2620ad89cc28040f89eb3738f89912a00590cf32c11c0e23e58c"
+          "sha256": "e09b2674c9202075de507c192a16c139030d8eeb6c99c6336308393ca7209442"
         },
         {
           "path": "tests/test_engine.py",
@@ -8027,9 +8027,9 @@
       "name": "Manatee — Cross-Asset Mean-Reversion Inventory",
       "emoji": "🦭",
       "varies": null,
-      "tagline": "Fades the stretches in the most liquid names the venue lists — perpetuals alongside equities, indices and commodities — in both directions, judged once a day at the close: buys a name that closed well below its one-week average, shorts one that closed well above it, adds while the next closes keep going against it, and lets the DSL bank a 1.4% reversion around the clock. Up to 10 positions, one per asset at 2x, closed only by a profit lock or a wide stop. No long or short bias; the signal picks the side.",
-      "belief_plain": "Liquid markets overshoot in both directions and come back toward their recent average. Manatee takes the other side of the stretch, long or short, scales in as the stretch deepens so its average entry follows the move, and banks a 1.4% reversion when it comes. It picks its own names — everything above a $50 million open-interest floor on either board, read from the venue each day, rather than a fixed list. Two things that list would have got wrong: the very biggest perpetuals were the WEAKEST place to run this, and the equities, indices and commodities on the xyz board were the strongest, carrying the whole result over the window measured. The risk is a one-way market that keeps stretching. Every name carries a wide stop. With one clip per name the book holds about 28% of the account in positions; if every position takes both of its adds that reaches about 85%, and a single name sitting on its stop costs at most 1.35% of the account. Leverage is 2x, which is what lets it hold that much while tying up only half as much margin — the position sizes, and so the risk, are the same either way.",
-      "version": "2.1.0",
+      "tagline": "Fades the stretches in the most liquid names the venue lists — perpetuals alongside equities, indices and commodities — in both directions, judged once a day at the close: buys a name that closed well below its one-week average, shorts one that closed well above it, and lets the DSL bank a 1.4% reversion around the clock. Up to 10 positions, one per asset at 2x, closed only by a profit lock or a wide stop. No long or short bias; the signal picks the side.",
+      "belief_plain": "Liquid markets overshoot in both directions and come back toward their recent average. Manatee takes the other side of the stretch, long or short, and banks a 1.4% reversion when it comes. It picks its own names — everything above a $50 million open-interest floor on either board, read from the venue each day, rather than a fixed list. Two things that list would have got wrong: the very biggest perpetuals were the WEAKEST place to run this, and the equities, indices and commodities on the xyz board were the strongest, carrying the whole result over the window measured. The risk is a one-way market that keeps stretching. Every name carries a wide stop. With one clip per name the book holds about 28% of the account in positions, and a single name sitting on its stop costs at most 1.35% of the account. Its scanner also signals up to two adds per name, but the runtime does not act on them, so every position stays one clip. Leverage is 2x, which is what lets it hold that much while tying up only half as much margin — the position sizes, and so the risk, are the same either way.",
+      "version": "2.1.1",
       "thesis": "Modelled on the engine of a large public Hyperliquid vault running a quantitative mean-reversion book: inventory that scales as the move deepens, harvests of about 1.4% over average cost, losses carried rather than taken. The vault leaned long in its last 55 days; Manatee removes the bias and lets the sign of the stretch choose the side, and it derives its own universe rather than inheriting the vault's 19 names, which are a liquidity constraint at its size and not a thesis. Replayed minute by minute over 19 June to 16 October 2026 — every qualifying daily close in the derived top 24, one clip each, a 45-day horizon, exits filled at the DSL floor — 95% of positions closed at the profit lock for about +1.7% and the rest carried to the wide stop. The two boards did not behave alike: the xyz board returned about +1.0% net per clip and the perpetual board about +0.02%, so this is a cross-asset book by evidence rather than by preference. The daily-close discipline is load-bearing: the same rule sampled every four hours lost money after fees.",
       "tags": [
         "mean-reversion",
@@ -8083,11 +8083,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "661b7df4ec28795b18e18c07a9153b14b630101885e07d3a2f0d76f51904c9ea"
+          "sha256": "df4ede6166b408f1650817c4ad8dcc02827e369cb84630d2adff7c8c5e21979c"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "2d3c24dfe8e2daf518beeb1c38f08bf06b26993e6012b8a7c824dff08850d8bd"
+          "sha256": "828bf244b566a0af03ad5a3c61cc8d71763b39dd10c2093ca26fa889afbcf08a"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -8095,7 +8095,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "d2abb2ad9ea2577b3bd80cd92b807aea6601f0dbee741082dfbc6a8475100072"
+          "sha256": "c108344288dfb0cdad4a83cbda2f458e3e4f2e4bc1bf4be3fb68e4ec956b7347"
         },
         {
           "path": "tests/test_engine.py",
@@ -10660,8 +10660,8 @@
       "varies": null,
       "tagline": "The Turtle breakout, rebuilt with our DSL. It enters when price breaks its 20-day high (long) or low (short) and MACD agrees, then ADDS units as the move extends — a second at +½N, a third at +1N, a fourth at +1½N (N = 20-day ATR). Each unit is its own wallet with its own trailing stop, calibrated to its rung: the base breathes widest and carries the trend, the tip locks tightest and peels off first, so the pyramid unwinds top-down instead of all at once. One asset (BTC by default), long or short, four units.",
       "belief_plain": "This is the classic Turtle trading system with a modern exit. It waits for a real breakout — price pushing past its highest level in 20 days — and only takes it if momentum (MACD) agrees, which filters out the false breaks that trap breakout buyers. Then, the Turtle move: as the trend keeps running in your favor, it adds more size in steps, building a bigger position into a winner. The twist is how it gets out. The original Turtles dumped the whole stack at one stop; Terrapin gives each added chunk its own trailing stop — the first, safest chunk rides the longest, while the chunks added late (which have the least cushion) protect their profit fastest and exit first if it turns. You fund it once and it splits across four sub-wallets, one per chunk.",
-      "version": "1.2.1",
-      "thesis": "The Turtle breakout is one of the most documented trend-following systems in existence, and the catalog had no expression of it — because a faithful pyramid needs to ADD to a winning position, and Hyperliquid nets positions per coin per wallet, so a single-wallet build can only ever hold the first unit. Terrapin solves that structurally: four units, four wallets, each arming off the same statelessly-computed frozen breakout anchor so the ½N ladder is consistent without any cross-wallet coordination. The deliberate modernization is the exit. Turtle's unified 2N / 10-day-low stop becomes four independent DSL ladders, progressively tighter up the pyramid — which is not just faithful-enough but arguably better: the position unwinds from the top on a reversal, banking the exposed upper units while the base rides, instead of giving the whole stack back at one level. The MACD filter is the user's requested addition ('turtle con MACD') and does real work — it vetoes the momentum-less breakout that is the system's classic whipsaw.",
+      "version": "1.2.2",
+      "thesis": "The Turtle breakout is one of the most documented trend-following systems in existence, and the catalog had no expression of it. A faithful pyramid ADDS to a winning position, and Hyperliquid nets positions per coin per wallet, so units added on one wallet merge into one position under one exit. Terrapin keeps the units apart: four units, four wallets, each arming off the same statelessly-computed frozen breakout anchor so the ½N ladder is consistent without any cross-wallet coordination. The deliberate modernization is the exit. Turtle's unified 2N / 10-day-low stop becomes four independent DSL ladders, progressively tighter up the pyramid — which is not just faithful-enough but arguably better: the position unwinds from the top on a reversal, banking the exposed upper units while the base rides, instead of giving the whole stack back at one level. The MACD filter is the user's requested addition ('turtle con MACD') and does real work — it vetoes the momentum-less breakout that is the system's classic whipsaw.",
       "tags": [
         "turtle",
         "breakout",
@@ -10709,7 +10709,7 @@
       "files": [
         {
           "path": "strategy.yaml",
-          "sha256": "160cbfe68a3db90b584eaa6be65c61f9292699c7391450cdd810a0c9419272b2"
+          "sha256": "5bbb26f730c8ae32f3928169b016d5296ad195b0980810dc8287e05a72238f19"
         },
         {
           "path": "tests/test_engine.py",

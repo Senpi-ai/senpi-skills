@@ -134,8 +134,8 @@
       "version": "1.2.2"
     },
     "dugong": {
-      "behaviour": "ebf7ec4d4c5aad3d",
-      "version": "1.1.0"
+      "behaviour": "d934fe249d02c70b",
+      "version": "1.1.1"
     },
     "eel": {
       "behaviour": "6bfc8e9755b472b5",
@@ -294,8 +294,8 @@
       "version": "1.2.0"
     },
     "manatee": {
-      "behaviour": "d8510ca1a77838a6",
-      "version": "2.1.0"
+      "behaviour": "0eb16294e91fba98",
+      "version": "2.1.1"
     },
     "mandate": {
       "behaviour": "082b3e3792ef9029",
@@ -562,16 +562,16 @@
       "version": "1.0.1"
     },
     "terrapin": {
-      "behaviour": "f558db049fde12b8",
-      "version": "1.2.1"
+      "behaviour": "1987f3717537605d",
+      "version": "1.2.2"
     },
     "thesis-fund": {
       "behaviour": "c67c45a3bfa4b518",
       "version": "1.2.0"
     },
     "tortoise": {
-      "behaviour": "6866e93c6e2b8e55",
-      "version": "2.0.0"
+      "behaviour": "52a938a79601b91b",
+      "version": "2.0.1"
     },
     "viper": {
       "behaviour": "6df37315776b09ff",

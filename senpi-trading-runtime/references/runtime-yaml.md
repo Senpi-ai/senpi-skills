@@ -121,7 +121,8 @@ notifications:
 | `risk` | — | Risk guard-rails |
 | `notifications` | — | Telegram + lifecycle toggles |
 
-> The schema is **passthrough** — unknown keys are accepted but ignored. Do not rely on undeclared
+> Unknown keys are accepted but ignored everywhere except `risk`, `risk.position_scaling` and `exit`
+> (including `exit.dsl_preset`), which reject them (`exit`: `UNKNOWN_DSL_CONFIG_KEY`). Do not rely on undeclared
 > fields (e.g. there is no `budget` field). Use `strategy:` (singular); plural `strategies:` is rejected.
 
 ### Environment substitution
@@ -267,7 +268,7 @@ Schema only; for the exit *behavior* (phases, floors, breach counting, time cuts
 ## `risk` block
 
 All durations are in **seconds** (the `*_minutes`/`*_hours` forms were removed). Gates are checked on
-every `OPEN_POSITION`; if `risk` is absent, none are evaluated.
+every open and every add to a held position; if `risk` is absent, none are evaluated.
 
 | Field | Constraints |
 |---|---|
@@ -285,6 +286,10 @@ The two halt latches are saved in the strategy's state dir and survive runtime r
 threshold does not release one, removing the rail drops it. A latched halt is the user's call — never clear it or
 resume entries without their explicit approval. Release rules, status fields and events:
 `senpi-strategy-author/references/risk-gates.md` → *Halt latch*.
+
+### `risk.position_scaling` — add to or reduce a held position
+
+Off by default. Keys, bounds and rules: [position-scaling.md](position-scaling.md).
 
 ---
 

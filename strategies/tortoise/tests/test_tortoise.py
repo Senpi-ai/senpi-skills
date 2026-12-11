@@ -116,7 +116,7 @@ def test_sizing_cap_rails_cadence_and_version():
     assert rails["drawdown_halt_pct"] > worst, (rails["drawdown_halt_pct"], worst)
     assert SIGNALS["timeout_seconds"] < SIGNALS["interval_seconds"]
     assert INPUTS["intervalHours"] == 24
-    assert MANIFEST["version"] == "2.0.0"
+    assert MANIFEST["version"] == "2.0.1"
 
 
 def test_the_card_and_the_runtime_text_no_longer_promise_what_the_code_does_not_do():
