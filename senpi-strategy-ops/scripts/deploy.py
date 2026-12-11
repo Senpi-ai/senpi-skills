@@ -3238,7 +3238,8 @@ PLAN_CODE_OFFER = "To read the code first, ask to see it: you get every file."
 # Only a plan of the user's own package: the block the app reads to show that package's files beside the
 # quote. It names the base package dir as the workspace sees it, so the agent never writes one of its own.
 PLAN_PACKAGE_FENCE = "senpi_package"
-_PLAN_PACKAGE_DIR = re.compile(r"[A-Za-z0-9 _.-]+\Z")
+# The runtime's own rule for a package dir name: no leading dot or space, at most 128 characters.
+_PLAN_PACKAGE_DIR = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9 _.-]{0,127}\Z")
 PLAN_BUDGET_USD = 1000.0
 # Matches the runtime's per-batch limit (senpi-trading-runtime MAX_BATCH_SIMULATIONS): one quote and
 # one yes start up to 20 simulations; the user's credits and the box's room decide how many start.
@@ -3449,19 +3450,22 @@ def plan_package_block(local, copy=None, forked_from=None):
     """The one fenced `senpi_package` block a plan of the user's own package carries, naming its base dir as
     `strategies/<dir>`, else None: for a catalog strategy, a running simulation, an uploaded package (not
     under the strategies root), a fork (made by this plan, recording `forked_from`, or quoted
-    `--forked-from`), or a dir whose name is not plain ASCII (`[A-Za-z0-9 _.-]`, no `.`/`..`)."""
+    `--forked-from`), or a dir whose name breaks the runtime's rule (`_PLAN_PACKAGE_DIR`, no trailing space)."""
     if not local or copy or forked_from:
         return None
     try:
-        root, pdir = _pkg.strategies_root().resolve(), Path(local).resolve()
-        if root.name != "strategies" or pdir.parent != root:
+        root = _pkg.strategies_root()
+        if root.name != "strategies":   # read before resolve: a symlinked `strategies` is still the workspace's
+            return None
+        pdir = Path(local).resolve()
+        if pdir.parent != root.resolve():
             return None
         if (getattr(_pkg.load(pdir), "manifest", None) or {}).get("forked_from"):
             return None
     except Exception:  # noqa: BLE001 — unreadable: no block rather than a wrong one
         return None
     name = pdir.name
-    if name in (".", "..") or name != name.strip() or not _PLAN_PACKAGE_DIR.match(name):
+    if name != name.rstrip() or not _PLAN_PACKAGE_DIR.match(name):
         return None
     return "\n".join([f"```{PLAN_PACKAGE_FENCE}", json.dumps({"path": f"strategies/{name}"},
                                                              separators=(",", ":")), "```"])
@@ -4225,9 +4229,10 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     if short:
         lines.insert(-1, f"These won't all start: your {left:,.0f} credits cover {_fit_words(*short)} for their "
                          f"first hour next to what already runs, and a plan starts all of them or none.")
-    # The block rides only a plan that asks the yes for at least one row; the agent relays it once, as given.
+    # The block rides only a plan that asks one yes at one budget (the app's Start sends no budget) and whose
+    # credits cover at least one row; the agent relays it once, as given.
     block = (plan_package_block(local, copy, a.forked_from)
-             if all(quotes[b][0] for b in budgets) else None)
+             if len(budgets) == 1 and not (short and short[0] == 0) else None)
     lines[-1:-1] = ([block] if block else []) + ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
     print("\n".join(lines))
     if short:

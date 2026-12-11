@@ -56,7 +56,6 @@ class AnOwnPackagePlanCarriesItsPath(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(_blocks(out), [{"path": "strategies/dip-gift"}])
         self.assertIn('\n```senpi_package\n{"path":"strategies/dip-gift"}\n```\n', out)
-        self.assertNotIn("pickier", "".join(json.dumps(b) for b in _blocks(out)))
         # the plan still closes on its question, after the code offer and the live cost
         self.assertEqual(out.strip().splitlines()[-4:], ["```", tdp.CODE_OFFER, tdp.LIVE_COST, tdp.START_THEM])
 
@@ -67,10 +66,49 @@ class AnOwnPackagePlanCarriesItsPath(unittest.TestCase):
         self.assertEqual(_blocks(out), [{"path": "strategies/dip-gift"}])
         self.assertEqual(out.strip().splitlines()[-1], "Start it?")
 
-    def test_budget_choices_carry_one_block(self):
+    def test_budget_choices_carry_none(self):
+        # the app's Start sends no budget, so a plan that asks which budget shows no Start panel
         pkg = tdp._write_pkg(self.root, "dip-gift")
         code, out, err = self._plan(pkg, "--budget-choices", "100,500")
         self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip().splitlines()[-1], "Which budget?")
+        self.assertNotIn("senpi_package", out)
+
+    def test_credits_that_cover_none_of_the_rows_carry_none(self):
+        pkg = tdp._write_pkg(self.root, "dip-gift")
+        with mock.patch.object(deploy, "_credits_balance", return_value=5):
+            code, out, err = self._plan(pkg)
+        self.assertEqual(code, 0, err)
+        self.assertIn("your 5 credits cover none of these 3 simulations", out)
+        self.assertNotIn("senpi_package", out)
+
+    def test_credits_that_cover_some_rows_still_carry_it(self):
+        pkg = tdp._write_pkg(self.root, "dip-gift")
+        with mock.patch.object(deploy, "_credits_balance", return_value=15):
+            code, out, err = self._plan(pkg)
+        self.assertEqual(code, 0, err)
+        self.assertIn("your 15 credits cover 1 of these 3 simulations", out)
+        self.assertEqual(_blocks(out), [{"path": "strategies/dip-gift"}])
+
+    def test_a_replacement_of_the_users_own_package_carries_the_base_block(self):
+        pkg = tdp._write_pkg(self.root, "dip-gift")
+        rep = {"id": "simulation-abc", "budget": 500, "name": "dip-gift", "label": "as-designed"}
+        with mock.patch.object(deploy, "_replaced_simulation", lambda sid: rep):
+            code, out, err = self._run(str(pkg), "--replaces", "simulation-abc")
+        self.assertEqual(code, 0, err)
+        [quote] = [p for m, p in self.calls if m == tdp.BATCH]
+        self.assertEqual(quote.get("packageDir"), str(pkg))
+        self.assertNotIn("parentId", quote)
+        self.assertEqual(_blocks(out), [{"path": "strategies/dip-gift"}])
+
+    def test_variations_beside_a_running_design_carry_only_the_base_block(self):
+        pkg = tdp._write_pkg(self.root, "dip-gift")
+        with mock.patch.object(deploy, "_design_runs", lambda ref, local: True):
+            code, out, err = self._plan(pkg)
+        self.assertEqual(code, 0, err)
+        [quote] = [p for m, p in self.calls if m == tdp.BATCH]
+        self.assertEqual([v["label"] for v in quote["variants"]], ["pickier", "wider-stop"])
+        self.assertIn("already runs as a simulation", err)
         self.assertEqual(_blocks(out), [{"path": "strategies/dip-gift"}])
 
     def test_a_package_named_by_its_bare_id_carries_it(self):
@@ -128,14 +166,16 @@ class AnOwnPackagePlanCarriesItsPath(unittest.TestCase):
         self.batch = lambda params: tdp._batch_quote(params, refuse="pickier")
         code, out, err = self._plan(pkg)
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertNotIn("senpi_package", out + err)
+        self.assertIn("would refuse: pickier: unknown setting key", err)
+        self.assertEqual(out, "")
 
     def test_simulations_off_prints_none(self):
         pkg = tdp._write_pkg(self.root, "dip-gift")
         tdp._use_mcp(self, tdp.SIMULATIONS_OFF)
         code, out, err = self._plan(pkg)
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertNotIn("senpi_package", out + err)
+        self.assertIn("[E_SIMULATIONS_OFF]", err)
+        self.assertEqual(out, "")
 
     def test_a_dir_name_with_a_space_is_kept_as_it_is(self):
         pkg = tdp._write_pkg(self.root, "dip gift_v2.1")
@@ -144,7 +184,7 @@ class AnOwnPackagePlanCarriesItsPath(unittest.TestCase):
         self.assertEqual(_blocks(out), [{"path": "strategies/dip gift_v2.1"}])
 
     def test_a_dir_name_that_is_not_a_plain_path_has_none(self):
-        for name in ("dip+gift", "café", "dip gift ", "dip$gift"):
+        for name in ("dip+gift", "café", "dip gift ", "dip$gift", ".dip", "..dip", " dip", "a" * 129):
             with self.subTest(name=name):
                 pkg = tdp._write_pkg(self.root, name)
                 code, out, err = self._plan(pkg, "--new-request")
@@ -181,12 +221,30 @@ class TheBlockItself(unittest.TestCase):
                          '```senpi_package\n{"path":"strategies/hornet"}\n```')
         self.assertIsNone(deploy.plan_package_block(self.root / ".."))
         self.assertIsNone(deploy.plan_package_block(self.root / "."))
-        self.assertIsNotNone(pkg)
+        self.assertEqual(pkg.name, "hornet")
 
     def test_a_symlink_out_of_the_root_has_none(self):
         outside = tdp._write_pkg(self.root.parent, "elsewhere")
         (self.root / "linked").symlink_to(outside, target_is_directory=True)
         self.assertIsNone(deploy.plan_package_block(self.root / "linked"))
+
+    def test_a_name_of_128_characters_is_kept(self):
+        pkg = tdp._write_pkg(self.root, "a" * 128)
+        self.assertEqual(deploy.plan_package_block(pkg),
+                         '```senpi_package\n{"path":"strategies/' + "a" * 128 + '"}\n```')
+
+    def test_a_symlinked_strategies_root_still_carries_it(self):
+        real = self.root.parent / "volume-packages"
+        real.mkdir()
+        pkg = tdp._write_pkg(real, "hornet")
+        link = self.root.parent / "ws" / "strategies"
+        link.parent.mkdir()
+        link.symlink_to(real, target_is_directory=True)
+        with mock.patch.dict(os.environ, {"SENPI_STRATEGIES_DIR": str(link)}):
+            self.assertEqual(deploy.plan_package_block(link / "hornet"),
+                             '```senpi_package\n{"path":"strategies/hornet"}\n```')
+            self.assertEqual(deploy.plan_package_block(pkg),
+                             '```senpi_package\n{"path":"strategies/hornet"}\n```')
 
     def test_a_root_not_named_strategies_has_none(self):
         other = self.root.parent / "packages"

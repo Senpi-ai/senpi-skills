@@ -40,5 +40,8 @@ say so, and never show another strategy's files in its place.
 - "Export" and "download" get the same: the files in full in the chat, for them to copy out.
 - An ask to see the code is not a yes to a plan. Show it, then ask the plan's question again.
 - A plan of the user's own package already carries one fenced `senpi_package` block naming its base dir
-  (`strategies/<dir>`), which the app shows as the package's files: relay it once with the plan, as printed.
-  Never write one yourself, never one per variation, and none when `plan` prints none.
+  (`strategies/<dir>`), which the app shows as the package's files and the Start panel: relay it once with
+  the plan, as printed. Never write one yourself, never one per variation, and none when `plan` prints none.
+- The one repeat: after showing the code, when you ask the plan's question again, repeat that plan's
+  `senpi_package` block exactly as `plan` printed it (it brings the Start panel back). No other repeat, and
+  none when the plan printed none.
