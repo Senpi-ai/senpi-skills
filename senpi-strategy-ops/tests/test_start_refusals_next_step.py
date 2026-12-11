@@ -762,6 +762,22 @@ class TheRecordFollowsTheRuntime(_ThreeBatches):
         deploy._note_started(str(self.pkg), rec, ["b-1"])
         self.assertEqual(self._record(), ["a-1", "b-1"])
 
+    def test_a_held_batch_retry_keeps_a_newer_plan_and_still_records_its_stop(self):
+        self._plan()
+        old = deploy._plan_record(str(self.pkg))
+        code, _out, err = self._main("plan", str(self.pkg), "--design", "d", "--trades", "t", "--new-request",
+                                     *[x for n in (6, 8) for x in ("--variant",
+                                                                    f"lev{n}|default_leverage={n}|{n}x")])
+        self.assertEqual(code, 0, err)
+        newer = deploy._plan_record(str(self.pkg))
+        rows = [{"label": "lev5", "settings": {"strategy.default_leverage": 5}}]
+        stop = {"rep": {"id": "sim-replaced"}, "requests": ["a-1"]}
+        deploy._note_started(str(self.pkg), old, ["a-1"], {"a-1": rows}, [stop])
+        self.assertEqual(deploy._plan_record(str(self.pkg)), newer)
+        started = [json.loads(p.read_text()) for p in
+                   deploy._batch_records_dir().glob(f"{deploy.BATCH_RECORD_PREFIX}*.json")]
+        self.assertIn(stop, [s for r in started if "a-1" in r["batches"] for s in r["stops"]])
+
     def test_two_starts_writing_at_once_keep_both_ids(self):
         import threading
         import types
