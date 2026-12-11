@@ -4,20 +4,26 @@
 The plugin (Senpi-ai/senpi-plugin) rewrites these skills for its connector tools, so nothing copies a
 change across: without a line in the PR body, Claude, Codex and Cursor users keep the old rules.
 
-  Plugin: https://github.com/Senpi-ai/senpi-plugin/pull/<n>
+  Plugin: https://github.com/Senpi-ai/senpi-plugin/pull/<n>     (one or more, on one line or several)
   Plugin: n/a <reason>          (box-only, a template, a version bump the plugin doesn't carry, ...)
 
-A change to a mapped file that touches only its `version:` line needs no line.
+A change to a mapped file that touches only its `version:` line needs no line. A `Plugin:` line inside a
+fenced code block is an example, not the PR's line.
 
 Usage: check_plugin_mirror.py --base <sha> --head <sha> (--body-file F | env PR_BODY) [--no-network]
 """
-import argparse, fnmatch, json, os, pathlib, re, subprocess, sys, urllib.request
+import argparse, fnmatch, json, os, pathlib, re, subprocess, sys, urllib.error, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAP = json.loads((ROOT / "scripts" / "plugin_mirror.json").read_text())
-LINE = re.compile(r"^\s*Plugin:\s*(?:https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<n>\d+)|n/a\b\s*(?P<why>.*))\s*$",
-                  re.IGNORECASE | re.MULTILINE)
+# [ \t], never \s: \s crosses the line end, and a bare "n/a" would take the next line as its reason.
+PLUGIN_LINE = re.compile(r"^[ \t]*Plugin:[ \t]*(?P<rest>[^\n]*)$", re.IGNORECASE | re.MULTILINE)
+NA = re.compile(r"^n/a\b[ \t,:;.-]*(?P<why>[^\n]*)$", re.IGNORECASE)
+PR_URL = re.compile(r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+?)/pull/(?P<n>\d+)")
+FENCE = re.compile(r"^[ \t]*(```|~~~)")
 VERSION = re.compile(r"^\s*version:\s*\S")
+FORMAT = [f"  Plugin: https://github.com/{MAP['plugin_repo']}/pull/<n>   (the plugin PR with the same rule; several are fine)",
+          "  Plugin: n/a <reason>                                      (why plugin users need no change)"]
 
 
 def plugin_for(path):
@@ -33,14 +39,32 @@ def version_only(diff):
     return bool(changed) and all(VERSION.match(l) for l in changed)
 
 
-def plugin_line(body):
-    """('pr', repo, n), ('na', reason), or None. A bare 'n/a' with no reason is None."""
-    m = LINE.search(body or "")
-    if not m:
-        return None
-    if m["n"]:
-        return ("pr", m["repo"], int(m["n"]))
-    return ("na", m["why"].strip()) if m["why"].strip() else None
+def outside_fences(body):
+    kept, fence = [], None
+    for line in (body or "").splitlines():
+        m = FENCE.match(line)
+        if m and fence is None:
+            fence = m[1]
+        elif m and m[1] == fence:
+            fence = None
+        elif fence is None:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def plugin_lines(body):
+    """Every Plugin: line outside a code fence, parsed: ('na', reason), ('pr', repo, n) or ('bad', text)."""
+    out = []
+    for m in PLUGIN_LINE.finditer(outside_fences(body)):
+        rest = m["rest"].strip()
+        na = NA.match(rest)
+        if na:
+            why = na["why"].strip()
+            out.append(("na", why) if why else ("bad", rest))
+            continue
+        prs = [("pr", u["repo"], int(u["n"])) for u in PR_URL.finditer(rest)]
+        out += prs or [("bad", rest)]
+    return out
 
 
 def mapped_changes(base, head):
@@ -58,42 +82,64 @@ def mapped_changes(base, head):
     return out
 
 
-def pr_state(repo, n):
+def github_state(repo, n):
+    """'open', 'merged', 'closed' or 'missing' (404). Any other failure raises OSError."""
     req = urllib.request.Request(f"https://api.github.com/repos/{repo}/pulls/{n}",
                                  headers={"Accept": "application/vnd.github+json", "User-Agent": "plugin-mirror-check"})
     if os.environ.get("GITHUB_TOKEN"):
         req.add_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
-    with urllib.request.urlopen(req, timeout=20) as r:
-        d = json.load(r)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return "missing"
+        raise OSError(f"HTTP {e.code}") from e
     return "merged" if d.get("merged_at") else d["state"]
 
 
-def check(changes, body, network=True):
-    """Returns (ok, message lines)."""
+def check(changes, body, network=True, state=None):
+    """Returns (ok, message lines). `state(repo, n)` reads a plugin PR; network=False skips the read."""
     if not changes:
         return True, ["No plugin-mirrored skill text changed."]
+    read = state or (github_state if network else None)
     lines = ["Skill text the Senpi plugin also carries changed:"]
     lines += [f"  {p} -> {MAP['plugin_repo']} {t}" for p, t in changes]
-    found = plugin_line(body)
-    if found is None:
-        lines += ["", "Add one line to the PR body:",
-                  f"  Plugin: https://github.com/{MAP['plugin_repo']}/pull/<n>   (the plugin PR with the same rule)",
-                  "  Plugin: n/a <reason>                                      (why plugin users need no change)"]
+    found = plugin_lines(body)
+    bad = [f for f in found if f[0] == "bad"]
+    if not found or bad:
+        lines += [f"Not a Plugin line: 'Plugin: {b[1]}'" for b in bad]
+        lines += ["", "Add one line to the PR body (outside a code block):", *FORMAT]
         return False, lines
-    if found[0] == "na":
-        return True, lines + [f"Plugin: n/a, {found[1]}"]
-    _, repo, n = found
-    if repo.lower() != MAP["plugin_repo"].lower():
-        return False, lines + [f"Plugin: links {repo}#{n}, not a {MAP['plugin_repo']} PR."]
-    if network:
+    ok = True
+    for f in found:
+        if f[0] == "na":
+            lines.append(f"Plugin: n/a, {f[1]}")
+            continue
+        _, repo, n = f
+        if repo.lower() != MAP["plugin_repo"].lower():
+            ok = False
+            lines.append(f"Plugin: links {repo}#{n}, not a {MAP['plugin_repo']} PR.")
+            continue
+        if read is None:
+            lines.append(f"Plugin: {repo}#{n}")
+            continue
         try:
-            state = pr_state(repo, n)
-        except Exception as e:  # the link is still named; a failed read must not block the PR
-            return True, lines + [f"Plugin: {repo}#{n} (state not read: {e})"]
-        if state == "closed":
-            return False, lines + [f"Plugin: {repo}#{n} is closed without merging. Link the PR that carries it."]
-        return True, lines + [f"Plugin: {repo}#{n} ({state})"]
-    return True, lines + [f"Plugin: {repo}#{n}"]
+            s = read(repo, n)
+        except OSError as e:
+            lines.append(f"Plugin: {repo}#{n} (state not read: {e})")
+            continue
+        if s == "missing":
+            ok = False
+            lines.append(f"Plugin: {repo}#{n} does not exist. Check the number.")
+        elif s == "closed":
+            ok = False
+            lines.append(f"Plugin: {repo}#{n} is closed without merging. Link the PR that carries it.")
+        else:
+            lines.append(f"Plugin: {repo}#{n} ({s})")
+    if not ok:
+        lines += ["", "Expected:", *FORMAT]
+    return ok, lines
 
 
 def main():

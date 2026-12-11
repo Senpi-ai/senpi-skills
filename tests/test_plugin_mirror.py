@@ -49,3 +49,78 @@ def test_other_repo_link_fails():
 
 def test_no_mapped_change_passes_without_line():
     assert m.check([], "", network=False)[0]
+
+
+PLUGIN = "https://github.com/Senpi-ai/senpi-plugin/pull/"
+
+
+def states(table):
+    """A stand-in for the GitHub read: {n: 'open'|'merged'|'closed'|'missing'}, or an OSError for a network failure."""
+    def read(repo, n):
+        v = table[n]
+        if isinstance(v, Exception):
+            raise v
+        return v
+    return read
+
+
+# Blocker: a bare n/a must not take the next line as its reason.
+def test_bare_na_followed_by_sections_fails():
+    assert not m.check(CHANGE, "## Why\nPlugin: n/a\n\n## Scope\nstuff", network=False)[0]
+
+
+def test_na_reason_stays_on_its_line():
+    ok, out = m.check(CHANGE, "Plugin: n/a, box-only flag\n\n## Scope\nstuff", network=False)
+    assert ok and any(l.endswith("box-only flag") for l in out)
+
+
+# Nit 1: the walkthrough carries the live-cost rule the plugin mirrors.
+def test_walkthrough_is_mapped():
+    assert m.plugin_for("senpi-strategy-ops/references/walkthrough.md") == "skills/senpi-simulations"
+
+
+# Nit 2: a typo'd plugin PR number fails; only a network error passes.
+def test_missing_plugin_pr_fails():
+    assert not m.check(CHANGE, f"Plugin: {PLUGIN}9999", state=states({9999: "missing"}))[0]
+
+
+def test_network_error_passes_with_note():
+    ok, out = m.check(CHANGE, f"Plugin: {PLUGIN}69", state=states({69: OSError("timed out")}))
+    assert ok and any("not read" in l for l in out)
+
+
+def test_closed_unmerged_fails():
+    assert not m.check(CHANGE, f"Plugin: {PLUGIN}50", state=states({50: "closed"}))[0]
+
+
+# Nit 3: several plugin PRs, trailing punctuation or /files, and the format on failure.
+def test_two_prs_on_one_line_pass():
+    ok, out = m.check(CHANGE, f"Plugin: {PLUGIN}69 and {PLUGIN}70", state=states({69: "open", 70: "open"}))
+    assert ok and any("#69" in l for l in out) and any("#70" in l for l in out)
+
+
+def test_two_plugin_lines_pass():
+    assert m.check(CHANGE, f"Plugin: {PLUGIN}69\nPlugin: {PLUGIN}70.", state=states({69: "open", 70: "merged"}))[0]
+
+
+def test_one_bad_pr_of_two_fails():
+    assert not m.check(CHANGE, f"Plugin: {PLUGIN}69, {PLUGIN}9999", state=states({69: "open", 9999: "missing"}))[0]
+
+
+def test_trailing_dot_and_files_pass():
+    assert m.check(CHANGE, f"Plugin: {PLUGIN}69/files.", state=states({69: "open"}))[0]
+
+
+def test_malformed_line_prints_format():
+    ok, out = m.check(CHANGE, "Plugin: see plugin 69", network=False)
+    assert not ok and any(f"Plugin: {PLUGIN}<n>" in l for l in out)
+
+
+# Nit 4: a Plugin: line inside a fenced code block is an example, not the PR's line.
+def test_fenced_line_does_not_count():
+    body = "## Why\nThe check wants this line:\n```\nPlugin: n/a box-only\n```\n"
+    assert not m.check(CHANGE, body, network=False)[0]
+
+
+def test_tilde_fence_does_not_count():
+    assert not m.check(CHANGE, "~~~md\nPlugin: n/a box-only\n~~~\n", network=False)[0]

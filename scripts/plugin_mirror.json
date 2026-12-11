@@ -13,7 +13,7 @@
     {"skills": ["senpi-strategy-discover/SKILL.md", "senpi-strategy-discover/references/*.md", "senpi-strategy-ops/references/discover-list.md"], "plugin": "skills/senpi-strategy-discover"},
     {"skills": ["senpi-trader-research/SKILL.md", "senpi-trader-research/references/*.md"], "plugin": "skills/senpi-trader-research"},
     {"skills": ["senpi-why/SKILL.md", "senpi-why/references/*.md"], "plugin": "skills/senpi-why"},
-    {"skills": ["senpi-strategy-ops/SKILL.md", "senpi-strategy-ops/references/control-copies.md"], "plugin": "skills/senpi-simulations"},
+    {"skills": ["senpi-strategy-ops/SKILL.md", "senpi-strategy-ops/references/control-copies.md", "senpi-strategy-ops/references/walkthrough.md"], "plugin": "skills/senpi-simulations"},
     {"skills": ["senpi-strategy-ops/references/showing-the-code.md"], "plugin": "skills/senpi-strategy-author"}
   ]
 }
