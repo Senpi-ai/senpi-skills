@@ -1124,9 +1124,10 @@ def _tries_again_when(tries):
     than START_TRIES counted tries are left in the window, since every message of the chat shares them."""
     if _start_tries_key().startswith("run:"):
         return "in a later message"
-    at = sorted(map(_try_at, tries))
-    freed = at[max(0, len(at) - START_TRIES)] if at else time.time() - START_TRIES_WINDOW_S
-    at = time.strftime("%H:%M", time.gmtime(freed + START_TRIES_WINDOW_S + 60))
+    ends = sorted(t["sending"] + START_TRY_LEASE_S if isinstance(t, dict) else t + START_TRIES_WINDOW_S
+                  for t in tries if isinstance(_try_at(t), (int, float)))
+    freed = ends[len(ends) - START_TRIES] if len(ends) >= START_TRIES else time.time()
+    at = time.strftime("%H:%M", time.gmtime(freed + 60))
     return (f"after {at} UTC (this runtime counts the tries of the whole chat over "
             f"{START_TRIES_WINDOW_S // 60} minutes, so a message before then is refused too)")
 
@@ -4627,13 +4628,16 @@ def _open_plan_refusal(ref, variants, design_label, budgets, new_request=False):
     return EXIT_CODES["refused"]
 
 
-def _note_started(ref, rec, request_ids, rows_by_rid=None, stops=(), not_started=()):
-    """Keeps the request ids a start of this plan was sent as, so a later start the runtime refuses as
-    spent names the batches the yes already started, and `runtime --simulation` restarts them. A retry adds to
-    the ids on record and drops only `not_started`, the ones the runtime refused this time: a batch it did not
-    send this time still runs."""
+def _note_started(ref, rec, request_ids, rows_by_rid=None, stops=(), gone=()):
+    """Keeps the request ids a start of this plan was sent as, so a re-run reads them instead of sending them
+    again and `runtime --simulation` restarts them. It adds to the ids on record now (an overlapping start's
+    included) and drops only `gone`, the ones the runtime read as holding no batch."""
+    with contextlib.suppress(OSError, ValueError):
+        now = json.loads(_plan_record_path(ref).read_text())
+        if isinstance(now, dict) and now.get("at") == rec.get("at"):
+            rec = now
     kept = [r for r in rec.get("startedBatches") or [rec.get("startedAs")]
-            if isinstance(r, str) and r and r not in not_started]
+            if isinstance(r, str) and r and r not in gone]
     ids = kept + [r for r in request_ids if r not in kept]
     started = {"startedAs": ids[0], "startedBatches": ids} if ids else {}
     try:
@@ -4898,6 +4902,29 @@ def _no_plan_exit(ref, budget_flag, why):
     sys.exit(EXIT_CODES["refused"])
 
 
+def _batch_held(request_id):
+    """`(held, r)`: True when the runtime holds batch `request_id`, False when it answered it holds none, and
+    None when the read could not say (`r` is that read)."""
+    r = _gw("senpi.simulations.batchStatus", {"requestId": request_id}, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+    if r["kind"] == "ok":
+        return True, r
+    if r["kind"] == "refused" and (r.get("code") == "NOT_FOUND" or re.match(r"\s*\[NOT_FOUND\]", r["message"] or "")):
+        return False, r
+    return None, r
+
+
+def _spent_reads(key, rows, mine, gone=()):
+    """The reads of the batches this box recorded with these same rows at the budget of plan request `mine`:
+    what a spent quote's yes started. A plan's request id ends `-<budget>-<n>`; one sent through `call` names
+    no budget."""
+    want = sorted(_row_hash(r) for r in rows)
+    budget = mine.rsplit("-", 2)[1]
+    rids = [rid for _p, rec in _fresh_batch_records(key) for rid, got in rec["batches"].items()
+            if rid not in gone and sorted(x["hash"] for x in got) == want
+            and (not rid.startswith(f"plan-{key}-") or rid.rsplit("-", 2)[1] == budget)]
+    return " and ".join(f"`deploy.py batch-wait {r}`" for r in dict.fromkeys(rids)) or None
+
+
 def _plan_request_id(key, rec, budget, n):
     """The same plan at the same budget is the same requests, so a re-run answers the batches that started."""
     money = f"{budget:.2f}".rstrip("0").rstrip(".")   # the runtime takes [A-Za-z0-9._:-]: never "1e+06"
@@ -4975,10 +5002,26 @@ def cmd_start_plan(a):
         spent = _start_tries_spent()
         if spent is not None:
             return spent
-        sent, refused, unconfirmed, unsent, ids, rows_by_rid, not_started = [], [], [], [], [], {}, []
+        sent, refused, unconfirmed, unsent, ids, rows_by_rid, gone = [], [], [], [], [], {}, []
         for n, batch in enumerate(batches, start=1):
             rid = _plan_request_id(key, rec, budget, n)
             what = f"Batch {n} of {k} ({', '.join(str(v.get('label')) for v in batch)})"
+            rows = _batch_rows([batch], auto and n == 1)
+            if rid in earlier:
+                held, r = _batch_held(rid)
+                if _cli.is_sigkill(r["rc"]):
+                    return _cli.emit_oom("  " + _cli.oom_stop(
+                        f"Batch {n} of {k} and every batch after it were not sent.", "the box is out of memory"))
+                if held:
+                    sent.append((what, rid, True))
+                    continue
+                if held is None:
+                    unconfirmed.append((f"{what} was not sent again: whether it started could not be read "
+                                        f"({r['message'] or r['kind']}). Read `deploy.py batch-wait {rid}` before "
+                                        f"anything else; never start it again.", rid))
+                    continue
+                gone.append(rid)
+                _note_started(a.package, rec, ids, rows_by_rid, stops, gone)
             slot, tries = (None, None) if unsent else _take_start_try()
             if slot is None:
                 unsent.append(f"{what} was not sent: this reply already had {START_TRIES} start tries.")
@@ -4990,31 +5033,28 @@ def cmd_start_plan(a):
             _end_start_try(slot, r["kind"] == "refused")
             if r["kind"] not in NOT_DISPATCHED and r["kind"] != "refused":
                 ids.append(rid)
-                rows_by_rid[rid] = _batch_rows([batch], auto and n == 1)
+                rows_by_rid[rid] = rows
+                _note_started(a.package, rec, ids, rows_by_rid, stops, gone)
             if _cli.is_sigkill(r["rc"]):
-                if ids or not_started:
-                    _note_started(a.package, rec, ids, rows_by_rid, stops, not_started)
                 return _cli.emit_oom("  " + _cli.oom_stop(
                     f"Whether batch {n} of {k} started is not known, and no batch after it was sent.",
                     "the box is out of memory"))
-            if r["kind"] == "refused" and not re.match(r"\s*\[E_QUOTE_SPENT\]", r["message"] or ""):
-                not_started.append(rid)
             if r["kind"] in ("refused", "budget_spent"):
-                refused.append((what, r["message"] or r["kind"]))
+                refused.append((what, r["message"] or r["kind"], rid, rows))
             elif r["kind"] != "ok":
                 unconfirmed.append((f"{what}: the start was not confirmed ({r['message'] or r['kind']}). Read "
                                     f"`deploy.py batch-wait {rid}` before anything else; never start it again.", rid))
             else:
-                sent.append((what, rid))
-        if ids or set(not_started) & set(earlier):
-            _note_started(a.package, rec, ids, rows_by_rid, stops, not_started)
+                sent.append((what, rid, False))
         tries = _start_tries()
         if unsent and not (sent or refused or unconfirmed):
             return _start_tries_spent(tries, held=True)
         codes = [EXIT_INTERNAL] * bool(unconfirmed) + [EXIT_CODES["refused"]] * bool(refused or unsent)
         wait_until = time.monotonic() + BATCH_WAIT_BUDGET
-        for what, rid in sent:
-            print(f"Started the plan as request {rid}." if k == 1 else f"{what}, request {rid}:")
+        for what, rid, before in sent:
+            print(f"The plan started earlier as request {rid}." if k == 1 and before else
+                  f"Started the plan as request {rid}." if k == 1 else
+                  f"{what}, request {rid}{', started earlier' if before else ''}:")
             left = wait_until - time.monotonic()
             if left < _cli.READ_WALL_S + KILL_RESERVE_S:
                 print(f"  Not read: this command's wait ran out. Run `deploy.py batch-wait {rid}` once.")
@@ -5023,21 +5063,25 @@ def cmd_start_plan(a):
             codes.append(cmd_batch_wait(argparse.Namespace(request_id=rid, budget=left, json=False)))
             if codes[-1] == _cli.EXIT_OOM:
                 break
-        started = " and ".join(f"`deploy.py batch-wait {r}`" for r in earlier) or None
         # A spent quote is read before anything else is said: its batch may run.
-        spent_read = next((f"{_read_the_spent_start(started)}. " for _w, m in refused
-                           if re.match(r"\s*\[E_QUOTE_SPENT\]", m)), "")
+        spent_by = [_spent_reads(key, rows, rid, gone) for _w, m, rid, rows in refused
+                    if re.match(r"\s*\[E_QUOTE_SPENT\]", m)]
+        started = " and ".join(dict.fromkeys(r for r in spent_by if r)) or None
+        spent_read = f"{_read_the_spent_start(started)}. " if spent_by else ""
+        again = f"deploy.py start-plan {shlex.quote(a.package)}{budget_flag} --user-said-yes"
         if refused and not sent and not unconfirmed:
-            messages = list(dict.fromkeys(m for _w, m in refused))
-            print("\n".join((messages if k == 1 else [f"{w} was not started: {m}" for w, m in refused]) + unsent),
+            messages = list(dict.fromkeys(m for _w, m, _r, _x in refused))
+            print("\n".join((messages if k == 1 else [f"{w} was not started: {m}" for w, m, _r, _x in refused])
+                            + unsent),
                   file=sys.stderr)
             first = next((m for m in messages if re.match(r"\s*\[E_QUOTE_SPENT\]", m)), messages[0])
             print("  Next: " + _next_after_refused_start(
-                first, f"re-run `deploy.py start-plan {a.package}{budget_flag} --user-said-yes` unchanged",
+                first, f"re-run `{again}` unchanged",
                 f"run `deploy.py plan {a.package}{plan_flag}` again (with the same --variant lines)", started,
                 tries), file=sys.stderr)
         else:
-            for line in [f"{w} was not started: {m}" for w, m in refused] + unsent + [u for u, _r in unconfirmed]:
+            for line in ([f"{w} was not started: {m}" for w, m, _r, _x in refused] + unsent
+                         + [u for u, _r in unconfirmed]):
                 print(line, file=sys.stderr)
             reads = " and ".join(f"`deploy.py batch-wait {r}`" for _u, r in unconfirmed)
             read_first = (f"First read {reads}: {'that batch' if len(unconfirmed) == 1 else 'those batches'} may "
@@ -5052,14 +5096,13 @@ def cmd_start_plan(a):
                       f"{_tries_again_when(tries)}. End your turn.", file=sys.stderr)
             elif unsent and not refused:
                 print(f"  Next: {read_first}Tell the user {states}. Do not start the rest in this reply. They can "
-                      f"ask you to start it {_tries_again_when(tries)}: then re-run this same `deploy.py start-plan "
-                      f"{a.package}{budget_flag} --user-said-yes` once, and the batches that started answer as "
-                      f"started. Never run `deploy.py plan` again for this request or start the rest another way. "
-                      f"End your turn.", file=sys.stderr)
+                      f"ask you to start it {_tries_again_when(tries)}: then re-run this same `{again}` once: it "
+                      f"only reads the batches that started and sends the rest. Never run `deploy.py plan` again "
+                      f"for this request or start the rest another way. End your turn.", file=sys.stderr)
             elif refused:
                 print(f"  Next: {read_first}{spent_read}Tell the user {states}. To retry the ones that did not "
-                      f"start, re-run this same `deploy.py start-plan {a.package}{budget_flag} --user-said-yes` "
-                      f"once: the batches that started answer as started. Never run `deploy.py plan` again for "
+                      f"start, re-run this same `{again}` once: it only reads the batches that started and sends "
+                      f"the rest. Never run `deploy.py plan` again for "
                       f"this request: a new plan would start them twice.", file=sys.stderr)
         code = next((c for c in (_cli.EXIT_OOM, EXIT_INTERNAL, EXIT_CODES["refused"], BATCH_NOT_STARTED,
                                  EXIT_PENDING, REPLACED_STILL_RUNNING) if c in codes), 0)
@@ -5070,7 +5113,7 @@ def cmd_start_plan(a):
             print(f"Nothing was stopped: {_replaced_name(stop['rep'])} is still running. It stops once "
                   + " and ".join(f"`deploy.py batch-wait {r}`" for r in stop["requests"])
                   + " reads its replacement running."
-                  + (f" Re-run `deploy.py start-plan {a.package}{budget_flag} --user-said-yes` once: it waits for "
+                  + (f" Re-run `{again}` once: it waits for "
                      f"the started batches and stops it only when they run." if code == EXIT_PENDING else ""))
         return code
     finally:
@@ -5171,6 +5214,10 @@ def cmd_resume_batch(a):
         for request_id in ids:
             r = _gw("senpi.simulations.startBatch", {"requestId": request_id, "userSaidYes": True},
                     START_RPC_MS, START_WALL_S)
+            if _cli.is_sigkill(r["rc"]):
+                return _cli.emit_oom("  " + _cli.oom_stop(
+                    f"Whether batch {request_id} restarted is not known, and no batch after it was sent.",
+                    "the box is out of memory"))
             if r["kind"] == "refused":
                 print(f"Batch {request_id}: {r['message']}\n  Nothing of it was restarted. Do what it says; never "
                       f"start it another way, and never ask the user again for this batch.", file=sys.stderr)
@@ -5186,6 +5233,8 @@ def cmd_resume_batch(a):
                   f"Nothing in batch {request_id} needed a restart.")
             codes.append(cmd_batch_wait(argparse.Namespace(request_id=request_id, budget=BATCH_WAIT_BUDGET,
                                                            json=False)))
+            if codes[-1] == _cli.EXIT_OOM:
+                return codes[-1]
         return next((c for c in (_cli.EXIT_OOM, EXIT_INTERNAL, EXIT_CODES["refused"]) if c in codes),
                     next((c for c in codes if c), 0))
     finally:

@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -88,6 +89,8 @@ class _Box(unittest.TestCase):
         self.calls = []
         self.refuse_start = None
         self.refuse_quote = None
+        self.held = set()
+        self.status_answer = None
         orig_gw, orig_sleep = _cli.gateway_call, deploy._sleep
         self.addCleanup(lambda: setattr(_cli, "gateway_call", orig_gw))
         self.addCleanup(lambda: setattr(deploy, "_sleep", orig_sleep))
@@ -111,9 +114,15 @@ class _Box(unittest.TestCase):
                     return refuse
                 if refuse:
                     return _answer("refused", None, refuse)
+                self.held.add(params["requestId"])
                 return _answer("ok", {"requestId": params["requestId"], "dryRun": False, "rows": [
                     {"label": v["label"], "status": "started", "phase": "queued"} for v in params["variants"]]})
             if method == "senpi.simulations.batchStatus":
+                if self.status_answer is not None:
+                    return self.status_answer
+                if params["requestId"] not in self.held:
+                    return {**_answer("refused", None, f"[NOT_FOUND] no batch was started on this box with "
+                                                       f"requestId {params['requestId']}."), "code": "NOT_FOUND"}
                 return _answer("ok", {"requestId": params["requestId"], "rows": [
                     {"label": "as-designed", "status": "started", "phase": "live", "simulationId": "simulation-1"}]})
             return _answer("error", None, f"{method} is not served here")
@@ -152,17 +161,21 @@ class TheRuntimeHoldsTheYes(_Box):
         self.assertEqual({k: v for k, v in start.items() if k not in ("requestId", "dryRun", "userSaidYes")},
                          {k: v for k, v in quote.items() if k not in ("requestId", "dryRun")})
 
-    def test_a_second_start_of_one_plan_is_the_runtimes_to_refuse(self):
+    def test_a_second_start_of_one_plan_reads_the_batch_it_started_and_sends_nothing(self):
         code, _out, err = self._plan_then_start()
         self.assertEqual(code, 0, err)
-        self.refuse_start = SPENT
-        code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
-        self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual(len(self._starts()), 2)
         first = self._starts()[0]["requestId"]
-        self.assertIn("[E_QUOTE_SPENT]", err)
-        self.assertIn(f"Next: Their yes already started this batch: read what it started with "
-                      f"`deploy.py batch-wait {first}` and report it; never ask the user again for this batch.", err)
+        code, out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self._starts()), 1)
+        self.assertIn(f"The plan started earlier as request {first}.", out)
+
+    def test_a_spent_quote_with_no_batch_on_record_reads_the_simulations(self):
+        self.refuse_start = SPENT
+        code, _out, err = self._plan_then_start()
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("Next: Their yes already started this batch: read what it started with "
+                      "`strategy_list {simulation: true}` and report it; never ask the user again for this batch.", err)
 
     def test_a_package_edited_after_its_quote_is_sent_and_the_runtime_refusal_asks_for_a_new_plan(self):
         code, _out, err = self._main("plan", str(self.pkg))
@@ -458,8 +471,9 @@ class ACappedRetryKeepsEveryStartedBatch(_ThreeBatches):
         self._start()
         last = self._rid("lev11")
         self._refused_calls(1)
-        code, _out, err = self._start()
-        self.assertIn("Batch 3 of 3 (lev11) was not sent", err)
+        code, out, err = self._start()
+        self.assertEqual([p["requestId"] for p in self._starts()].count(last), 1)
+        self.assertIn(f"Batch 3 of 3 (lev11), request {last}, started earlier:", out)
         rec = json.loads(deploy._plan_record_path(str(self.pkg)).read_text())
         self.assertIn(last, rec["startedBatches"])
         code, out, err = self._main("runtime", str(self.pkg), "--simulation", "--dry-run")
@@ -608,7 +622,7 @@ class AWithheldBatchIsNeverASilentSuccess(_ThreeBatches):
         self.assertIn("Batch 2 of 3 (lev7, lev9) was not sent", err)
         self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
         nxt = err.split("Next:")[-1]
-        self.assertIn(f"`deploy.py start-plan {self.pkg} --user-said-yes`", nxt)
+        self.assertIn(f"`deploy.py start-plan {shlex.quote(str(self.pkg))} --user-said-yes`", nxt)
         self.assertIn("in a later message", nxt)
 
 
@@ -659,6 +673,136 @@ class HeldSlotsAreNotCalledRefusals(_OneReply):
         self.assertEqual(self._starts(), [])
 
 
+BATCH_NOT_SAVED = ("[E_BATCH_NOT_SAVED] the batch record could not be written (EACCES). Nothing was restarted; "
+                   "try again.")
+
+
+class TheRecordFollowsTheRuntime(_ThreeBatches):
+    """The plan record keeps a request id while the runtime holds that batch, and a re-run only reads it."""
+
+    def _record(self):
+        return json.loads(deploy._plan_record_path(str(self.pkg)).read_text()).get("startedBatches", [])
+
+    def test_a_held_batch_is_kept_when_any_send_of_it_would_be_refused(self):
+        self._plan()
+        self._start()
+        first = self._rid("as-designed")
+        self.refuse_start = BATCH_NOT_SAVED
+        self._start()
+        self.assertIn(first, self._record())
+        code, out, err = self._main("runtime", str(self.pkg), "--simulation", "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn(first, out)
+
+    def test_a_rerun_after_a_withheld_batch_sends_only_the_rest(self):
+        self._plan()
+        self.refuse_start = lambda p: NOT_QUOTED if p["variants"][0]["label"] == "lev7" else None
+        self._start()
+        sent = [p["requestId"] for p in self._starts()]
+        self.refuse_start = None
+        code, _out, err = self._start()
+        self.assertEqual(code, 0, err)
+        again = [p["requestId"] for p in self._starts()][len(sent):]
+        self.assertEqual(again, [self._rid("lev7")])
+
+    def test_an_id_the_runtime_does_not_hold_leaves_the_record_and_is_sent(self):
+        self._plan()
+        self.refuse_start = lambda p: (_answer("timeout", None, "no answer in 40s")
+                                       if p["variants"][0]["label"] == "lev7" else None)
+        self._start()
+        lost = self._rid("lev7")
+        self.assertIn(lost, self._record())
+        self.refuse_start = NOT_QUOTED
+        self._start()
+        self.assertNotIn(lost, self._record())
+        self.assertEqual(len([p for p in self._starts() if p["requestId"] == lost]), 2)
+
+    def test_an_unreadable_batch_is_kept_and_not_sent_again(self):
+        self._plan()
+        self._start()
+        n = len(self._starts())
+        self.status_answer = _answer("transport", None, "gateway closed")
+        code, _out, err = self._start()
+        self.assertEqual(len(self._starts()), n)
+        self.assertEqual(len(self._record()), 3)
+        self.assertNotEqual(code, 0)
+        self.assertIn(f"`deploy.py batch-wait {self._rid('as-designed')}`", err)
+
+    def test_each_batch_is_on_record_before_the_next_is_sent(self):
+        self._plan()
+
+        def killed_at_lev7(p):
+            if p["variants"][0]["label"] == "lev7":
+                raise KeyboardInterrupt
+        self.refuse_start = killed_at_lev7
+        with self.assertRaises(KeyboardInterrupt):
+            self._start()
+        self.assertEqual(self._record(), [self._rid("as-designed")])
+
+    def test_overlapping_starts_keep_each_others_ids(self):
+        self._plan()
+        rec = deploy._plan_record(str(self.pkg))
+        deploy._note_started(str(self.pkg), rec, ["a-1"])
+        deploy._note_started(str(self.pkg), rec, ["b-1"])
+        self.assertEqual(self._record(), ["a-1", "b-1"])
+
+    def test_a_spent_batch_is_read_by_its_own_rows_never_a_sibling(self):
+        self._plan()
+        self.refuse_start = lambda p: NOT_QUOTED if p["variants"][0]["label"] == "lev7" else None
+        self._start()
+        self.refuse_start = lambda p: SPENT if p["variants"][0]["label"] == "lev7" else None
+        code, _out, err = self._start()
+        nxt = err.split("Next:")[-1]
+        self.assertIn("Their yes already started this batch", nxt)
+        for sibling in (self._rid("as-designed"), self._rid("lev11")):
+            self.assertNotIn(f"batch-wait {sibling}", nxt.split("Their yes")[1])
+
+    def test_a_spent_batch_names_the_batch_of_the_same_rows_that_started(self):
+        code, _out, err = self._call(requestId="c-same", parentId=None, packageDir=str(self.pkg),
+                                     variants=[{"label": "lev7", "settings": {"strategy.default_leverage": 7}},
+                                               {"label": "lev9", "settings": {"strategy.default_leverage": 9}}])
+        self._plan()
+        self.refuse_start = lambda p: SPENT if p["variants"][0]["label"] == "lev7" else None
+        code, _out, err = self._start()
+        self.assertIn("read what it started with `deploy.py batch-wait c-same`", err)
+
+
+class AKilledResumeStopsThere(_ThreeBatches):
+    def test_a_sigkilled_restart_is_the_out_of_memory_stop_and_sends_no_more(self):
+        CAPABILITIES["simulationBatchResume"] = True
+        self.addCleanup(CAPABILITIES.pop, "simulationBatchResume", None)
+        self._plan()
+        self._start()
+        self.calls.clear()
+        self.refuse_start = {**_answer("transport", None, "killed"), "rc": -9}
+        code, _out, err = self._main("runtime", str(self.pkg), "--simulation")
+        self.assertEqual(code, _cli.EXIT_OOM, err)
+        self.assertEqual(len(self._starts()), 1)
+
+
+class AContinuationQuotesItsPackage(AWithheldBatchIsNeverASilentSuccess):
+    def setUp(self):
+        super().setUp()
+        spaced = self.root / "my folder" / "my-moose"
+        shutil.copytree(self.pkg, spaced)
+        self.pkg = spaced
+
+
+class AHeldSlotFreesBeforeTheWindow(ARuntimeWithNoReplyId):
+    def test_the_time_counts_a_slot_being_sent_by_its_lease(self):
+        import time as _time
+        now = _time.time()
+        tries = [{"sending": now - 10}, now - 1500, now - 1400]
+        path = deploy._start_tries_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({deploy._start_tries_key(): tries}))
+        self._main("plan", str(self.pkg))
+        code, _out, err = self._main("start-plan", str(self.pkg), "--user-said-yes")
+        self.assertIn("[E_START_TRIES_SPENT]", err)
+        want = _time.strftime("%H:%M", _time.gmtime(now - 10 + deploy.START_TRY_LEASE_S + 60))
+        self.assertIn(f"after {want} UTC", err)
+
+
 class NoBoxSideReplyGate(unittest.TestCase):
     SKILL = " ".join((Path(__file__).resolve().parents[1] / "SKILL.md").read_text().split())
 
@@ -667,7 +811,7 @@ class NoBoxSideReplyGate(unittest.TestCase):
 
     def test_the_skill_version_is_above_the_previous_one(self):
         version = re.search(r'version: "(\d+)\.(\d+)\.(\d+)"', self.SKILL).groups()
-        self.assertGreater(tuple(int(p) for p in version), (3, 43, 101))
+        self.assertGreater(tuple(int(p) for p in version), (3, 43, 104))
 
 
 if __name__ == "__main__":
