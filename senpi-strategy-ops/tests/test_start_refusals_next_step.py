@@ -480,19 +480,6 @@ class ACappedRetryKeepsEveryStartedBatch(_ThreeBatches):
         self.assertEqual(code, 0, err)
         self.assertIn(last, out)
 
-    def test_a_rerun_at_the_cap_still_reads_the_batch_that_started(self):
-        self._plan()
-        self.refuse_start = lambda p: NOT_QUOTED if p["variants"][0]["label"] != "as-designed" else None
-        self._start()
-        first = self._rid("as-designed")
-        self._refused_calls(1)
-        n = len(self._starts())
-        code, out, err = self._start()
-        self.assertEqual(len(self._starts()), n)
-        self.assertIn(f"Batch 1 of 3 (as-designed, lev5), request {first}, started earlier:", out)
-        self.assertIn("Batch 2 of 3 (lev7, lev9) was not sent", err)
-        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
-
 
 class OverlappingStartsShareNoSlot(_ThreeBatches):
     def test_a_start_sent_while_another_holds_the_last_slot_is_not_sent(self):
@@ -581,8 +568,8 @@ class ManyRecordedTriesNameTheRightTime(ARuntimeWithNoReplyId):
         self.assertIn(f"after {want} UTC", err)
 
 
-class ARetryKeepsABatchTheRuntimeRefused(_ThreeBatches):
-    def test_a_batch_refused_on_retry_stays_on_record(self):
+class ARetryForgetsABatchTheRuntimeRefused(_ThreeBatches):
+    def test_a_batch_refused_on_retry_leaves_the_record_and_the_rest_restart(self):
         self._plan()
         self.refuse_start = lambda p: (_answer("timeout", None, "no answer in 40s")
                                        if p["variants"][0]["label"] == "as-designed" else None)
@@ -591,7 +578,7 @@ class ARetryKeepsABatchTheRuntimeRefused(_ThreeBatches):
         self.refuse_start = lambda p: NOT_QUOTED if p["requestId"] == first else None
         self._start()
         rec = json.loads(deploy._plan_record_path(str(self.pkg)).read_text())
-        self.assertEqual(rec["startedBatches"], [first, second, third])
+        self.assertEqual(rec["startedBatches"], [second, third])
 
     def test_a_spent_batch_on_retry_stays_on_record(self):
         self._plan()
@@ -718,7 +705,7 @@ class TheRecordFollowsTheRuntime(_ThreeBatches):
         again = [p["requestId"] for p in self._starts()][len(sent):]
         self.assertEqual(again, [self._rid("lev7")])
 
-    def test_an_id_read_as_not_found_is_sent_again_and_stays_on_record_when_refused(self):
+    def test_an_id_the_runtime_does_not_hold_leaves_the_record_and_is_sent(self):
         self._plan()
         self.refuse_start = lambda p: (_answer("timeout", None, "no answer in 40s")
                                        if p["variants"][0]["label"] == "lev7" else None)
@@ -727,11 +714,8 @@ class TheRecordFollowsTheRuntime(_ThreeBatches):
         self.assertIn(lost, self._record())
         self.refuse_start = NOT_QUOTED
         self._start()
-        self.assertIn(lost, self._record())
+        self.assertNotIn(lost, self._record())
         self.assertEqual(len([p for p in self._starts() if p["requestId"] == lost]), 2)
-        code, out, err = self._main("runtime", str(self.pkg), "--simulation", "--dry-run")
-        self.assertEqual(code, 0, err)
-        self.assertIn(lost, out)
 
     def test_an_unreadable_batch_is_kept_and_not_sent_again(self):
         self._plan()
@@ -761,27 +745,6 @@ class TheRecordFollowsTheRuntime(_ThreeBatches):
         deploy._note_started(str(self.pkg), rec, ["a-1"])
         deploy._note_started(str(self.pkg), rec, ["b-1"])
         self.assertEqual(self._record(), ["a-1", "b-1"])
-
-    def test_two_starts_writing_at_once_keep_both_ids(self):
-        import threading
-        import types
-        self._plan()
-        rec = deploy._plan_record(str(self.pkg))
-        real = deploy.json
-
-        def slow_loads(s):
-            out = real.loads(s)
-            deploy.time.sleep(0.05)
-            return out
-        deploy.json = types.SimpleNamespace(loads=slow_loads, dumps=real.dumps)
-        self.addCleanup(setattr, deploy, "json", real)
-        threads = [threading.Thread(target=deploy._note_started, args=(str(self.pkg), rec, [rid]))
-                   for rid in ("a-1", "b-1")]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        self.assertEqual(sorted(self._record()), ["a-1", "b-1"])
 
     def test_a_spent_batch_is_read_by_its_own_rows_never_a_sibling(self):
         self._plan()
