@@ -3346,6 +3346,22 @@ PLAN_QUESTION = "Simulate these first, or take it live as it is now?"
 PLAN_LIVE_COST = "Cost: $0.00 to run live. A live strategy uses no credits."
 # Only a plan of the user's own package: it asks them to start code they have not been shown.
 PLAN_CODE_OFFER = "To read the code first, ask to see it: you get every file."
+# Only a plan of the user's own package: the FILES card of the package being quoted (the app shows its files;
+# it asks nothing, the plan's question and any approval card do). It names the base package dir as the
+# workspace sees it, so the agent never writes one of its own.
+PLAN_PACKAGE_FENCE = "senpi_package"
+
+
+def _switch_on(raw):
+    """An on/off env switch: unset, empty or anything but 0/false/off/no is on."""
+    return (raw or "").strip().lower() not in ("0", "false", "off", "no")
+
+
+# The one switch for printing that files card at quote time: SENPI_PACKAGE_BLOCK_AT_QUOTE=0 stops it (for
+# when the approval card renders on web and mobile and its "View files" opens the same files panel).
+PLAN_PACKAGE_BLOCK_AT_QUOTE = _switch_on(os.environ.get("SENPI_PACKAGE_BLOCK_AT_QUOTE"))
+# The runtime's own rule for a package dir name: no leading dot or space, at most 128 characters.
+_PLAN_PACKAGE_DIR = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9 _.-]{0,127}\Z")
 PLAN_BUDGET_USD = 1000.0
 # Matches the runtime's per-batch limit (senpi-trading-runtime MAX_BATCH_SIMULATIONS): one quote and
 # one yes start up to 20 simulations; the user's credits and the box's room decide how many start.
@@ -3550,6 +3566,31 @@ SEVERAL_WALLETS_HINT = ("A strategy with several wallets cannot be simulated yet
                         "wallet a row until it can start every wallet of a row together. Tell the user this "
                         "strategy cannot be simulated on their agent yet and nothing was started, and end your "
                         "turn. Never start it another way.")
+
+
+def plan_package_block(local, copy=None, forked_from=None):
+    """The one fenced `senpi_package` block a plan of the user's own package carries, naming its base dir as
+    `strategies/<dir>`, else None: for a catalog strategy, a running simulation, an uploaded package (not
+    under the strategies root), a fork (made by this plan, recording `forked_from`, or quoted
+    `--forked-from`), or a dir whose name breaks the runtime's rule (`_PLAN_PACKAGE_DIR`, no trailing space)."""
+    if not local or copy or forked_from:
+        return None
+    try:
+        root = _pkg.strategies_root()
+        if root.name != "strategies":   # read before resolve: a symlinked `strategies` is still the workspace's
+            return None
+        pdir = Path(local).resolve()
+        if pdir.parent != root.resolve():
+            return None
+        if (getattr(_pkg.load(pdir), "manifest", None) or {}).get("forked_from"):
+            return None
+    except Exception:  # noqa: BLE001 — unreadable: no block rather than a wrong one
+        return None
+    name = pdir.name
+    if name != name.rstrip() or not _PLAN_PACKAGE_DIR.match(name):
+        return None
+    return "\n".join([f"```{PLAN_PACKAGE_FENCE}", json.dumps({"path": f"strategies/{name}"},
+                                                             separators=(",", ":")), "```"])
 
 
 def _plan_batch_source(ref, local, parent=None):
@@ -4325,7 +4366,10 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     if short:
         lines.insert(-1, f"These won't all start: your {left:,.0f} credits cover {_fit_words(*short)} for their "
                          f"first hour next to what already runs, and a plan starts all of them or none.")
-    lines[-1:-1] = ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
+    # The files card: one a plan, for the base package, whatever its budgets, while the switch is on; the
+    # agent relays it once, as given.
+    block = plan_package_block(local, copy, a.forked_from) if PLAN_PACKAGE_BLOCK_AT_QUOTE else None
+    lines[-1:-1] = ([block] if block else []) + ([PLAN_CODE_OFFER] if local else []) + [PLAN_LIVE_COST]
     print("\n".join(lines))
     if proposal_id and len(budgets) == 1:
         print(f'NEXT: call show_widget {{"widget_type":"simulation_approval","proposal_id":"{proposal_id}"}} '
