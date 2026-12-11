@@ -75,6 +75,82 @@ class Call(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.calls[0][:2], ("senpi.getScanners", params))
 
+    def _copies_of(self, label, *rows, dry=True):
+        orig = deploy._simulation_label
+        deploy._simulation_label = lambda sid: label
+        try:
+            params = {"parentId": "simulation-11111111-2222-4333-8444-555555555555", "requestId": "r1",
+                      "variants": [{"label": r, "settings": {}} for r in rows]}
+            params["dryRun" if dry else "userSaidYes"] = True
+            return self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(params))
+        finally:
+            deploy._simulation_label = orig
+
+    def test_a_copy_whose_label_cuts_its_control_label_is_refused_with_nothing_sent(self):
+        # On dev, with a 34-character control, and the agent labelled its copies with a cut label that
+        # copy_spread never pairs with the control.
+        control = "stag-as-it-is-with-the-default-set"
+        code, _, err = self._copies_of(control, "score8-rerun", "stag-as-it-is-copy-2", "stag-as-it-is-copy-3")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(self.calls, [])
+        self.assertIn("[E_COPY_LABEL_NOT_CONTROL]", err)
+        self.assertIn("'stag-as-it-is-copy-2'", err)
+        self.assertIn("34 characters", err)
+        self.assertIn("'copy-2', 'copy-3'", err)
+        self.assertIn("by the simulation ids", err)
+
+    def test_a_copy_of_a_short_control_label_must_carry_it_whole(self):
+        code, _, err = self._copies_of("as-is", "lev3-rerun", "asis-copy-2")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("Label it 'as-is-copy-2'", err)
+
+    def test_copies_that_carry_the_control_label_or_none_are_sent(self):
+        self.assertEqual(self._copies_of("As-Is", "lev3-rerun", "as-is-copy-2", "AS-IS-copy-3")[0], 0)
+        self.assertEqual(self._copies_of("stag-as-it-is-with-the-default-set", "rerun", "copy-2", "copy-3")[0], 0)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_an_unreadable_control_label_does_not_block_the_quote(self):
+        self.assertEqual(self._copies_of(None, "lev3-rerun", "whatever-copy-2")[0], 0)
+
+    def test_a_copy_label_is_checked_as_the_runtime_stores_it(self):
+        # On dev (3.43.94) ' hawk-copy-2' was refused though the runtime stores 'hawk-copy-2', and
+        # 'shrt-copy-2 ' was quoted as 'shrt-copy-2', a copy copy_spread never pairs with 'hawk'.
+        self.assertEqual(self._copies_of("hawk", " hawk-copy-2", "hawk-copy-3\u00a0")[0], 0)
+        code, _, err = self._copies_of("hawk", "shrt-copy-2 ")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("'shrt-copy-2 '", err)
+        self.assertIn("Label it 'hawk-copy-2'", err)
+
+    def test_only_ascii_digits_make_a_copy_label_as_the_spread_readers_count_it(self):
+        code, _, err = self._copies_of("hawk", "hwk-copy-\u0662")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_the_suggested_copy_label_fits_the_runtime_limit(self):
+        # On dev a 33-character control and 'hawk-3x-copy-10' got 'hawk-3x-leverage-control-label-33-copy-10'
+        # (41 characters), which the runtime quote then refused: label must be 1-40 characters.
+        control = "hawk-3x-leverage-control-label-33"
+        code, _, err = self._copies_of(control, "hawk-3x-copy-10", f"{control}-copy-2")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        suggested = re.search(r"Label it '([^']+)'", err).group(1)
+        self.assertEqual(suggested, f"{control}-copy-3")
+        self.assertLessEqual(len(suggested.encode("utf-16-le")) // 2, 40)
+
+    def test_a_control_too_long_in_utf16_units_gets_the_id_comparison(self):
+        control = "\U0001F680" * 5 + "a" * 25
+        self.assertEqual(len(f"{control}-copy-2"), 37)
+        code, _, err = self._copies_of(control, "rocket-copy-2")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertNotIn("Label it", err)
+        self.assertIn("by the simulation ids", err)
+
+    def test_variants_that_are_not_a_list_are_left_to_the_runtime(self):
+        params = {"parentId": "simulation-11111111-2222-4333-8444-555555555555", "requestId": "r1",
+                  "dryRun": True, "variants": 7}
+        code, _, err = self._main("call", "senpi.simulations.startBatch", "--params", json.dumps(params))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.calls[0][:2], ("senpi.simulations.startBatch", params))
+
     def test_a_batch_start_gets_the_start_timeout_not_the_read_one(self):
         self._main("call", "senpi.simulations.startBatch", "--params", '{"requestId": "r1", "userSaidYes": true}')
         self.assertEqual(self.calls[0][2], deploy.START_RPC_MS)

@@ -41,10 +41,12 @@ scanners:
       # green, which no stop placement fixes. Fees were 57% of gross over the same set.
       # The 9 band below the floor is now UNREACHABLE. Kept deliberately: it records the author's
       # calibration and comes back if an experiment lowers the floor again.
-      # THE SIZE SETTING. The tiers in leverageTiers are written for the marginPct recorded in
+      # THE SIZE SETTING: what an entry at the score floor opens with, the smallest tier a signal
+      # can reach. The tiers in leverageTiers are written for the marginPct recorded in
       # tiersWrittenFor, and the scanner sizes every tier by marginPct / that value (capped at
       # 100): the shipped value opens each tier as written, a variation that changes marginPct
-      # moves them all. tiersWrittenFor is not a setting; change it only when you rewrite the tiers.
+      # moves them all. tiersWrittenFor is not a setting; change it, together with marginPct, only
+      # when you rewrite the tiers or move the score floor.
       tiersWrittenFor: { marginPct: 50 }
       marginPct: 50                         # PERCENT of withdrawable (0,100] — v2 MARGIN_PCT 0.50 as a percent
       # [min_score, leverage, marginPct]. Leverage FLATTENED to 10x and conviction
