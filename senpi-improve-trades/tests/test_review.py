@@ -984,6 +984,151 @@ def test_events_are_a_direct_gateway_call_reading_the_raw_answer():
     assert params["runtimeId"] == "rt-1" and params["limit"] == review.EVENTS_PULL and "since" in params
 
 
+# ── a busy ring (2026-12-07): getEvents filters, THEN keeps the newest `limit` events, so 500
+# mixed events covered ~2 days and the older closes were not in the pull → 18 of 100 exits read UNKNOWN.
+# The fixture applies the runtime's filters, so these fail without the by-name read.
+def _busy_events_fixture(tmp_path):
+    """The kodiak ring plus EVENTS_PULL+1 signal.outcome events after its last close."""
+    with open(EVENTS_FIXTURE) as f:
+        ring = json.load(f)
+    last = max(e["ts"] for e in ring["kodiak-main"])
+    ring["kodiak-main"] += [{"name": "signal.outcome", "level": "info", "ts": last + 1 + i,
+                             "attrs": {"senpi.outcome.result": "passed"}} for i in range(review.EVENTS_PULL + 1)]
+    path = tmp_path / "busy_events.json"
+    path.write_text(json.dumps(ring))
+    return str(path)
+
+
+def test_a_full_mixed_pull_holds_no_close_but_the_by_name_read_does(tmp_path, monkeypatch):
+    monkeypatch.setenv("SENPI_EVENTS_FIXTURE", _busy_events_fixture(tmp_path))
+    meta = {}
+    mixed = review._fetch_events("kodiak-main", NOW_MS - WINDOW_DAYS * 86400000, meta)
+    assert len(mixed) == review.EVENTS_PULL
+    assert not [e for e in mixed if e["name"] in review._EXIT_EVENT_NAMES]      # the bug, as the runtime does it
+    exits = review._exit_events("kodiak-main", NOW_MS - WINDOW_DAYS * 86400000, meta, mixed)
+    assert {e["name"] for e in exits} >= set(review._EXIT_EVENT_NAMES)
+    assert "warnings" not in meta
+
+
+def test_a_busy_ring_still_labels_the_exits(tmp_path, monkeypatch):
+    """Both paths that match exits: `all` (per-strategy collect) and the `telemetry` step (worker pool)."""
+    monkeypatch.setenv("SENPI_EVENTS_FIXTURE", _busy_events_fixture(tmp_path))
+    monkeypatch.setenv("SENPI_STATE_DIR", REGISTRY_DIR)
+    sp = str(tmp_path / "s.json")
+    review.step_timing(_fresh_client(), window_days=WINDOW_DAYS, want_market=True, state_path=sp, now_ms=NOW_MS)
+    stepped = review.step_telemetry(_fresh_client(), window_days=WINDOW_DAYS, want_market=True,
+                                    state_path=sp, now_ms=NOW_MS)
+    for res in (_result(), stepped):
+        by = {t["asset"]: t["exit_reason"] for t in res["trades"]}
+        assert (by["SOL"]["terminal"], by["SOL"]["source"]) == ("tier_breach", "telemetry")   # dsl.closed
+        assert (by["ETH"]["terminal"], by["ETH"]["source"]) == ("max_retrace", "telemetry")   # position.closed
+        # the leak / blocked / fill counts came from the newest EVENTS_PULL only: a sample, said so
+        assert res["meta"]["telemetry_source"] == "partial"
+        assert any("leaks, blocked signals and fills count only" in w for w in res["meta"]["warnings"])
+        assert "_telemetry_capped" not in res["meta"]
+
+
+def test_a_short_pull_makes_no_by_name_read(monkeypatch):
+    def _no_call(*a, **k):
+        raise AssertionError("a short pull already holds every event since `since`")
+    monkeypatch.setattr(review, "_fetch_events", _no_call)
+    events = [{"name": "dsl.closed", "ts": NOW_MS}]
+    assert review._exit_events("rt-1", NOW_MS, {}, events) is events
+
+
+def test_the_by_name_read_is_one_get_events_call_per_exit_name(monkeypatch):
+    import subprocess as _sp
+    monkeypatch.delenv("SENPI_EVENTS_FIXTURE", raising=False)
+    sent = []
+
+    def _answer(cmd, timeout):
+        sent.append(json.loads(cmd[-1]))
+        return _sp.CompletedProcess(cmd, 0, json.dumps({"entries": []}), "")
+    monkeypatch.setattr(review, "_run_grouped", _answer)
+    review._exit_events("rt-1", NOW_MS, {}, [{"name": "signal.outcome"}] * review.EVENTS_PULL)
+    assert [p.get("name") for p in sent] == list(review._EXIT_EVENT_NAMES)
+    assert all(p["limit"] == review.EVENTS_PULL and "since" in p for p in sent)
+
+
+def test_a_full_by_name_read_is_flagged(tmp_path, monkeypatch):
+    ring = [{"name": "dsl.closed", "ts": NOW_MS - i, "attrs": {"senpi.asset": "BTC"}}
+            for i in range(review.EVENTS_PULL + 1)]
+    path = tmp_path / "closes.json"
+    path.write_text(json.dumps({"rt-1": ring}))
+    monkeypatch.setenv("SENPI_EVENTS_FIXTURE", str(path))
+    meta = {}
+    review._exit_events("rt-1", None, meta, review._fetch_events("rt-1", None, meta))
+    assert any("dsl.closed hit the" in w for w in meta["warnings"])
+
+
+def test_the_time_fallback_skips_another_closes_order_id():
+    """Two ETH closes 60 s apart: trade B must not take trade A's position.closed (different order id)."""
+    a = {"name": "position.closed", "ts": NOW_MS,
+         "attrs": {"senpi.asset": "ETH", "senpi.order.id": "A", "senpi.position.close_reason": "max_retrace"}}
+    by_oid, by_asset = review._index_exit_events([a])
+    trade_b = {"asset": "ETH", "close_time": NOW_MS + 60_000, "closed_order_id": "B"}
+    assert review._match_exit_event(trade_b, by_oid, by_asset) is None
+    no_oid = {"asset": "ETH", "close_time": NOW_MS + 60_000, "closed_order_id": None}
+    assert review._match_exit_event(no_oid, by_oid, by_asset) is a       # no id on the trade: time decides
+
+
+def test_a_good_read_with_no_exit_match_still_computes_the_streams(tmp_path, monkeypatch):
+    """The ring answered (one failed order, one close of ANOTHER ETH order) but no trade matched an exit:
+    the leak stream is real, so it must not read as 'telemetry unavailable'."""
+    ring = {"kodiak-main": [
+        {"name": "order.failed", "ts": NOW_MS - 3_600_000, "attrs": {"senpi.asset": "BTC", "senpi.order.reason": "x"}},
+        {"name": "position.closed", "ts": NOW_MS - 3_600_000,
+         "attrs": {"senpi.asset": "ETH", "senpi.order.id": "not-a-trade", "senpi.position.close_reason": "x"}}]}
+    path = tmp_path / "ring.json"
+    path.write_text(json.dumps(ring))
+    monkeypatch.setenv("SENPI_EVENTS_FIXTURE", str(path))
+    res = _result()
+    assert res["meta"]["exit_reason_source_counts"].get("telemetry", 0) == 0
+    assert res["leaks"]["order_failed"]["count"] == 1
+    assert res["meta"]["telemetry_source"] == "partial"
+    assert res["telemetry_availability"]["streams_computed"] is True
+    assert "_telemetry_read" not in res["meta"]
+
+
+def test_only_an_entries_list_counts_as_a_good_read(monkeypatch):
+    import subprocess as _sp
+    monkeypatch.delenv("SENPI_EVENTS_FIXTURE", raising=False)
+    for answer, good in (({"entries": []}, True), ({"ok": True}, False), ({"entries": "x"}, False)):
+        monkeypatch.setattr(review, "_run_grouped",
+                            lambda cmd, timeout, a=answer: _sp.CompletedProcess(cmd, 0, json.dumps(a), ""))
+        meta = {}
+        assert review._fetch_events("rt-1", NOW_MS, meta) == []
+        assert meta.get("_telemetry_read", False) is good, answer
+        assert bool(meta.get("warnings")) is not good, answer
+
+
+def test_a_malformed_events_fixture_is_not_a_good_read(tmp_path, monkeypatch):
+    path = tmp_path / "ring.json"
+    for root, good in (({"rt-1": []}, True), ({}, True), ([], False), ({"rt-1": None}, False)):
+        path.write_text(json.dumps(root))
+        monkeypatch.setenv("SENPI_EVENTS_FIXTURE", str(path))
+        meta = {}
+        assert review._fetch_events("rt-1", NOW_MS, meta) == []
+        assert meta.get("_telemetry_read", False) is good, root
+        assert bool(meta.get("warnings")) is not good, root
+
+
+def test_one_orderless_close_labels_one_trade():
+    """Two ETH closes 60 s apart and ONE orderless dsl.closed at the first: only the nearer trade takes it, so
+    the second keeps its exact ratchet match. An exact order-id claim beats a time claim."""
+    dsl = {"name": "dsl.closed", "ts": NOW_MS, "attrs": {"senpi.asset": "ETH", "senpi.dsl.close_reason": "tier_breach"}}
+    pos = {"name": "position.closed", "ts": NOW_MS + 30_000,
+           "attrs": {"senpi.asset": "BTC", "senpi.order.id": "D", "senpi.position.close_reason": "max_retrace"}}
+    by_oid, by_asset = review._index_exit_events([dsl, dict(dsl), pos])      # the same close read twice
+    a = {"asset": "ETH", "close_time": NOW_MS + 5_000, "closed_order_id": "A"}
+    b = {"asset": "ETH", "close_time": NOW_MS + 60_000, "closed_order_id": "B"}
+    c = {"asset": "BTC", "close_time": NOW_MS + 30_000, "closed_order_id": None}
+    d = {"asset": "BTC", "close_time": NOW_MS + 90_000, "closed_order_id": "D"}
+    got = review._match_exit_events([b, a, c, d], by_oid, by_asset)
+    assert [g is not None for g in got] == [False, True, False, True]
+    assert got[1]["name"] == "dsl.closed" and got[3] is pos
+
+
 def test_a_10x_unknown_method_on_stdout_stops_further_event_calls():
     import subprocess as _sp
     env = json.dumps({"ok": False, "error": {"type": "gateway_request_error", "message": "unknown method: senpi.getEvents"}})
