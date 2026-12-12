@@ -1,0 +1,19 @@
+{
+  "_about": "Skill text the Senpi plugin (Senpi-ai/senpi-plugin) rewrites for its connector tools. A PR that changes a file here names its plugin PR, or says why the plugin needs none. scripts/check_plugin_mirror.py reads this map.",
+  "plugin_repo": "Senpi-ai/senpi-plugin",
+  "map": [
+    {"skills": ["senpi-account-status/SKILL.md", "senpi-account-status/references/*.md"], "plugin": "skills/senpi-account-status"},
+    {"skills": ["senpi-improve-trades/SKILL.md", "senpi-improve-trades/references/*.md"], "plugin": "skills/senpi-improve-trades"},
+    {"skills": ["senpi-market-pulse/SKILL.md", "senpi-market-pulse/references/*.md"], "plugin": "skills/senpi-market-pulse"},
+    {"skills": ["senpi-portfolio/SKILL.md", "senpi-portfolio/references/*.md"], "plugin": "skills/senpi-portfolio"},
+    {"skills": ["quant-desk/SKILL.md", "quant-desk/references/*.md"], "plugin": "skills/senpi-quant-desk"},
+    {"skills": ["senpi-signals/SKILL.md", "senpi-signals/references/*.md"], "plugin": "skills/senpi-signals"},
+    {"skills": ["senpi-smart-money/SKILL.md", "senpi-smart-money/references/*.md"], "plugin": "skills/senpi-smart-money"},
+    {"skills": ["senpi-strategy-author/SKILL.md", "senpi-strategy-author/references/*.md"], "plugin": "skills/senpi-strategy-author"},
+    {"skills": ["senpi-strategy-discover/SKILL.md", "senpi-strategy-discover/references/*.md", "senpi-strategy-ops/references/discover-list.md"], "plugin": "skills/senpi-strategy-discover"},
+    {"skills": ["senpi-trader-research/SKILL.md", "senpi-trader-research/references/*.md"], "plugin": "skills/senpi-trader-research"},
+    {"skills": ["senpi-why/SKILL.md", "senpi-why/references/*.md"], "plugin": "skills/senpi-why"},
+    {"skills": ["senpi-strategy-ops/SKILL.md", "senpi-strategy-ops/references/control-copies.md", "senpi-strategy-ops/references/walkthrough.md"], "plugin": "skills/senpi-simulations"},
+    {"skills": ["senpi-strategy-ops/references/showing-the-code.md"], "plugin": "skills/senpi-strategy-author"}
+  ]
+}
