@@ -51,15 +51,17 @@ scanners:
       # green, which no stop placement fixes. Fees were 57% of gross over the same set.
       # The 11 band below the floor is now UNREACHABLE. Kept deliberately: it records the author's
       # calibration and comes back if an experiment lowers the floor again.
-      # THE SIZE SETTING. The tiers in leverageTiers are written for the marginPct recorded in
+      # THE SIZE SETTING: what an entry at the score floor opens with, the smallest tier a signal
+      # can reach. The tiers in leverageTiers are written for the marginPct recorded in
       # tiersWrittenFor, and the scanner sizes every tier by marginPct / that value (capped at
       # 100): the shipped value opens each tier as written, a variation that changes marginPct
-      # moves them all. tiersWrittenFor is not a setting; change it only when you rewrite the tiers.
-      tiersWrittenFor: { marginPct: 20 }
-      marginPct: 20                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable.
+      # moves them all. tiersWrittenFor is not a setting; change it, together with marginPct, only
+      # when you rewrite the tiers or move the score floor.
+      tiersWrittenFor: { marginPct: 28 }
+      marginPct: 28                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable.
                                            # Was 50: at 10x that is 5x the account in one position,
                                            # so the -15% ROE stop would cost 7.5% of equity per
-                                           # stop-out. At 20% it is 2x the account and 3.0%.
+                                           # stop-out. At 28% it is 2.8x the account and 4.2%.
       maxPositions: 1                      # "one amazing trade per day"
       # SM gates. `minSmConsensusPct: 70` used to live here and gated
       # `pct_of_top_traders_gain` — a share of TOTAL top-trader gain spread across the

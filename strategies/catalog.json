@@ -1,6 +1,6 @@
 {
   "_version": "2.1",
-  "_updated": "2026-12-06",
+  "_updated": "2026-12-07",
   "_generated": true,
   "_instructions": "GENERATED from each strategy package's strategy.yaml — do not hand-edit; run senpi-trading-runtime/scripts/gen_catalog.py. Agents read this via senpi-strategy-discover (scripts/discover.py). DECLARED fields (archetype, sub_style, asset_classes, asset_scope, risk_level, tier, belief_plain, direction) are author-set in strategy.yaml `catalog:`; DERIVED fields (assets, leverage_max, funding_split, instance_count, cadence_seconds, time_horizon, max_slots) are computed from instances/params. Labels/glosses come from senpi-strategy-discover/references/glossary.yaml. 'min_budget' is the machine-COMPUTED minimum total budget at which the design functions (min_budget.py) — the smallest budget where every wallet funds and its smallest slot clears the $12 bumped notional; 'wallet_count' + 'min_budget_binding_wallet' explain it. It is NOT authored — deleting an authored min_budget is a no-op; use min_budget_floor to RAISE it. Positions scale with budget above the min. A strategy is a deployable package; install via senpi-strategy-ops.",
   "skills": [
@@ -596,7 +596,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "9679fd765fcce44516a67a47ddae92c7788342458a6d1861ffcd33d26e5a6eae"
+          "sha256": "f2cdbcc4a11e243b9fcfa5069f204f842d337b14bf3c074563f9a4768732df6d"
         },
         {
           "path": "main/scanners/scan.py",
@@ -659,7 +659,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "484f5628b9cf697e5426d2c08df83471906762052b5a3fc1321370d0532c8332"
+          "sha256": "ce26e0fc37c2f5ca50adbce161f79e266f08b65c9e5f1f3fc2423d3874252956"
         },
         {
           "path": "main/scanners/scan.py",
@@ -916,7 +916,7 @@
       "varies": null,
       "tagline": "Hunts ELITE/RELIABLE traders who are winning big this week, reads the single bet driving their streak, confirms the 4h leaders' side agrees (where the last four hours' winners sit) and the asset hasn't already run away from the whale's entry, then piggybacks the same trade — sizing margin to conviction (20/35%) at a flat 10x.",
       "belief_plain": "Finds the traders who are crushing it right now AND have a proven track record, figures out which position is making them the money, checks the last four hours' winners are leaning the same way, and copies that trade — but skips it if the price already ran too far past where the whale got in.",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "thesis": "A trader who is both proven (ELITE/RELIABLE) and hot right now is the best signal you can ride. Don't average a cohort and don't chase one-week wonders — find the quality account on a live streak, isolate the conviction bet driving it, confirm the 4h leaders' side and recent price action agree, and follow only if you can still get in near the whale's entry.",
       "tags": [
         "leader-momentum",
@@ -955,7 +955,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "72ea767d533b5880735bab4091c0bc5f65a1aada6d32627cf8bb6cf5198de6eb"
+          "sha256": "e4ffa03f854243fdd8b4e57dfdca0c64590d5e0f7b3c9a6ff626fef80552923b"
         },
         {
           "path": "main/scanners/scan.py",
@@ -967,7 +967,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "6525e6015c6cb1ca1a2bd8cb19d58e8473f17f6ec5d8e437135ba1df94565853"
+          "sha256": "4a26c935f8dc0a16ff077fb3b285fee9231b305ae991dbf649d6829dd7858c33"
         }
       ]
     },
@@ -1835,7 +1835,7 @@
       "varies": null,
       "tagline": "A patient universe sniper: scans the top-100 markets on the 4h leader board every tick and refuses to fire unless the 4h leaders' consensus (which side the last four hours' winners sit on), velocity, acceleration, dual-price confirmation, volume, quality-trader alignment, and rank-climb all line up — then takes ONE position at a flat 5x, sized 30-48% of the book by conviction, and lets the DSL ride the winner.",
       "belief_plain": "Watches which side the last four hours' winners are crowding across the whole market, but waits for everything to agree at once — the 4h leaders' side, the price, the volume, the speed of the move — before taking a single, high-conviction bet. Most of the time it does nothing; that patience is the point.",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "thesis": "Any one signal is noise. Real edge shows up only when the 4h leaders' consensus, momentum, acceleration, price, volume, and proven-trader alignment all confirm the same direction on the same coin at the same moment. That confluence is rare, so the right move is to sit on one slot, wait for it, strike once at conviction-scaled size, and let a ratcheting trailing stop — not a fixed target — decide the exit so the rare big trend pays for the quiet weeks.",
       "tags": [
         "leader-momentum",
@@ -1875,7 +1875,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "8ec7937af8c6f2690ac4d30b131465bc17249ed601c26a7437db3beb7787ebf5"
+          "sha256": "1b70bbcbbed30cee4601d86360863853f30805657eb46fd50b3690bf7fc758ab"
         },
         {
           "path": "main/scanners/scan.py",
@@ -1887,7 +1887,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "9346be78c400e619ed46e2c5b3ad1f277415a60f78a9cef3a470409c78016596"
+          "sha256": "a6bffbf395056de709e340ad26ebad7da99f9192d8b33ce43a8ac65a60c09b0a"
         }
       ]
     },
@@ -1942,7 +1942,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "6a86120fd719dcdeec5cf054710fd876d2d0c9f9a21febf3411e32ebe5dce485"
+          "sha256": "eb411a05a79e6ed49e68b3b5e49874b509f3c5890a80ddac10b222937b6e6c81"
         },
         {
           "path": "main/scanners/scan.py",
@@ -1973,7 +1973,7 @@
       "varies": null,
       "tagline": "Scans the top 50 Hyperliquid crypto assets by volume and fires at most one position at a time — only when 4h, 1h and 15m momentum all align, the proven cohort (the wallets with >= $1M lifetime realized PnL) is holding that same side, by headcount, and the move isn't a runaway counter-trend. Sizes margin to conviction (20/28/32%) at 10x, then rides a wide DSL.",
       "belief_plain": "Watches every liquid coin on Hyperliquid and waits, doing nothing until ONE setup is near-perfect: the trend, the momentum and the traders with the best lifetime track records all pointing the same direction at once. Then it rides that side with a single, well-sized swing and trails a stop instead of guessing the top.",
-      "version": "1.5.2",
+      "version": "1.5.3",
       "thesis": "The biggest swings happen when 4h + 1h + 15m momentum are perfectly unified AND the proven cohort is positioned that same way. Direction used to come from the 4h gain leaderboard, which is circular — when a coin falls, every wallet short it is mechanically at the top of that board, so it agreed with the move it was meant to confirm. Confirmation is now HEADCOUNT among the wallets with >= $1M lifetime realized PnL, and price cannot change a headcount — a runaway trend's continuation, not a reversal. One amazing trade a day beats a scattergun: scan broadly, fire rarely, size to conviction, and never fight a trend already up >10% on the 4h.",
       "tags": [
         "momentum",
@@ -2013,7 +2013,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "3b67f7901d01c49e5a6be7dde6b52b1200321bb7b2aef4e66c39d3874b1ede5a"
+          "sha256": "e4af4195831cba5408dee7b58c908ab05a8de3817ee122c8e23c090c68e5b30b"
         },
         {
           "path": "main/scanners/scan.py",
@@ -2025,7 +2025,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "69d3701325a6ad4c84762b47c65756d1523ca4bc2adcc948eefb9e29d3cd1fd1"
+          "sha256": "616590a2a81a7f5a93d6ac6bcd6fd0cd2b2c8c47b19da13dbb74a274c2f13756"
         },
         {
           "path": "tests/test_emit_path.py",
@@ -2033,7 +2033,7 @@
         },
         {
           "path": "tests/test_sizing_and_freshness.py",
-          "sha256": "905b2f3b107ef16b01f87fe3d2e5555479272ab27b3a2f7834eedd262dc64eb9"
+          "sha256": "b2a0b24ca312295771891eb404261b522953063e78b089ae1ab5601cdffa9382"
         }
       ]
     },
@@ -4612,7 +4612,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "39e648dc250769f9a4fbf68f6cc5b87a0ac31b84a8adc4431cffe8394d1c5b1d"
+          "sha256": "17c02adb464dc941be0562981a1da27bfc69cbd744d3faede2cda3d665e4a42d"
         },
         {
           "path": "main/scanners/scan.py",
@@ -4677,7 +4677,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "3a68e0049fa5df487eb42369e93770afc23843d9a66e2fe93c2c4ab97f427799"
+          "sha256": "7ae510ee465fe96296d4fe6a6821c726eb6b765c874a552311622bc0c83154e8"
         },
         {
           "path": "main/scanners/scan.py",
@@ -4739,7 +4739,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "b260f63ed33c9da433de9f816e529af2124937e29fc00bfdc579abc07c118ce4"
+          "sha256": "f94025fa253ce13fd341a809d20b7bde988e55447d43a2d1dc5525cface93a54"
         },
         {
           "path": "main/scanners/scan.py",
@@ -9413,7 +9413,7 @@
       "varies": null,
       "tagline": "A single-asset Brent crude (xyz:BRENTOIL) specialist: enters only when 5m/15m/1h/4h trend all agree AND smart-money (mark/oracle premium) leans the same way, then stacks OI velocity, volume spikes and price cleanliness into a conviction score — sizing leverage to conviction (3/5/7/10x) and letting the DSL ride the news move.",
       "belief_plain": "Trades only Brent crude oil. It waits until every timeframe from 5 minutes to 4 hours is pointing the same way and order flow agrees, then goes in harder when more signals line up — and trails a stop instead of guessing the exit. Oil trades around the clock, weekends included.",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "thesis": "Oil moves on discrete news — OPEC decisions, geopolitics, inventory releases — with sharp 2-5% directional bursts and violent reversals after overshoot. An agent that watches only Brent can read its 4-timeframe structure, order-flow premium, OI and volume far more tightly than a broad scanner, catch the clean move early, and lock profit before the snap-back.",
       "tags": [
         "oil",
@@ -9444,7 +9444,7 @@
       "leverage_max": 10,
       "time_horizon": "swing",
       "cadence_seconds": 180,
-      "min_budget": 15,
+      "min_budget": 10,
       "wallet_count": 1,
       "min_budget_binding_wallet": "main",
       "instance_count": 1,
@@ -9457,7 +9457,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "e8bd137b0631bfdf50a0c692a2ffe3822f74c4a84d1ae682b910ee0dea80a650"
+          "sha256": "66a3ed5046832545e562bfab06eb579bf30748331321c8326c6df4c640027b72"
         },
         {
           "path": "main/scanners/scan.py",
@@ -9469,7 +9469,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "56dd4531bbe9fda0ad723ce4b35651dec09fc25c3283b2802a8de3b8e040962b"
+          "sha256": "056656a7f7b21f91039de3d01cbd67b189e142ce382911610c1311e4bd10f8dc"
         }
       ]
     },

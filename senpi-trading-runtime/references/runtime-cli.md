@@ -18,6 +18,8 @@ it; prefer the commands below by hand.
 
 ## Install
 
+A Senpi box installs and updates the runtime itself: never install it there. Your own OpenClaw host:
+
 ```bash
 openclaw plugins install @senpi-ai/runtime
 ```
