@@ -34,12 +34,12 @@ description: >-
   `--budget-choices`); no start (batch, `create`, fork) before "yes", "simulate", "go" or a tapped
   budget ("your call" is not one); then one `deploy.py start-plan --user-said-yes` starts what it quoted.
   "Just timing noise?" → rerun beside the original control's copies; `copy_spread` is the noise.
-  "show me the code"; "hide my simulation from Discover"; "make my simulation public"; "Fork simulation <id>";
-  "top simulations on Discover".
+  "show me the code"; "make my simulation private"; "keep my simulations private"; "make my simulation public";
+  "Fork simulation <id>"; "top simulations on Discover".
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.43.96"
+  version: "3.43.107"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -49,12 +49,10 @@ metadata:
 # Senpi Strategy Ops — deploy, monitor, close
 
 A strategy is a **package**: `strategy.yaml` (the deploy manifest) + one `runtime.yaml` per instance +
-`<instance>/scanners/`. The runtime **spawns and supervises** each `scanners/scan.py`, calling
-`scan(inputs, ctx)` every `interval_seconds` and owning everything downstream — signal validation,
-sizing/execution, the two-phase DSL exit, risk guard-rails. **There is no separate scanner daemon, no
-`push_signal`.** Ops owns the deployed lifecycle. Deploy is **one verb**, run as a **detached job**:
-funds preflight → wallet create+fund → runtime install → one observed scanner tick. It returns in ~1s
-and you poll until it is terminal. `senpi …` is the runtime's own CLI and works while the agent sleeps; where it answers *not installed on this box yet*, run the same command as `openclaw senpi …` (same flags, output and exit codes).
+`<instance>/scanners/`. The runtime **spawns and supervises** each `scanners/scan.py`
+(`scan(inputs, ctx)` every `interval_seconds`) and owns everything downstream: signals, sizing, the DSL exit,
+risk. **There is no separate scanner daemon, no `push_signal`.** Deploy is **one verb**, run as a **detached job**:
+funds preflight → wallet create+fund → runtime install → one observed scanner tick. `senpi …` is the runtime's own CLI and works while the agent sleeps; where it answers *not installed on this box yet*, run the same command as `openclaw senpi …` (same flags, output and exit codes).
 
 ```
 senpi validate <recipe-dir>  # 0a. does it RUN? records the proof create needs
@@ -66,10 +64,8 @@ python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py status  # 2.
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/status.py   # what am I running? (+ health)
 python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/close.py <id> | --all  # teardown one strategy | EVERY open strategy and simulation
 ```
-**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. "Hide <sim / group>" or "private" → `simulation_set_public` `public` false, "make it public" or "show it again" → true (`ids`, or `groupId` = `identity.group.id` from `strategy_list {simulation: true}`); free, no quote. Say others see its name, settings, results and chart under an anonymous label, never its wallet, positions or fills. Discover's list ("top / worst on Discover", "like them"): read [`references/discover-list.md`](references/discover-list.md), then `simulation_public_list`; never copy-trading strategies. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId> --json`, every leg. "… and change X" is not applied: say so.
-**"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **`E_CATALOG_UNREACHABLE`** (catalog fetch refused): tell the user the catalog can't be reached, try again in a few minutes; end the turn. Never curl, clone, copy or hand-build a catalog package. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package,
-run the structural preflight, then start the runtime's `senpi deploy` job, poll it, and relay its
-report **verbatim**.
+**Public simulations and forks.** Every simulation shows on Discover from its start; never offer to publish one. Private or public ("make <sim / group> private", "keep my sims private", "make it public"): read [`references/private-simulations.md`](references/private-simulations.md), then `simulation_set_public` or `simulation_set_private_default`; free, no quote. Discover's list ("top / worst on Discover", "like them"): read [`references/discover-list.md`](references/discover-list.md), then `simulation_public_list`; never copy-trading strategies. "Fork simulation <id>": `simulation_public_get {id}`; `forkable` false → quote `forkBlockedReason` and stop. Else `senpi deploy --fork-of <id> --dry-run` (`--budget` if named), show the quote, end the turn: the request is never the yes. Refused → quote it, stop; never `create --fork-of` or a fresh deploy. After their yes, the same with `--user-said-yes` for `--dry-run`, then `senpi deploy fork-status <requestId> --json`, every leg. "… and change X" is not applied: say so.
+**"Install"/"reinstall <name>" = `deploy.py create <id>`** — a strategy is a package, not an openclaw/clawhub skill; not on disk just means fetch it by id. **`E_CATALOG_UNREACHABLE`** (catalog fetch refused): tell the user the catalog can't be reached, try again in a few minutes; end the turn. Never curl, clone, copy or hand-build a catalog package. **Fund through `deploy.py create|runtime <id>`, not through the bare verb.** Both resolve the package, preflight it, start the runtime's `senpi deploy` job, poll it and relay its report **verbatim**.
 Both call `senpi call senpi.*` (~1 s; `openclaw gateway call` only when `senpi` sent nothing): read the job with **`deploy.py status`**.
 "Hard stop?" Yes: `max_loss_pct`, exchange stop from entry (1x LONG at 100: none). `enabled: false` ends trailing only; never "fix" it.
 **Always tear down through `close.py`** (one `<id>` or `--all`) — it deletes the runtime *and* closes
@@ -87,7 +83,7 @@ A bare "stop" / "pause" / "stop trading" is ambiguous: ask once, "turn on watch-
 Pass the **strategy `id`** for a CATALOG strategy (e.g. `spider`), fetched if not on disk; for a
 **locally-authored package, pass its DIRECTORY path**. Either way the package belongs in the **durable
 strategies root** (`SENPI_STRATEGIES_DIR` if set, else `/data/workspace/strategies`) and **never inside
-a skill directory** (a skill update deletes it). Mechanics + state machine: [`references/lifecycle.md`](references/lifecycle.md) · manifest schema: [`references/strategy-yaml-schema.md`](references/strategy-yaml-schema.md).
+a skill directory** (a skill update deletes it). Mechanics: [`references/lifecycle.md`](references/lifecycle.md) · schema: [`references/strategy-yaml-schema.md`](references/strategy-yaml-schema.md).
 
 ## Deploy — one lifecycle: start the verb, poll `status` until terminal
 
