@@ -197,7 +197,7 @@ class StartedBatchGuard(_Box):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_BATCH_ALREADY_STARTED]", err)
         self.assertIn("first-1", err)
-        self.assertIn("deploy.py runtime hawk --simulation --request-id first-1", err)
+        self.assertNotIn("--request-id", err)
         self.assertEqual(self._starts(), [])
 
     def test_all_of_them_closed_starts_again_without_again(self):
@@ -291,12 +291,14 @@ class StartedBatchGuard(_Box):
         self.assertIn("did not run", err)
         self.assertEqual(len(self._starts()), 1)
 
-    def test_a_row_the_runtime_lost_is_found_by_the_simulation_ids_a_read_named(self):
+    def test_a_batch_the_runtime_lost_is_found_by_its_batch_id_and_the_version_name(self):
         self._first()
-        self.status_answer = _rows(_row("lev2", simulationId=SIM_A))      # batch-wait names them...
-        self._main("batch-wait", "first-1")
+        self.status_answer = _gw(payload={"requestId": "first-1", "batchId": "batch-17df2e1238274434",
+                                          "rows": [_row("lev2", simulationId=SIM_A)]})
+        self._main("batch-wait", "first-1")                               # batch-wait names the batch...
         self.status_answer = _gw("refused", message="unknown requestId")  # ...then the job record is pruned
-        self.open_rows = _open(SIM_A)
+        self.open_rows = [{"strategyId": SIM_A, "status": "ACTIVE", "strategyMetadata": {"skillName": "hawk-17df2e-1"},
+                           "identity": {"variant": {"label": "lev2"}}}]
         code, _o, err = self._start("second-1")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_BATCH_ALREADY_STARTED]", err)
@@ -407,11 +409,11 @@ class AnyRunningVersionIsGuarded(StartedBatchGuard):
         self.assertIn("again-1", err)
         self.assertNotIn("other-1", err)
 
-    def test_a_parent_batch_names_a_real_command(self):
+    def test_an_interrupted_row_of_a_parent_batch_names_a_real_command(self):
         parent = "simulation-cccccccc-3333-4333-8333-333333333333"
         params = {"requestId": "p-1", "parentId": parent, "dryRun": False, "userSaidYes": True, "variants": VARIANTS}
         self._main("call", START, "--params", json.dumps(params))
-        self.status_answer = _rows(_row("lev2", simulationId=SIM_A))
+        self.status_answer = _rows(_row("lev2", "interrupted", simulationId=SIM_A))
         self.open_rows = _open(SIM_A)
         _c, _o, err = self._main("call", START, "--params", json.dumps({**params, "requestId": "p-2"}))
         self.assertIn(f"deploy.py runtime {parent} --simulation --request-id p-1", err)
@@ -526,6 +528,101 @@ class TheAutoBaselineRowIsNotAVersion(StartedBatchGuard):
         self.open_rows = _open(SIM_A)
         self._start("second-1", [VARIANTS[1]])
         self.assertEqual([p["requestId"] for m, p in self.calls if m == STATUS], ["old-2"])
+
+
+TWO_BOOK = [{"label": lbl, "settings": {"scanner.interval_seconds": s}}
+            for lbl, s in (("Scan-120s", 120), ("Scan-600s", 600), ("DailyLoss-6", 6), ("Drawdown-10", 10))]
+TWO_BOOK_BATCH = "batch-7d1e2fa9c0b14e55"
+
+
+def _two_book_rows(running):
+    """batchStatus of a two-book batch: one row per book, labelled `<version>:<book>`; the versions in
+    `running` started, the rest refused for room."""
+    rows = []
+    for v in TWO_BOOK:
+        for leg in ("breakout", "catalyst"):
+            on = v["label"] in running
+            rows.append({"label": f"{v['label']}:{leg}", "row": v["label"], "leg": leg,
+                         "status": "started" if on else "BOX_UPGRADE",
+                         **({"phase": "live", "simulationId": f"simulation-{v['label'].lower()}-{leg}"} if on
+                            else {"detail": "did not start, no room on the box"})})
+    return _gw(payload={"requestId": "first-1", "batchId": TWO_BOOK_BATCH, "rows": rows})
+
+
+def _sim(version, leg, status="ACTIVE", tag=TWO_BOOK_BATCH[6:12], n=1):
+    return {"strategyId": f"simulation-{version.lower()}-{leg}", "status": status,
+            "strategyMetadata": {"skillName": f"caracal-{tag}-{n}"},
+            "identity": {"group": {"name": "caracal"}, "variant": {"label": f"{version}:{leg}"}}}
+
+
+class TwoBookBatchRoomRefusal(_Box):
+    """M421805: a two-book batch where the box had room for one version. The versions refused for room never
+    ran, so a new plan of them starts; a version that runs is still refused, whatever its row position."""
+
+    _start = StartedBatchGuard._start
+
+    def _first_two_book(self, running):
+        code, _o, err = self._start("first-1", TWO_BOOK, strategy="caracal")
+        self.assertEqual(code, 0, err)
+        self.calls.clear()
+        self.status_answer = _two_book_rows(running)
+        self.open_rows = [_sim(v, leg) for v in running for leg in ("breakout", "catalyst")]
+
+    def test_the_versions_refused_for_room_start_in_a_new_batch(self):
+        self._first_two_book({"Scan-120s"})
+        code, _o, err = self._start("second-1", TWO_BOOK[1:], strategy="caracal")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("E_BATCH_ALREADY_STARTED", err)
+        self.assertEqual(len(self._starts()), 1)
+
+    def test_a_running_version_is_refused_whatever_its_row_position(self):
+        self._first_two_book({"DailyLoss-6"})
+        code, _o, err = self._start("second-1", [TWO_BOOK[2]], strategy="caracal")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertIn("on this box: DailyLoss-6.", err)
+        self.assertEqual(self._starts(), [])
+
+    def test_only_the_running_version_of_a_mixed_ask_is_named(self):
+        self._first_two_book({"Scan-120s"})
+        code, _o, err = self._start("second-1", TWO_BOOK[:2], strategy="caracal")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertIn("on this box: Scan-120s.", err)
+        self.assertNotIn("Scan-600s", err)
+
+    def test_the_refusal_of_a_running_version_does_not_send_the_agent_to_the_batch_resend(self):
+        self._first_two_book({"DailyLoss-6"})
+        _code, _o, err = self._start("second-1", [TWO_BOOK[2]], strategy="caracal")
+        self.assertNotIn("--request-id", err)
+        self.assertNotIn("restart only through the same batch", err)
+
+    def test_a_version_still_starting_is_refused(self):
+        self._first_two_book(set())
+        rows = self.status_answer["payload"]["rows"]
+        rows[4:6] = [{**r, "status": "started", "phase": "deploying"} for r in rows[4:6]]
+        code, _o, err = self._start("second-1", [TWO_BOOK[2]], strategy="caracal")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"], err)
+        self.assertIn("DailyLoss-6", err)
+
+    def test_a_pruned_batch_is_read_from_the_users_simulations_by_version_name(self):
+        self._first_two_book({"DailyLoss-6"})
+        self._main("batch-wait", "first-1")
+        self.status_answer = _gw("refused", message="unknown requestId")
+        for ask, refused in ((TWO_BOOK[2], True), (TWO_BOOK[1], False)):
+            self.calls.clear()
+            code, _o, err = self._start(f"second-{ask['label']}", [ask], strategy="caracal")
+            self.assertEqual(code == deploy.EXIT_CODES["refused"], refused, (ask["label"], err))
+
+    def test_the_same_version_name_in_another_batch_is_not_this_one(self):
+        self._first_two_book(set())
+        self.open_rows = [_sim("DailyLoss-6", "breakout", tag="aaaaaa")]
+        code, _o, err = self._start("second-1", [TWO_BOOK[2]], strategy="caracal")
+        self.assertEqual(code, 0, err)
+
+    def test_a_closed_simulation_of_the_version_does_not_count(self):
+        self._first_two_book(set())
+        self.open_rows = [_sim("DailyLoss-6", leg, status="CLOSED") for leg in ("breakout", "catalyst")]
+        code, _o, err = self._start("second-1", [TWO_BOOK[2]], strategy="caracal")
+        self.assertEqual(code, 0, err)
 
 
 class SkillTextCarriesTheRule(unittest.TestCase):
