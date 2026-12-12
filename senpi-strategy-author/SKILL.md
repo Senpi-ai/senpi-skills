@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.30.1"
+  version: "3.32.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -248,6 +248,7 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
    **floor ROE = the best ROE the trade ever reached × `lock_hw_pct` ÷ 100**, at the highest tier whose
    `trigger_pct` has been passed. Lead with the downside floor, climb, then give the preset's clocks, if
    any, by what they do (a timeout closes whatever is still open when it runs out, winner or not).
+   A ladder in R (`trigger_r`/`lock_r`, 1R = `max_loss_pct`) previews the same way: see the R section of the reference below.
    Template, worked example and the wording for each mismatch: [`references/explaining-the-exit.md`](references/explaining-the-exit.md).
    **Sanity-check the ladder first and say so when it doesn't fit** — never silently build what the user
    can't get; offer a concrete alternative, not a warning: **first rung above ~40% ROE** (most trades never

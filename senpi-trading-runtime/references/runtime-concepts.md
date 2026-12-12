@@ -299,7 +299,8 @@ Telegram notification (if dsl_lifecycle enabled)
 | `consecutive_breaches_required` | Consecutive ticks below the Phase 1 floor before exit. |
 | `max_loss_pct` | Hard absolute floor — never lose more than this ROE% from entry. Positive number. |
 | `trigger_pct` (tier) | ROE% that activates this tier and enters Phase 2. Strictly ascending across tiers. |
-| `lock_hw_pct` (tier) | % of peak high-water ROE to protect as the Phase 2 trailing floor. Higher = tighter. Keep the same or higher across tiers. |
+| `lock_hw_pct` (tier) | % of peak high-water ROE to protect as the Phase 2 trailing floor. |
+| `trigger_r`, `lock_r` | Tier in R, 1R = `max_loss_pct` (runtime-yaml.md). |
 | `hard_timeout` | Max minutes since open before the position is closed, whatever its phase. |
 | `weak_peak_cut` | Exits faded positions whose peak never reached `min_value` ROE. |
 | `dead_weight_cut` | Exits positions held continuously non-positive past the interval. |
