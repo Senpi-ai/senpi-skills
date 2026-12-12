@@ -4509,19 +4509,17 @@ def _note_batch_started(key, rows_by_rid, stops=()):
         path.parent.mkdir(parents=True, exist_ok=True)
         kept = {s["rep"]["id"]: s for s in old.get("stops", []) if isinstance(s, dict) and s.get("rep")}
         path.write_text(json.dumps({"strategy": key, "batches": {**old.get("batches", {}), **mine},
-                                    "at": time.time(), "rowSims": old.get("rowSims", {}),
-                                    "batchIds": old.get("batchIds", {}), "running": old.get("running", []),
+                                    "at": time.time(), "batchIds": old.get("batchIds", {}),
+                                    "running": old.get("running", []),
                                     "stops": list({**{s["rep"]["id"]: s for s in stops}, **kept}.values())}))
     except OSError:
         pass
 
 
 def _remember_simulation_ids(request_id, rows, batch_id=None):
-    """Adds what a read of batch `request_id` named, row by row (simulation ids, the batch id), to the
+    """Adds what a read of batch `request_id` named (the design row's simulation ids, the batch id) to the
     record of the batch it belongs to."""
-    found = {f"{request_id}:{n}": r["simulationId"] for n, r in enumerate(rows, start=1)
-             if isinstance(r, dict) and isinstance(r.get("simulationId"), str) and r["simulationId"]}
-    if not found and not batch_id:
+    if not batch_id and not any(isinstance(r, dict) and r.get("simulationId") for r in rows):
         return
     try:
         paths = list(_batch_records_dir().glob(f"{BATCH_RECORD_PREFIX}*.json"))
@@ -4538,7 +4536,6 @@ def _remember_simulation_ids(request_id, rows, batch_id=None):
                               and (r.get("row") or r.get("label")) in labels]
                     if design:
                         _remember_design_ids(rec.get("strategy"), design)
-                rec["rowSims"] = {**rec.get("rowSims", {}), **found}
                 if isinstance(batch_id, str) and batch_id:
                     rec["batchIds"] = {**rec.get("batchIds", {}), request_id: batch_id}
                 path.write_text(json.dumps(rec))
@@ -4546,29 +4543,49 @@ def _remember_simulation_ids(request_id, rows, batch_id=None):
             continue
 
 
-def _open_labels(rec, wanted, open_rows):
-    """The labels of the recorded rows whose hash is in `wanted` (never the auto baseline row) and whose
-    simulation is open, by the matcher batch-wait uses (the row's simulation id, else the variant name
-    `-<tag>-<row number>`). A batch whose read failed or has no such row is tied through the simulation id and
-    batch id remembered for that row; a row tied to nothing is not counted."""
-    labels = []
+def _version(label):
+    return str(label or "").strip().lower()
+
+
+def _sim_batch_tag(o):
+    """The batch tag in a simulation's variant name `<strategy prefix>-<batchId[6:12]>-<row number>`."""
+    m = re.search(r"-([0-9a-f]{6})-\d+$", str(_cli.strategy_skill_declared(o) or "").lower())
+    return m.group(1) if m else None
+
+
+def _sim_of_version(o, version):
+    """Whether this simulation is a book of `version`: its variant label is `<version>` (one book) or
+    `<version>:<book>`."""
+    s = _cli.strategy_obj(o)
+    label = _version(_cli.dig(_cli.dig(_cli.dig(s, "identity"), "variant"), "label") or _cli.dig(s, "variantLabel"))
+    return label == version or label.startswith(version + ":")
+
+
+def _running_versions(rec, wanted, open_rows):
+    """`{label: interrupted}` of the recorded versions whose hash is in `wanted` (never the auto baseline row)
+    that run now, matched by version name, never by row position (a batch has one row per book). A version
+    runs when a runtime row of it is still starting or its simulation is open, or when one of the user's open
+    simulations of this batch carries its name. A batch whose read failed is tied through the batch id a
+    read of it remembered; a version tied to nothing is not counted."""
+    found = {}
     for rid, rows in rec["batches"].items():
-        if not any(x["hash"] in wanted and not x.get("auto") for x in rows):
+        labels = {_version(x["label"]): x["label"] for x in rows if x["hash"] in wanted and not x.get("auto")}
+        if not labels:
             continue
         r = _gw("senpi.simulations.batchStatus", {"requestId": rid}, _cli.READ_RPC_MS, _cli.READ_WALL_S)
         read = (r["payload"].get("rows") if r["kind"] == "ok" and isinstance(r["payload"], dict) else None)
         batch_id = (r["payload"].get("batchId") if read is not None else None) or (rec.get("batchIds") or {}).get(rid)
-        for n, row in enumerate(rows, start=1):
-            if row["hash"] not in wanted or row.get("auto"):
+        for n, row in enumerate(read if isinstance(read, list) else [], start=1):
+            v = _version(row.get("row") or row.get("label")) if isinstance(row, dict) else None
+            if v not in labels or (row.get("status") != "started" and not _row_interrupted(row)):
                 continue
-            got = read[n - 1] if isinstance(read, list) and n - 1 < len(read) and isinstance(read[n - 1], dict) \
-                else None
-            if got is None:
-                sid = (rec.get("rowSims") or {}).get(f"{rid}:{n}")
-                got = {"simulationId": sid} if sid else {}
-            if _row_runs(got, n, batch_id, open_rows):
-                labels.append(row["label"])
-    return labels
+            if row.get("phase") in BATCH_STARTING or _row_runs(row, n, batch_id, open_rows):
+                found[labels[v]] = found.get(labels[v], False) or _row_interrupted(row)
+        tag = batch_id[6:12].lower() if isinstance(batch_id, str) and len(batch_id) >= 12 else None
+        for v, label in labels.items():
+            if tag and any(_is_open(o) and _sim_batch_tag(o) == tag and _sim_of_version(o, v) for o in open_rows):
+                found.setdefault(label, False)
+    return found
 
 
 def _started_batch_guard(key, rows, request_ids=(), again=False):
@@ -4591,22 +4608,24 @@ def _started_batch_guard(key, rows, request_ids=(), again=False):
         print("note: the user's open simulations could not be read, so the check for versions already started "
               "did not run and this start goes on.", file=sys.stderr)
         return None
-    labels, rids = [], []
+    found, rids = {}, []
     for _p, rec in records:
-        found = _open_labels(rec, mine, open_rows)
-        if found:
-            labels += found
+        runs = _running_versions(rec, mine, open_rows)
+        if runs:
+            for label, interrupted in runs.items():
+                found[label] = found.get(label, False) or interrupted
             rids += list(rec["batches"])
-    if not labels:
+    if not found:
         return None
     rids = list(dict.fromkeys(rids))
     package = key[len("parent:"):] if key.startswith("parent:") else key
+    restart = (f"A row of it was reported interrupted: read `deploy.py batch-wait {rids[-1]}` and restart only "
+               f"what is not running, through the same batch: `deploy.py runtime {package} --simulation "
+               f"--request-id {rids[-1]}`. " if any(found.values()) else "")
     print(f"[E_BATCH_ALREADY_STARTED] Nothing was started: these versions of {key} are already running from "
-          f"batch {', '.join(rids)} on this box: {', '.join(dict.fromkeys(map(str, labels)))}.\n"
-          f"  Next: if a row of it was reported interrupted, read `deploy.py batch-wait {rids[-1]}`; restart "
-          f"only through the same batch: `deploy.py runtime {package} --simulation --request-id {rids[-1]}`. "
-          f"Never start a new plan or batch for versions of a batch that was already started. Only if the user "
-          f"explicitly asks to run the same versions again alongside the running ones, re-run this with "
+          f"batch {', '.join(rids)} on this box: {', '.join(map(str, found))}.\n"
+          f"  Next: {restart}Leave out the versions named here: plan again with only the others, if any. "
+          f"Only if the user explicitly asks to run the same versions again alongside the running ones, re-run this with "
           f"--again.", file=sys.stderr)
     return EXIT_CODES["refused"]
 

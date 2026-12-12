@@ -197,7 +197,7 @@ class StartedBatchGuard(_Box):
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_BATCH_ALREADY_STARTED]", err)
         self.assertIn("first-1", err)
-        self.assertIn("deploy.py runtime hawk --simulation --request-id first-1", err)
+        self.assertNotIn("--request-id", err)
         self.assertEqual(self._starts(), [])
 
     def test_all_of_them_closed_starts_again_without_again(self):
@@ -291,12 +291,14 @@ class StartedBatchGuard(_Box):
         self.assertIn("did not run", err)
         self.assertEqual(len(self._starts()), 1)
 
-    def test_a_row_the_runtime_lost_is_found_by_the_simulation_ids_a_read_named(self):
+    def test_a_batch_the_runtime_lost_is_found_by_its_batch_id_and_the_version_name(self):
         self._first()
-        self.status_answer = _rows(_row("lev2", simulationId=SIM_A))      # batch-wait names them...
-        self._main("batch-wait", "first-1")
+        self.status_answer = _gw(payload={"requestId": "first-1", "batchId": "batch-17df2e1238274434",
+                                          "rows": [_row("lev2", simulationId=SIM_A)]})
+        self._main("batch-wait", "first-1")                               # batch-wait names the batch...
         self.status_answer = _gw("refused", message="unknown requestId")  # ...then the job record is pruned
-        self.open_rows = _open(SIM_A)
+        self.open_rows = [{"strategyId": SIM_A, "status": "ACTIVE", "strategyMetadata": {"skillName": "hawk-17df2e-1"},
+                           "identity": {"variant": {"label": "lev2"}}}]
         code, _o, err = self._start("second-1")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
         self.assertIn("[E_BATCH_ALREADY_STARTED]", err)
@@ -407,11 +409,11 @@ class AnyRunningVersionIsGuarded(StartedBatchGuard):
         self.assertIn("again-1", err)
         self.assertNotIn("other-1", err)
 
-    def test_a_parent_batch_names_a_real_command(self):
+    def test_an_interrupted_row_of_a_parent_batch_names_a_real_command(self):
         parent = "simulation-cccccccc-3333-4333-8333-333333333333"
         params = {"requestId": "p-1", "parentId": parent, "dryRun": False, "userSaidYes": True, "variants": VARIANTS}
         self._main("call", START, "--params", json.dumps(params))
-        self.status_answer = _rows(_row("lev2", simulationId=SIM_A))
+        self.status_answer = _rows(_row("lev2", "interrupted", simulationId=SIM_A))
         self.open_rows = _open(SIM_A)
         _c, _o, err = self._main("call", START, "--params", json.dumps({**params, "requestId": "p-2"}))
         self.assertIn(f"deploy.py runtime {parent} --simulation --request-id p-1", err)
@@ -553,9 +555,11 @@ def _sim(version, leg, status="ACTIVE", tag=TWO_BOOK_BATCH[6:12], n=1):
             "identity": {"group": {"name": "caracal"}, "variant": {"label": f"{version}:{leg}"}}}
 
 
-class TwoBookBatchRoomRefusal(StartedBatchGuard):
+class TwoBookBatchRoomRefusal(_Box):
     """M421805: a two-book batch where the box had room for one version. The versions refused for room never
     ran, so a new plan of them starts; a version that runs is still refused, whatever its row position."""
+
+    _start = StartedBatchGuard._start
 
     def _first_two_book(self, running):
         code, _o, err = self._start("first-1", TWO_BOOK, strategy="caracal")
