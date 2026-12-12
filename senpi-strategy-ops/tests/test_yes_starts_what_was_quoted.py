@@ -94,12 +94,13 @@ class Rig(unittest.TestCase):
         deploy.start_request_ids_supported = lambda log, as_json=False: True
         deploy._sleep = lambda s: None
         self.chats = None
+        self.capabilities = {"simulationYesGate": True, "simulationBatchPackageDir": True}
 
         def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             params = dict(params or {})
             self.calls.append((method, params))
             if method == HEALTH:
-                return _answer("ok", {"deploy": {"capabilities": {"simulationYesGate": True, "simulationBatchPackageDir": True}}})
+                return _answer("ok", {"deploy": {"capabilities": self.capabilities}})
             if method == START and params.get("dryRun") is True:
                 return _answer("ok", {"dryRun": True, "budgetUsd": params.get("budget"), "creditsPerHour": 20,
                                       "creditsPerDay": 480, "creditsPerHourAfter": 20})
@@ -269,13 +270,75 @@ class TheDesignRowIsTheUsersStandard(Rig):
         self.assertIn("2. lev10", out)
         self.assertIn("All 2:", out)
 
-    def test_two_design_rows_are_refused(self):
+    def test_further_design_rows_are_identical_copies_quoted_and_started_in_order(self):
+        out = self._plan("hawk", "--budget", "500", "--design", "d", "--trades", "t",
+                         "--variant", "Control|-|as it is", "--variant", "Control-copy-2|-|noise",
+                         "--variant", "Control-copy-3|-|noise")
+        self.assertIn("3 versions: Control, the strategy as it is, plus 2 identical copies of it.", out)
+        self.assertIn("1. Control (as designed)", out)
+        self.assertIn("2. Control-copy-2: identical copy of Control, measures run-to-run noise · trades t · $500", out)
+        self.assertIn("3. Control-copy-3: identical copy of Control, measures run-to-run noise", out)
+        self.assertNotIn("()", out)
+        self.assertIn("All 3: 60 credits an hour", out)
+        code, _out, err = self._main("start-plan", "hawk", "--budget", "500", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        [start] = self._starts()
+        self.assertEqual([(v["label"], v["settings"]) for v in start["variants"]],
+                         [("Control", {}), ("Control-copy-2", {}), ("Control-copy-3", {})])
+
+    def test_copies_beside_variations_are_counted_apart_and_started_where_written(self):
+        out = self._plan("hawk", "--budget", "500", "--design", "d", "--trades", "t",
+                         "--variant", "Control|-|as it is", "--variant", "lev10|strategy.default_leverage=10|more",
+                         "--variant", "Control-copy-2|-|noise", "--variant", "Control-copy-3|-|noise")
+        self.assertIn("4 versions: 1 variation and 2 identical copies of Control, plus Control, the strategy as "
+                      "it is.", out)
+        self.assertIn("All 4:", out)
+        code, _out, err = self._main("start-plan", "hawk", "--budget", "500", "--user-said-yes")
+        self.assertEqual(code, 0, err)
+        [start] = self._starts()
+        self.assertEqual([(v["label"], v["settings"]) for v in start["variants"]],
+                         [("Control", {}), ("lev10", {"strategy.default_leverage": 10}),
+                          ("Control-copy-2", {}), ("Control-copy-3", {})])
+
+    def test_a_control_with_settings_is_refused_and_points_at_the_copy_row(self):
         code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
-                                     "--variant", "Standard|-|as it is", "--variant", "base|-|as it is",
+                                     "--variant", "Control|strategy.default_leverage=3|as it is",
                                      "--variant", "lev10|strategy.default_leverage=10|more")
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertIn("one design row", err)
+        self.assertIn("'Control|-|the strategy as it is'", err)
+        self.assertIn("'Control-copy-2|-|identical copy'", err)
         self.assertEqual(self.calls, [])
+
+    def test_a_copy_without_its_control_is_refused(self):
+        # Review on #1277: rows picked after a shortfall must keep the control beside its copies.
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", "Control-copy-2|-|noise", "--variant", "Control-copy-3|-|noise")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("a copy starts only beside its control", err)
+        self.assertIn("'Control|-|the strategy as it is'", err)
+        self.assertEqual(self._starts(), [])
+
+    def test_a_further_design_row_is_labelled_as_a_copy_of_the_control(self):
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", "Control|-|as it is", "--variant", "Control-copy-2|-|noise",
+                                     "--variant", "again|-|noise")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("'Control-copy-3|-|identical copy'", err)
+
+    def test_a_long_control_label_gets_no_copy_label_over_40_characters(self):
+        long = "C" * 40
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", f"{long}|strategy.default_leverage=5|as it is")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertNotIn(f"{long}-copy-2", err)
+        self.assertIn("needs a control label of 33 characters or fewer", err)
+
+    def test_a_copy_cannot_replace_a_running_simulation(self):
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t", "--replaces", PARENT,
+                                     "--variant", "Control|-|as it is", "--variant", "Control-copy-2|-|noise")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("never replacements", err)
+        self.assertEqual(self._starts(), [])
 
     def test_a_setting_at_the_designs_value_points_at_the_design_row_not_another_change(self):
         pkg = _write_pkg(self.root, "hawk", leverage=5)
@@ -286,6 +349,23 @@ class TheDesignRowIsTheUsersStandard(Rig):
         self.assertIn("Standard-5x|-|the strategy as it is", err)
         self.assertIn("never change another setting", err)
         self.assertNotIn("vary it to something else", err)
+
+    def test_a_setting_at_the_designs_value_beside_a_design_row_points_at_its_copy(self):
+        pkg = _write_pkg(self.root, "hawk", leverage=5)
+        code, _out, err = self._main("plan", str(pkg), "--design", "d", "--trades", "t",
+                                     "--variant", "Control|-|as it is",
+                                     "--variant", "again|strategy.default_leverage=5|a second control")
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertIn("'Control-copy-2|-|identical copy' as one more row", err)
+        self.assertIn("never set a key to the design's own value to make a copy", err)
+
+    def test_start_after_is_an_unknown_argument_and_nothing_is_quoted(self):
+        code, _out, err = self._main("plan", "hawk", "--design", "d", "--trades", "t",
+                                     "--variant", "Control|-|as it is", "--variant", "Control-copy-2|-|noise",
+                                     "--start-after", "Control-copy-2=15m")
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments: --start-after", err)
+        self.assertEqual([p for m, p in self.calls if m == BATCH], [])
 
 
 class AFork(unittest.TestCase):

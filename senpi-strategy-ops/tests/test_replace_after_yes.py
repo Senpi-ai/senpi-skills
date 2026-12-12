@@ -210,6 +210,23 @@ class StartPlanStopsTheOldOneAfterTheNewOneRuns(Rig):
         self.assertIn("The new simulation is running, and hawk (Aggressive-10x) is still running", text)
         self.assertIn(f"close.py --strategy-id {OLD} --simulation", text)
 
+    def test_a_start_killed_before_its_replacement_was_noted_stops_it_on_the_rerun(self):
+        self._plan()
+        orig = deploy._note_batch_started
+
+        def killed(*a, **kw):
+            raise KeyboardInterrupt
+        deploy._note_batch_started = killed
+        self.addCleanup(setattr, deploy, "_note_batch_started", orig)
+        with self.assertRaises(KeyboardInterrupt):
+            self._start()
+        self.assertEqual(self._closes(), [])
+        deploy._note_batch_started = orig
+        code, out, err = self._start()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len([e for e in self.events if e[0] == BATCH and not e[1].get("dryRun")]), 1)
+        self.assertEqual(self._closes(), [OLD])
+
 
 class ALocalPackageReplacement(Rig):
     def setUp(self):
