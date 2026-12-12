@@ -556,7 +556,7 @@ def _sim(version, leg, status="ACTIVE", tag=TWO_BOOK_BATCH[6:12], n=1):
 
 
 class TwoBookBatchRoomRefusal(_Box):
-    """M421805: a two-book batch where the box had room for one version. The versions refused for room never
+    """A two-book batch where the box had room for one version. The versions refused for room never
     ran, so a new plan of them starts; a version that runs is still refused, whatever its row position."""
 
     _start = StartedBatchGuard._start
