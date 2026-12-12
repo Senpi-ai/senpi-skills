@@ -20,7 +20,9 @@ max_loss_pct = (1 - stop_price / entry_price) × leverage × 100     # LONG
 max_loss_pct = (stop_price / entry_price - 1) × leverage × 100     # SHORT
 ```
 
-A structural level that moves per signal cannot be expressed this way at all — the preset is per instance,
-not per entry. Size the preset to the widest stop the thesis tolerates and say so to the user, rather than
-emitting a per-signal level that will not be honoured. Keep the level in `data{}` afterwards if you want it
-in the audit trail; never as the mechanism.
+The stop distance is per instance (`max_loss_pct`), not per entry, and a per-signal level is never honoured.
+For a structural level that moves per signal, size `max_loss_pct` to the widest stop the thesis tolerates and
+say so to the user. Then write the exits in R (`trigger_r` / `lock_r`, 1R = `max_loss_pct` ROE) so the ladder
+follows that stop when `max_loss_pct` or the leverage changes
+([`tiers-in-r.md`](tiers-in-r.md)). Keep the level in `data{}` afterwards
+if you want it in the audit trail; never as the mechanism.
