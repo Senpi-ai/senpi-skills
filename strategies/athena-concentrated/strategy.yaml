@@ -8,7 +8,7 @@
 # describes. Running copies are untouched; it stays in the repo and tested.
 schema_version: 1
 id: athena-concentrated
-version: "2.1.0"
+version: "2.1.1"
 catalog:
   varies: athena          # a VARIANT of this template — never outrank it
   name: Athena Concentrated — two large phalanx bets
@@ -33,6 +33,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
+  leverage_ceiling: 5  # _MAX_LEVERAGE in aegis/scanners/scan.py (4 in phalanx/scanners/scan.py) holds every signal at 5x or less; a simulation variant above it is refused
   max_slots: 6
   assets: []
   status: blocked            # ⚠️ retired 2026-11-20 — Athena 2.0.0 is built on it, see the header

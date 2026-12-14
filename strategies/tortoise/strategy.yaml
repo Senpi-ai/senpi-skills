@@ -8,7 +8,7 @@
 schema_version: 1
 
 id: tortoise
-version: "2.0.0"
+version: "2.0.1"
 
 catalog:
   name: "Tortoise — Scheduled Buyer"
@@ -25,6 +25,7 @@ catalog:
   risk_level: conservative
   tier: starter
   leverage_max: 2
+  leverage_ceiling: 2  # _MAX_LEVERAGE in main/scanners/scan.py holds every signal at 2x or less; a simulation variant above it is refused
   max_slots: 3
   assets: ["BTC", "ETH", "SOL"]
   tags: [btc, eth, sol, multi-asset, scheduled-buyer, time-trigger, always-long, one-position-per-asset, re-entry, wide-stop, dsl-only, onboarding]

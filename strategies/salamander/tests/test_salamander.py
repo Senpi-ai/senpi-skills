@@ -140,7 +140,7 @@ def test_sizing_leverage_rails_cadence_and_version():
     assert rails["max_entries_per_day"] > RUNTIME["strategy"]["slots"]
     assert rails["drawdown_reset_on_day_rollover"] is False
     assert SIGNALS["timeout_seconds"] < SIGNALS["interval_seconds"]
-    assert MANIFEST["version"] == "1.3.0"
+    assert MANIFEST["version"] == "1.3.1"
 
 
 def test_the_card_and_the_runtime_quote_the_shipped_stop():

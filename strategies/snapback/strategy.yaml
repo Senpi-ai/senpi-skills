@@ -13,7 +13,7 @@
 schema_version: 1
 
 id: snapback
-version: "1.0.0"
+version: "1.0.1"
 
 catalog:
   name: "Snapback — Volatility-Regime Fade"
@@ -31,6 +31,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 2
+  leverage_ceiling: 20  # _cap in main/scanners/scan.py holds every signal at 20x or less; a simulation variant above it is refused
   max_slots: 4
   min_budget_floor: 75      # each trade is 16.67% of the FREE balance, so the 4th of 4 positions gets
                             # 16.67% x (1 - 16.67%)^3 = 9.6% of the account, 19.3% notional at 2x: it clears
