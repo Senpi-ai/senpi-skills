@@ -6,9 +6,11 @@ the sign of the stretch is the direction. A held name gets one more clip (an add
 daily close is a further addStepPct against the position AND the position is under water, up to
 maxAddsPerAsset. The add is an `intent: "add"` signal, which the recipe opts into with
 risk.position_scaling: the runtime adds to the held position at its own leverage, as a MARKET
-order, sized addMarginMultiple x the position's cost basis at its first add (1.0 = the entry clip
-again), and the DSL keeps the position, moving its max-loss floor to the new average entry. That is
-the modelled vault's "harvest over average cost". NEVER closes: the DSL owns every exit, every hour
+order, and the DSL keeps the position, moving its max-loss floor to the new average entry. That is
+the modelled vault's "harvest over average cost". Every add is one more ENTRY CLIP as the entry
+asked for it (see _add_size): the runtime sizes an add off the position's cost basis at its first
+add, so the scanner sends the multiple of that basis that buys the clip, and the ladder stops at
+three clips' worth whatever the entry filled at. NEVER closes: the DSL owns every exit, every hour
 of the day. Read-only, single-pass. marginPct is a PERCENT in (0,100] of withdrawable.
 
 THE DAILY CLOCK: the scanner ticks every few minutes but acts on a name at most once per closed
@@ -37,6 +39,16 @@ import scoring
 # minutes (an add of unknown outcome blocks the asset that long), so a book that has not grown after
 # this many seconds will not.
 PENDING_ADD_SECONDS = 900
+
+# The runtime refuses an add inside risk.position_scaling.min_seconds_between_adds of the last one
+# (the scanner's minSecondsBetweenAdds). The scanner waits that out, plus this margin for the moments
+# between sending an add and the runtime placing it, instead of spending a bar on a refusal.
+ADD_SPACING_MARGIN_SECONDS = 300
+
+# The ladder is (1 + addMarginMultiple x maxAddsPerAsset) entry clips. A clip's cost basis lands a
+# little off what was asked (the fill price is not the price it was sized at); this much over the full
+# ladder is still the ladder, and a fourth clip's worth is not.
+LADDER_SLACK = 0.10
 
 # Scanner state layout. 2.x counted an add when it was EMITTED, and no add ever executed under 2.x:
 # the runtime skipped every one (the signals carried no intent). Its counts and rungs are dropped.
@@ -71,7 +83,7 @@ def _account(ctx, default_lev):
     basis (size x entry / leverage) is read off the position every tick rather than tallied from
     what this scanner emitted. A tally cannot see a signal that never filled, nor one that filled
     twice, and FEE_OPTIMIZED_LIMIT does occasionally double-fill — on a book that adds into losers,
-    the per-name cap is what bounds that, so it has to look at the book. Cost basis, not
+    the ladder and the per-name cap are what bound that (see _add_size), so they look at the book. Cost basis, not
     marginUsed: marginUsed is marked to market (and on an isolated position carries the unrealised
     PnL), so it shrinks as a loss deepens, which is exactly where this book adds. Cost basis is also
     what the runtime caps an add with (risk.position_scaling.max_asset_margin_pct) and sizes it off.
@@ -202,6 +214,32 @@ def derive_universe(instruments, oi_floor, max_names):
     return [n for n, _ in (out[:max_names] if max_names > 0 else out)]
 
 
+def _add_size(rec, basis_pct, account_value, add_mult, mgn):
+    """The next add of a held position, priced as the runtime will price it, or None if it cannot be.
+
+    The runtime sizes an add at addMarginMultiple x `base`: the position's cost basis when its FIRST
+    add was sized, frozen from then on. What the ladder adds is one entry clip as the entry ASKED for
+    it (`clip`, stored at the open). The two differ when the entry did not fill as asked, and a
+    FEE_OPTIMIZED_LIMIT double fill doubles `base`, so the multiple sent is the one that buys `clip`.
+    With no record of the clip (a fresh state over a held book, or a position carried over from 2.x),
+    no entry was ever asked for at more than marginPct of the account, so no add is sized above that.
+    With no record of `base` after an add, the cost basis is split evenly over the clips it holds."""
+    if account_value <= 0:
+        return None
+    adds = int(rec.get("adds", 0))
+    basis = basis_pct / 100.0 * account_value
+    base = scoring._f(rec.get("base")) or basis / (1.0 + add_mult * adds)
+    clip = scoring._f(rec.get("clip")) or min(base, mgn / 100.0 * account_value)
+    if base <= 0 or clip <= 0:
+        return None
+    mult = round(add_mult * clip / base, 6)
+    if not 0 < mult <= 64:
+        return None                       # outside the envelope's range: a dust fill is not scaled
+    usd = mult * base
+    return {"usd": usd, "pct": usd / account_value * 100.0, "mult": mult, "base": base, "clip": clip,
+            "basis": basis}
+
+
 def _closed_candles(ctx, name, interval):
     """The CLOSED bars for `name`, oldest first: the MCP's last row is the bar in progress and is dropped."""
     md = _read(ctx, "market_get_asset_data", {
@@ -232,6 +270,7 @@ def scan(inputs, ctx):
     max_adds = int(scoring._f(inputs.get("maxAddsPerAsset"), 1))
     add_step = scoring._f(inputs.get("addStepPct"), 3.0) / 100.0
     add_mult = scoring._f(inputs.get("addMarginMultiple"), 1.0)
+    add_wait = scoring._f(inputs.get("minSecondsBetweenAdds"), 43200.0) + ADD_SPACING_MARGIN_SECONDS
     cap_mgn = scoring._f(inputs.get("maxMarginPctPerAsset"), 3.0)
     min_notional = scoring._f(inputs.get("venueMinNotionalUsd"), 12.0)
     headroom = scoring._f(inputs.get("freeMarginHeadroom"), 0.9)
@@ -239,7 +278,7 @@ def scan(inputs, ctx):
 
     st = (ctx.state.last() or {}) if ctx.state else {}
     acted = dict(st.get("acted", {}) or {})       # bare -> key of the closed bar already acted on
-    entries = dict(st.get("entries", {}) or {})   # bare -> {px, adds, side, t, filled?, pending?}
+    entries = dict(st.get("entries", {}) or {})   # bare -> {px, adds, side, t, clip?, base?, ta?, filled?, pending?}
     retried = dict(st.get("retried", {}) or {})   # bare -> bar key whose unfilled emit was retried
     if st and st.get("v") != STATE_VERSION:       # see STATE_VERSION: those adds never happened
         entries = {b: {k: x for k, x in r.items() if k not in ("adds", "px")}
@@ -289,7 +328,8 @@ def scan(inputs, ctx):
             if pend:
                 if held[bare][3] > scoring._f(pend.get("sz")) * 1.001:
                     rec["adds"] = int(rec.get("adds", 0)) + 1   # the book grew: the add filled,
-                    rec["px"] = pend.get("px")                  # and the next rung steps from it
+                    rec["px"] = pend.get("px")                  # the next rung steps from it,
+                    rec["ta"] = pend.get("t")                   # and the runtime's spacing runs from it
                 elif now - scoring._f(pend.get("t")) < PENDING_ADD_SECONDS:
                     rec["pending"] = pend                       # not settled yet
                 else:
@@ -316,18 +356,18 @@ def scan(inputs, ctx):
         bare = _bare(name)
         is_add = bare in held
         rec = entries.get(bare) or {}
-        add_pct = 0.0
+        add = None
         if is_add:
             if rec.get("pending"):
                 continue                      # the last add has not settled on the book yet
-            _side, _avg, basis, _sz = held[bare]
-            adds = int(rec.get("adds", 0))
-            # priced as the runtime prices it: addMarginMultiple x the cost basis at the first add,
-            # and with every add that multiple, the book's cost basis is (1 + multiple x adds) of it.
-            # Same measure as the cap, % of account value.
-            add_pct = add_mult * basis / (1.0 + add_mult * adds)
-            if adds >= max_adds or basis + add_pct > cap_mgn:
-                continue
+            if now - scoring._f(rec.get("ta")) < add_wait:
+                continue                      # inside the runtime's spacing since the last add: judged
+                                              # later in this bar, not spent on a refusal
+            add = _add_size(rec, held[bare][2], account_value, add_mult, mgn)
+            if (add is None or int(rec.get("adds", 0)) >= max_adds
+                    or held[bare][2] + add["pct"] > cap_mgn          # the cap, on the book's cost basis
+                    or add["basis"] + add["usd"] > add["clip"] * (1.0 + add_mult * max_adds) * (1.0 + LADDER_SLACK)):
+                continue                      # the ladder: an oversized entry counts toward its clips
         candles = _closed_candles(ctx, name, interval)
         if not candles:
             continue
@@ -355,7 +395,7 @@ def scan(inputs, ctx):
             if not (last_px > 0 and deeper and (avg_px <= 0 or under_water)):
                 acted[bare] = key
                 continue
-        cands.append((abs(scoring._f(th.get("dev_pct"))), name, bare, key, th, close, is_add, rec, add_pct))
+        cands.append((abs(scoring._f(th.get("dev_pct"))), name, bare, key, th, close, is_add, rec, add))
 
     # ── PASS 2 · the DEEPEST stretch gets the margin. Serving `universe` in order meant the names
     #    typed first were funded every tight day and the tail never was — a fixed bias, not a
@@ -363,32 +403,38 @@ def scan(inputs, ctx):
     cands.sort(key=lambda c: -c[0])
     budget = free * headroom                       # USD of margin this tick may commit
     slots = max_slots - len(held)
+    opens = True                                   # every open in a tick is one size: once one cannot go, none can
     out = []
-    for _depth, name, bare, key, th, close, is_add, rec, add_pct in cands:
-        if not is_add and slots <= 0:
+    for _depth, name, bare, key, th, close, is_add, rec, add in cands:
+        if not is_add and (slots <= 0 or not opens):
             continue
         # ── free-margin gate: price the clip as the runtime will, off the one balance read ──
-        margin_usd = add_pct / 100.0 * account_value if is_add else free * mgn / 100.0
+        margin_usd = add["usd"] if is_add else free * mgn / 100.0
         if margin_usd * lev < min_notional:
-            if is_add:
-                continue                  # this position's add is small; another position's may not be
-            print(f"[manatee.scan] clip {mgn}% of ${free:.0f} free margin is under the ${min_notional:.0f} venue minimum — no opens this tick", file=sys.stderr)
-            break
+            if not is_add:
+                print(f"[manatee.scan] clip {mgn}% of ${free:.0f} free margin is under the ${min_notional:.0f} venue minimum — no opens this tick", file=sys.stderr)
+                opens = False
+            continue                      # an add is its own position's clip: the next may clear it
         if margin_usd > budget:
-            print(f"[manatee.scan] free margin exhausted after {len(out)} signal(s) — the rest wait for the next tick", file=sys.stderr)
-            break
+            if not is_add:
+                print(f"[manatee.scan] free margin exhausted for opens after {len(out)} signal(s) — they wait for the next tick", file=sys.stderr)
+                opens = False
+            continue                      # it does not fit what is left; a smaller signal still may
         budget -= margin_usd
         acted[bare] = key
         if is_add:
-            # the size it had, so a later tick can see whether the add filled (see PENDING_ADD_SECONDS)
-            entries[bare] = {**rec, "pending": {"px": close, "sz": held[bare][3], "t": now}}
+            # the size it had, so a later tick can see whether the add filled (see PENDING_ADD_SECONDS);
+            # `filled`, because it is on the book now: a close before the next tick is not an entry
+            # that never opened, and must not earn the same-bar retry
+            entries[bare] = {**rec, "filled": True, "clip": add["clip"], "base": add["base"],
+                             "pending": {"px": close, "sz": held[bare][3], "t": now}}
             out.append({
-                "asset": name, "direction": th["direction"], "intent": "add", "addMarginMultiple": add_mult,
+                "asset": name, "direction": th["direction"], "intent": "add", "addMarginMultiple": add["mult"],
                 "data": scoring.signal_data(th, lev, "add", int(rec.get("adds", 0)) + 1),
             })
             continue
         slots -= 1
-        entries[bare] = {"px": close, "adds": 0, "side": th["direction"], "t": now}
+        entries[bare] = {"px": close, "adds": 0, "side": th["direction"], "t": now, "clip": margin_usd}
         out.append({
             "asset": name, "direction": th["direction"], "marginPct": mgn, "leverage": lev,
             "data": scoring.signal_data(th, lev, "entry", 0),

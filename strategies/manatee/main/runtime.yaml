@@ -77,12 +77,16 @@ scanners:
                                         #   1.5% = 28.5% at 1x. Same book size, half the margin behind it.
       # ── inventory scaling: one more clip per further addStepPct against an under-water position,
       #    sent as `intent: "add"` (risk.position_scaling below). The add carries no marginPct and no
-      #    leverage: the runtime adds at the position's own leverage and sizes it at
-      #    addMarginMultiple x the position's cost basis at its first add, so 1.0 is the entry clip
-      #    again — three equal clips, whatever free margin has done since the entry. ──
+      #    leverage: the runtime adds at the position's own leverage and sizes it as a multiple of the
+      #    position's cost basis at its first add. addMarginMultiple is the add in ENTRY CLIPS, the clip
+      #    the entry asked for; the scanner sends the runtime the multiple that buys it, so an entry
+      #    that filled double still adds one clip, not two. 1.0 = three equal clips, whatever free
+      #    margin has done since the entry. ──
       addMarginMultiple: 1.0
       maxAddsPerAsset: 2
       addStepPct: 3.0
+      minSecondsBetweenAdds: 43200      # = risk.position_scaling.min_seconds_between_adds: after an add the
+                                        #   scanner waits this out rather than spend a close on a refusal
       # % of ACCOUNT VALUE per name, checked against the position's COST BASIS on the book (size x
       # entry / leverage), not against a tally of what this scanner emitted: an emit tally cannot see
       # a fill that did not happen, nor one that happened twice (FEE_OPTIMIZED_LIMIT can double-fill),
@@ -91,8 +95,9 @@ scanners:
       maxMarginPctPerAsset: 5.0         # the full ladder is 3 x 1.5% = 4.5% of the account the clips were
                                         #   sized off; the cap is a share of the account NOW, so 5.0 leaves
                                         #   the second add room until the account is ~10% below where it
-                                        #   was at the entry. A double-filled entry (3%) + its add (3%) = 6%
-                                        #   is still refused. 4.5% margin at 2x = 9% NOTIONAL per name; ten
+                                        #   was at the entry. An entry that filled oversized adds one clip
+                                        #   at a time and stops at three clips' worth (scan._add_size), so
+                                        #   the cap is a backstop. 4.5% margin at 2x = 9% NOTIONAL per name; ten
                                         #   full names = 90% gross. A full name on its stop costs
                                         #   4.5% x 60 ROE = 2.7% of the account; all ten = 27%.
       # ── free-margin gate ──
@@ -169,7 +174,7 @@ risk:
     allow_add: true
     max_adds_per_position: 2            # = maxAddsPerAsset
     max_asset_margin_pct: 5.5           # cost basis + the add, % of account value; above the scanner's
-                                        #   5.0, and still under the 6% a double-filled entry would add to
+                                        #   5.0, and under four clips' worth (6%)
     min_liquidation_distance_pct: 10    # at 2x liquidation sits ~50% away; the 30% max-loss floor fires first
     min_seconds_between_adds: 43200     # 12h: never two adds from one daily close, while a late first tick
                                         #   after a restart can still add on the next close

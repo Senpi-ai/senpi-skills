@@ -82,7 +82,7 @@ def test_string_candle_values_are_read():
 def test_sizing_is_a_percent_and_an_add_is_the_entry_clip_again():
     assert scoring.sizing_for(INPUTS) == (LEV, CLIP)
     assert "addMarginPct" not in INPUTS                    # an add carries no size of its own since 3.0:
-    assert float(INPUTS["addMarginMultiple"]) == 1.0       #   1.0 x the first cost basis = three equal clips
+    assert float(INPUTS["addMarginMultiple"]) == 1.0       #   1.0 = one entry clip per add: three equal clips
     assert CLIP > 1.0   # min_budget resolves a slot only above 1; a sub-1 value reads as a pasted
                         # fraction and validate_strategy REFUSES it. This is why 2.0.0 carries the
                         # leverage change in SLOTS (19 -> 10) rather than in the clip (1.5 -> 0.75):
@@ -175,6 +175,7 @@ def test_scan_acts_once_per_closed_bar():
     test_an_emit_the_action_layer_never_opened_is_retried_once_in_the_same_bar)."""
     st = _State()
     assert len(scan.scan(INPUTS, _ctx({}, {"DOT": 94.0}, st))) == 1
+    assert st.last()["entries"]["DOT"]["clip"] == 150.0                              # the clip it asked for, for its adds
     held = {"DOT": _pos(94.0)}                                                       # the emit filled
     assert scan.scan(INPUTS, _ctx(held, {"DOT": 94.0}, st)) == []                    # same closed bar: already acted
     assert len(scan.scan(INPUTS, _ctx(held, {"DOT": 91.0}, st, bar_t=21))) == 1      # a new closed bar: judged again
@@ -213,6 +214,8 @@ def test_scan_adds_once_per_bar_only_while_the_move_deepens_against_an_under_wat
     got = {o["asset"]: (o["direction"], o["data"]["kind"], o["data"]["addIndex"]) for o in out}
     assert got == {"DOT": ("LONG", "add", 1), "UNI": ("SHORT", "add", 1)}           # SOL moved only 1%: no add
     assert scan.scan(INPUTS, _ctx(held, {"DOT": 88.0, "UNI": 114.0}, st)) == []    # same bar: no second add
+    for rec in st.last()["entries"].values():
+        rec["pending"]["t"] = 0                                                    # sent a day ago: past the spacing
     filled = {"DOT": _pos(92.5, 2), "UNI": _pos(108.2, 2, short=True)}             # both adds landed
     out = scan.scan(INPUTS, _ctx(filled, {"DOT": 94.5, "UNI": 100.0}, st, bar_t=21))
     assert out == []                                                               # DOT above its cost, UNI back at the mean
@@ -241,9 +244,11 @@ def test_an_add_counts_only_once_the_book_shows_the_position_grew():
     assert scan.scan(INPUTS, _ctx(one, {"DOT": 91.0}, st)) == []                  # settling: nothing more
     rec = st.last()["entries"]["DOT"]
     assert rec["adds"] == 0 and rec["px"] == 94.0 and rec["pending"]["px"] == 91.0   # sent, not counted
+    sent = rec["pending"]["t"]
     scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, 2)}, {"DOT": 91.0}, st))            # the book grew
     rec = st.last()["entries"]["DOT"]
     assert rec["adds"] == 1 and rec["px"] == 91.0 and "pending" not in rec       # now it counts
+    assert rec["ta"] == sent                                                       # and the runtime's spacing runs from it
 
 
 def test_an_add_the_book_never_shows_is_retried_once_in_the_bar_from_the_last_filled_rung():
@@ -271,6 +276,49 @@ def test_a_new_close_waits_for_an_add_still_settling():
                "entries": {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0, "filled": True,
                                    "pending": {"px": 91.0, "sz": one["DOT"][0], "t": time.time()}}}})
     assert scan.scan(INPUTS, _ctx(one, {"DOT": 88.0}, st)) == []
+
+
+def test_a_position_first_seen_at_its_add_is_never_reopened_in_the_same_bar():
+    """A held position the scanner has no record of (a fresh state over a held book) is marked as
+    traded when its first add is written. If the DSL closes it before the next tick, the bar stays
+    spent: the one retry is for an entry that never opened, not for a position that traded."""
+    st = _State()
+    out = scan.scan(INPUTS, _ctx({"DOT": _pos(94.0)}, {"DOT": 91.0}, st))
+    assert [o.get("intent") for o in out] == ["add"]
+    assert scan.scan(INPUTS, _ctx({}, {"DOT": 91.0}, st)) == []          # closed before the next tick
+    assert st.last()["acted"].get("DOT") is not None
+
+
+def test_a_late_add_keeps_the_next_bar_open_until_the_runtimes_spacing_clears():
+    """The runtime refuses an add within min_seconds_between_adds (12h) of the last one. An add that
+    filled late in a day would meet the next close inside that window: refused, retried 15 minutes
+    later, refused again, and the bar lost. The scanner waits the spacing out without spending the bar."""
+    st = _State()
+    _seed(st, {"DOT": {"px": 91.0, "adds": 1, "side": "LONG", "t": 0, "filled": True,
+                       "clip": 150.0, "base": 150.0, "ta": time.time() - 6 * 3600}})   # filled 6h ago
+    two = {"DOT": _pos(92.5, 2)}
+    assert scan.scan(INPUTS, _ctx(two, {"DOT": 85.0}, st)) == []          # inside the spacing: wait
+    assert st.last()["acted"].get("DOT") is None                          # and the bar is not spent
+    st.last()["entries"]["DOT"]["ta"] = time.time() - 13 * 3600            # the spacing has cleared
+    assert [o.get("intent") for o in scan.scan(INPUTS, _ctx(two, {"DOT": 85.0}, st))] == ["add"]
+
+
+def test_an_open_under_the_venue_minimum_does_not_stop_a_deeper_add():
+    """Opens in one tick share one clip size, so an open under the minimum means every open is. An
+    add is its own position's clip and may still clear it."""
+    st = _State()
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0, "filled": True, "clip": 200.0}})
+    inputs = {**INPUTS, "venueMinNotionalUsd": 350.0}      # an open is $297 notional, DOT's add $400
+    out = scan.scan(inputs, _ctx({"DOT": _pos(94.0, 200 / 150)}, {"DOT": 91.0, "SOL": 85.0}, st))   # SOL is deeper
+    assert [(o["asset"], o.get("intent")) for o in out] == [("DOT", "add")]
+
+
+def test_an_add_that_does_not_fit_does_not_stop_an_open_that_does():
+    st = _State()
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0, "filled": True, "clip": 200.0}})
+    inputs = {**INPUTS, "freeMarginHeadroom": 180.0 / 9_900.0}   # $180 to spend: DOT's add is $200, an open $148.50
+    out = scan.scan(inputs, _ctx({"DOT": _pos(94.0, 200 / 150)}, {"DOT": 85.0, "SOL": 93.0}, st))   # DOT is deeper
+    assert [(o["asset"], o["data"]["kind"]) for o in out] == [("SOL", "entry")]
 
 
 def test_a_2x_state_is_read_without_its_add_tallies():
@@ -316,24 +364,67 @@ def test_the_per_name_cap_is_read_from_the_book_not_from_what_the_scanner_emitte
         return scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, clips)}, {"DOT": 88.0}, st))
 
     assert [o["asset"] for o in _try(2)] == ["DOT"]   # 3.0% of account + a 1.5% add <= the 5.0% cap
-    assert _try(2.5) == []                            # 3.75% + 1.875% > 5.0%: no add
+    assert _try(2.5) == []                            # 3.75% + a 1.5% clip > 5.0%: no add
 
 
-def test_a_double_filled_name_stops_collecting_adds():
-    """The concrete case: the scanner emitted one clip, two filled. The runtime sizes the first add off
-    that doubled cost basis, so it would be 3% more: 6% of the account against the 5.0% cap."""
+def test_an_add_buys_the_clip_the_entry_asked_for_not_the_size_it_filled_at():
+    """FEE_OPTIMIZED_LIMIT occasionally double-fills an entry. The runtime sizes an add as a multiple
+    of the position's cost basis at its first add, so a multiple of 1.0 would double every add too,
+    and a small clip (sized off free margin) leaves room under the cap for it. The scanner remembers
+    the clip it asked for and sends the multiple that buys that clip; the ladder stops at three clips'
+    worth, so a double-filled entry takes one add, not two doubled ones. (Ignas's case: $120 asked,
+    $240 filled.)"""
     st = _State()
-    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
-    assert scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, 2)}, {"DOT": 88.0}, st)) == []
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0, "filled": True, "clip": 120.0}})
+    (o,) = scan.scan(INPUTS, _ctx({"DOT": _pos(94.0, 1.6)}, {"DOT": 91.0}, st))     # $240 for a $120 clip
+    assert o["intent"] == "add" and o["addMarginMultiple"] == 0.5                    # 0.5 x $240 = $120
+    rec = st.last()["entries"]["DOT"]
+    assert abs(rec["base"] - 240.0) < 1e-6 and rec["clip"] == 120.0                  # what later adds price off
+    three = {"DOT": _pos(92.5, 2.4)}                                                  # it filled: $360 on the book
+    scan.scan(INPUTS, _ctx(three, {"DOT": 91.0}, st))                                 # settled
+    st.last()["entries"]["DOT"]["ta"] = 0                                             # long past the spacing
+    # a further 3% lower, under the 5% cap ($360 + $120 = 4.8%), but a fourth clip's worth
+    assert scan.scan(INPUTS, _ctx(three, {"DOT": 85.0}, st, bar_t=71)) == []
+
+
+def test_an_entry_of_unknown_clip_is_never_added_to_at_more_than_a_fresh_clip():
+    """With no record of the clip (a fresh state over a held book, or a position carried over from
+    2.x) the entry may have been oversized, and nothing says by how much. No entry is ever asked for
+    at more than marginPct of the account, so no add is sized above that: one clip, not $300."""
+    st = _State()
+    (o,) = scan.scan(INPUTS, _ctx({"DOT": _pos(94.0, 2)}, {"DOT": 91.0}, st))
+    assert o["intent"] == "add" and o["addMarginMultiple"] == 0.5
+    assert st.last()["entries"]["DOT"]["clip"] == 150.0                              # kept, so the next add buys the same
+
+
+def test_every_add_is_priced_off_the_first_adds_basis_as_the_runtime_prices_it():
+    """The runtime freezes the cost basis it sized the first add from and sizes every later add off it.
+    After a first add that filled only in part, today's basis divided by the clip count prices the next
+    add too small, and the cap would pass an add the runtime then sends larger. (Ignas's case: a $150
+    clip, a first add that filled $120, an account of $8,250.)"""
+    def _try(account):
+        st = _State()
+        _seed(st, {"DOT": {"px": 91.0, "adds": 1, "side": "LONG", "t": 0, "filled": True,
+                           "clip": 150.0, "base": 150.0}})
+        return scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, 1.8)}, {"DOT": 85.0}, st, account=account))
+
+    assert _try(8_250.0) == []                  # $270 + the runtime's $150 = $420, over 5% of $8,250
+    (o,) = _try(10_000.0)                       # $420 is 4.2% of $10,000
+    assert o["intent"] == "add" and o["addMarginMultiple"] == 1.0
 
 
 def test_the_cap_is_cost_basis_so_a_deepening_loss_does_not_make_room_for_adds():
     """marginUsed is marked to market and, on an isolated position, carries the unrealised PnL: it
-    SHRINKS as a long loses, exactly when this book adds. The cap reads size x entry, which does not."""
-    st = _State()
-    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
-    shrunk = {"DOT": 10.0}                            # marginUsed far under the doubled cost basis
-    assert scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, 2)}, {"DOT": 88.0}, st, margin_used=shrunk)) == []
+    SHRINKS as a long loses, exactly when this book adds. The cap reads size x entry, which does not.
+    The account is 10% below where the $150 clip was sized, so the cap, not the ladder, binds."""
+    def _try(clips):
+        st = _State()
+        _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0, "filled": True, "clip": 150.0}})
+        return scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, clips)}, {"DOT": 88.0}, st, account=9_000.0,
+                                      margin_used={"DOT": 10.0}))
+
+    assert [o["asset"] for o in _try(1.9)] == ["DOT"]     # $285 + $150 = 4.83% of $9,000
+    assert _try(2.1) == []                                 # $315 + $150 = 5.17%, though marginUsed is $10
 
 
 def test_the_recipe_lets_the_runtime_run_the_ladder_and_backs_every_scanner_limit():
@@ -342,9 +433,10 @@ def test_the_recipe_lets_the_runtime_run_the_ladder_and_backs_every_scanner_limi
     assert ps["allow_add"] is True and not ps.get("allow_reduce")
     assert ps["max_adds_per_position"] == int(INPUTS["maxAddsPerAsset"])
     cap = float(INPUTS["maxMarginPctPerAsset"])
-    assert 3 * CLIP <= cap <= ps["max_asset_margin_pct"] < 4 * CLIP   # the full ladder fits; a double-filled
-                                                                       #   entry plus its add (4 clips) does not
+    assert 3 * CLIP <= cap <= ps["max_asset_margin_pct"] < 4 * CLIP   # the full ladder fits; four clips' worth
+                                                                       #   (a doubled entry plus a doubled add) does not
     assert 3600 <= ps["min_seconds_between_adds"] <= 86400 - 3600      # no two adds from one close; a daily ladder clears it
+    assert ps["min_seconds_between_adds"] == int(INPUTS["minSecondsBetweenAdds"])   # the wait the scanner sits out
     assert ps["min_liquidation_distance_pct"] >= 8
     opens = [a for a in _RT["actions"] if a["action_type"] == "OPEN_POSITION"]
     assert opens and all(a["decision_mode"] == "rule" and "manatee_scanner" in a["scanners"] for a in opens)
