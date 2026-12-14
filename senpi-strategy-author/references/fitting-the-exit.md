@@ -58,7 +58,10 @@ their candles (`market_get_asset_data`) when you fit.
    `budget` ÷ `slots`) the loss at the stop is that margin × `max_loss_pct` ÷ 100 in dollars, and it does
    not shrink as positions open. Fees, funding and slippage come on top of the gross figure.
 4. **Set the rungs in multiples of the stop.** With the stop at `max_loss_pct`, a rung at twice that ROE
-   means "twice what you risked".
+   means "twice what you risked". Write the rungs that way: `trigger_r: 2, lock_r: 1` is "at +2R lock 1R",
+   and it keeps that meaning when `max_loss_pct` or the leverage changes. Do not hand-convert to fixed ROE
+   % (`trigger_pct`), which stays put when the stop moves
+   ([`tiers-in-r.md`](tiers-in-r.md)).
    - Put the first lock where the edge's typical move has happened: a fade's snap back, a breakout's first leg.
    - Raise the locks after it.
    - Keep every rung's floor above the round trip's fees. The floor at a rung is at least `trigger_pct ×
