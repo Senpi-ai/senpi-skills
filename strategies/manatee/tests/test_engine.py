@@ -2,6 +2,7 @@
 Run: python3 -m pytest strategies/manatee/tests -q"""
 import os
 import sys
+import time
 import types
 
 import yaml
@@ -30,6 +31,17 @@ def _closed(px, n=70):
     """n flat closed bars at 100 then one closed bar at px. n clears minHistoryBars (60): a name
     with less history than that is not judged at all."""
     return _flat(n) + [_bar(n, px)]
+
+
+def _pos(px, clips=1.0, short=False, account=10_000.0):
+    """A held (szi, entry) whose cost basis (size x entry / leverage) is `clips` entry clips."""
+    sz = clips * CLIP / 100.0 * account * LEV / px
+    return (-sz if short else sz, px)
+
+
+def _seed(st, entries, **extra):
+    """State a 3.0 scanner wrote, so its add counts are FILLS (see scan.STATE_VERSION)."""
+    st.append({"v": scan.STATE_VERSION, "acted": {}, "entries": entries, **extra})
 
 
 # ── the stretch picks the side; nothing fires inside the band ──
@@ -67,9 +79,10 @@ def test_string_candle_values_are_read():
 
 # ── marginPct is a PERCENT; a clip is never rescaled ──
 
-def test_sizing_is_a_percent_and_the_same_for_entry_and_add():
+def test_sizing_is_a_percent_and_an_add_is_the_entry_clip_again():
     assert scoring.sizing_for(INPUTS) == (LEV, CLIP)
-    assert scoring.sizing_for(INPUTS, add=True) == (LEV, float(INPUTS["addMarginPct"]))
+    assert "addMarginPct" not in INPUTS                    # an add carries no size of its own since 3.0:
+    assert float(INPUTS["addMarginMultiple"]) == 1.0       #   1.0 x the first cost basis = three equal clips
     assert CLIP > 1.0   # min_budget resolves a slot only above 1; a sub-1 value reads as a pasted
                         # fraction and validate_strategy REFUSES it. This is why 2.0.0 carries the
                         # leverage change in SLOTS (19 -> 10) rather than in the clip (1.5 -> 0.75):
@@ -162,7 +175,7 @@ def test_scan_acts_once_per_closed_bar():
     test_an_emit_the_action_layer_never_opened_is_retried_once_in_the_same_bar)."""
     st = _State()
     assert len(scan.scan(INPUTS, _ctx({}, {"DOT": 94.0}, st))) == 1
-    held = {"DOT": (20, 94.0)}                                                       # the emit filled
+    held = {"DOT": _pos(94.0)}                                                       # the emit filled
     assert scan.scan(INPUTS, _ctx(held, {"DOT": 94.0}, st)) == []                    # same closed bar: already acted
     assert len(scan.scan(INPUTS, _ctx(held, {"DOT": 91.0}, st, bar_t=21))) == 1      # a new closed bar: judged again
 
@@ -184,7 +197,7 @@ def test_a_name_that_filled_and_was_harvested_is_not_re_entered_in_the_same_bar(
     bar is the 4h-sampled behaviour the replay showed loses money after fees."""
     st = _State()
     assert len(scan.scan(INPUTS, _ctx({}, {"DOT": 94.0}, st))) == 1          # emitted
-    assert scan.scan(INPUTS, _ctx({"DOT": (20, 94.0)}, {"DOT": 94.0}, st)) == []   # filled: on the book
+    assert scan.scan(INPUTS, _ctx({"DOT": _pos(94.0)}, {"DOT": 94.0}, st)) == []   # filled: on the book
     assert st.last()["entries"]["DOT"]["filled"] is True
     # the DSL harvests it and DOT leaves the book, still inside the same closed bar
     assert scan.scan(INPUTS, _ctx({}, {"DOT": 94.0}, st)) == []
@@ -193,51 +206,160 @@ def test_a_name_that_filled_and_was_harvested_is_not_re_entered_in_the_same_bar(
 
 def test_scan_adds_once_per_bar_only_while_the_move_deepens_against_an_under_water_position():
     st = _State()
-    st.append({"acted": {}, "entries": {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0},
-                                        "UNI": {"px": 106.5, "adds": 0, "side": "SHORT", "t": 0}}})
-    held = {"DOT": (10, 94.0), "UNI": (-10, 106.5), "SOL": (10, 93.0)}
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0},
+               "UNI": {"px": 106.5, "adds": 0, "side": "SHORT", "t": 0}})
+    held = {"DOT": _pos(94.0), "UNI": _pos(106.5, short=True), "SOL": _pos(93.0)}
     out = scan.scan(INPUTS, _ctx(held, {"DOT": 91.0, "UNI": 110.0, "SOL": 92.0}, st))
-    got = {o["asset"]: (o["direction"], o["data"]["kind"], o["data"]["addIndex"], o["marginPct"]) for o in out}
-    assert got == {"DOT": ("LONG", "add", 1, float(INPUTS["addMarginPct"])), "UNI": ("SHORT", "add", 1, float(INPUTS["addMarginPct"]))}   # SOL moved only 1%: no add
-    assert st.last()["entries"]["DOT"]["adds"] == 1 and "margin" not in st.last()["entries"]["DOT"]
-    assert scan.scan(INPUTS, _ctx(held, {"DOT": 88.0, "UNI": 114.0}, st)) == []                       # same bar: no second add
-    out = scan.scan(INPUTS, _ctx({"DOT": (20, 92.5), "UNI": (-20, 108.2)}, {"DOT": 94.5, "UNI": 100.0}, st, bar_t=21))
-    assert out == []                                                                                   # DOT above its cost, UNI back at the mean
+    got = {o["asset"]: (o["direction"], o["data"]["kind"], o["data"]["addIndex"]) for o in out}
+    assert got == {"DOT": ("LONG", "add", 1), "UNI": ("SHORT", "add", 1)}           # SOL moved only 1%: no add
+    assert scan.scan(INPUTS, _ctx(held, {"DOT": 88.0, "UNI": 114.0}, st)) == []    # same bar: no second add
+    filled = {"DOT": _pos(92.5, 2), "UNI": _pos(108.2, 2, short=True)}             # both adds landed
+    out = scan.scan(INPUTS, _ctx(filled, {"DOT": 94.5, "UNI": 100.0}, st, bar_t=21))
+    assert out == []                                                               # DOT above its cost, UNI back at the mean
+
+
+def test_an_add_is_an_intent_signal_the_runtime_sizes_at_the_positions_own_leverage():
+    """2.x sent an add like an open (marginPct + leverage, no intent) and the runtime skipped every
+    one as position_already_exists. A 3.0 add asks for the add and carries no size of its own: the
+    envelope refuses leverage on an add and marginPct beside addMarginMultiple."""
+    st = _State()
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
+    (o,) = scan.scan(INPUTS, _ctx({"DOT": _pos(94.0)}, {"DOT": 91.0}, st))
+    assert o["intent"] == "add" and o["addMarginMultiple"] == float(INPUTS["addMarginMultiple"])
+    assert "marginPct" not in o and "leverage" not in o
+    assert o["direction"] == "LONG" and set(o["data"]) <= set(SCHEMA)
+
+
+def test_an_add_counts_only_once_the_book_shows_the_position_grew():
+    """The runtime's docs: count an add only when it executed. A risk gate, the spacing limit or free
+    margin can refuse one, and a refused add moved nothing, so neither the count nor the rung moves
+    until the book shows the position bigger than it was when the add was sent."""
+    st = _State()
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
+    one = {"DOT": _pos(94.0)}
+    assert len(scan.scan(INPUTS, _ctx(one, {"DOT": 91.0}, st))) == 1
+    assert scan.scan(INPUTS, _ctx(one, {"DOT": 91.0}, st)) == []                  # settling: nothing more
+    rec = st.last()["entries"]["DOT"]
+    assert rec["adds"] == 0 and rec["px"] == 94.0 and rec["pending"]["px"] == 91.0   # sent, not counted
+    scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, 2)}, {"DOT": 91.0}, st))            # the book grew
+    rec = st.last()["entries"]["DOT"]
+    assert rec["adds"] == 1 and rec["px"] == 91.0 and "pending" not in rec       # now it counts
+
+
+def test_an_add_the_book_never_shows_is_retried_once_in_the_bar_from_the_last_filled_rung():
+    """A refused add did not happen: the ladder stays on its last FILLED rung, and the name gets one
+    more attempt inside the bar, as an unopened entry does — and only one."""
+    one = {"DOT": _pos(94.0)}
+    st = _State()
+    st.append({"v": scan.STATE_VERSION, "acted": {"DOT": "70"}, "retried": {},
+               "entries": {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0, "filled": True,
+                                   "pending": {"px": 91.0, "sz": one["DOT"][0], "t": 0}}}})   # sent long ago
+    out = scan.scan(INPUTS, _ctx(one, {"DOT": 91.0}, st))
+    assert [o.get("intent") for o in out] == ["add"]                               # one more attempt
+    rec = st.last()["entries"]["DOT"]
+    assert rec["adds"] == 0 and rec["px"] == 94.0                                  # the rung did not move
+    rec["pending"]["t"] = 0                                                        # and that one never fills either
+    assert scan.scan(INPUTS, _ctx(one, {"DOT": 91.0}, st)) == []                   # one retry per bar
+
+
+def test_a_new_close_waits_for_an_add_still_settling():
+    """An add sent just before 00:00 UTC is still settling when the next close is judged: the name
+    waits for the book rather than sending a second add on top of one in flight."""
+    one = {"DOT": _pos(94.0)}
+    st = _State()
+    st.append({"v": scan.STATE_VERSION, "acted": {"DOT": "69"}, "retried": {},     # the PREVIOUS bar
+               "entries": {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0, "filled": True,
+                                   "pending": {"px": 91.0, "sz": one["DOT"][0], "t": time.time()}}}})
+    assert scan.scan(INPUTS, _ctx(one, {"DOT": 88.0}, st)) == []
+
+
+def test_a_2x_state_is_read_without_its_add_tallies():
+    """2.x counted an add when it was EMITTED, and the runtime skipped every one. A position carried
+    over from 2.x holds one clip whatever the old tally says, so its ladder starts from its own
+    average entry with no adds — not stuck at 'two adds taken' on adds that never happened."""
+    st = _State()
+    st.append({"acted": {}, "entries": {"DOT": {"px": 88.0, "adds": 2, "side": "LONG", "t": 0, "filled": True}}})
+    out = scan.scan(INPUTS, _ctx({"DOT": _pos(94.0)}, {"DOT": 91.0}, st))
+    assert [(o["asset"], o["data"]["addIndex"]) for o in out] == [("DOT", 1)]
+    assert st.last()["v"] == scan.STATE_VERSION
+
+
+def test_an_add_under_the_venue_minimum_skips_that_add_not_the_tick():
+    """Opens in one tick share one clip size, so one open under the minimum means all are; adds are
+    each their own position's size. A dust position's add is skipped, and the open behind it still goes."""
+    st = _State()
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
+    out = scan.scan(INPUTS, _ctx({"DOT": _pos(94.0, 0.01)}, {"DOT": 85.0, "SOL": 93.0}, st))   # DOT is the deeper stretch
+    assert [(o["asset"], o["data"]["kind"]) for o in out] == [("SOL", "entry")]
 
 
 def test_scan_never_adds_past_the_per_name_count():
-    st = _State()
-    st.append({"acted": {}, "entries": {"DOT": {"px": 94.0, "adds": int(INPUTS["maxAddsPerAsset"]), "side": "LONG", "t": 0}}})
-    assert scan.scan(INPUTS, _ctx({"DOT": (20, 92.5)}, {"DOT": 88.0}, st)) == []
+    """Same book both times, under the cap either way: only the count of FILLED adds differs."""
+    def _try(adds):
+        st = _State()
+        _seed(st, {"DOT": {"px": 94.0, "adds": adds, "side": "LONG", "t": 0}})
+        return scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, 2)}, {"DOT": 85.0}, st))
+
+    assert len(_try(int(INPUTS["maxAddsPerAsset"]) - 1)) == 1
+    assert _try(int(INPUTS["maxAddsPerAsset"])) == []
 
 
 def test_the_per_name_cap_is_read_from_the_book_not_from_what_the_scanner_emitted():
-    """The cap is the only thing bounding a book that adds into losers, so it must see the position
-    that EXISTS. A tally of emitted signals cannot: FEE_OPTIMIZED_LIMIT occasionally double-fills,
-    and a name carrying two clips while the tally says one would keep collecting adds on top.
+    """The cap bounds a book that adds into losers, so it must see the position that EXISTS. A tally
+    of emitted signals cannot: FEE_OPTIMIZED_LIMIT occasionally double-fills, and a name carrying more
+    clips than the tally says would keep collecting adds on top.
 
     Same state both times — one add recorded. Only the book differs."""
-    def _try(margin_used):
+    def _try(clips):
         st = _State()
-        st.append({"acted": {}, "entries": {"DOT": {"px": 94.0, "adds": 1, "side": "LONG", "t": 0}}})
-        return scan.scan(INPUTS, _ctx({"DOT": (20, 92.5)}, {"DOT": 88.0}, st, margin_used=margin_used))
+        _seed(st, {"DOT": {"px": 94.0, "adds": 1, "side": "LONG", "t": 0}})
+        return scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, clips)}, {"DOT": 88.0}, st))
 
-    assert [o["asset"] for o in _try({"DOT": 100.0})] == ["DOT"]   # 1.0% of account + a 1.5% clip < 4.5
-    assert _try({"DOT": 320.0}) == []                              # 3.2% + 1.5% > the 4.5% cap: no add
+    assert [o["asset"] for o in _try(2)] == ["DOT"]   # 3.0% of account + a 1.5% add <= the 5.0% cap
+    assert _try(2.5) == []                            # 3.75% + 1.875% > 5.0%: no add
 
 
 def test_a_double_filled_name_stops_collecting_adds():
-    """The concrete case: the scanner emitted one clip, two filled. The ledger would still read one."""
+    """The concrete case: the scanner emitted one clip, two filled. The runtime sizes the first add off
+    that doubled cost basis, so it would be 3% more: 6% of the account against the 5.0% cap."""
     st = _State()
-    st.append({"acted": {}, "entries": {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}}})
-    doubled = float(INPUTS["maxMarginPctPerAsset"]) / 100.0 * 10_000.0   # already at the cap in USD
-    assert scan.scan(INPUTS, _ctx({"DOT": (20, 92.5)}, {"DOT": 88.0}, st, margin_used={"DOT": doubled})) == []
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
+    assert scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, 2)}, {"DOT": 88.0}, st)) == []
+
+
+def test_the_cap_is_cost_basis_so_a_deepening_loss_does_not_make_room_for_adds():
+    """marginUsed is marked to market and, on an isolated position, carries the unrealised PnL: it
+    SHRINKS as a long loses, exactly when this book adds. The cap reads size x entry, which does not."""
+    st = _State()
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
+    shrunk = {"DOT": 10.0}                            # marginUsed far under the doubled cost basis
+    assert scan.scan(INPUTS, _ctx({"DOT": _pos(92.5, 2)}, {"DOT": 88.0}, st, margin_used=shrunk)) == []
+
+
+def test_the_recipe_lets_the_runtime_run_the_ladder_and_backs_every_scanner_limit():
+    """Without risk.position_scaling the runtime skips every add, which is what 2.x did."""
+    ps = _RT["risk"]["position_scaling"]
+    assert ps["allow_add"] is True and not ps.get("allow_reduce")
+    assert ps["max_adds_per_position"] == int(INPUTS["maxAddsPerAsset"])
+    cap = float(INPUTS["maxMarginPctPerAsset"])
+    assert 3 * CLIP <= cap <= ps["max_asset_margin_pct"] < 4 * CLIP   # the full ladder fits; a double-filled
+                                                                       #   entry plus its add (4 clips) does not
+    assert 3600 <= ps["min_seconds_between_adds"] <= 86400 - 3600      # no two adds from one close; a daily ladder clears it
+    assert ps["min_liquidation_distance_pct"] >= 8
+    opens = [a for a in _RT["actions"] if a["action_type"] == "OPEN_POSITION"]
+    assert opens and all(a["decision_mode"] == "rule" and "manatee_scanner" in a["scanners"] for a in opens)
+    dsl = _RT["exit"]["dsl_preset"]
+    # the runtime's ladder rules: the max-loss floor from the average entry sits beyond the last
+    # planned add, no trailing floor from the high water to clear (an add keeps the high water), no
+    # dead_weight_cut
+    assert float(dsl["phase1"]["max_loss_pct"]) / LEV > float(INPUTS["addStepPct"]) * int(INPUTS["maxAddsPerAsset"])
+    assert dsl["phase1"]["enabled"] is False and "dead_weight_cut" not in dsl
 
 
 def test_scan_never_adds_against_a_flipped_signal():
     st = _State()
-    st.append({"acted": {}, "entries": {"DOT": {"px": 94.0, "adds": 0, "margin": CLIP, "side": "LONG", "t": 0}}})
-    assert scan.scan(INPUTS, _ctx({"DOT": (10, 94.0)}, {"DOT": 107.0}, st)) == []   # DOT held long, now 7% ABOVE the mean: the DSL owns it
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
+    assert scan.scan(INPUTS, _ctx({"DOT": _pos(94.0)}, {"DOT": 107.0}, st)) == []   # DOT held long, now 7% ABOVE the mean: the DSL owns it
 
 
 def test_scan_stands_down_when_the_clearinghouse_is_unreadable():
@@ -282,7 +404,7 @@ def test_a_name_skipped_for_margin_is_retried_rather_than_marked_judged():
     st = _State()
     assert [o["asset"] for o in scan.scan(inputs, _ctx({}, {"DOT": 94.0, "SOL": 93.0}, st, listed=("DOT", "SOL")))] == ["SOL"]
     assert "DOT" not in st.last()["acted"]          # not judged — it never got a decision
-    assert "DOT" in [o["asset"] for o in scan.scan(INPUTS, _ctx({"SOL": (10, 93.0)}, {"DOT": 94.0}, st, listed=("DOT", "SOL")))]
+    assert "DOT" in [o["asset"] for o in scan.scan(INPUTS, _ctx({"SOL": _pos(93.0)}, {"DOT": 94.0}, st, listed=("DOT", "SOL")))]
 
 
 def test_a_round_trip_counts_the_venue_base_rates_and_no_senpi_fee():
@@ -354,8 +476,8 @@ def test_a_held_equity_below_the_floor_stays_in_scope_under_its_venue_spelling()
     """The clearinghouse reports the BARE name. Re-adding that bare name would send the candle
     read to the main board, find nothing, and quietly stop the position being added to."""
     st = _State()
-    st.append({"acted": {}, "entries": {"NVDA": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}}})
-    ctx = _ctx({"NVDA": (10, 94.0)}, {"xyz:NVDA": 91.0}, st, listed=("DOT",), xyz=("xyz:NVDA",),
+    _seed(st, {"NVDA": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
+    ctx = _ctx({"NVDA": _pos(94.0)}, {"xyz:NVDA": 91.0}, st, listed=("DOT",), xyz=("xyz:NVDA",),
                oi={"DOT": 9e8, "xyz:NVDA": 5e6})          # the held name is under the floor now
     out = scan.scan(INPUTS, ctx)
     assert [(o["asset"], o["data"]["kind"]) for o in out] == [("xyz:NVDA", "add")]
@@ -420,8 +542,8 @@ def test_a_name_under_the_floor_is_not_opened_but_a_held_one_is_still_managed():
     assert [o["asset"] for o in scan.scan(INPUTS, _ctx({}, {"DOT": 94.0, "SOL": 93.0},
                                                        listed=("DOT", "SOL"), oi=thin))] == ["SOL"]
     st = _State()
-    st.append({"acted": {}, "entries": {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}}})
-    out = scan.scan(INPUTS, _ctx({"DOT": (10, 94.0)}, {"DOT": 91.0}, st, listed=("DOT", "SOL"), oi=thin))
+    _seed(st, {"DOT": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0}})
+    out = scan.scan(INPUTS, _ctx({"DOT": _pos(94.0)}, {"DOT": 91.0}, st, listed=("DOT", "SOL"), oi=thin))
     assert [o["asset"] for o in out] == ["DOT"] and out[0]["data"]["kind"] == "add"
 
 

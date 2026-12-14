@@ -1,32 +1,46 @@
 """MANATEE — Large-cap Mean-Reversion Inventory. The single supervised scanner.
 
-Once per closed DAILY bar, for an identity basket of large caps: a name whose daily close is at
+Once per closed DAILY bar, for the liquid names of both venue boards: a name whose daily close is at
 least devPct below its one-week mean is a LONG, one at least devPct above it is a SHORT. No bias:
 the sign of the stretch is the direction. A held name gets one more clip (an add) when the next
 daily close is a further addStepPct against the position AND the position is under water, up to
-maxAddsPerAsset; the runtime merges the add into the open position and the DSL re-anchors on the
-new average entry (it archives the old state as position_increased and tracks the merged position
-from scratch), which is the modelled vault's "harvest over average cost". NEVER closes: the DSL
-owns every exit, every hour of the day. Read-only, single-pass. marginPct is a PERCENT in (0,100]
-of withdrawable.
+maxAddsPerAsset. The add is an `intent: "add"` signal, which the recipe opts into with
+risk.position_scaling: the runtime adds to the held position at its own leverage, as a MARKET
+order, sized addMarginMultiple x the position's cost basis at its first add (1.0 = the entry clip
+again), and the DSL keeps the position, moving its max-loss floor to the new average entry. That is
+the modelled vault's "harvest over average cost". NEVER closes: the DSL owns every exit, every hour
+of the day. Read-only, single-pass. marginPct is a PERCENT in (0,100] of withdrawable.
 
 THE DAILY CLOCK: the scanner ticks every few minutes but acts on a name at most once per closed
 daily bar (state `acted[name] = that bar's open time`), so the first tick after 00:00 UTC does the
 day's work and the rest of the day is quiet. The in-progress bar (the MCP's last row) is dropped.
-One exception: `acted` is marked on EMIT, so a signal the action layer never opened would spend
-the bar on a position that does not exist. A name never once seen on the book gets exactly ONE
-more attempt inside the same bar; a name that filled and was harvested does not.
+One exception: `acted` is marked on EMIT, so a signal the action layer never acted on would spend
+the bar on a trade that did not happen. A name never once seen on the book gets exactly ONE more
+attempt inside the same bar; a name that filled and was harvested does not. An add is the same: it
+counts only once the book shows the position grew, and one the book never shows gets ONE more
+attempt inside the same bar, stepping from the last rung that actually filled.
 
 FREE-MARGIN GATE: every signal in one tick is sized off the same balance read, so the scanner reads
-free margin (withdrawable) once, prices each clip as the runtime will ((marginPct/100) x withdrawable
-x leverage), skips the tick when a clip is under the venue minimum notional, and stops emitting when
-the clips it has already emitted would exhaust free margin.
+free margin (withdrawable) once, prices each clip as the runtime will (an open (marginPct/100) x
+withdrawable, an add a multiple of the position's cost basis), skips the tick when an open is under
+the venue minimum notional, and stops emitting when the clips it has already emitted would exhaust
+free margin.
 """
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
 import sys
 import time
 
 import scoring
+
+# An add counts when the book shows the position grew, never when it is sent: an add a risk gate,
+# the spacing limit or free margin refused did not happen. The runtime settles an add within ten
+# minutes (an add of unknown outcome blocks the asset that long), so a book that has not grown after
+# this many seconds will not.
+PENDING_ADD_SECONDS = 900
+
+# Scanner state layout. 2.x counted an add when it was EMITTED, and no add ever executed under 2.x:
+# the runtime skipped every one (the signals carried no intent). Its counts and rungs are dropped.
+STATE_VERSION = 3
 
 
 def _read(ctx, tool, args, label):
@@ -49,15 +63,18 @@ def _dex_for(name):
     return "xyz" if str(name).lower().startswith("xyz:") else ""
 
 
-def _account(ctx):
+def _account(ctx, default_lev):
     """(held, free_margin, account_value), or None when the state is unreadable or contradicts
     itself (margin in use but no positions) — then the tick stands down.
 
-    held = bare-upper name -> (side, average entry, margin % of ACCOUNT VALUE). That last number is
-    read from the position's own marginUsed every tick rather than tallied from what this scanner
-    emitted. A tally cannot see a signal that never filled, nor one that filled twice, and
-    FEE_OPTIMIZED_LIMIT does occasionally double-fill — on a book that adds into losers, the
-    per-name cap is the only thing bounding that, so it has to look at the book.
+    held = bare-upper name -> (side, average entry, cost basis % of ACCOUNT VALUE, size). The cost
+    basis (size x entry / leverage) is read off the position every tick rather than tallied from
+    what this scanner emitted. A tally cannot see a signal that never filled, nor one that filled
+    twice, and FEE_OPTIMIZED_LIMIT does occasionally double-fill — on a book that adds into losers,
+    the per-name cap is what bounds that, so it has to look at the book. Cost basis, not
+    marginUsed: marginUsed is marked to market (and on an isolated position carries the unrealised
+    PnL), so it shrinks as a loss deepens, which is exactly where this book adds. Cost basis is also
+    what the runtime caps an add with (risk.position_scaling.max_asset_margin_pct) and sizes it off.
 
     The 'main' and 'xyz' sections are two views of ONE cross-margined wallet: account value and
     withdrawable are taken once via max(), never summed.
@@ -76,15 +93,17 @@ def _account(ctx):
             coin = pos.get("coin") or pos.get("asset")
             szi = scoring._f(pos.get("szi"), 0.0)
             if coin and szi != 0.0:
-                held[_bare(coin)] = ("LONG" if szi > 0 else "SHORT",
-                                     scoring._f(pos.get("entryPx"), 0.0),
-                                     scoring._f(pos.get("marginUsed"), 0.0))
+                entry = scoring._f(pos.get("entryPx"), 0.0)
+                lev = pos.get("leverage")       # the venue's {type, value}; absent -> the recipe's
+                lev = scoring._f(lev.get("value") if isinstance(lev, dict) else lev, default_lev)
+                held[_bare(coin)] = ("LONG" if szi > 0 else "SHORT", entry,
+                                     abs(szi) * entry / max(lev, 1.0), abs(szi))
     if used > 1.0 and not held:
         print("[manatee.scan] margin in use but no positions — corrupt read, standing down", file=sys.stderr)
         return None
     free = withdrawable if withdrawable > 0 else max(0.0, account_value - used)
-    if account_value > 0:                      # marginUsed -> % of account value
-        held = {k: (sd, px, m / account_value * 100.0) for k, (sd, px, m) in held.items()}
+    if account_value > 0:                      # cost basis -> % of account value
+        held = {k: (sd, px, m / account_value * 100.0, sz) for k, (sd, px, m, sz) in held.items()}
     return held, free, account_value
 
 
@@ -212,16 +231,21 @@ def scan(inputs, ctx):
     min_history = int(scoring._f(inputs.get("minHistoryBars"), 60))
     max_adds = int(scoring._f(inputs.get("maxAddsPerAsset"), 1))
     add_step = scoring._f(inputs.get("addStepPct"), 3.0) / 100.0
+    add_mult = scoring._f(inputs.get("addMarginMultiple"), 1.0)
     cap_mgn = scoring._f(inputs.get("maxMarginPctPerAsset"), 3.0)
     min_notional = scoring._f(inputs.get("venueMinNotionalUsd"), 12.0)
     headroom = scoring._f(inputs.get("freeMarginHeadroom"), 0.9)
+    lev, mgn = scoring.sizing_for(inputs)
 
     st = (ctx.state.last() or {}) if ctx.state else {}
     acted = dict(st.get("acted", {}) or {})       # bare -> key of the closed bar already acted on
-    entries = dict(st.get("entries", {}) or {})   # bare -> {px, adds, side, t, filled?}
+    entries = dict(st.get("entries", {}) or {})   # bare -> {px, adds, side, t, filled?, pending?}
     retried = dict(st.get("retried", {}) or {})   # bare -> bar key whose unfilled emit was retried
+    if st and st.get("v") != STATE_VERSION:       # see STATE_VERSION: those adds never happened
+        entries = {b: {k: x for k, x in r.items() if k not in ("adds", "px")}
+                   for b, r in entries.items() if isinstance(r, dict)}
 
-    acct = _account(ctx)
+    acct = _account(ctx, lev)
     if acct is None:
         print("[manatee.scan] clearinghouse unreadable — no opens this tick", file=sys.stderr)
         return []
@@ -256,10 +280,25 @@ def scan(inputs, ctx):
     # because re-entering inside the same bar is the 4h-sampled behaviour the replay showed loses
     # money after fees. The retry key is held OUTSIDE `entries` because PASS 2 overwrites that record
     # on re-emit, which would wipe an in-record counter and retry the same name forever.
+    # An add sent on an earlier tick is settled here, off the book: it filled if the position grew.
     for bare in list(entries):
         rec = entries[bare]
         if bare in held:
             rec["filled"] = True              # observed on the book at least once
+            pend = rec.pop("pending", None)
+            if pend:
+                if held[bare][3] > scoring._f(pend.get("sz")) * 1.001:
+                    rec["adds"] = int(rec.get("adds", 0)) + 1   # the book grew: the add filled,
+                    rec["px"] = pend.get("px")                  # and the next rung steps from it
+                elif now - scoring._f(pend.get("t")) < PENDING_ADD_SECONDS:
+                    rec["pending"] = pend                       # not settled yet
+                else:
+                    # never filled: refused or lost. The rung stays on the last fill, and the name
+                    # gets ONE more attempt inside this bar, as an unopened entry does.
+                    bar = acted.get(bare)
+                    if bar is not None and retried.get(bare) != bar:
+                        retried[bare] = bar
+                        acted.pop(bare, None)
             continue
         if rec.get("filled") or int(rec.get("adds", 0)) > 0:
             del entries[bare]                 # it traded: this bar stays spent
@@ -270,11 +309,6 @@ def scan(inputs, ctx):
             acted.pop(bare, None)
         del entries[bare]
 
-    # one clip, expressed against the SAME base as the cap: marginPct is a share of withdrawable,
-    # the cap is a share of account value, and withdrawable shrinks as the book fills.
-    def clip_pct_of_account(mgn):
-        return mgn * (free / account_value) if account_value > 0 else mgn
-
     # ── PASS 1 · judge every name. No sizing decision here, so the order of `universe` cannot
     #    decide who gets funded. ──
     cands = []
@@ -282,10 +316,17 @@ def scan(inputs, ctx):
         bare = _bare(name)
         is_add = bare in held
         rec = entries.get(bare) or {}
+        add_pct = 0.0
         if is_add:
-            _side, _avg, live_mgn = held[bare]
-            next_clip = clip_pct_of_account(scoring.sizing_for(inputs, add=True)[1])
-            if int(rec.get("adds", 0)) >= max_adds or live_mgn + next_clip > cap_mgn:
+            if rec.get("pending"):
+                continue                      # the last add has not settled on the book yet
+            _side, _avg, basis, _sz = held[bare]
+            adds = int(rec.get("adds", 0))
+            # priced as the runtime prices it: addMarginMultiple x the cost basis at the first add,
+            # and with every add that multiple, the book's cost basis is (1 + multiple x adds) of it.
+            # Same measure as the cap, % of account value.
+            add_pct = add_mult * basis / (1.0 + add_mult * adds)
+            if adds >= max_adds or basis + add_pct > cap_mgn:
                 continue
         candles = _closed_candles(ctx, name, interval)
         if not candles:
@@ -302,7 +343,7 @@ def scan(inputs, ctx):
             continue
         close = scoring._close(candles[-1])
         if is_add:
-            side, avg_px, _live = held[bare]
+            side, avg_px, _basis, _sz = held[bare]
             if th["direction"] != side:
                 acted[bare] = key
                 continue              # the signal flipped against an open position: the DSL owns that exit
@@ -314,7 +355,7 @@ def scan(inputs, ctx):
             if not (last_px > 0 and deeper and (avg_px <= 0 or under_water)):
                 acted[bare] = key
                 continue
-        cands.append((abs(scoring._f(th.get("dev_pct"))), name, bare, key, th, close, is_add, rec))
+        cands.append((abs(scoring._f(th.get("dev_pct"))), name, bare, key, th, close, is_add, rec, add_pct))
 
     # ── PASS 2 · the DEEPEST stretch gets the margin. Serving `universe` in order meant the names
     #    typed first were funded every tight day and the tail never was — a fixed bias, not a
@@ -323,32 +364,39 @@ def scan(inputs, ctx):
     budget = free * headroom                       # USD of margin this tick may commit
     slots = max_slots - len(held)
     out = []
-    for _depth, name, bare, key, th, close, is_add, rec in cands:
+    for _depth, name, bare, key, th, close, is_add, rec, add_pct in cands:
         if not is_add and slots <= 0:
             continue
-        lev, mgn = scoring.sizing_for(inputs, add=is_add)
         # ── free-margin gate: price the clip as the runtime will, off the one balance read ──
-        margin_usd = free * mgn / 100.0
+        margin_usd = add_pct / 100.0 * account_value if is_add else free * mgn / 100.0
         if margin_usd * lev < min_notional:
+            if is_add:
+                continue                  # this position's add is small; another position's may not be
             print(f"[manatee.scan] clip {mgn}% of ${free:.0f} free margin is under the ${min_notional:.0f} venue minimum — no opens this tick", file=sys.stderr)
             break
         if margin_usd > budget:
             print(f"[manatee.scan] free margin exhausted after {len(out)} signal(s) — the rest wait for the next tick", file=sys.stderr)
             break
         budget -= margin_usd
-        adds = int(rec.get("adds", 0)) + 1 if is_add else 0
-        if not is_add:
-            slots -= 1
         acted[bare] = key
-        entries[bare] = {"px": close, "adds": adds, "side": th["direction"], "t": now}
+        if is_add:
+            # the size it had, so a later tick can see whether the add filled (see PENDING_ADD_SECONDS)
+            entries[bare] = {**rec, "pending": {"px": close, "sz": held[bare][3], "t": now}}
+            out.append({
+                "asset": name, "direction": th["direction"], "intent": "add", "addMarginMultiple": add_mult,
+                "data": scoring.signal_data(th, lev, "add", int(rec.get("adds", 0)) + 1),
+            })
+            continue
+        slots -= 1
+        entries[bare] = {"px": close, "adds": 0, "side": th["direction"], "t": now}
         out.append({
             "asset": name, "direction": th["direction"], "marginPct": mgn, "leverage": lev,
-            "data": scoring.signal_data(th, lev, "add" if is_add else "entry", adds),
+            "data": scoring.signal_data(th, lev, "entry", 0),
         })
 
     if ctx.state is not None:
         try:
-            ctx.state.append({"acted": acted, "entries": entries, "retried": retried})
+            ctx.state.append({"v": STATE_VERSION, "acted": acted, "entries": entries, "retried": retried})
         except Exception as exc:  # noqa: BLE001
             print(f"[manatee.scan] state append failed: {exc!r}", file=sys.stderr)
     return out

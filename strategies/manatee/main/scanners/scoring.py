@@ -77,11 +77,11 @@ def build_thesis(asset, candles, inputs):
     }
 
 
-def sizing_for(inputs, add=False):
-    """(leverage, marginPct). marginPct is a PERCENT in (0,100] — never a fraction. Every clip is the
-    same size, entry or add: the ladder is the sizing."""
-    key = "addMarginPct" if add else "marginPct"
-    mgn = _f(inputs.get(key), _f(inputs.get("marginPct"), 2.0))
+def sizing_for(inputs):
+    """(leverage, marginPct) of an OPEN. marginPct is a PERCENT in (0,100] — never a fraction. An add
+    carries no size of its own: the runtime sizes it at addMarginMultiple x the position's cost basis
+    at its first add, so at 1.0 every add is the entry clip again. The ladder is the sizing."""
+    mgn = _f(inputs.get("marginPct"), 2.0)
     lev = max(1, int(_f(inputs.get("leverage"), 1)))
     return lev, mgn
 
