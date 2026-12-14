@@ -67,7 +67,7 @@ Why: Reworded on main by senpi-skills #1272: the description line now ends `"For
 Why: Reworded on main by senpi-skills #1272: `then senpi deploy fork-status <requestId> --json, every leg.` (the text path prints only the first leg).
 
 
-# senpi-strategy-ops 3.43.97 — a plan of the user's own package carries its `senpi_package` block
+# senpi-strategy-ops 3.43.113 — a plan of the user's own package carries its `senpi_package` block
 
 > **A local package** (no catalog id): `deploy.py plan <dir>` (variations as `--variant` lines: the design and every variation are one batch; `--forked-from <id>` for a `Source strategy id`), relayed, end the turn; on the yes, `deploy.py start-plan <dir> --user-said-yes` (it refuses without that plan): one plan, one yes, one `start-plan`, not one per variation; never call `senpi.deploy.startSimulation` yourself.
 
