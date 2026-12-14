@@ -556,6 +556,33 @@ def test_one_ticker_on_two_boards_is_served_from_the_deeper_one_only():
     assert scan.derive_universe(insts, 5e7, 24) == ["HOOD"]
 
 
+def test_a_held_name_is_judged_and_added_to_on_the_board_it_was_opened_on():
+    """One ticker can name a market on each board. derive_universe serves the deeper of the two,
+    and depth can change hands while a position is held: read off the other board, the add would be
+    judged on another market's candles and sent where nothing is held."""
+    st = _State()
+    deep_perp = {"STX": 9e8, "xyz:STX": 5e8}
+    out = scan.scan(INPUTS, _ctx({}, {"STX": 94.0}, st, listed=("STX",), xyz=("xyz:STX",), oi=deep_perp))
+    assert [o["asset"] for o in out] == ["STX"]                                  # opened on the perp board
+    assert st.last()["entries"]["STX"]["venue"] == "STX"
+    deep_xyz = {"STX": 5e8, "xyz:STX": 9e8}                                      # the equity is deeper now
+    ctx = _ctx({"STX": _pos(94.0)}, {"STX": 91.0, "xyz:STX": 100.0}, st, listed=("STX",), xyz=("xyz:STX",),
+               oi=deep_xyz, bar_t=71)
+    out = scan.scan(INPUTS, ctx)
+    assert [(o["asset"], o.get("intent")) for o in out] == [("STX", "add")]
+    assert "xyz:STX" not in ctx.senpi_mcp.dex_seen                              # the other board is never read
+
+
+def test_a_held_name_under_the_floor_stays_on_the_board_it_was_opened_on():
+    """Same rule for a held name re-added below the OI floor: it returns as the market it was opened
+    on, not whichever board's book of that ticker happens to be deeper."""
+    st = _State()
+    _seed(st, {"STX": {"px": 94.0, "adds": 0, "side": "LONG", "t": 0, "filled": True, "clip": 150.0, "venue": "STX"}})
+    thin = {"DOT": 9e8, "STX": 1e6, "xyz:STX": 2e6}        # both STX books under the floor; the equity is deeper
+    ctx = _ctx({"STX": _pos(94.0)}, {"STX": 91.0, "xyz:STX": 100.0}, st, listed=("DOT", "STX"), xyz=("xyz:STX",), oi=thin)
+    assert [(o["asset"], o.get("intent")) for o in scan.scan(INPUTS, ctx)] == [("STX", "add")]
+
+
 def test_dex_is_sent_on_every_equities_market_read():
     """xyz (HIP-3) names resolve only with dex='xyz'; sending none reads an empty board and the
     name is silently never judged."""

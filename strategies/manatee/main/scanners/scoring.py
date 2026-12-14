@@ -10,6 +10,8 @@ on candles and the recipe's inputs.
 
 
 def _f(v, d=0.0):
+    if v is None:                # an absent field: the default, without raising and swallowing a TypeError
+        return d
     try:
         return float(v)
     except (TypeError, ValueError):

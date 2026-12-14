@@ -196,9 +196,10 @@ def derive_universe(instruments, oi_floor, max_names):
     371 were still open and under water at 45 days), and signal days on one name overlap, so the
     effective sample is well under 814. Neither is a reason to exclude the board that pays.
 
-    A bare name may in principle be listed on both boards. The scanner keys held positions and
-    per-bar state by the bare name, so only the deeper book of a colliding pair is ever served —
-    holding both halves of one ticker under one key would merge two positions into one.
+    A bare name may be listed on both boards (STX is). The scanner keys held positions and per-bar
+    state by the bare name, so only one book of a colliding pair is ever served — holding both
+    halves of one ticker under one key would merge two positions into one. A new position goes to
+    the deeper book; a held one is served on the board it was opened on (see scan).
     """
     best = {}
     for name, info in (instruments or {}).items():
@@ -279,7 +280,7 @@ def scan(inputs, ctx):
 
     st = (ctx.state.last() or {}) if ctx.state else {}
     acted = dict(st.get("acted", {}) or {})       # bare -> key of the closed bar already acted on
-    entries = dict(st.get("entries", {}) or {})   # bare -> {px, adds, side, t, clip?, base?, ta?, filled?, pending?}
+    entries = dict(st.get("entries", {}) or {})   # bare -> {px, adds, side, t, clip?, venue?, base?, ta?, filled?, pending?}
     retried = dict(st.get("retried", {}) or {})   # bare -> bar key whose unfilled emit was retried
     if st and st.get("v") != STATE_VERSION:       # see STATE_VERSION: those adds never happened
         entries = {b: {k: x for k, x in r.items() if k not in ("adds", "px")}
@@ -298,6 +299,15 @@ def scan(inputs, ctx):
     universe = derive_universe(instruments,
                                scoring._f(inputs.get("oiFloorUsd"), 50_000_000.0),
                                int(scoring._f(inputs.get("maxNames"), 24)))
+    # a held name is judged, and added to, on the board it was OPENED on (its record names the
+    # market): one ticker can name a market on each board, and derive_universe serves the deeper of
+    # the two, which need not be the one held. Read off the other board, the add would be judged on
+    # another market's candles and sent where nothing is held. With no record (a fresh state over a
+    # held book) the deeper board is assumed; if that is the wrong one the runtime finds nothing held
+    # there and refuses the add.
+    opened_on = {b: str(r["venue"]) for b, r in entries.items()
+                 if b in held and isinstance(r, dict) and r.get("venue")}
+    universe = [opened_on.get(_bare(n), n) for n in universe]
     # a name already held stays in scope even if its OI slipped under the floor: the DSL owns that
     # exit, and dropping it here would only stop it being added to. It re-enters under the VENUE's
     # spelling, not the bare name the clearinghouse reports: a held xyz name re-added as "NVDA"
@@ -309,7 +319,8 @@ def scan(inputs, ctx):
         if venue and (bare not in spelling
                       or scoring._f(info.get("oi_usd")) > spelling[bare][1]):
             spelling[bare] = (venue, scoring._f(info.get("oi_usd")))
-    universe += [spelling.get(h, (h, 0.0))[0] for h in held if h not in {_bare(n) for n in universe}]
+    universe += [opened_on.get(h) or spelling.get(h, (h, 0.0))[0]
+                 for h in held if h not in {_bare(n) for n in universe}]
     if not universe:
         print("[manatee.scan] no instrument clears the OI floor — nothing to trade", file=sys.stderr)
     # `acted` is marked when a signal is EMITTED, not when it fills. If the action layer never opened
@@ -435,7 +446,8 @@ def scan(inputs, ctx):
             })
             continue
         slots -= 1
-        entries[bare] = {"px": close, "adds": 0, "side": th["direction"], "t": now, "clip": margin_usd}
+        entries[bare] = {"px": close, "adds": 0, "side": th["direction"], "t": now, "clip": margin_usd,
+                         "venue": name}
         out.append({
             "asset": name, "direction": th["direction"], "marginPct": mgn, "leverage": lev,
             "data": scoring.signal_data(th, lev, "entry", 0),
