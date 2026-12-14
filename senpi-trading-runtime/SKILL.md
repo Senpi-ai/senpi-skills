@@ -14,7 +14,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "4.2.5"
+  version: "4.2.6"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -160,6 +160,15 @@ asset's stitched lifecycle), `senpi status`/`senpi state` (health — fail-close
 never proven by a tick reads `unknown`, not `healthy`; non-healthy scanners get their own line with
 restart count and cause), and `senpi guide …` (in-shell reference). Full surface with every option →
 `references/runtime-cli.md`.
+
+**Why a position opened at its size: read the record, never reconstruct it.** Every entry writes a
+`signal.outcome` event with the margin the runtime actually used: `senpi events -r <runtime_id> --name
+signal.outcome --asset <SYM> --json` → `senpi.outcome.margin_source` (`signal_marginPct` = the scanner set
+it on the signal, `config_margin_pct`, `margin_per_slot`, `budget_over_slots`), `senpi.outcome.margin_pct`
+(% of withdrawable at entry) and `senpi.outcome.margin_amount`. Answer from that event, quoting it. Do not
+answer from scanner or runtime code and its comments, from `marginUsed ÷ positionValue` (always
+1/leverage), or from totals that happen to divide out (`totalFunded ÷ slots`). If the event is no longer in
+the ring, say the record is gone and what it would take to know; do not give a guess as the cause.
 
 **Trade approvals (OpenClaw 10.x).** `status` can also begin with one box-level line, `WARNING trade
 approvals: this box cannot tell chat turns from scheduled runs, so every run is asked, scheduled ones
