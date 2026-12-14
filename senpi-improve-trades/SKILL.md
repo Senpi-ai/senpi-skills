@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.26.2"
+  version: "1.26.3"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -540,7 +540,7 @@ otherwise it's just an asset the strategy was never designed to trade.
 Each row is the answer *and* the details: `closeReason` (why it closed), `phase` + `currentTierIndex` (which
 rung was governing), `currentROE` (the ROE it closed at — already at the REAL leverage, so quote it).
 
-Translate `closeReason`, never paste the enum: `exchange_sl_hit`, `dsl_breach`, `hard_timeout`,
+Translate `closeReason`, never paste the enum: `exchange_sl_hit`, `dsl_breach`, `take_profit`, `hard_timeout`,
 `weak_peak_cut`, `dead_weight_cut` (what each means: `references/exit-records.md`).
 
 **`hard_timeout`, `weak_peak_cut` and `dead_weight_cut` are TIMERS, not reactions to price, and none is

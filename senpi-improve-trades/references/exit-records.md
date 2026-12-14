@@ -29,6 +29,8 @@ Translate `closeReason`, never paste the enum:
   fills at one timestamp and some overshoot past the floor. The most common DSL exit by far.
 - **`dsl_breach`** — the DSL's own floor broke and the runtime closed it via `closePosition`, honouring
   `exit.order_type`.
+- **`take_profit`** — take profit hit: the strategy's take profit (`exit.take_profit_price_pct`, a price %
+  from the entry fill) filled, or the price was already past it when placed. A target reached, not a stop.
 - **`hard_timeout`** — the clock, regardless of PnL. OFF on penguin / pelican.
 - **`weak_peak_cut`** — never reached `min_value` ROE inside the window. A **death** cut, not a profit cut.
 - **`dead_weight_cut`** — stagnation cut.
