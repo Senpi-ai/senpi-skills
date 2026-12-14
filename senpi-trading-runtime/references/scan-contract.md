@@ -251,11 +251,12 @@ default_signal_validity_seconds)`), the wire envelope, delivery, and dedup. **Do
 
 `marginPct` (percent of withdrawable) and `leverage` are the canonical **top-level** sizing fields
 (the runtime reads `signal.marginPct`/`signal.leverage` directly) — don't bury them inside `data{}`.
+The take profit key, `takeProfitPricePct`, is top-level too; it is read, not dropped.
 
-> **Per-signal sizing is exactly two top-level keys: `marginPct` and `leverage`.** The take profit
-> key is `takeProfitPricePct`. Any other top-level key is **dropped with only a stderr warning**, and
-> sizing falls back to the recipe's configured margin — so an invented sizing field does not fail
-> loudly, it quietly sizes the position differently than you intended.
+> **Per-signal sizing is exactly two top-level keys: `marginPct` and `leverage`.** Any other
+> top-level key is **dropped with only a stderr warning**, and sizing falls back to the recipe's
+> configured margin — so an invented sizing field does not fail loudly, it quietly sizes the
+> position differently than you intended.
 
 ---
 
