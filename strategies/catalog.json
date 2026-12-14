@@ -8095,7 +8095,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "c6b28bad3adff6a0b757834f97548198d7df864c0692d72b7bda28e3d88cc83e"
+          "sha256": "bd6df4365c9cfa412a7b6c407fff4e91c91b4811f2f776ea8ffdf59dbf5589d5"
         },
         {
           "path": "tests/test_engine.py",

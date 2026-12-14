@@ -35,9 +35,10 @@ catalog:
   # What the computed minimum cannot do is keep going. The entry clip shrinks ACROSS ticks, because the
   # next tick reads a withdrawable the book has already spent. Adds do not shrink with it: since 3.0
   # each add is one more entry clip, the size the entry asked for (the scanner sends the runtime the
-  # multiple of the position's first cost basis that buys it), so each add needs that clip's margin free. At $800 a full book of ten names
-  # holds ~$120 of margin and each add needs ~$10-12, so both rounds of adds fund with room. Adds are
-  # not a nicety here — they are the engine this strategy was modelled on.
+  # multiple of the position's first cost basis that buys it), so each add needs that clip's margin
+  # free. At $800 a full book of ten names holds ~$120 of margin and each add needs ~$10-12, so both
+  # rounds of adds fund with room. Adds are not a nicety here — they are the engine this strategy was
+  # modelled on.
   min_budget_floor: 800
   assets: []                      # DERIVED each tick: both boards, above a $50M open-interest floor
   tags: [mean-reversion, cross-asset, xyz-equities, derived-universe, long-short, harvester, always-on, dsl-only, no-close, inventory, two-sided, daily-close, buy-the-dip, short-the-rip, liquid-perps, majors]
