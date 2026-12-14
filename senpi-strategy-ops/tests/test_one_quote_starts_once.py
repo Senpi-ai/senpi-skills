@@ -62,8 +62,9 @@ class StartPlanSpendsItsPlan(Base):
         for _ in range(2):
             code, _out, err = self._main("start-plan", "hawk", "--budget", "500", "--user-said-yes")
             self.assertEqual(code, 0, err)
-        first, again = self._starts()
-        self.assertEqual(first["requestId"], again["requestId"])
+        [first] = self._starts()
+        self.assertIn(first["requestId"], [p["requestId"] for m, p in self.calls
+                                           if m == "senpi.simulations.batchStatus"])
 
 
 class ACallStartSpendsItsQuote(Base):
