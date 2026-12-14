@@ -927,6 +927,64 @@ def _call_batch_too_large(method, params):
     return None
 
 
+def _simulation_label(sid):
+    """The label of the user's simulation `sid`, or None when it could not be read."""
+    rows = _cli.strategies_for_or_none(MCPClient(), strategy_id=sid, why=[], simulation=True)
+    if not rows:
+        return None
+    o = _cli.strategy_obj(rows[0])
+    ident = o.get("identity") if isinstance(o.get("identity"), dict) else {}
+    label = (ident.get("variant") or {}).get("label") or o.get("variantLabel")
+    return label if isinstance(label, str) and label else None
+
+
+# The spread readers' tag (senpi-hyperliquid-mcp COPY_SUFFIX, agent-bridge copySuffix): ASCII digits only.
+COPY_LABEL = re.compile(r"-copy-([0-9]+)$", re.IGNORECASE)
+# What JavaScript's String.prototype.trim() removes: the runtime trims each label before it stores it.
+_JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" \
+            "\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
+def _utf16_len(s):
+    """A label's length as the runtime measures it (JavaScript `.length`)."""
+    return len(s.encode("utf-16-le")) // 2
+
+
+def _copy_label_refusal(params):
+    """Why a batch from a running control (`parentId`) is refused for a `<X>-copy-<n>` row whose X is not the
+    control's label, or None. copy_spread pairs a copy with its control by that label only, so a cut label
+    is never counted. Labels are read as the runtime stores them (trimmed). An unreadable control label, or
+    variants that are not a list (the runtime refuses those itself), let the batch through."""
+    variants = params.get("variants")
+    parent = params.get("parentId")
+    if not isinstance(variants, list) or not isinstance(parent, str):
+        return None
+    sent = [v["label"] for v in variants if isinstance(v, dict) and isinstance(v.get("label"), str)]
+    copies = [r for r in sent if COPY_LABEL.search(r.strip(_JS_SPACE))]
+    if not copies:
+        return None
+    control = _simulation_label(parent)
+    if control is None:
+        return None
+    control = control.strip(_JS_SPACE)
+    wrong = [r for r in copies if COPY_LABEL.sub("", r.strip(_JS_SPACE)).lower() != control.lower()]
+    if not wrong:
+        return None
+    taken = {r.strip(_JS_SPACE).lower() for r in sent}
+    asked = COPY_LABEL.search(wrong[0].strip(_JS_SPACE)).group(1)
+    fits = [f"{control}-copy-{n}" for n in [asked, *range(2, 10)]
+            if _utf16_len(f"{control}-copy-{n}") <= COPY_LABEL_MAX and f"{control}-copy-{n}".lower() not in taken]
+    if fits:
+        nxt = f"Label it '{fits[0]}'."
+    else:
+        nxt = (f"Its control '{control}' is {_utf16_len(control)} characters, so '-copy-<n>' does not fit in "
+               f"{COPY_LABEL_MAX}, and a running simulation cannot be renamed: label the copies 'copy-2', 'copy-3', tell the user "
+               f"copy_spread cannot pair them with the control, and after they run compare the rerun with them "
+               f"yourself, by the simulation ids the batch returns.")
+    return (f"[E_COPY_LABEL_NOT_CONTROL] Nothing was quoted or started: '{wrong[0]}' is not labelled "
+            f"'<control>-copy-<n>' with its control's whole label, so copy_spread would never count it as a copy. {nxt}")
+
+
 def _after_a_refused_start(message, again, requote, started=None):
     """The next step after the runtime refused a simulation start, by its code: `again` re-sends the same
     start unchanged, `requote` quotes the batch again, `started` reads the batch an earlier start of it started. Only
@@ -1018,6 +1076,11 @@ def cmd_call(a):
         print(f"[E_BATCH_TOO_LARGE] {what}. Nothing was quoted or started.\n"
               f"  Next: {nxt}. Never start it another way.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    if a.method == "senpi.simulations.startBatch":
+        refusal = _copy_label_refusal(params)
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return EXIT_CODES["refused"]
     budget = _call_start_budget(params) if a.method == "senpi.simulations.startBatch" else None
     if params.get("dryRun") is True and budget is not None:
         sent = params.get("forkedFrom")
