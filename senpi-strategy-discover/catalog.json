@@ -8028,7 +8028,7 @@
       "emoji": "🦭",
       "varies": null,
       "tagline": "Fades the stretches in the most liquid names the venue lists — perpetuals alongside equities, indices and commodities — in both directions, judged once a day at the close: buys a name that closed well below its one-week average, shorts one that closed well above it, adds while the next closes keep going against it, and lets the DSL bank a 1.4% reversion around the clock. Up to 10 positions, one per asset at 2x, closed only by a profit lock or a wide stop. No long or short bias; the signal picks the side.",
-      "belief_plain": "Liquid markets overshoot in both directions and come back toward their recent average. Manatee takes the other side of the stretch, long or short, scales in as the stretch deepens so its average entry follows the move, and banks a 1.4% reversion when it comes. It picks its own names — everything above a $50 million open-interest floor on either board, read from the venue each day, rather than a fixed list. Two things that list would have got wrong: the very biggest perpetuals were the WEAKEST place to run this, and the equities, indices and commodities on the xyz board were the strongest, carrying the whole result over the window measured. The risk is a one-way market that keeps stretching. Every name carries a wide stop. With one clip per name the book holds about 28% of the account in positions; if every position takes both of its adds that reaches about 90%, and a single name sitting on its stop with both adds costs about 2.7% of the account. Leverage is 2x, which is what lets it hold that much while tying up only half as much margin — the position sizes, and so the risk, are the same either way.",
+      "belief_plain": "Liquid markets overshoot in both directions and come back toward their recent average. Manatee takes the other side of the stretch, long or short, scales in as the stretch deepens so its average entry follows the move, and banks a 1.4% reversion when it comes. It picks its own names — everything above a $50 million open-interest floor on either board, read from the venue each day, rather than a fixed list. Two things that list would have got wrong: the very biggest perpetuals were the WEAKEST place to run this, and the equities, indices and commodities on the xyz board were the strongest, carrying the whole result over the window measured. The risk is a one-way market that keeps stretching. Every name carries a wide stop. With one clip per name the book holds about 28% of the account in positions; if every position takes both of its adds that reaches about 85%, and a single name sitting on its stop with both adds costs about 2.7% of the account. Leverage is 2x, which is what lets it hold that much while tying up only half as much margin — the position sizes, and so the risk, are the same either way.",
       "version": "3.0.0",
       "thesis": "Modelled on the engine of a large public Hyperliquid vault running a quantitative mean-reversion book: inventory that scales as the move deepens, harvests of about 1.4% over average cost, losses carried rather than taken. The vault leaned long in its last 55 days; Manatee removes the bias and lets the sign of the stretch choose the side, and it derives its own universe rather than inheriting the vault's 19 names, which are a liquidity constraint at its size and not a thesis. Replayed minute by minute over 19 June to 16 October 2026 — every qualifying daily close in the derived top 24, one clip each, a 45-day horizon, exits filled at the DSL floor — 95% of positions closed at the profit lock for about +1.7% and the rest carried to the wide stop. That replay held one clip per position: the adds were not modelled. The two boards did not behave alike: the xyz board returned about +1.0% net per clip and the perpetual board about +0.02%, so this is a cross-asset book by evidence rather than by preference. The daily-close discipline is load-bearing: the same rule sampled every four hours lost money after fees.",
       "tags": [
@@ -8083,23 +8083,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "661b7df4ec28795b18e18c07a9153b14b630101885e07d3a2f0d76f51904c9ea"
+          "sha256": "0d593006e63252d0c8b886fb35f7cfb99e2489e2d179d673df6cf32f1455f186"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "2d3c24dfe8e2daf518beeb1c38f08bf06b26993e6012b8a7c824dff08850d8bd"
+          "sha256": "965b673d61a1d4b4c6eb497c80a50efa48b68ae9cc2b9053e65de4d91a392c1e"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "d67c1b05969c5f18da87f513529bdcfe9330bea235f919b33ad109077e83bd88"
+          "sha256": "b0c8722b980fc1009a28518f340fa18c342176cca074b17f63d0f96fc2317b73"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "d2abb2ad9ea2577b3bd80cd92b807aea6601f0dbee741082dfbc6a8475100072"
+          "sha256": "ee0954397caebd861d62ba68461ce29f9d6fb01be4accfd46b5824a354f79164"
         },
         {
           "path": "tests/test_engine.py",
-          "sha256": "9beb5de586809ff22cc161aab75a5caf007883a610b6340aa81112a3442af3c7"
+          "sha256": "5321bc7f805f6eba83ad19a68a0544cea4315d7421c4dcc60573aed605f91d69"
         }
       ]
     },
