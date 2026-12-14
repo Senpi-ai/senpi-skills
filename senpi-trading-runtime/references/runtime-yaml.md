@@ -244,6 +244,7 @@ Schema only; for the exit *behavior* (phases, floors, breach counting, time cuts
 | `order_type` | `MARKET` | `MARKET` \| `FEE_OPTIMIZED_LIMIT` |
 | `fee_optimized_limit_options` | — | `ensure_execution_as_taker`, `execution_timeout_seconds` (1–300) |
 | `dsl_preset` | — | the exit profile (below) |
+| `take_profit_price_pct` | — | take profit, a price % from the entry fill: > 0 and < 100 ([below](#take-profit-take_profit_price_pct)) |
 
 **`dsl_preset`:**
 
@@ -270,6 +271,27 @@ Schema only; for the exit *behavior* (phases, floors, breach counting, time cuts
   (1% when no value is set); it is never "no stop". The one case with no exchange stop is a 1x LONG
   with `max_loss_pct: 100`: its floor is price 0, so none is placed until a tier is reached, and the
   runtime closes it on its floor and time cuts.
+
+### Take profit (`take_profit_price_pct`)
+
+Requires `@senpi-ai/runtime` `<MIN_RUNTIME_VERSION>` or later. An older runtime refuses the key as unknown
+(`UNKNOWN_DSL_CONFIG_KEY`), and the strategy does not run.
+
+- **Where:** `exit.take_profit_price_pct: <number>`, > 0 and < 100, is the strategy default. A signal's
+  top-level `takeProfitPricePct` (camelCase, like `marginPct`) overrides it for the position that signal
+  opens ([scan-contract.md](scan-contract.md)).
+- **Unit: price % from the entry fill, at any leverage.** Not ROE, not % of margin. `3` is +3% in price:
+  entry 100 → 103 on a long, 97 on a short.
+- **What the runtime does:** right after an open fills, it places the take profit once, as a market trigger
+  order that closes the whole position. It works with or without `dsl_preset`. With the DSL on, it sits
+  beside the DSL stop.
+- **Price already past the target** when the order is placed: the runtime closes the position at market.
+- **Not placed for:** an entry that rests unfilled; positions the runtime adopts; add and reduce signals
+  (the take profit from the open stays, and the venue resizes it to the new size).
+- **Close reason:** `take_profit`, shown as "take profit hit".
+- **Not `takeProfitPercentage`.** `strategy_update` `takeProfitPercentage` is a different, strategy-level
+  setting that the trading engine applies, in ROE. For a runtime strategy use `exit.take_profit_price_pct`
+  and `takeProfitPricePct`.
 
 ---
 

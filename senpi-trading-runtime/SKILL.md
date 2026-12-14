@@ -14,7 +14,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "4.4.0"
+  version: "4.5.0"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -42,8 +42,9 @@ division of labor is fixed:
 - **The runtime owns everything downstream:** scheduling (`interval_seconds`), spawning +
   supervising + restarting the scanner, validating (`signal_data_schema`) + de-duplicating the
   signals you return, **sizing & order execution** (`FEE_OPTIMIZED_LIMIT`), slot accounting,
-  `risk.guard_rails`, the two-phase **DSL** trailing-stop exits, and **crash-safe position reconcile**
-  on restart.
+  `risk.guard_rails`, the two-phase **DSL** trailing-stop exits, an optional **take profit**
+  (`exit.take_profit_price_pct`, a price % from the entry fill → `references/runtime-yaml.md`), and
+  **crash-safe position reconcile** on restart.
 - **Every DSL position has a hard stop, including `phase1.enabled: false` (every catalog strategy).**
   `max_loss_pct` is an exchange stop-loss at -max_loss_pct ROE from entry; `enabled: false` turns off
   the phase-1 trailing only. Asked "does it have a hard stop?", answer yes with that number, and never
@@ -56,7 +57,7 @@ division of labor is fixed:
   accepts then stops the strategy (`UNKNOWN_DSL_CONFIG_KEY`). When the runtime blocks what the user wants, say
   so plainly, offer the closest supported config, and ask them to send the feature request to Senpi support
   (you can't send it).
-- **What it does NOT own: partial exits.** Every exit the runtime can make (DSL, `CLOSE_POSITION`)
+- **What it does NOT own: partial exits.** Every exit the runtime can make (DSL, take profit, `CLOSE_POSITION`)
   closes the WHOLE position, and `edit_position` — the only reduce — is blocked to scanners. A rule
   like "take 25% off at +10% ROE and let the rest run" cannot be authored in a runtime package at
   all; a scanner that tries raises `PermissionError` every tick while the log reads as if the rule
@@ -77,7 +78,7 @@ The interaction surface is small and one-directional — you read, you return si
   - **`ctx.wallet`** — the strategy's wallet address.
   - → `references/scan-contract.md`
 - **The return value** is a `list[dict]`, one per candidate signal (`asset`, `direction`,
-  `marginPct`, `leverage`, `data{}`). The runtime validates each `data{}` against the runtime.yaml's
+  `marginPct`, `leverage`, optional `takeProfitPricePct`, `data{}`). The runtime validates each `data{}` against the runtime.yaml's
   `signal_data_schema`, then sizes, executes, and manages exits.
 
 Keep the thesis logic in a sibling pure **`scoring.py`** (no I/O, no MCP) so it is unit-testable;
@@ -185,7 +186,7 @@ that run through another tool or script. A trade the user set to "Always allow" 
 | Read this | For |
 |---|---|
 | `references/runtime-concepts.md` | How the runtime behaves end to end: the runtime pipeline, `position_tracker`, and the two-phase DSL exit engine |
-| `references/runtime-yaml.md` | The `runtime.yaml` schema — every section, the `external_scanner` fields, the risk guard-rails |
+| `references/runtime-yaml.md` | The `runtime.yaml` schema — every section, the `external_scanner` fields, the take profit, the risk guard-rails |
 | `references/scan-contract.md` | The author contract in depth: `scan(inputs, ctx)`, the `ctx` surface, the signal shape, and `scoring.py` |
 | `references/runtime-cli.md` | The full `senpi …` command surface — **validate** (the pre-deploy gate: flags, depths, exit codes, the proof it records), deploy, runtime, dsl, action, status/state, skills, guide |
 | `references/dsl-protection-check.md` | **Verify open positions are DSL-protected** — the PROTECTED / UNPROTECTED / STOP-NOT-ON-VENUE verdict + the open-vs-tracked reconciliation |

@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.32.0"
+  version: "3.33.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -51,8 +51,8 @@ much risk). Your job is to draw those out, one question at a time, and compile t
 > position (or a set) — "go long HYPE", "buy BTC 5x", "short SOFTBANK" — do **not** just place it. Ask which
 > of two different products they want:
 > - **(A) A DSL-protected strategy** — a named, supervised Runtime 3.0 strategy that manages a trailing stop
->   + profit-lock ladder. → **author it here.** The path for anything the user wants *managed* or persistent.
-> - **(B) A plain position with a standard take-profit / stop-loss** — a one-off via raw `create_position`
+>   + profit-lock ladder, plus a take profit if they want one. → **author it here.** The path for anything the user wants *managed* or persistent.
+> - **(B) A one-off position with a static take-profit / stop-loss** — via raw `create_position`
 >   (it carries `stopLoss` / `takeProfit`), placed in a **discretionary wallet, NOT a strategy wallet.**
 >
 > **Either way, NEVER open into an existing scanner-managed strategy's wallet.** A hand-placed position in a
@@ -217,7 +217,7 @@ For each: ask the question, offer the options as plain choices, then map the ans
    gains it follows behind, locking more of the gain in. It never sells while the trade is still going
    your way."* It is **a stop-loss that follows, not profit-taking**: nothing is sold on the way up and
    no rung ever closes a winner — a rung only raises the price at which a REVERSAL closes you. Users
-   hear "lock 30% at +20%" as *sell 30% at +20%*. Say it every time.
+   hear "lock 30% at +20%" as *sell 30% at +20%*. Say it every time. To sell at a target, add a take profit: `exit.take_profit_price_pct`, a PRICE % from the entry fill, not ROE ([`references/dsl-configuration.md`](references/dsl-configuration.md)).
    **Default posture — let winners run.** On leverage a stop sized in ROE is a tiny price move: 6% of
    margin at 4× is 1.5% of price, inside normal noise, and it stops winners out before they become
    winners. So state every stop and every rung **in price terms at the chosen leverage**, keep the
@@ -373,7 +373,7 @@ makes one new wallet per instance). Authoring just designs the package; **concur
   pass. Returning `[]` is fine; returning `[]` *without having read* proves nothing about the scanner.
 - **Emit a `marginPct` *intent*, not dollars** — top-level, not inside `data{}`. The runtime sizes the
   dollars off the live account; don't read the clearinghouse to size.
-- **Pure thesis math in `scoring.py`** (no I/O, no MCP, no clock) so it unit-tests. Put the computed **score into the emitted `data`** — it is the signal's audit trail; the runtime's log line prints `score 0` for every emit fleet-wide, so never verify it from there. **`data{}` records, it never instructs**: a `stop_price` emitted there does NOT bind — the floor is the instance's `exit.dsl_preset`, so express the intended stop as a preset ([signal-data-does-not-bind.md](references/signal-data-does-not-bind.md)).
+- **Pure thesis math in `scoring.py`** (no I/O, no MCP, no clock) so it unit-tests. Put the computed **score into the emitted `data`** — it is the signal's audit trail; the runtime's log line prints `score 0` for every emit fleet-wide, so never verify it from there. **`data{}` records, it never instructs**: a `stop_price` emitted there does NOT bind — the floor is the instance's `exit.dsl_preset`, so express the intended stop as a preset; a per-signal take profit binds only as top-level `takeProfitPricePct` ([signal-data-does-not-bind.md](references/signal-data-does-not-bind.md)).
 - **Memory = `ctx.state`** (`.last()/.recent()/.append()`); set `state_history_max_count` > 0. Cohort
   rotation, dedup, and first-seen ledgers all live here. **Editing a LIVE scanner is an instant, unvalidated production change** (the scaffold re-reads it each tick) and **the universe must be bounded by the thesis**, never by a scoring condition: [creating-a-strategy.md](references/creating-a-strategy.md#bound-the-universe-to-the-thesis).
 - **Exits = a DSL preset's fields with numbers fitted to the strategy** ([fitting-the-exit.md](references/fitting-the-exit.md)), copied from `references/dsl-presets.yaml`; never invent a field.
