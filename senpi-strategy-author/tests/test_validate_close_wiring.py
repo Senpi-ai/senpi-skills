@@ -240,3 +240,51 @@ def test_an_intent_split_across_scanner_modules_needs_its_switch(tmp_path):
         assert vs.scaling_intents(lib_src, scan_src) == ["add"], name
         hit = _hits(vs.validate(d), "risk.position_scaling.allow_add")
         assert len(hit) == 1, (name, hit)
+
+
+# The runtime refuses `leverage` on an add or a reduce (the held position's leverage is used) and
+# `marginPct` on a reduce, so a scanner that sets them there has every such signal rejected. The cold-start
+# validate run emits only the open signal, so nothing short of this lint sees it before a live tick.
+_OPEN_AND_ADD = (
+    "def scan(inputs, ctx):\n"
+    "    held = ctx.get('held')\n"
+    "    if not held:\n"
+    "        return [{'asset': 'BTC', 'direction': 'LONG', 'marginPct': 17, 'leverage': 3,\n"
+    "                 'data': {'score': 1.0}}]\n"
+    "    return [{'asset': 'BTC', 'direction': 'LONG', 'intent': 'add', 'addMarginMultiple': 1,\n"
+    "             __ADD_EXTRA__'data': {'score': 1.0}}]\n")
+
+
+def _refused_field_package(tmp_path, add_extra):
+    d = _scaling_package(tmp_path, "add", "risk")
+    (d / "main" / "scanners" / "scan.py").write_text(_OPEN_AND_ADD.replace("__ADD_EXTRA__", add_extra))
+    return d
+
+
+def test_leverage_on_an_add_signal_is_refused(tmp_path):
+    errs = vs.validate(_refused_field_package(tmp_path, "'leverage': 3, "))
+    hit = _hits(errs, "sets `leverage` on an `intent: \"add\"` signal")
+    assert len(hit) == 1 and "scan.py:6" in hit[0], errs
+
+
+def test_leverage_only_on_the_open_signal_passes(tmp_path):
+    errs = vs.validate(_refused_field_package(tmp_path, ""))
+    assert not _hits(errs, "sets `leverage`") and not _hits(errs, "sets `marginPct`"), errs
+
+
+def test_refused_scaling_fields_by_shape():
+    cases = {
+        "s = {'intent': 'add', 'leverage': 3}\n": [(1, "add", "leverage")],
+        "s = {'intent': 'reduce', 'reducePct': 50, 'leverage': lev}\n": [(1, "reduce", "leverage")],
+        "s = {'intent': 'reduce', 'reducePct': 50, 'marginPct': 10}\n": [(1, "reduce", "marginPct")],
+        "s = dict(asset='BTC', intent='add', leverage=3)\n": [(1, "add", "leverage")],
+        "s = {'intent': 'add' if held else 'open', 'leverage': 3}\n": [(1, "add", "leverage")],
+        "s = {'intent': 'add', 'marginPct': 10}\n": [],
+        "s = {'intent': 'open', 'leverage': 3}\n": [],
+        "s = {'leverage': 3}\nt = {'intent': 'add'}\n": [],
+        "s = {'intent': 'add', 'leverage': None}\n": [],
+        '"""{"intent": "add", "leverage": 3}"""\n': [],
+        "def scan(:\n": [],
+    }
+    for src, want in cases.items():
+        assert vs.scaling_refused_fields(src) == want, src
