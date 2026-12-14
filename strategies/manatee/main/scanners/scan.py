@@ -24,9 +24,9 @@ attempt inside the same bar, stepping from the last rung that actually filled.
 
 FREE-MARGIN GATE: every signal in one tick is sized off the same balance read, so the scanner reads
 free margin (withdrawable) once, prices each clip as the runtime will (an open (marginPct/100) x
-withdrawable, an add a multiple of the position's cost basis), skips the tick when an open is under
-the venue minimum notional, and stops emitting when the clips it has already emitted would exhaust
-free margin.
+withdrawable, an add one entry clip, see _add_size), and skips any signal that the venue minimum
+notional or what is left of free margin cannot carry. Every open in a tick is one size, so once one
+open cannot go no open does; an add is its own position's size and is judged on its own.
 """
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
 import sys
@@ -83,10 +83,11 @@ def _account(ctx, default_lev):
     basis (size x entry / leverage) is read off the position every tick rather than tallied from
     what this scanner emitted. A tally cannot see a signal that never filled, nor one that filled
     twice, and FEE_OPTIMIZED_LIMIT does occasionally double-fill — on a book that adds into losers,
-    the ladder and the per-name cap are what bound that (see _add_size), so they look at the book. Cost basis, not
-    marginUsed: marginUsed is marked to market (and on an isolated position carries the unrealised
-    PnL), so it shrinks as a loss deepens, which is exactly where this book adds. Cost basis is also
-    what the runtime caps an add with (risk.position_scaling.max_asset_margin_pct) and sizes it off.
+    the ladder and the per-name cap are what bound that (see _add_size), so they look at the book.
+    Cost basis, not marginUsed: marginUsed is marked to market (and on an isolated position carries
+    the unrealised PnL), so it shrinks as a loss deepens, which is exactly where this book adds. Cost
+    basis is also what the runtime caps an add with (risk.position_scaling.max_asset_margin_pct) and
+    sizes it off.
 
     The 'main' and 'xyz' sections are two views of ONE cross-margined wallet: account value and
     withdrawable are taken once via max(), never summed.

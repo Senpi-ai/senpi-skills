@@ -8087,7 +8087,7 @@
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "133da5b81b0860422962606cba30c98df4beda36eed50b08b9f5a64003dfc25c"
+          "sha256": "60142aea9b113d008df2ecfffdecde4101165a4fb07e6159a45b5cdf479d6efb"
         },
         {
           "path": "main/scanners/scoring.py",
