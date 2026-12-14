@@ -114,7 +114,7 @@ _COPYABLE = sorted(
 # senpi-portfolio/references/dsl.md explains what `lock_hw_pct: 0` means; documenting the rule is not
 # breaking it, and a bare substring check fails that file.
 _YAML_BLOCK = re.compile(r"```ya?ml\n(.*?)```", re.S)
-_BREAKEVEN = re.compile(r"lock_hw_pct:\s*0(\.0+)?\b")
+_BREAKEVEN = re.compile(r"(?:lock_hw_pct|lock_r):\s*0(\.0+)?\b")
 # Indent-anchored: capture only the lines nested UNDER this phase1, so a sibling
 # `phase2: {enabled: true}` at the same indent is not swallowed into the match. The \1
 # backreference is load-bearing — without it the naive version matches that sibling in the
@@ -169,3 +169,9 @@ def test_no_copyable_config_teaches_a_dropped_default(doc):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_the_breakeven_guard_sees_the_rung_written_in_r():
+    assert _BREAKEVEN.search("- { trigger_r: 1, lock_r: 0 }")
+    assert _BREAKEVEN.search("- { trigger_pct: 10, lock_hw_pct: 0 }")
+    assert not _BREAKEVEN.search("- { trigger_r: 2, lock_r: 1 }")
