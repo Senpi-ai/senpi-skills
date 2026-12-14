@@ -70,7 +70,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "fd06441d6c1f479561a028c99e22caea860005dd27277744f51a8056fd3d09aa"
+          "sha256": "926b86d7cb87f8ce33e5a537f268ad1161308174d5851c5aa85e6821e2deb963"
         }
       ]
     },
@@ -227,7 +227,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "f967fa082c7634fd8c579b6fe7a5f029b25d6667f8fe65c1a1eff34dfe77eb1c"
+          "sha256": "81c60442b6799d72446ead3a848dfbaa0aa8b29cd8ba89b08cc1ccdeb3f1bacd"
         }
       ]
     },
@@ -301,7 +301,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "36e6a1a7050efb5bc52506248a05c6cab33fa7b29f2aa753a425987ddcfe62b1"
+          "sha256": "08d8e8a522ab2a61745107fabb62433b2421ae1609794a76de24009c6ca7307b"
         }
       ]
     },
@@ -375,7 +375,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "36fe3ad0248c9c9b7673a573c00c3b39f545e91098061847ae1b05ae4b3f35fb"
+          "sha256": "abc9c926741b520ac1f08e7dc40142213d749e9d863f825d96108160478d7d69"
         }
       ]
     },
@@ -833,7 +833,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "b292dd8021c6f6fd80e233099d6ca0cb91a35ba679c26186be822c38ecb7c551"
+          "sha256": "14ecb7a6028be460aa08e2c3b3452ebd3eab6094db3fb45297bdc9b6b52f223e"
         },
         {
           "path": "tests/test_petrel.py",
@@ -1262,11 +1262,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "c5e44c2b4eaa7ac960f0829a3810bf14062b3406f8dd0f84a1936a7e4879bba4"
+          "sha256": "e6283a113c483ce4cb79299498e92bd033777a630488134080d76632bbeff00e"
         },
         {
           "path": "tests/test_tortoise.py",
-          "sha256": "4c0dc86fd4fe4c5d860a2f6b502a132acc777f147724221db06c29cd2e5ecb38"
+          "sha256": "b13b14c549ec12f7f21847b485f1958ed2147412b00b02cc93409b7d0bea7e32"
         }
       ]
     },
@@ -1522,7 +1522,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "9e3330bf00bc44db71018a2de906bfcaf801e9bcb4fc5d91ae5f6b106dc3037d"
+          "sha256": "63ce16ce44d3673f1f1c2dcc51ae204ec9a26642a9923e2902ceb5d2fbe3d9b3"
         }
       ]
     },
@@ -1594,7 +1594,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "34726a64cb51cfb6a39970a9cafb0f4f65bcbe9f9d14a01795e40b9702f85c2b"
+          "sha256": "54c4680cc3d86320d9aa63227205c2b9127ab8628d14d05c6b7a36705c23121e"
         }
       ]
     },
@@ -1663,7 +1663,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "399b605cf22df952c0db7abd84b03a65b744d0d112b7968bfa0a8183f0126bd0"
+          "sha256": "6631ec47aedaed770a8409951957fe9febdb5f8df6748c5dc3620a2f5ffa00e9"
         },
         {
           "path": "tests/test_leverage.py",
@@ -2097,7 +2097,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "5ff7cd0ce121252f651a6a87f2cc5316eda41158e6a342fbcc2eb72d8f94afdb"
+          "sha256": "23b489097a560f5db5c16a593704a7b5ac344474caf9a0f01ebfca1554b880ec"
         }
       ]
     },
@@ -2238,7 +2238,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "08bc981b38b5a21edc0bbccf73844be8c2522869553a2ed80278f13d0c5448cd"
+          "sha256": "2d6bb43d17619e7f32725ecb40bb4c3bc107b8dc14c4ed1bfd3035b9ce483519"
         }
       ]
     },
@@ -2490,7 +2490,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "92ceff7c528c1bcec690a72c1c5c8f78fd59b5192da6e0231fa95e103ae7e3fc"
+          "sha256": "1425980f11fa44a1c8bd0efd56dd8c94cea823b78ce6cfc997a44d57ca967458"
         },
         {
           "path": "main/scanners/scan.py",
@@ -2502,7 +2502,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "e5783b3d37f80842cbd19205ed0e0ffa5094a95e837d0c4889345e57e8e49e57"
+          "sha256": "92227562566f39a74200a04c97cba91c3b76f72c389941125ce2b7445016c1f8"
         }
       ]
     },
@@ -2729,11 +2729,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "71232dd576237b05dd0482bcfc3dfe9ea6728a365b2eacfcafdcfa93cf3c3644"
+          "sha256": "af300d36f809767242d6c441936f84133d5467c5d277b3998b577af8b7542093"
         },
         {
           "path": "tests/test_lemur.py",
-          "sha256": "58154c9fe4d60d49171f120252a38c077652ef067b4131dc998f849ee347a7a6"
+          "sha256": "0ae0960e71a3ecc7ffbe41f0a559c5b91ec77e52943a0ace8977673d699993ba"
         }
       ]
     },
@@ -2805,7 +2805,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "1c1e1daf30d55ccde00b358780f3dae248019da6a6671735912adc2f834aa403"
+          "sha256": "af1f49f65a01597cb5bbc85129aff8f8e2fb37cf143ed8c1f91458b6ee1f6333"
         }
       ]
     },
@@ -2877,7 +2877,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "5c6f3d6e00bc329ea0ead3c3146c5f164c6e9ba58953fd188475cd0bf741691f"
+          "sha256": "db37b2ad6a04dc435e1c93bf9d63bb15aa90402b7c85306028c38cd95872f829"
         }
       ]
     },
@@ -2942,7 +2942,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "c9bb05d7884268bee274c1b21a599cd0d8e4fdf1bb3eb7ae865055f9037c43f3"
+          "sha256": "5fa1f2d30d2a7c428084cc602c561f4833bc9d01b63e554e3a9b326048a312c3"
         },
         {
           "path": "tests/test_event_feed.py",
@@ -4065,7 +4065,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "e44c84fa77bbd01261e8a93c96d8b08a83bf22502fb3df1720afeb8fbdc95bbb"
+          "sha256": "b36995b525af8c8a7c40a2ad7dc9afff7f0afb57d0e6cbd853207be0cae9bccb"
         }
       ]
     },
@@ -4201,7 +4201,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "991209518b071c3e4b75f7a3c14f36c990883f5c8c851c784dfa563925157bde"
+          "sha256": "1f19b16ddab6bf5e1fcf930a6b44b2dac05665111e1690070415806365adb2e0"
         }
       ]
     },
@@ -4410,7 +4410,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "8ee0ec5bff5f1e09037a58b7db82ec0b671ed4982487453710b3d2dba3626615"
+          "sha256": "c0025a887dc0edb61254aff105a15d4190e02cdf764a2a084662dc520c921d10"
         }
       ]
     },
@@ -4481,11 +4481,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "1f521d837b411569330ffd4a4dd0eb155c4b1dd580e886b2dec04a8449cf5e70"
+          "sha256": "4b879b87c2317672668fdba385fac070ac44a47bd2575f795b74f0cfbf63c441"
         },
         {
           "path": "tests/test_salamander.py",
-          "sha256": "7fabccd7d810343e897dd5e823c0e6b1e2c789071af54b9a3a0821d35b8934ba"
+          "sha256": "367d89564cee2f406fe9bcdc37ff4857e664aa767d4fdcd36b4129b82a5a8357"
         }
       ]
     },
@@ -4559,7 +4559,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "c21eecf2585e2365da62b73922e0a7d0ccc28547c7d4cf382026c484cf29dedc"
+          "sha256": "3e2367a7949af5b931148d1b8d4cbf4d88251b5aa9214dc212512b109b7d4194"
         }
       ]
     },
@@ -4751,7 +4751,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "200748bde4835e3fd5192a223a9a4672099fe7e7c4ca3e0d7071b6b1617481a6"
+          "sha256": "65bc25ea0bd9579eb59779669acbfbde7c837d3935495a9390f25bd12e8f9aff"
         },
         {
           "path": "tests/test_rank_jump.py",
@@ -5950,7 +5950,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "6e0a16e87b578010089e917a4295601c9ce44cda5c77699956fddb9f5dcf28a9"
+          "sha256": "197e4b5a421f989c11ea31fbbf5b8b27b8a029da16e74883f29fdac894ba55f6"
         },
         {
           "path": "tests/test_engine.py",
@@ -6271,7 +6271,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "f97e5d198dbeeb6e05848fa61ab5746c6ee78d128b4bb5ebcf67e345c225ce82"
+          "sha256": "fb9472fd015ce4d899b1ea964520ef9275535f1e24a4e6bd28d923826d727de2"
         },
         {
           "path": "tests/test_snapback.py",
@@ -6650,7 +6650,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "9c52dd224f62279b6aa7faed951a7cb7542928b759cb1111b788b5cc6536f57d"
+          "sha256": "0e7fd07a3c1ec00eea1540596f4761726df4097a081f68c18461aecee36746dd"
         },
         {
           "path": "tests/test_volcano.py",
@@ -8182,7 +8182,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "e79e5221dafcd2680ab69a00e008d3333c55338bda48812f48333000b6df0c56"
+          "sha256": "59e306ddeb68ea032e7360bd689354702664a3eac50ae53bba8fa91042b2edd7"
         }
       ]
     },
@@ -8644,7 +8644,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "4335f4e9577c17044b74ea41c40d52c2de36f0f4ab8feaa6d78f26f54004a856"
+          "sha256": "d03e188b5e9eec5864c4812f3bd79abcebe7b5c49043c670ec459d1f9906f5ba"
         }
       ]
     },
@@ -9104,7 +9104,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "4a38b91187f7abe0ac9c9c1eb7e6885d99429edbc78c76d8b6c5e73a1e77daa2"
+          "sha256": "e2293509331289867ac804350ddaffd3e3a96b2d92316ec52fc7282435fb9464"
         },
         {
           "path": "tests/test_scan.py",
@@ -9179,7 +9179,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "6bfc69bda1d3e52ed12eb7f114a951c3e6f7c6e272e56317f683ef59559de644"
+          "sha256": "2861266e22672efe0938d450631b0800dd8cb2b5a6ea806ecb5e1e4e42da9f9a"
         }
       ]
     },
@@ -9322,7 +9322,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "079ac75e1ae863eb9932b32ac379b2f2562e61a2505f01562aa8eb2d3b5250e2"
+          "sha256": "b4b147895629df34e67cf0bd70507cbb519a48ec33f8741dbb96fc382a1713c1"
         }
       ]
     },
@@ -9402,7 +9402,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "ec63607d7e23382c9954e5dfa4d8ccd2c7e5c5e18efa93fae6222017da5932d5"
+          "sha256": "8dab03b5447f7ed48d2afb5377e3b4b0dc59c8d1f46184c4861802e93b2c863c"
         }
       ]
     },
@@ -9802,7 +9802,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "2dfb0072431a99d86d90364c99222fa3c7d05bd1aafe5426fdbe26ef03cca700"
+          "sha256": "8568fb9cb4e7206ea556fe190e5e1a56c5d65dd807f2c3e02439de450f96f6bd"
         }
       ]
     },
@@ -10637,7 +10637,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "5e14622e4b8af711d5bc0216beeeb8f0096ebca548bd1d80b2e4a6348711e122"
+          "sha256": "bfdd7b489f1852089e693c41e9d61cbf3a8c34ea9b5b9471ee84a502c34e6177"
         },
         {
           "path": "main/scanners/scan.py",
@@ -10649,7 +10649,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "3aceefbf7108c055c3424c4db62d1e9402091c4998e4a737bedd7722fd482387"
+          "sha256": "473b965ed1b345a36f1c2f5ffe7840aa84f2fef2cf50e65fcd6e41afb71d3b31"
         }
       ]
     },
@@ -11020,7 +11020,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "548de2136237444e74660d3cafc8b90910edda0fb3ab478358dea0c3d2300bde"
+          "sha256": "dc5341a296810afa30c36431eaa57b4c58cb2bdc6683c5d37499343c87ebf815"
         },
         {
           "path": "tests/test_arm_sizing.py",
@@ -11099,7 +11099,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "220d560e00e7b23175e509fd3189f0715a165ec0a0b6667d4fff668ff7383fe0"
+          "sha256": "9286e8d760964513c293a159f5b4e855e0b3fa7608e567fd17d6c90888600bea"
         },
         {
           "path": "tests/test_asset_case.py",
@@ -11238,7 +11238,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "7cd17743fdfd0015e7b3b643d6ad9533cd8b33bf570a812f201f52b6833981d8"
+          "sha256": "3f5c5fc39aaca84286e45374bbc207ffb22d6d2100dbbc937b6f69fc39100192"
         },
         {
           "path": "tests/test_baseline_and_offboard.py",
@@ -11536,7 +11536,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "5e0693c1f570fdd2695f935fae69faedb9bca8cf8b4f1c82605698001037f05b"
+          "sha256": "ff207dc08e834cf6d89b4f01fa2054bc19cedc1bab7f62fb8ed5bfa318bbe782"
         },
         {
           "path": "tests/test_new_or_added.py",
@@ -11878,7 +11878,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "f1b6f7948763835401cc2a0c7b3d9a0e108731bf50e82cd6be5fef72fba12f20"
+          "sha256": "8ffa8ba12e401aa4762535705b140c12ac356cedc2921682b52b8108ab48d49f"
         },
         {
           "path": "tests/test_beta_calibration.py",
@@ -11949,7 +11949,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "f93116b7c277251e3cc091fccbbf12460ff17d5d8b6cd5f3896eab388407c45d"
+          "sha256": "84f69fa8cfc3b2e7a565085405f6673525c93b6a49c62aa7571d4abde1d2d6d9"
         },
         {
           "path": "tests/test_xyz_key.py",
