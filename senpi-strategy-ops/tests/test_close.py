@@ -1236,5 +1236,106 @@ class StrandedRuntimeSweep(unittest.TestCase):
         self.assertIn("nothing to close", out)
 
 
+
+class CloseAllNeedsExpect(unittest.TestCase):
+    """An agent asked to close 5 simulations of one batch ran `close.py --all --simulation` and closed
+    all 23 on the account (2026-12-09); a closed simulation cannot be resumed. `--all` now closes
+    nothing unless `--expect N` equals what it would close."""
+
+    setUp = MainPackagePollReportsClosed.setUp
+    tearDown = MainPackagePollReportsClosed.tearDown
+
+    def _sims(self, n, closing=0):
+        rows = [{"strategyId": f"simulation-{i:08d}-aaaa", "strategyWalletAddress": f"0x{i:040x}",
+                 "status": "CLOSING_POSITIONS" if i < closing else "ACTIVE", "skillName": "dog-wide"}
+                for i in range(n)]
+        orig = _cli.list_strategies_or_none
+        self.addCleanup(setattr, _cli, "list_strategies_or_none", orig)
+        _cli.list_strategies_or_none = lambda mcp, timeout=15, statuses=None, why=None, simulation=False: (
+            list(rows) if simulation else [])
+        orig_blocked = close._simulation_close_blocked
+        self.addCleanup(setattr, close, "_simulation_close_blocked", orig_blocked)
+        close._simulation_close_blocked = lambda targets: None
+        return rows
+
+    def _run(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                close.main(["close.py", *args])
+        code = ctx.exception.code
+        return out.getvalue() + (code if isinstance(code, str) else ""), code
+
+    def test_all_without_expect_closes_nothing_and_lists_every_target(self):
+        rows = self._sims(23)
+        out, code = self._run("--all", "--simulation")
+        self.assertNotIn(code, (0, None))
+        self.assertEqual(self.closed, [])
+        self.assertIn("act on these 23 simulations, so NOTHING was closed", out)
+        for r in rows:
+            self.assertIn(f"close.py --strategy-id {r['strategyId']} --simulation", out)
+        self.assertIn("--replaces", out)
+
+    def test_a_wrong_expect_closes_nothing(self):
+        self._sims(23)
+        out, code = self._run("--all", "--simulation", "--expect", "5")
+        self.assertEqual(self.closed, [])
+        self.assertIn("--expect 5, but --all would act on these 23", out)
+
+    def test_a_retry_after_a_partial_close_asks_for_the_new_count(self):
+        """One of two already closing: the old `--expect 2` refuses and names the new count."""
+        rows = self._sims(2, closing=1)
+        out, code = self._run("--all", "--simulation", "--expect", "2")
+        self.assertEqual(self.closed, [])
+        self.assertIn("re-run with --expect 1", out)
+        self._run("--all", "--simulation", "--expect", "1")
+        self.assertEqual(self.closed, [rows[1]["strategyId"]])
+
+    def test_a_retry_never_picks_up_a_strategy_started_since(self):
+        """Confirmed 3; one closed, one still ACTIVE, one new: 2 rows, so `--expect 3` refuses."""
+        self._sims(3, closing=1)
+        out, code = self._run("--all", "--simulation", "--expect", "3")
+        self.assertEqual(self.closed, [])
+        self.assertIn("NOTHING was closed", out)
+
+    def test_a_paused_row_counts_and_says_no_close_is_sent(self):
+        """close_one stops a PAUSED row's runtime without strategy_close, so it needs the count too."""
+        rows = self._sims(2)
+        rows[0]["status"] = "PAUSED"
+        out, code = self._run("--all", "--simulation")
+        self.assertEqual(self.closed, [])
+        self.assertIn("PAUSED: its runtime stops, no strategy_close is sent", out)
+
+    def test_dry_run_prints_the_count(self):
+        self._sims(2, closing=1)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit):
+                close.main(["close.py", "--all", "--simulation", "--dry-run"])
+        self.assertIn("needs --expect 1", err.getvalue())
+        self.assertEqual(self.closed, [])
+
+    def test_the_right_expect_closes_them_all(self):
+        rows = self._sims(3)
+        self._run("--all", "--simulation", "--expect", "3")
+        self.assertEqual(sorted(self.closed), [r["strategyId"] for r in rows])
+
+    def test_a_poll_rerun_on_closing_rows_needs_no_expect(self):
+        self._sims(3, closing=3)
+        out, code = self._run("--all", "--simulation")
+        self.assertNotIn("NOTHING was closed", out)
+        self.assertEqual(self.closed, [])
+
+    def test_dry_run_needs_no_expect(self):
+        self._sims(4)
+        out, code = self._run("--all", "--simulation", "--dry-run")
+        self.assertNotIn("NOTHING was closed", out)
+        self.assertEqual(self.closed, [])
+
+    def test_expect_without_all_is_refused(self):
+        out, code = self._run("omega", "--expect", "1")
+        self.assertIn("--expect goes with --all only", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

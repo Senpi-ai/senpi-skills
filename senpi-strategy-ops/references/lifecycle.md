@@ -553,7 +553,7 @@ user: "deploy spider with $300"
      +80%; DSL-only, no manual exits.
 ```
 
-## `close.py [<id>] [--all] [--strategy-id <id> | --address <wallet>] [--instance name] [--dry-run] [--json]`
+## `close.py [<id>] [--all --expect N] [--strategy-id <id> | --address <wallet>] [--instance name] [--dry-run] [--json]`
 
 Like deploy, close **does not block** on the async flatten — it stops + triggers, returns `closing`, and
 hands polling to the agent (re-run). Discovery is ledger-free and **strategy-driven**: MCP `strategy_list`
@@ -565,8 +565,8 @@ runtime is used **only to stop** the strategy, found by wallet (`find_runtime_by
 deletes their runtimes. "Close all my strategies" or "return funds" is `--all --live`: a simulation holds no
 funds, and a closed one cannot be resumed. `--all --live` or `--all --simulation` keeps it to one world. When
 the simulations cannot be closed (unreadable, or simulations switched off), `--all` still closes the live
-strategies, prints `Your simulations were NOT closed` with the cause and `close.py --all --simulation`, and
-exits 2. `--instance` needs the live runtime to identify an instance; if it's gone, omit it.
+strategies, prints `Your simulations were NOT closed` with the cause and the recovery (`close.py --all --simulation --dry-run` for N, then `--expect N`), and
+exits 2. **`--all` needs `--expect <N>`**, N = the open rows it acts on, less those already closing (a PAUSED row counts: its runtime stops, though no close is sent). `close.py --all --dry-run` prints N. Without `--expect`, or with another N, it closes nothing and lists each row with its own close command: a retry after a partial close re-runs with the N it prints. A plain `--all` whose simulations cannot be closed (unreadable or switched off) still takes the user's N with those simulations in it, closes the live strategies and says the simulations were NOT closed. Never preview with a bare `--all`. Add `--expect N` only when the user asked to close every one listed; replacing a simulation is `deploy.py plan … --replaces`, never a close. `--instance` needs the live runtime to identify an instance; if it's gone, omit it.
 
 **`--strategy-id <id>` / `--address <wallet>`** close ONE strategy directly, bypassing package resolution
 entirely — the only route for a wallet with **no package at all** (unattributed create, or app/manual —
@@ -676,7 +676,9 @@ async on-chain completion time — lifecycle ops submit then poll.
 ## Closing several
 
 There is no subset flag: `close.py <id>` takes one package and `--all` is all-or-nothing, so
-"close jackal, osprey and piranha" is three runs. Run them **sequentially** and read each result
+"close jackal, osprey and piranha" is three runs. Some simulations of one batch: one
+`close.py --strategy-id <simulation id> --simulation` run each, never `--all --simulation` (it closes every
+simulation on the account, and a closed one cannot be resumed). Run them **sequentially** and read each result
 before the next — `strategy_close` is async, and a close you never read is a close you cannot
 confirm.
 
