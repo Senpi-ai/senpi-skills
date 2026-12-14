@@ -238,7 +238,7 @@ Return a `list[dict]`, one per candidate. Keys:
 | `direction` | ✅ | normalized to `LONG` / `SHORT` (case-insensitive in) |
 | `marginPct` | — | **top-level**, PERCENT of withdrawable in (0,100]; the runtime sizes `(marginPct/100) × withdrawable`. Positive when present; a present-but-non-positive value is a **loud reject** |
 | `leverage` | — | **top-level**, positive number when present |
-| `takeProfitPricePct` | — | **top-level**, this open's take profit: price % from the entry fill (not ROE), > 0 and < 100; overrides `exit.take_profit_price_pct`; unused on add/reduce ([runtime-yaml.md](runtime-yaml.md)) |
+| `takeProfitPricePct` | — | **top-level**, this open's take profit: price % from the entry fill (not ROE), > 0 and < 100; overrides `exit.take_profit_price_pct`; unused on add/reduce ([take-profit.md](take-profit.md)) |
 | `data` | — | validated against the recipe's `signal_data_schema`: unknown key → reject, missing required key → reject, wrong type → reject (types `string`/`number`/`boolean`/`object`/`array`) |
 | `valid_for_seconds` | — | per-signal TTL (relative); a non-positive/non-int falls back to `default_signal_validity_seconds` |
 | `signal_id` | — | a stable string for your own dedup; **omit and the scaffold mints a uuid**. It is the intake dedup key |

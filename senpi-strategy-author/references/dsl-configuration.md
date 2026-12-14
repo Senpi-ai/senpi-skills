@@ -33,7 +33,7 @@ Configured under the `exit` key in the recipe YAML.
 | `fee_optimized_limit_options.ensure_execution_as_taker` | boolean | No | — | When `true`, falls back to market order if maker doesn't fill within timeout. |
 | `fee_optimized_limit_options.execution_timeout_seconds` | integer | No | `30` with the taker fallback, else 45 | Seconds to wait for a maker fill before the taker fallback (schema 1–300). The MCP server caps it at 30 when `ensure_execution_as_taker` is `true`: omitted or above 30 runs as 30. With the flag `false` or omitted the MCP forwards it untouched, and an omitted value runs as the engine's own 45. |
 | `dsl_preset` | object | Yes | — | Single preset config (see below). |
-| `take_profit_price_pct` | number | No | — | Take profit: PRICE % from the entry fill, not ROE; > 0 and < 100. Closes the whole position; works without `dsl_preset`. Signal override: top-level `takeProfitPricePct`. Rules: `senpi-trading-runtime/references/runtime-yaml.md`. |
+| `take_profit_price_pct` | number | No | — | Take profit: PRICE % from the entry fill, not ROE; > 0 and < 100. Closes the whole position; works without `dsl_preset`. Signal override: top-level `takeProfitPricePct`. Rules: `senpi-trading-runtime/references/take-profit.md`. |
 
 ```yaml
 exit:
