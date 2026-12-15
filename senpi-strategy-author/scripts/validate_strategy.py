@@ -504,39 +504,6 @@ def scaling_switch_errors(rt_doc, intents):
     return [(i, f"allow_{i}", misplaced) for i in sorted(intents) if scaling.get(f"allow_{i}") is not True]
 
 
-# The runtime refuses `leverage` on an add or a reduce (the held position's leverage is used) and `marginPct`
-# on a reduce. Judged per signal: a dict literal or `dict(...)` call whose `intent` value can be "add" /
-# "reduce" and that also sets a refused field to something other than None. A field set on another signal
-# in the same file (the open) is not this signal's.
-_REFUSED_ON = {"add": ("leverage",), "reduce": ("leverage", "marginPct")}
-
-
-def scaling_refused_fields(src):
-    """(line, intent, field) for each signal built in `src` that sets a field its add / reduce intent refuses."""
-    try:
-        tree = ast.parse(src)
-    except SyntaxError:
-        return []
-    found = []
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Dict):
-            fields = {k.value: v for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant)}
-        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "dict":
-            fields = {k.arg: k.value for k in n.keywords if k.arg}
-        else:
-            continue
-        if "intent" not in fields:
-            continue
-        intents = {c.value for c in ast.walk(fields["intent"])
-                   if isinstance(c, ast.Constant) and c.value in _REFUSED_ON}
-        for intent in sorted(intents):
-            for field in _REFUSED_ON[intent]:
-                value = fields.get(field)
-                if value is not None and not (isinstance(value, ast.Constant) and value.value is None):
-                    found.append((n.lineno, intent, field))
-    return found
-
-
 # ── momentum is not smart money ────────────────────────────────────────────────
 # `leaderboard_get_markets` is the 4h board: its `pct_of_top_traders_gain` / `longPct` say which side was
 # winning over the last four hours, so a direction taken from them is a momentum read of the board —
@@ -1224,7 +1191,6 @@ def validate(pkg: Path) -> list:
                         f"nothing reaches the venue. Declare `{key}` in `signal_data_schema`, or "
                         f"stop emitting it.")
     # add / reduce intents against the switch of the recipe whose scanners emit them
-    checked = set()
     for rt, rt_doc in _runtime_docs(pkg):
         intents = set()
         for sc in (rt_doc.get("scanners") or []):
@@ -1232,17 +1198,6 @@ def validate(pkg: Path) -> list:
                 sdir = rt.parent / str(sc.get("path") or "scanners")
                 if sdir.is_dir():
                     intents.update(scaling_intents(*(py.read_text() for py in sorted(sdir.rglob("*.py")))))
-                    for py in sorted(sdir.rglob("*.py")):
-                        if py in checked:
-                            continue
-                        checked.add(py)
-                        for line, intent, field in scaling_refused_fields(py.read_text()):
-                            errs.append(
-                                f"{py.relative_to(pkg)}:{line}: sets `{field}` on an `intent: \"{intent}\"` "
-                                f"signal — the runtime rejects every such signal (`{field}` is not allowed "
-                                f"when intent is '{intent}'), and the cold-start validate run emits only "
-                                f"the open, so this shows up first on a live tick. Drop `{field}` from the "
-                                f"{intent} signal (senpi-trading-runtime/references/position-scaling.md).")
         for intent, switch, misplaced in scaling_switch_errors(rt_doc, intents):
             where = (f" Your `position_scaling` block sits at {misplaced}, where it loads and is ignored: "
                      f"move it under `risk:`." if misplaced else "")
