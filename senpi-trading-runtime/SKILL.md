@@ -3,12 +3,12 @@ name: senpi-trading-runtime
 description: >-
   The runtime engine (@senpi-ai/runtime) a Senpi strategy runs on: it calls the package's
   scan(inputs, ctx) each interval, then owns execution, risk guard_rails and two-phase DSL
-  trailing-stop exits. Read it FIRST for "why did this trade open at this size / half margin /
-  not full margin" (live or simulation): the answer is the trade's signal.outcome event, not the
-  strategy's code. Use when working with runtime.yaml, the scan contract, external_scanner, ctx,
-  the DSL exit engine (the Ratchet Stop / tier ladder) or the risk guard rails (a latched
-  daily-loss or drawdown halt) — including verifying open positions are protected by DSL (have a
-  working stop-loss). NOT for building, installing, or picking a strategy (→ senpi-strategy-author /
+  trailing-stop exits. Read it FIRST for "why did this trade open at this size / half margin / not
+  full margin" (live or simulation): check the trade's signal.outcome event, not the strategy's
+  code. Use when working with runtime.yaml, the scan contract, external_scanner, ctx, the DSL exit
+  engine (the Ratchet Stop / tier ladder) or the risk guard rails (a latched daily-loss or
+  drawdown halt) — including verifying open positions are protected by DSL (have a working
+  stop-loss). NOT for building, installing, or picking a strategy (→ senpi-strategy-author /
   senpi-strategy-ops / senpi-strategy-discover).
 license: Apache-2.0
 metadata:
@@ -168,15 +168,15 @@ no row matches, since the row is written only after the whole batch ends) → `s
 (`signal_marginPct` = a per-signal override from the scanner or a decision; `config_margin_pct`;
 `margin_per_slot`; `budget_over_slots`), `senpi.outcome.margin_amount` (the margin requested) and, for the two
 percent sources, `senpi.outcome.margin_pct` (a percent of withdrawable, less margin held by entries already in
-flight when the batch started). "Full" and "half" margin mean against the strategy's configured `margin_pct`:
-6 on a configured 12 is half. Tie the row to the opening by `senpi.order.id`: an add, a rejected try or
-another attempt on the same asset has its own row, and an entry that rested before it filled can sit well
-before the open and carry an `error` result. A resting or timed-out order's row can lack the order id. When no
-row matches by order id after that, even if other rows come back, say the sizing could not be confirmed, and
-do not offer a similar row or a reason in its place; the size that actually filled is in the matched venue
-fills. Never answer from scanner or runtime code and its comments, from the position's `marginUsed ÷
-positionValue` (it follows leverage, not the sizing rule), or from totals that happen to divide out
-(`totalFunded ÷ slots`).
+flight when the batch started). "Half" margin is against the `margin_pct` configured at entry (6 against 12 is
+half); if you only know today's setting, say so. The row does not store the percent it overrode. Tie the row
+to the opening by `senpi.order.id`: an add, a rejected try or another attempt on the same asset has its own
+row, and an entry that rested before it filled can sit well before the open and carry an `error` result. A
+resting or timed-out order's row can lack the order id. When no row matches by order id after that, even if
+other rows come back, say the sizing could not be confirmed, and do not offer a similar row or a reason in its
+place; the size that actually filled is in the matched venue fills. Never answer from scanner or runtime code
+and its comments, from the position's `marginUsed ÷ positionValue` (it follows leverage, not the sizing rule),
+or from totals that happen to divide out (`totalFunded ÷ slots`).
 
 **Trade approvals (OpenClaw 10.x).** `status` can also begin with one box-level line, `WARNING trade
 approvals: this box cannot tell chat turns from scheduled runs, so every run is asked, scheduled ones
