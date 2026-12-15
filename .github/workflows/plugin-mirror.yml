@@ -1,0 +1,34 @@
+name: plugin-mirror
+
+# The Senpi plugin (Senpi-ai/senpi-plugin) carries its own rewrite of these skills. A PR to main that
+# changes that text names its plugin PR, or says why the plugin needs none. The map is
+# scripts/plugin_mirror.json.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+# The PR body comes from the event payload and the plugin PR's state from a public repo, so the token
+# only checks out this repo.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plugin-line:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: the PR names its plugin PR, or why it needs none
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_plugin_mirror.py --base ${{ github.event.pull_request.base.sha }} --head ${{ github.event.pull_request.head.sha }}
