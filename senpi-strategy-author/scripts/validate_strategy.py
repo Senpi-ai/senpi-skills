@@ -472,57 +472,160 @@ def direction_literal_offenders(src):
 # A signal with `intent: "add"` or `intent: "reduce"` runs only when `risk.position_scaling.allow_add` /
 # `allow_reduce` is true; a rule-mode OPEN_POSITION action answers it `add_not_enabled` / `reduce_not_enabled`
 # otherwise. The block is read only under `risk:`; at the top level or under `risk.guard_rails` it loads and is
-# ignored. The runtime reads `intent` and `reducePct` off the top-level candidate. A string counts as an intent
-# only where it reaches an intent value: the value of an `"intent"` key, an `intent=` keyword,
-# `x["intent"] = ...`, a name assigned to one of those, or the argument a call passes to a parameter used as
-# one. A `reducePct` key, keyword or item outside a `data` value means a reduce. Names are matched across the
-# modules of one scanner folder, which are judged together. An intent value that is no constant (a call,
-# `inputs[...]`) is reported apart, as a warning.
+# ignored. The runtime reads `intent` and `reducePct` off the top-level candidate, never out of `data`. A string
+# counts as an intent only where it reaches an intent value outside `data`: the value of an `"intent"` key, an
+# `intent=` keyword, `x["intent"] = ...`, a name bound to one of those, or the argument a call passes to a
+# parameter used as one. A name resolves as Python resolves it: in its own function, then the enclosing
+# functions, then module level, where the modules of one scanner folder are judged together. A `reducePct` key,
+# keyword or item outside `data` means a reduce. `data` covers a value written there, a name bound to it, and
+# what a function called there returns. An intent value that is no constant (a call, `inputs[...]`) is
+# reported apart, as a warning.
 _SCALING_INTENTS = {"add", "reduce"}
+_MODULE = "module"
+_FLOW_COMPS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+_FLOW_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda) + _FLOW_COMPS
 
 
 def _intent_flow(*srcs):
     """(intents, opaque) for the scanner modules `srcs` taken together: the `add` / `reduce` intents they emit,
     and (index into `srcs`, line) of each intent value that resolves to no constant. Source that does not
     parse is skipped (the runtime's import check reports it)."""
-    where, nodes = {}, []
+    where, scope_of, nodes = {}, {}, []
+    parent, binds, params, declared, funcs, calls = {}, {}, {}, {}, {}, {}
+
+    def bind(scope, name, value=None):
+        binds.setdefault(scope, {}).setdefault(name, [])
+        if value is not None:
+            binds[scope][name].append(value)
+
+    def bind_target(scope, t):
+        if isinstance(t, ast.Name):
+            bind(scope, t.id)
+        elif isinstance(t, (ast.Tuple, ast.List)):
+            for x in t.elts:
+                bind_target(scope, x)
+        elif isinstance(t, ast.Starred):
+            bind_target(scope, t.value)
+
+    def visit(n, scope, i):
+        where[id(n)] = i
+        scope_of[id(n)] = scope
+        nodes.append(n)
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                if isinstance(t, ast.Name):
+                    bind(scope, t.id, n.value)
+                else:
+                    bind_target(scope, t)
+        elif isinstance(n, ast.NamedExpr):
+            s = scope
+            while isinstance(s, _FLOW_COMPS):
+                s = parent[id(s)]
+            bind(s, n.target.id, n.value)
+        elif isinstance(n, (ast.AugAssign, ast.For, ast.AsyncFor)):
+            bind_target(scope, n.target)
+        elif isinstance(n, ast.withitem) and n.optional_vars is not None:
+            bind_target(scope, n.optional_vars)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            bind(scope, n.name)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            declared.setdefault(scope, {}).update({x: type(n) for x in n.names})
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bind(scope, n.name)
+            for x in n.decorator_list:
+                visit(x, scope, i)
+        if isinstance(n, _FLOW_SCOPES):
+            parent[id(n)] = scope
+            a = getattr(n, "args", None)
+            if a is not None:
+                for d in a.defaults + [d for d in a.kw_defaults if d is not None]:
+                    visit(d, scope, i)
+                pos = a.posonlyargs + a.args
+                skip = 1 if pos and pos[0].arg in ("self", "cls") else 0
+                defaults = dict(zip([p.arg for p in pos][len(pos) - len(a.defaults):], a.defaults))
+                defaults.update({p.arg: d for p, d in zip(a.kwonlyargs, a.kw_defaults) if d is not None})
+                fname = getattr(n, "name", None)
+                own = params.setdefault(id(n), {})
+                for j, p in enumerate(pos):
+                    own[p.arg] = (fname, j - skip, defaults.get(p.arg))
+                for p in a.kwonlyargs:
+                    own[p.arg] = (fname, None, defaults.get(p.arg))
+                for p in (a.vararg, a.kwarg):
+                    if p is not None:
+                        own[p.arg] = (None, None, None)
+            if hasattr(n, "name"):
+                funcs.setdefault(n.name, []).append(n)
+            if isinstance(n, _FLOW_COMPS):
+                for k, g in enumerate(n.generators):
+                    visit(g.iter, scope if k == 0 else n, i)
+                    bind_target(n, g.target)
+                    for x in [g.target] + g.ifs:
+                        visit(x, n, i)
+                for x in ([n.key, n.value] if isinstance(n, ast.DictComp) else [n.elt]):
+                    visit(x, n, i)
+                return
+            body = n.body if isinstance(n.body, list) else [n.body]
+            for x in body + ([n.returns] if getattr(n, "returns", None) else []):
+                visit(x, n, i)
+            return
+        if isinstance(n, ast.ClassDef):
+            for x in n.bases + n.keywords + n.body:
+                visit(x, scope, i)
+            return
+        if isinstance(n, ast.Call):
+            f = n.func
+            calls.setdefault(f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None,
+                             []).append(n)
+        for x in ast.iter_child_nodes(n):
+            visit(x, scope, i)
+
     for i, src in enumerate(srcs):
         try:
             tree = ast.parse(src)
         except SyntaxError:
             continue
-        for n in ast.walk(tree):
-            where[id(n)] = i
-            nodes.append(n)
-    assigned, params, calls = {}, {}, {}
-    for n in nodes:
-        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
-            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
-                if isinstance(t, ast.Name):
-                    assigned.setdefault(t.id, []).append(n.value)
-        elif isinstance(n, ast.NamedExpr):
-            assigned.setdefault(n.target.id, []).append(n.value)
-        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            a = n.args
-            pos = a.posonlyargs + a.args
-            skip = 1 if pos and pos[0].arg in ("self", "cls") else 0
-            defaults = dict(zip([p.arg for p in pos][len(pos) - len(a.defaults):], a.defaults))
-            defaults.update({p.arg: d for p, d in zip(a.kwonlyargs, a.kw_defaults) if d is not None})
-            for j, p in enumerate(pos):
-                params.setdefault(p.arg, []).append((n.name, j - skip, defaults.get(p.arg)))
-            for p in a.kwonlyargs:
-                params.setdefault(p.arg, []).append((n.name, None, defaults.get(p.arg)))
-        elif isinstance(n, ast.Call):
-            f = n.func
-            name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
-            calls.setdefault(name, []).append(n)
+        for x in tree.body:
+            visit(x, _MODULE, i)
+
+    def key(scope):
+        return scope if scope == _MODULE else id(scope)
+
+    def resolve(name, scope):
+        """The scope (a function node, or the module level) that binds `name` as read in `scope`, or None."""
+        while scope != _MODULE:
+            kind = declared.get(scope, {}).get(name)
+            if kind is ast.Global:
+                break
+            if kind is None and (name in params.get(id(scope), {}) or name in binds.get(scope, {})):
+                return scope
+            scope = parent[id(scope)]
+        return _MODULE if name in binds.get(_MODULE, {}) else None
+
+    def sources(e):
+        """The expressions a name or a module attribute takes: its assignments, and as a parameter its default
+        and call arguments."""
+        if isinstance(e, ast.Attribute):
+            return list(binds.get(_MODULE, {}).get(e.attr, []))
+        scope = resolve(e.id, scope_of[id(e)])
+        if scope is None:
+            return []
+        out = list(binds.get(scope, {}).get(e.id, []))
+        if scope != _MODULE and e.id in params.get(id(scope), {}):
+            fn, j, default = params[id(scope)][e.id]
+            out += [default] if default is not None else []
+            for c in calls.get(fn, []) if fn else []:
+                if j is not None and 0 <= j < len(c.args) and not isinstance(c.args[j], ast.Starred):
+                    out.append(c.args[j])
+                out += [kw.value for kw in c.keywords if kw.arg == e.id]
+        return out
 
     def strings(k):
         """The strings a dict key or a subscript index can hold."""
         if isinstance(k, ast.Constant):
             return {k.value}
-        name = k.id if isinstance(k, ast.Name) else k.attr if isinstance(k, ast.Attribute) else None
-        return {v.value for v in assigned.get(name, []) if isinstance(v, ast.Constant)}
+        if isinstance(k, (ast.Name, ast.Attribute)):
+            return {v.value for v in sources(k) if isinstance(v, ast.Constant)}
+        return set()
 
     def fields(field):
         """(container, value) for each value written to `field`: a dict key, a call keyword, an item assignment."""
@@ -537,19 +640,38 @@ def _intent_flow(*srcs):
                         if isinstance(t, ast.Subscript) and field in strings(t.slice)]
         return out
 
-    def sources(name):
-        """The expressions a name takes: its assignments, and as a parameter its default and call arguments."""
-        out = list(assigned.get(name, []))
-        for fn, j, default in params.get(name, []):
-            out += [default] if default is not None else []
-            for c in calls.get(fn, []):
-                if j is not None and 0 <= j < len(c.args) and not isinstance(c.args[j], ast.Starred):
-                    out.append(c.args[j])
-                out += [kw.value for kw in c.keywords if kw.arg == name]
-        return out
+    # `data`: every node of a value written there, the names bound to it, and what a function called there
+    # returns.
+    in_data, data_names, seen = set(), set(), set()
+    todo = [v for _, v in fields("data")]
+    while todo:
+        e = todo.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        if isinstance(e, ast.Name):
+            scope = resolve(e.id, scope_of[id(e)])
+            if scope is not None:
+                data_names.add((key(scope), e.id))
+                todo += sources(e)
+            continue
+        for x in ast.walk(e):
+            in_data.add(id(x))
+        if isinstance(e, ast.Call):
+            f = e.func
+            for fn in funcs.get(f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None,
+                                []):
+                todo += [r.value for x in fn.body for r in ast.walk(x)
+                         if isinstance(r, ast.Return) and r.value is not None and scope_of.get(id(r)) is fn]
+
+    def outside_data(c):
+        if isinstance(c, ast.Name):
+            scope = resolve(c.id, scope_of[id(c)])
+            return scope is None or (key(scope), c.id) not in data_names
+        return id(c) not in in_data
 
     found, opaque, seen = set(), set(), set()
-    todo = [v for _, v in fields("intent")]
+    todo = [v for c, v in fields("intent") if outside_data(c)]
     while todo:
         e = todo.pop()
         if id(e) in seen:
@@ -561,23 +683,12 @@ def _intent_flow(*srcs):
             todo += [e.body, e.orelse]
         elif isinstance(e, ast.BoolOp):
             todo += e.values
-        elif isinstance(e, (ast.Name, ast.Attribute)) and sources(e.id if isinstance(e, ast.Name) else e.attr):
-            todo += sources(e.id if isinstance(e, ast.Name) else e.attr)
+        elif isinstance(e, (ast.Name, ast.Attribute)) and sources(e):
+            todo += sources(e)
         else:
             opaque.add((where[id(e)], e.lineno))
     intents = found & _SCALING_INTENTS
-
-    in_data, data_names, todo = set(), set(), [v for _, v in fields("data")]
-    while todo:
-        e = todo.pop()
-        if isinstance(e, ast.Name):
-            if e.id not in data_names:
-                data_names.add(e.id)
-                todo += assigned.get(e.id, [])
-        else:
-            in_data.update(id(x) for x in ast.walk(e))
-    if any(id(c) not in in_data and not (isinstance(c, ast.Name) and c.id in data_names)
-           for c, _ in fields("reducePct")):
+    if any(outside_data(c) for c, _ in fields("reducePct")):
         intents.add("reduce")
     return intents, sorted(opaque)
 

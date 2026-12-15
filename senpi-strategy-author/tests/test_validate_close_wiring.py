@@ -315,3 +315,38 @@ def test_a_reduce_with_no_state_record_is_a_warning(tmp_path):
     scan.write_text(scan.read_text().replace("    return", "    ctx.state.append({'BTC': 1})\n    return"))
     assert not _hits(vs.warnings(d), "ctx.state.append"), vs.warnings(d)
     assert not _hits(vs.warnings(_scaling_package(tmp_path / "add", "add", "risk")), "ctx.state.append")
+
+
+def test_a_name_resolves_in_its_own_scope_and_data_is_never_an_intent():
+    cases = {
+        # a same-named local of another function
+        "def _log():\n    kind = 'add'\n    return kind\n"
+        "def _sig(a):\n    kind = 'open'\n    return {'asset': a, 'intent': kind}\n": [],
+        # a module constant shadowed by a local
+        "kind = 'add'\ndef _sig(a):\n    kind = 'open'\n    return {'asset': a, 'intent': kind}\n": [],
+        # a same-named parameter of another helper
+        "def _label(asset, kind):\n    return f'{asset}:{kind}'\n"
+        "def _sig(asset, kind):\n    return {'asset': asset, 'intent': kind}\n"
+        "x = _label('BTC', 'add')\ny = _sig('BTC', 'open')\n": [],
+        # an `intent` key inside `data`
+        "s = {'asset': 'BTC', 'direction': 'LONG', 'data': {'score': 1.0, 'intent': 'add'}}\n": [],
+        # a `reducePct` inside data a helper builds, called plainly or through a module
+        "def signal_data(x):\n    return {'score': 1.0, 'reducePct': x}\n"
+        "s = {'asset': 'BTC', 'direction': 'LONG', 'data': signal_data(25)}\n": [],
+        "def signal_data(x):\n    d = {'score': 1.0}\n    d['reducePct'] = x\n    return d\n"
+        "s = {'asset': 'BTC', 'direction': 'LONG', 'data': scoring.signal_data(25)}\n": [],
+        # positive controls
+        "def _sig(a):\n    kind = 'add'\n    return {'asset': a, 'intent': kind}\n": ["add"],
+        "KIND = 'reduce'\ndef _sig(a):\n    return {'asset': a, 'intent': KIND}\n": ["reduce"],
+        "def _label(asset, kind):\n    return kind\n"
+        "def _sig(asset, kind):\n    return {'asset': asset, 'intent': kind}\n"
+        "x = _label('BTC', 'open')\ny = _sig('BTC', 'add')\n": ["add"],
+        "def build(a, kind):\n    def inner():\n        return {'asset': a, 'intent': kind}\n    return inner()\n"
+        "x = build('BTC', 'add')\n": ["add"],
+        "def signal_data(x):\n    return {'score': 1.0}\n"
+        "def sig(a):\n    return {'asset': a, 'reducePct': 25, 'data': signal_data(1)}\n": ["reduce"],
+        "def signal_data(x):\n    return {'score': 1.0, 'reducePct': x}\n"
+        "s = {'asset': 'BTC', 'intent': 'add', 'data': signal_data(25)}\n": ["add"],
+    }
+    for src, want in cases.items():
+        assert vs.scaling_intents(src) == want, src
