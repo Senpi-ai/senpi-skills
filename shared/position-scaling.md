@@ -22,10 +22,14 @@ signal keys: {{signal_keys_link}}.
 
 ## The signals
 
-- Leave `intent`, `reducePct` and `addMarginMultiple` out of an open signal (`None` counts as not set), and
-  set `intent` only on adds and reduces: in rule mode `CLOSE_POSITION` ignores any signal with an `intent`.
-  Build an add or a reduce as a new dict, never as a copy of the open signal.
-- A signal with no `intent` on a held asset is skipped, and so is an add or a reduce on an asset not held.
+- Leave `intent`, `reducePct` and `addMarginMultiple` out of an open signal, and set `intent` only on adds
+  and reduces: in rule mode `CLOSE_POSITION` ignores any signal with an `intent`. Build an add or a reduce
+  as a new dict, never as a copy of the open signal.
+- A signal with `intent: None` is the same as one with no `intent`. On a held asset `OPEN_POSITION` skips it,
+  but a rule `CLOSE_POSITION` that hears the scanner closes the whole position on it. For a held coin you
+  are not changing, send no signal, and keep the scanner that adds or reduces out of `CLOSE_POSITION`'s
+  `scanners:`.
+- An add or a reduce on an asset not held is skipped.
 - `direction` must be the held side. `strategy_get_clearinghouse_state {"strategy_wallet": ctx.wallet}`
   replies `{"success": …, "data": {"main": …, "xyz": …}}`, each book with
   `assetPositions[].position.{coin, szi, returnOnEquity}`; the side is the sign of `szi`, and
