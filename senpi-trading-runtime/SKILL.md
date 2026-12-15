@@ -161,14 +161,20 @@ never proven by a tick reads `unknown`, not `healthy`; non-healthy scanners get 
 restart count and cause), and `senpi guide …` (in-shell reference). Full surface with every option →
 `references/runtime-cli.md`.
 
-**Why a position opened at its size: read the record, never reconstruct it.** Every entry writes a
-`signal.outcome` event with the margin the runtime actually used: `senpi events -r <runtime_id> --name
-signal.outcome --asset <SYM> --json` → `senpi.outcome.margin_source` (`signal_marginPct` = the scanner set
-it on the signal, `config_margin_pct`, `margin_per_slot`, `budget_over_slots`), `senpi.outcome.margin_pct`
-(% of withdrawable at entry) and `senpi.outcome.margin_amount`. Answer from that event, quoting it. Do not
-answer from scanner or runtime code and its comments, from `marginUsed ÷ positionValue` (always
-1/leverage), or from totals that happen to divide out (`totalFunded ÷ slots`). If the event is no longer in
-the ring, say the record is gone and what it would take to know; do not give a guess as the cause.
+**Why a position opened at its size: read the record, never reconstruct it.** Every entry attempt writes a
+`signal.outcome` event with the sizing the runtime sent with the entry order. Read it around the open:
+`senpi events -r <runtime_id> --name signal.outcome --asset <SYM> --since <iso, a few minutes before the open>
+--until <iso, just after it> --json`, and use only the `accepted` outcome that matches this position (same
+direction, and the same `senpi.position.id` / `senpi.order.id` as its `order.filled` or `position.opened`
+event when those are present; rejected or later attempts on the same asset carry their own sizing). Quote
+`senpi.outcome.margin_source` (`signal_marginPct` = a per-signal override on the open payload, from the
+scanner or a decision; `config_margin_pct`; `margin_per_slot`; `budget_over_slots`) and
+`senpi.outcome.margin_amount` (the margin submitted with the order; the fill is in `order.filled`). Only the
+two percent sources carry `senpi.outcome.margin_pct`: a percent of withdrawable at that pass, after margin
+already reserved for other entries in the same batch. Do not answer from scanner or runtime code and its
+comments, from the position's `marginUsed ÷ positionValue` (it follows leverage, not the sizing rule), or
+from totals that happen to divide out (`totalFunded ÷ slots`). If no outcome matches the open, say the sizing
+record is unavailable (outside the query window, or the write failed); do not give a guess as the cause.
 
 **Trade approvals (OpenClaw 10.x).** `status` can also begin with one box-level line, `WARNING trade
 approvals: this box cannot tell chat turns from scheduled runs, so every run is asked, scheduled ones
