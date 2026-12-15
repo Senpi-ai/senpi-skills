@@ -1262,11 +1262,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "a6f0361068de5c216bf9ddfca602b53e0268aeada054a40c87c1c7a362075be6"
+          "sha256": "55d3e36976eb5615a8a5ed30107bc8a28644eb98fe0fec3c6bb0571ed73b462c"
         },
         {
           "path": "tests/test_tortoise.py",
-          "sha256": "b13b14c549ec12f7f21847b485f1958ed2147412b00b02cc93409b7d0bea7e32"
+          "sha256": "5f49c18a3b9771fe3e8e0fe8b1865d92fbcfd65915ecf34063d4d1d516be251c"
         }
       ]
     },
@@ -7255,7 +7255,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "e09b2674c9202075de507c192a16c139030d8eeb6c99c6336308393ca7209442"
+          "sha256": "74edbb51f72e6894d78645f088957ee3fe54fee998ac7f749b7e9c7b5310cee0"
         },
         {
           "path": "tests/test_engine.py",
@@ -8095,7 +8095,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "c108344288dfb0cdad4a83cbda2f458e3e4f2e4bc1bf4be3fb68e4ec956b7347"
+          "sha256": "47e6d577b3409147033c144ca83514947be84618ec280b9151429b578955687f"
         },
         {
           "path": "tests/test_engine.py",
