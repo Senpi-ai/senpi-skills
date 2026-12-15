@@ -174,9 +174,10 @@ another attempt on the same asset has its own row, and an entry that rested befo
 before the open and carry an `error` result. A resting or timed-out order's row can lack the order id. When no
 row matches by order id after that, even if other rows come back, say the sizing could not be confirmed, and
 do not offer a similar row or a reason in its place; what actually opened is in the position's
-`position.opened` event or its venue fills. Never answer from scanner or runtime code and its comments, from
-the position's `marginUsed ÷ positionValue` (it follows leverage, not the sizing rule), or from totals that
-happen to divide out (`totalFunded ÷ slots`).
+`position.opened` or `position.reconciled` event (a late fill is first seen as the latter) and its venue
+fills. Never answer from scanner or runtime code and its comments, from the position's `marginUsed ÷
+positionValue` (it follows leverage, not the sizing rule), or from totals that happen to divide out
+(`totalFunded ÷ slots`).
 
 **Trade approvals (OpenClaw 10.x).** `status` can also begin with one box-level line, `WARNING trade
 approvals: this box cannot tell chat turns from scheduled runs, so every run is asked, scheduled ones
