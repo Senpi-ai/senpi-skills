@@ -21,8 +21,7 @@ import argparse, json, pathlib, re, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHARED = ROOT / "shared"
 TARGETS = ("skills", "plugin")
-REGION = re.compile(r"(<!-- shared:(?P<name>[\w-]+) -->\n)(?P<body>.*?)(<!-- /shared:(?P=name) -->)", re.S)
-OPEN = re.compile(r"<!-- /?shared:([\w-]+) -->")
+MARKER = re.compile(r"<!-- (?:(?P<close>/)shared:(?P<cname>[\w-]+) -->|shared:(?P<oname>[\w-]+) -->\n?)")
 TERM = re.compile(r"\{\{(\w+)\}\}")
 LOCK = "shared-text.json"
 
@@ -48,25 +47,45 @@ def load_terms(shared=SHARED):
 
 def render_fragment(name, text, terms, target):
     def word(m):
-        if m[1] not in terms:
+        if m[1].startswith("_") or m[1] not in terms:
             raise SharedTextError(f"shared/{name}.md: {{{{{m[1]}}}}} is not in terms.json")
         return terms[m[1]][target]
     out = TERM.sub(word, text)
     return out if out.endswith("\n") else out + "\n"
 
 
-def render_file(text, fragments, terms, target, where="file"):
-    """The file with every shared region replaced by its render. Raises on unknown or unclosed regions."""
-    def fill(m):
-        if m["name"] not in fragments:
-            raise SharedTextError(f"{where}: region shared:{m['name']} has no shared/{m['name']}.md")
-        return m[1] + render_fragment(m["name"], fragments[m["name"]], terms, target) + m[4]
-    out = REGION.sub(fill, text)
-    paired = {m["name"] for m in REGION.finditer(text)}
-    stray = sorted({n for n in OPEN.findall(text)} - paired)
-    if stray:
-        raise SharedTextError(f"{where}: shared:{', '.join(stray)} has no matching open and close marker")
+def regions(text, where="file"):
+    """(name, body start, body end) for each region. Every open marker must be closed by its own name
+    before the next marker, so a stray marker is refused rather than swallowing text."""
+    out, cur = [], None
+    for m in MARKER.finditer(text):
+        line = text.count("\n", 0, m.start()) + 1
+        name = m["cname"] or m["oname"]
+        if m["close"] and cur is None:
+            raise SharedTextError(f"{where}:{line}: /shared:{name} closes no open region")
+        if m["close"] and name != cur[0]:
+            raise SharedTextError(f"{where}:{line}: /shared:{name} closes shared:{cur[0]}")
+        if not m["close"] and cur is not None:
+            raise SharedTextError(f"{where}:{line}: shared:{name} opens inside shared:{cur[0]}, which has no close")
+        if m["close"]:
+            out.append((cur[0], cur[1], m.start()))
+            cur = None
+        else:
+            cur = (name, m.end())
+    if cur is not None:
+        raise SharedTextError(f"{where}: shared:{cur[0]} has no close marker")
     return out
+
+
+def render_file(text, fragments, terms, target, where="file"):
+    """The file with every shared region replaced by its render."""
+    out, pos = [], 0
+    for name, start, end in regions(text, where):
+        if name not in fragments:
+            raise SharedTextError(f"{where}: region shared:{name} has no shared/{name}.md")
+        out += [text[pos:start], render_fragment(name, fragments[name], terms, target)]
+        pos = end
+    return "".join(out) + text[pos:]
 
 
 def files_for(target, root):
@@ -92,7 +111,7 @@ def run(target, root, check):
         text = path.read_text(encoding="utf-8")
         if "<!-- shared:" not in text and "<!-- /shared:" not in text:
             continue
-        seen += len(REGION.findall(text))
+        seen += len(regions(text, str(path.relative_to(root))))
         want = render_file(text, fragments, terms, target, where=str(path.relative_to(root)))
         if want != text:
             stale.append(path.relative_to(root))

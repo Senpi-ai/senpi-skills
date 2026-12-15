@@ -12,7 +12,7 @@ spec = importlib.util.spec_from_file_location("shared_text", ROOT / "scripts" / 
 st = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(st)
 
-TERMS = {"list": {"skills": "simulation_public_list", "plugin": "list_public_simulations"}}
+TERMS = {"_about": "a note, not a term", "list": {"skills": "simulation_public_list", "plugin": "list_public_simulations"}}
 FRAGMENTS = {"paging": "- Call `{{list}}` again with `cursor`.\n"}
 FILE = "# Discover\n<!-- shared:paging -->\nold text\n<!-- /shared:paging -->\nafter\n"
 
@@ -38,7 +38,11 @@ def test_rendering_twice_changes_nothing():
 @pytest.mark.parametrize("text, fragments, needle", [
     (FILE, {"paging": "{{nope}}\n"}, "{{nope}} is not in terms.json"),
     (FILE.replace("paging", "other"), FRAGMENTS, "has no shared/other.md"),
-    ("<!-- shared:paging -->\nno close\n", FRAGMENTS, "no matching open and close"),
+    ("<!-- shared:paging -->\nno close\n", FRAGMENTS, "shared:paging has no close marker"),
+    ("<!-- shared:paging -->\nkept\n" + FILE.split("\n", 1)[1], FRAGMENTS, "opens inside shared:paging"),
+    (FILE + "<!-- /shared:paging -->\n", FRAGMENTS, "closes no open region"),
+    ("<!-- shared:paging -->\nx\n<!-- /shared:other -->\n", FRAGMENTS, "/shared:other closes shared:paging"),
+    (FILE, {"paging": "{{_about}}\n"}, "{{_about}} is not in terms.json"),
 ])
 def test_bad_regions_are_refused(text, fragments, needle):
     with pytest.raises(st.SharedTextError, match=needle.replace("{", r"\{").replace(".", r"\.")):
