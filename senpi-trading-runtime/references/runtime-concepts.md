@@ -124,14 +124,14 @@ starts tracking a position when `ON_POSITION_OPENED` fires, then evaluates exit 
 `interval_seconds` (integer, 5–3600). When a condition is met it closes the position and records the
 close reason. No LLM is involved — every decision is deterministic from the configured parameters.
 
-**Every exit is a FULL close — there are no partial exits.** Phase-1 floors, phase-2 tiers and all
+**Every DSL exit is a FULL close.** Phase-1 floors, phase-2 tiers and all
 three time cuts close 100% of the position (`closePosition(coin, reason, …)` takes no size). A tier's
 `lock_hw_pct: 60` does **not** sell 60% — it moves the floor to 60% of high-water ROE and still exits
-everything. Nothing else reduces either: the `CLOSE_POSITION` action closes by coin (no size), and
-`edit_position` — the MCP's only reduce — is blocked to scanners (`scan-contract.md` → Read-only MCP
-boundary), so a scanner that tries raises `PermissionError` every tick while its log reads as if the
-rule fired. "Take 25% off at +10% ROE" cannot be authored in a runtime package; design exits around
-a full close.
+everything. The `CLOSE_POSITION` action also closes by coin (no size), and `edit_position` is blocked
+to scanners (`scan-contract.md` → Read-only MCP boundary), so a scanner that calls it raises
+`PermissionError` every tick while its log reads as if the rule fired. "Take 25% off at +10% ROE" is a scan
+signal with `intent: "reduce"` and `reducePct: 25`, turned on by `risk.position_scaling`
+([position-scaling.md](position-scaling.md)).
 
 ### How a tick works
 
@@ -299,8 +299,7 @@ Telegram notification (if dsl_lifecycle enabled)
 | `consecutive_breaches_required` | Consecutive ticks below the Phase 1 floor before exit. |
 | `max_loss_pct` | Hard absolute floor — never lose more than this ROE% from entry. Positive number. |
 | `trigger_pct` (tier) | ROE% that activates this tier and enters Phase 2. Strictly ascending across tiers. |
-| `lock_hw_pct` (tier) | % of peak high-water ROE to protect as the Phase 2 trailing floor. |
-| `trigger_r`, `lock_r` | Tier in R, 1R = `max_loss_pct` (runtime-yaml.md). |
+| `lock_hw_pct` (tier) | % of peak high-water ROE to protect as the Phase 2 trailing floor. Higher = tighter. Keep the same or higher across tiers. |
 | `hard_timeout` | Max minutes since open before the position is closed, whatever its phase. |
 | `weak_peak_cut` | Exits faded positions whose peak never reached `min_value` ROE. |
 | `dead_weight_cut` | Exits positions held continuously non-positive past the interval. |

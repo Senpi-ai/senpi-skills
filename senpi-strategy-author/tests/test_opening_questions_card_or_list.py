@@ -24,6 +24,5 @@ def test_reference_covers_both_paths():
     assert "## 2. How hands-on do you want to be?" in REF
 
 
-def test_each_of_the_7_decisions_uses_the_card_when_offered():
-    flat = " ".join(SKILL.split())
-    assert "through `ask_user_question` when it is in your tools, one call per decision, `allow_text: true`; else as plain choices" in flat
+def test_the_tool_is_named_only_in_the_opening_questions_passage():
+    assert SKILL.count("ask_user_question") == 1

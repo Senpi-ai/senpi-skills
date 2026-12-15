@@ -1,6 +1,6 @@
 # Risk Gates Reference
 
-Strategy-level entry gates evaluated **before every open**. Closes are not gated. Configured under `risk.guard_rails` in the strategy YAML — see `senpi-trading-runtime/references/runtime-yaml.md` (the authoritative schema) for the field list.
+Strategy-level entry gates evaluated **before every open and every add to a held position**. Closes are not gated. Configured under `risk.guard_rails` in the strategy YAML — see `senpi-trading-runtime/references/runtime-yaml.md` (the authoritative schema) for the field list.
 
 ## Evaluation flow
 
@@ -61,7 +61,7 @@ Tune per strategy class: faders/scalpers want a **lower** `per_asset_cooldown_se
 
 ## Gate 5 timestamp arithmetic
 
-`max_entries_per_day` is enforced by counting opens since UTC midnight. The MCP fields involved — `discovery_get_trader_history.openTime`/`closeTime` and `discovery_get_trader_state` position `startTime` — are **Unix epoch seconds**, and the runtime compares them against **UTC midnight expressed in seconds** (same unit end-to-end). Don't pass milliseconds anywhere in this path.
+`max_entries_per_day` is enforced by counting opens since UTC midnight; each add to a held position counts as one entry too. The MCP fields involved — `discovery_get_trader_history.openTime`/`closeTime` and `discovery_get_trader_state` position `startTime` — are **Unix epoch seconds**, and the runtime compares them against **UTC midnight expressed in seconds** (same unit end-to-end). Don't pass milliseconds anywhere in this path.
 
 ## `bypass_max_entries_per_day_on_profit`
 
