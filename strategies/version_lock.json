@@ -134,8 +134,8 @@
       "version": "1.2.2"
     },
     "dugong": {
-      "behaviour": "d934fe249d02c70b",
-      "version": "1.1.1"
+      "behaviour": "d883ac5cb59ad185",
+      "version": "1.1.2"
     },
     "eel": {
       "behaviour": "6bfc8e9755b472b5",
@@ -294,8 +294,8 @@
       "version": "1.2.0"
     },
     "manatee": {
-      "behaviour": "0eb16294e91fba98",
-      "version": "2.1.1"
+      "behaviour": "45a940499bc49cbf",
+      "version": "2.1.2"
     },
     "mandate": {
       "behaviour": "082b3e3792ef9029",
@@ -570,8 +570,8 @@
       "version": "1.2.0"
     },
     "tortoise": {
-      "behaviour": "52a938a79601b91b",
-      "version": "2.0.1"
+      "behaviour": "80de0f6c3b93940b",
+      "version": "2.0.2"
     },
     "viper": {
       "behaviour": "6df37315776b09ff",

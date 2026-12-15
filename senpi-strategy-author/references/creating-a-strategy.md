@@ -262,11 +262,7 @@ consumed by its own action:
 ```
 The lint refuses a scanner no action lists and a `direction` literal that names a close (`CLOSE`, `FLAT`, `EXIT`).
 
-**Adding to or reducing a held position.** Not a close and not a new open: the entry scanner, heard by the
-`OPEN_POSITION` action in `decision_mode: rule`, emits `intent: "add"` or `intent: "reduce"` + `reducePct`
-for an asset it holds, and the recipe turns it on under `risk.position_scaling`. Copy the keys and rules from
-`senpi-trading-runtime/references/position-scaling.md`. The lint refuses a scanner that emits `intent: "add"` /
-`"reduce"` while that switch is not `true` under `risk.position_scaling`.
+To add to or reduce a held position, see `senpi-trading-runtime/references/position-scaling.md`.
 
 ### `strategy.yaml` — the manifest
 ```yaml
