@@ -8,7 +8,7 @@ change across: without a line in the PR body, Claude, Codex and Cursor users kee
   Plugin: n/a <reason>          (box-only, a template, a version bump the plugin doesn't carry, ...)
 
 A change to a mapped file that touches only its `version:` line needs no line. A `Plugin:` line inside a
-fenced code block is an example, not the PR's line.
+fenced code block or an HTML comment is an example, not the PR's line.
 
 Usage: check_plugin_mirror.py --base <sha> --head <sha> (--body-file F | env PR_BODY) [--no-network]
 """
@@ -21,6 +21,8 @@ PLUGIN_LINE = re.compile(r"^[ \t]*Plugin:[ \t]*(?P<rest>[^\n]*)$", re.IGNORECASE
 NA = re.compile(r"^n/a\b[ \t,:;.-]*(?P<why>[^\n]*)$", re.IGNORECASE)
 PR_URL = re.compile(r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+?)/pull/(?P<n>\d+)")
 FENCE = re.compile(r"^[ \t]*(```|~~~)")
+# GitHub hides an HTML comment, an unclosed one to the end of the body, so a Plugin: line in it isn't the PR's.
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 VERSION = re.compile(r"^\s*version:\s*\S")
 FORMAT = [f"  Plugin: https://github.com/{MAP['plugin_repo']}/pull/<n>   (the plugin PR with the same rule; several are fine)",
           "  Plugin: n/a <reason>                                      (why plugin users need no change)"]
@@ -49,7 +51,7 @@ def outside_fences(body):
             fence = None
         elif fence is None:
             kept.append(line)
-    return "\n".join(kept)
+    return COMMENT.sub("", "\n".join(kept))
 
 
 def plugin_lines(body):
@@ -95,6 +97,8 @@ def github_state(repo, n):
         if e.code == 404:
             return "missing"
         raise OSError(f"HTTP {e.code}") from e
+    except ValueError as e:
+        raise OSError("the reply was not JSON") from e
     return "merged" if d.get("merged_at") else d["state"]
 
 
@@ -109,7 +113,7 @@ def check(changes, body, network=True, state=None):
     bad = [f for f in found if f[0] == "bad"]
     if not found or bad:
         lines += [f"Not a Plugin line: 'Plugin: {b[1]}'" for b in bad]
-        lines += ["", "Add one line to the PR body (outside a code block):", *FORMAT]
+        lines += ["", "Add one line to the PR body (outside a code block or HTML comment):", *FORMAT]
         return False, lines
     ok = True
     for f in found:

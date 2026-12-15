@@ -11,6 +11,8 @@ CHANGE = [("senpi-strategy-ops/references/control-copies.md", "skills/senpi-simu
 def test_every_mapped_glob_matches_a_file():
     for row in m.MAP["map"]:
         for g in row["skills"]:
+            if g.startswith("shared/") and not (ROOT / "shared").is_dir():
+                continue  # shared/ arrives with the write-once PR (#1337); checked once it is on main
             assert list(ROOT.glob(g)), f"{g} matches nothing: the map has drifted from the repo"
 
 
@@ -124,3 +126,30 @@ def test_fenced_line_does_not_count():
 
 def test_tilde_fence_does_not_count():
     assert not m.check(CHANGE, "~~~md\nPlugin: n/a box-only\n~~~\n", network=False)[0]
+
+
+def test_shared_fragments_and_terms_need_a_line():
+    assert m.plugin_for("shared/copy-spread.md") and m.plugin_for("shared/terms.json")
+    assert not m.check([("shared/terms.json", m.plugin_for("shared/terms.json"))], "## Why", network=False)[0]
+
+
+def test_line_inside_html_comment_does_not_count():
+    assert not m.check(CHANGE, "## Why\n<!--\nPlugin: n/a box-only\n-->\n", network=False)[0]
+    assert not m.check(CHANGE, "<!-- Plugin: n/a box-only -->", network=False)[0]
+    assert not m.check(CHANGE, "<!-- unclosed\nPlugin: n/a box-only\n", network=False)[0]
+    assert m.check(CHANGE, "<!-- template note -->\nPlugin: n/a box-only\n", network=False)[0]
+
+
+def test_non_json_reply_is_a_clean_note(monkeypatch):
+    import io
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    monkeypatch.setattr(m.urllib.request, "urlopen", lambda *a, **k: Reply(b"<html>proxy</html>"))
+    ok, out = m.check(CHANGE, f"Plugin: {PLUGIN}73")
+    assert ok and any("not JSON" in l for l in out)
