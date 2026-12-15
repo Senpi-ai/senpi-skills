@@ -163,16 +163,18 @@ restart count and cause), and `senpi guide …` (in-shell reference). Full surfa
 
 **Why a position opened at its size: read the record, never reconstruct it.** The sizing the runtime requested
 is on the opening order's `signal.outcome` event: `senpi events -r <runtime_id> --name signal.outcome --asset
-<SYM> --since <iso, before the order was submitted> --json` → `senpi.outcome.margin_source` (`signal_marginPct` =
-a per-signal override from the scanner or a decision; `config_margin_pct`; `margin_per_slot`;
-`budget_over_slots`), `senpi.outcome.margin_amount` (the margin requested) and, for the two percent sources,
-`senpi.outcome.margin_pct` (a percent of withdrawable, less margin held by entries already in flight when the
-batch started). Tie the row to the opening by `senpi.order.id`: an add, a rejected try or another attempt on the
-same asset has its own row, and an entry that rested before it filled can sit well before the open and carry an
-`error` result. With no order-id match, name the likely row and say it is not confirmed. With no row, say the
-sizing record is unavailable; a missing row does not say why. Never answer from scanner or runtime code and its
-comments, from the position's `marginUsed ÷ positionValue` (it follows leverage, not the sizing rule), or from
-totals that happen to divide out (`totalFunded ÷ slots`).
+<SYM> --since <iso, before the order was submitted> --until <iso, just after its batch> --json` (it returns
+the newest 200 matches, so an open-ended window can drop the opening row; raise `-l` if needed) →
+`senpi.outcome.margin_source` (`signal_marginPct` = a per-signal override from the scanner or a decision;
+`config_margin_pct`; `margin_per_slot`; `budget_over_slots`), `senpi.outcome.margin_amount` (the margin
+requested) and, for the two percent sources, `senpi.outcome.margin_pct` (a percent of withdrawable, less
+margin held by entries already in flight when the batch started). Tie the row to the opening by
+`senpi.order.id`: an add, a rejected try or another attempt on the same asset has its own row, and an entry
+that rested before it filled can sit well before the open and carry an `error` result. A resting order's row
+can lack the order id; then, or with no row, say the sizing could not be confirmed, and do not offer a similar
+row or a reason in its place. Never answer from scanner or runtime code and its comments, from the position's
+`marginUsed ÷ positionValue` (it follows leverage, not the sizing rule), or from totals that happen to divide
+out (`totalFunded ÷ slots`).
 
 **Trade approvals (OpenClaw 10.x).** `status` can also begin with one box-level line, `WARNING trade
 approvals: this box cannot tell chat turns from scheduled runs, so every run is asked, scheduled ones
