@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.34.1"
+  version: "3.34.2"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -161,7 +161,7 @@ conversation from the script below**, don't read the guide *to* the user.
 
 ## The 7 decisions — your question script (ask in order, ONE at a time)
 
-For each: ask the question with its options (through `ask_user_question` when it is in your tools, one call per decision, `allow_text: true`; else as plain choices), then map the answer to the package.
+For each: ask the question with its options (through `ask_user_question` when it is in your tools, one call per decision, `allow_text: true`, at most 6 options: offer the 5 or 6 that fit the idea and leave the rest to the text answer; else as plain choices), then map the answer to the package.
 
 1. **Universe — "What should it watch and trade?"**
    A) one asset · B) a fixed basket you name · C) dynamic (scan everything, filter by volume) ·
