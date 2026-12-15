@@ -161,8 +161,7 @@ conversation from the script below**, don't read the guide *to* the user.
 
 ## The 7 decisions — your question script (ask in order, ONE at a time)
 
-For each: ask the question with its options (through `ask_user_question` when it is in your tools, one
-call per decision, `allow_text: true`; else as plain choices), then map the answer to the package.
+For each: ask the question with its options (through `ask_user_question` when it is in your tools, one call per decision, `allow_text: true`; else as plain choices), then map the answer to the package.
 
 1. **Universe — "What should it watch and trade?"**
    A) one asset · B) a fixed basket you name · C) dynamic (scan everything, filter by volume) ·
