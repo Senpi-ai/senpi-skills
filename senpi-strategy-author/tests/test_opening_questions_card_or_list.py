@@ -26,5 +26,4 @@ def test_reference_covers_both_paths():
 
 def test_each_of_the_7_decisions_uses_the_card_when_offered():
     flat = " ".join(SKILL.split())
-    assert "through `ask_user_question` when it is in your tools, one call per decision, `allow_text: true`," in flat
-    assert "at most 6 options: offer the 5 or 6 that fit the idea and leave the rest to the text answer" in flat
+    assert "through `ask_user_question` when it is in your tools, one call per decision, `allow_text: true`; else as plain choices" in flat

@@ -1,20 +1,19 @@
 ---
 name: senpi-trading-runtime
 description: >-
-  How a Senpi trading strategy interacts with the runtime engine (@senpi-ai/runtime)
-  on Hyperliquid: a strategy runs from a runtime.yaml pointing at a Python module that
-  exports scan(inputs, ctx), which the runtime supervises and calls each interval, then
-  owns execution, risk guard_rails, and two-phase DSL trailing-stop exits. Use when
-  working with runtime.yaml, the scan(inputs, ctx) contract, external_scanner, ctx, or
-  the DSL exit engine (the Ratchet Stop / tier ladder) or the risk guard rails (a latched
-  daily-loss or drawdown halt) — including verifying open positions are protected by DSL (have a
-  working stop-loss). The shared runtime contract the lifecycle skills reference. NOT
-  for building, installing, or picking a strategy (→ senpi-strategy-author /
+  The runtime engine (@senpi-ai/runtime) a Senpi strategy runs on: it calls the package's
+  scan(inputs, ctx) each interval, then owns execution, risk guard_rails and two-phase DSL
+  trailing-stop exits. Read it FIRST for "why did this trade open at this size / half margin / not
+  full margin" (live or simulation): check the trade's signal.outcome event, not the strategy's
+  code. Use when working with runtime.yaml, the scan contract, external_scanner, ctx, the DSL exit
+  engine (the Ratchet Stop / tier ladder) or the risk guard rails (a latched daily-loss or
+  drawdown halt) — including verifying open positions are protected by DSL (have a working
+  stop-loss). NOT for building, installing, or picking a strategy (→ senpi-strategy-author /
   senpi-strategy-ops / senpi-strategy-discover).
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "4.4.0"
+  version: "4.3.3"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -56,11 +55,11 @@ division of labor is fixed:
   accepts then stops the strategy (`UNKNOWN_DSL_CONFIG_KEY`). When the runtime blocks what the user wants, say
   so plainly, offer the closest supported config, and ask them to send the feature request to Senpi support
   (you can't send it).
-- **What it does NOT own: partial exits.** Every exit the runtime can make (DSL, `CLOSE_POSITION`)
-  closes the WHOLE position, and `edit_position` — the only reduce — is blocked to scanners. A rule
-  like "take 25% off at +10% ROE and let the rest run" cannot be authored in a runtime package at
-  all; a scanner that tries raises `PermissionError` every tick while the log reads as if the rule
-  is working. Details: `references/runtime-concepts.md` → DSL Exit Engine.
+- **Adding to and reducing a held position is a signal, not a tool call.** The DSL and `CLOSE_POSITION`
+  close the WHOLE position, and `edit_position` is blocked to scanners (`PermissionError` every tick while
+  the log reads as if the rule fired). A rule like "take 25% off at +10% ROE" or "add on a dip" is a signal
+  with `intent: "reduce"` + `reducePct` or `intent: "add"`, turned on under `risk.position_scaling`:
+  `references/position-scaling.md`.
 
 ## How your code talks to the runtime
 
@@ -77,7 +76,7 @@ The interaction surface is small and one-directional — you read, you return si
   - **`ctx.wallet`** — the strategy's wallet address.
   - → `references/scan-contract.md`
 - **The return value** is a `list[dict]`, one per candidate signal (`asset`, `direction`,
-  `marginPct`, `leverage`, `data{}`). The runtime validates each `data{}` against the runtime.yaml's
+  `marginPct`, `leverage`, `data{}`; `intent` to add to or reduce a held position). The runtime validates each `data{}` against the runtime.yaml's
   `signal_data_schema`, then sizes, executes, and manages exits.
 
 Keep the thesis logic in a sibling pure **`scoring.py`** (no I/O, no MCP) so it is unit-testable;
@@ -160,6 +159,24 @@ asset's stitched lifecycle), `senpi status`/`senpi state` (health — fail-close
 never proven by a tick reads `unknown`, not `healthy`; non-healthy scanners get their own line with
 restart count and cause), and `senpi guide …` (in-shell reference). Full surface with every option →
 `references/runtime-cli.md`.
+
+**Why a position opened at its size: read the record, never reconstruct it.** The sizing the runtime requested
+is on the opening order's `signal.outcome` event: `senpi events -r <runtime_id> --name signal.outcome --asset
+<SYM> --since <iso, before the order was submitted> --until <iso, just after its batch> --json` (it returns
+the newest 200 matches, so an open-ended window can drop the opening row; raise `-l`, or widen the window when
+no row matches, since the row is written only after the whole batch ends) → `senpi.outcome.margin_source`
+(`signal_marginPct` = a per-signal override from the scanner or a decision; `config_margin_pct`;
+`margin_per_slot`; `budget_over_slots`), `senpi.outcome.margin_amount` (the margin requested) and, for the two
+percent sources, `senpi.outcome.margin_pct` (a percent of withdrawable, less margin held by entries already in
+flight when the batch started). "Half" margin is against the `margin_pct` configured at entry (6 against 12 is
+half); if you only know today's setting, say so. The row does not store the percent it overrode. Tie the row
+to the opening by `senpi.order.id`: an add, a rejected try or another attempt on the same asset has its own
+row, and an entry that rested before it filled can sit well before the open and carry an `error` result. A
+resting or timed-out order's row can lack the order id. When no row matches by order id after that, even if
+other rows come back, say the sizing could not be confirmed, and do not offer a similar row or a reason in its
+place; the size that actually filled is in the matched venue fills. Never answer from scanner or runtime code
+and its comments, from the position's `marginUsed ÷ positionValue` (it follows leverage, not the sizing rule),
+or from totals that happen to divide out (`totalFunded ÷ slots`).
 
 **Trade approvals (OpenClaw 10.x).** `status` can also begin with one box-level line, `WARNING trade
 approvals: this box cannot tell chat turns from scheduled runs, so every run is asked, scheduled ones

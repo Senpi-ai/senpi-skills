@@ -168,18 +168,16 @@ Phase 2 is exchange-SL driven. It starts when the first tier is reached (always 
 
 ## Tier definition
 
-Each tier is a profit milestone. Tiers must be sorted ascending by `trigger_pct`. Each tier has a trigger and a lock.
+Each tier is a profit milestone. Tiers must be sorted ascending by `trigger_pct`. Each tier has exactly two fields.
 
-**Keep `lock_hw_pct` the same or higher at every tier.** A lower lock never protects more profit. At best the tier does nothing. At worst it loosens the stop.
+**Keep `lock_hw_pct` the same or higher at every tier.** A lower lock never protects more profit. At best the tier does nothing. At worst it loosens the stop. Not rejected at load.
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
 | `trigger_pct` | number | Yes | ROE % from entry that activates this tier. Must be > 0; strictly increasing across tiers. |
 | `lock_hw_pct` | number | Yes | Lock floor at this % of current high-water ROE (0-100). Floor trails every tick as high water advances. |
 
-| `trigger_r`, `lock_r` | number | Instead | The tier in R: [`tiers-in-r.md`](tiers-in-r.md). |
-
-Example: `{ trigger_pct: 7, lock_hw_pct: 40 }`: at 7% ROE the floor locks at 40% of high-water ROE (10% high water: 4%).
+Example: `{ trigger_pct: 7, lock_hw_pct: 40 }` means: when ROE reaches 7% from entry, lock a floor at 40% of the high-water ROE. If high-water ROE is 10%, the floor locks at 4% ROE equivalent price.
 
 ---
 
@@ -239,8 +237,8 @@ Example: at `interval_seconds: 30`, `1` closes on the first tick below the floor
 | `hard_timeout` | Time-since-open exceeded `hard_timeout.interval_in_minutes` (fires in both phases). |
 | `weak_peak_cut` | Peak ROE stayed below `min_value` and current ROE has retreated from peak (fires in both phases; practically Phase 1 only when `min_value` < first tier `trigger_pct`). |
 | `dead_weight_cut` | `currentROE ≤ 0` for at least `dead_weight_cut.interval_in_minutes` since the last positive-ROE tick (fires in both phases). |
-| `position_increased` | Position size increased (size-change event). |
-| `position_decreased` | Position size decreased (size-change event). |
+| `position_increased` | An increase that rebuilt the state (most are resized in place). |
+| `position_decreased` | A decrease that rebuilt the state. |
 | `dsl_deleted` | DSL state purged. |
 
 ---
