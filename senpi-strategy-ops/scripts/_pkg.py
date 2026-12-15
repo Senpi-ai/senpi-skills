@@ -13,6 +13,7 @@ Render substitutes ONLY `${wallet_env}` (+ the decision-model env iff a runtime 
 `decision_mode: llm` action), then asserts zero `${...}` placeholders remain before deploy.
 """
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
+import operator
 import os
 import re
 import sys
@@ -338,6 +339,42 @@ def load(pkg_dir) -> Package:
             raise BadPackage("strategy.yaml: 'instances' must be a non-empty list "
                              "(or ship a single flat runtime.yaml at the package root)")
     return Package(pkg, man)
+
+
+def required_runtime(manifest):
+    """The semver range a package declares under `requires: runtime:`, or None when it declares none."""
+    req = manifest.get("requires") if isinstance(manifest, dict) else None
+    spec = req.get("runtime") if isinstance(req, dict) else None
+    return str(spec).strip() or None if spec is not None else None
+
+
+_SEMVER = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
+_COMPARATORS = {">=": operator.ge, ">": operator.gt, "<=": operator.le, "<": operator.lt, "=": operator.eq}
+
+
+def _semver_key(text):
+    """A sort key in semver 2.0 precedence, or None for text that is not x.y.z: a pre-release sorts below its
+    release (3.0.493-canary.1 < 3.0.493 < 3.0.522-canary.1), its numeric identifiers numerically and below
+    alphanumeric ones; build metadata never counts."""
+    m = _SEMVER.fullmatch(str(text).strip())
+    if not m:
+        return None
+    pre = m.group(4)
+    return (*map(int, m.group(1, 2, 3)),
+            (1,) if pre is None else (0, *((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))))
+
+
+def runtime_satisfies(version, spec):
+    """Whether runtime `version` is in the range `spec` (comparators >=, >, <=, < or = joined by spaces, each
+    of which must hold; a bare version means =), or None when either cannot be read here (^, ~, x, || and
+    hyphen ranges included): unknown, never a verdict."""
+    v = _semver_key(version)
+    tokens = re.sub(r"(>=|<=|>|<|=)\s+", r"\1", str(spec)).split()
+    bounds = [re.fullmatch(r"(>=|<=|>|<|=)?(.*)", t) for t in tokens]
+    keys = [_semver_key(m.group(2)) for m in bounds]
+    if v is None or not tokens or None in keys:
+        return None
+    return all(_COMPARATORS[m.group(1) or "="](v, k) for m, k in zip(bounds, keys))
 
 
 def scanner_entrypoint(inst):
