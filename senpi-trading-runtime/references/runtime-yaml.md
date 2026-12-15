@@ -90,7 +90,7 @@ exit:                            # DSL trailing-stop engine (optional but typica
         - { trigger_pct: 50, lock_hw_pct: 85 }
                                  # or in R (1R = max_loss_pct ROE), all tiers one form:
                                  #   - { trigger_r: 2, lock_r: 1 }
-  # take_profit_price_pct: 3     # optional take profit: PRICE % from the entry fill, not ROE → take-profit.md
+  # take_profit_roe_pct: 30      # optional take profit, ROE % → take-profit.md
 
 risk:
   data_retention_seconds: 345600 # integer 3600–604800 (7d)
@@ -245,7 +245,7 @@ Schema only; for the exit *behavior* (phases, floors, breach counting, time cuts
 | `order_type` | `MARKET` | `MARKET` \| `FEE_OPTIMIZED_LIMIT` |
 | `fee_optimized_limit_options` | — | `ensure_execution_as_taker`, `execution_timeout_seconds` (1–300) |
 | `dsl_preset` | — | the exit profile (below) |
-| `take_profit_price_pct` | — | take profit, a price % from the entry fill (not ROE): > 0 and < 100 → [take-profit.md](take-profit.md) |
+| `take_profit_roe_pct` | — | take profit, ROE %, 0.1 to 1000 inclusive → [take-profit.md](take-profit.md) |
 
 **`dsl_preset`:**
 

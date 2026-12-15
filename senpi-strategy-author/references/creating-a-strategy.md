@@ -243,7 +243,7 @@ actions:
     scanners: [<id>_signals]
     params: { order_type: FEE_OPTIMIZED_LIMIT, fee_optimized_limit_options: { ensure_execution_as_taker: true, execution_timeout_seconds: 30 } }
     context: [ { type: signal, scanner: <id>_signals } ]
-exit:   { engine: dsl, dsl_preset: { ... } }   # <-- a named preset (§7); optional take_profit_price_pct (§7)
+exit:   { engine: dsl, dsl_preset: { ... } }   # <-- a named preset (§7); optional take_profit_roe_pct (§7)
 risk:   { guard_rails: { drawdown_halt_pct: 25, daily_loss_limit_pct: 15, cooldown_seconds: 3600, ... } }
 ```
 
@@ -288,7 +288,7 @@ Each preset's numbers (stop, rungs, time cuts) are in `dsl-presets.yaml`: read t
 
 `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %** (the engine divides by leverage). `parabolic_runner` is a scalpel — only when you've *already* identified the setup.
 
-**Take profit, only if the user wants one.** `exit.take_profit_price_pct: <number>` (under `exit:`, never inside `dsl_preset`) is a **PRICE %** from the entry fill, not ROE, > 0 and < 100: `3` closes the whole position at +3% price at any leverage (entry 100: 103 on a long, 97 on a short). A signal's top-level `takeProfitPricePct` overrides it for that open. It needs `@senpi-ai/runtime` `<MIN_RUNTIME_VERSION>` or later. On a runtime strategy, never use `strategy_update` `takeProfitPercentage` for this: that is a separate engine setting, in ROE. Rules: `senpi-trading-runtime/references/take-profit.md`.
+**Take profit, only if the user wants one:** `exit.take_profit_roe_pct` under `exit:` (never inside `dsl_preset`). Rules: `senpi-trading-runtime/references/take-profit.md`.
 
 ## 8. Catalog — how users find you (a controlled vocabulary)
 

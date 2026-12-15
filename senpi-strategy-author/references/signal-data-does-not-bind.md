@@ -29,8 +29,5 @@ if you want it in the audit trail; never as the mechanism.
 
 ## A take profit binds only at the top level
 
-A `take_profit` inside `data{}` does nothing. A top-level `takeProfitPricePct` on the signal (beside
-`marginPct`, camelCase like it) is the take profit for the position that signal opens and overrides the
-instance's `exit.take_profit_price_pct`. It is a PRICE % from the entry fill, not ROE, > 0 and < 100. It is
-used only on the open: an add or reduce signal does not change it. A stop has no such key. Full rules:
-`senpi-trading-runtime/references/take-profit.md`.
+A `take_profit` inside `data{}` does nothing. The override is the top-level `takeProfitRoePct`
+(`senpi-trading-runtime/references/take-profit.md`).

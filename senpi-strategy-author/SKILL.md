@@ -51,7 +51,7 @@ much risk). Your job is to draw those out, one question at a time, and compile t
 > position (or a set) — "go long HYPE", "buy BTC 5x", "short SOFTBANK" — do **not** just place it. Ask which
 > of two different products they want:
 > - **(A) A DSL-protected strategy** — a named, supervised Runtime 3.0 strategy that manages a trailing stop
->   + profit-lock ladder, plus a take profit if they want one (`exit.take_profit_price_pct`). → **author it here.** The path for anything the user wants *managed* or persistent.
+>   + profit-lock ladder, plus a take profit if they want one (`exit.take_profit_roe_pct`). → **author it here.** The path for anything the user wants *managed* or persistent.
 > - **(B) A one-off position with a static take-profit / stop-loss** — via raw `create_position`
 >   (it carries `stopLoss` / `takeProfit`), placed in a **discretionary wallet, NOT a strategy wallet.**
 >
@@ -218,7 +218,7 @@ For each: ask the question, offer the options as plain choices, then map the ans
    gains it follows behind, locking more of the gain in. It never sells while the trade is still going
    your way."* It is **a stop-loss that follows, not profit-taking**: nothing is sold on the way up and
    no rung ever closes a winner — a rung only raises the price at which a REVERSAL closes you. Users
-   hear "lock 30% at +20%" as *sell 30% at +20%*. Say it every time. To sell at a target, add a take profit: `exit.take_profit_price_pct`, a PRICE % from the entry fill, not ROE ([`references/dsl-configuration.md`](references/dsl-configuration.md)).
+   hear "lock 30% at +20%" as *sell 30% at +20%*. Say it every time. To sell at a target, add a take profit (`senpi-trading-runtime/references/take-profit.md`).
    **Default posture — let winners run.** On leverage a stop sized in ROE is a tiny price move: 6% of
    margin at 4× is 1.5% of price, inside normal noise, and it stops winners out before they become
    winners. So state every stop and every rung **in price terms at the chosen leverage**, keep the

@@ -12,6 +12,10 @@ leverage and markets ([`fitting-the-exit.md`](fitting-the-exit.md)); never inven
 thesis, and how to explain the result to the user, is in
 [`explaining-the-exit.md`](explaining-the-exit.md).
 
+This file documents what each **field** means and how the engine behaves. It deliberately holds no
+preset values: they were duplicated here once and drifted for weeks, teaching `phase1.enabled: true`
+and breakeven rungs that the presets had already dropped.
+
 > **`max_loss_pct` is ROE %, not price %.** The engine divides by leverage to get a price floor
 > (`entry × (1 - max_loss_pct/100/leverage)`), so `max_loss_pct: 15` means "cut at −15% of *margin*"
 > at any leverage — not a price move. Shipped presets run 5–18.
@@ -33,7 +37,6 @@ Configured under the `exit` key in the recipe YAML.
 | `fee_optimized_limit_options.ensure_execution_as_taker` | boolean | No | — | When `true`, falls back to market order if maker doesn't fill within timeout. |
 | `fee_optimized_limit_options.execution_timeout_seconds` | integer | No | `30` with the taker fallback, else 45 | Seconds to wait for a maker fill before the taker fallback (schema 1–300). The MCP server caps it at 30 when `ensure_execution_as_taker` is `true`: omitted or above 30 runs as 30. With the flag `false` or omitted the MCP forwards it untouched, and an omitted value runs as the engine's own 45. |
 | `dsl_preset` | object | Yes | — | Single preset config (see below). |
-| `take_profit_price_pct` | number | No | — | Take profit: PRICE % from the entry fill, not ROE; > 0 and < 100. Closes the whole position; works without `dsl_preset`. Signal override: top-level `takeProfitPricePct`. Rules: `senpi-trading-runtime/references/take-profit.md`. |
 
 ```yaml
 exit:
@@ -62,6 +65,8 @@ The `dsl_preset` object contains time-based cuts (at preset level), Phase 1, and
 | `dead_weight_cut` | object | No | Time-based cut: close after interval with `currentROE ≤ 0` since last tick with `currentROE > 0`. Evaluates in both phases. |
 | `phase1` | object | Yes | Phase 1 config (see below). |
 | `phase2` | object | Yes | Phase 2 config with tiers (see below). |
+
+Time-based cuts are defined at the preset level (siblings of `phase1` and `phase2`).
 
 ---
 
@@ -228,7 +233,6 @@ Example: at `interval_seconds: 30`, `1` closes on the first tick below the floor
 | `manual_close` | User or action closed the position. |
 | `closed_externally` | Position closed outside the runtime (e.g. exchange UI). |
 | `exchange_sl_hit` | Exchange stop-loss order filled. |
-| `take_profit` | Take profit hit. |
 | `dsl_breach` | Floor breached for required consecutive ticks. |
 | `flipped` | Position flipped (same asset, reverse direction). |
 | `close_position_failed` | Close failed after max retries. |

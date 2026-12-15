@@ -15,9 +15,10 @@ trade wins (`roeToPriceFloor` branches on direction).
 
 **The DSL is a stop-loss that follows, not profit-taking.** Nothing is sold on the way up; no rung ever
 closes a winner. If the user says "take profit at X", that is a take profit, not a rung: set
-`exit.take_profit_price_pct`, a PRICE % from the entry fill, not ROE
-([`dsl-configuration.md`](dsl-configuration.md)). With one set, add after the sentence: *"When the price
-reaches your target, the whole position is sold, unless the stop closes it first."*
+`exit.take_profit_roe_pct` (`senpi-trading-runtime/references/take-profit.md`). With one set, add after the
+sentence: *"When a position's gain on your margin (ROE) reaches your target, the whole position is sold,
+unless the stop closes it first. This covers every position of the strategy, including ones already
+open."*
 
 Field-by-field behaviour — close reasons, DSL events, how the exchange stop relates to the
 floor — is in [`dsl-configuration.md`](dsl-configuration.md).
