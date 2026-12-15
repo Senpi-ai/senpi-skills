@@ -173,8 +173,7 @@ flight when the batch started). Tie the row to the opening by `senpi.order.id`: 
 another attempt on the same asset has its own row, and an entry that rested before it filled can sit well
 before the open and carry an `error` result. A resting or timed-out order's row can lack the order id. When no
 row matches by order id after that, even if other rows come back, say the sizing could not be confirmed, and
-do not offer a similar row or a reason in its place; what actually opened is in the position's
-`position.opened` or `position.reconciled` event (a late fill is first seen as the latter) and its venue
+do not offer a similar row or a reason in its place; the size that actually filled is in the matched venue
 fills. Never answer from scanner or runtime code and its comments, from the position's `marginUsed ÷
 positionValue` (it follows leverage, not the sizing rule), or from totals that happen to divide out
 (`totalFunded ÷ slots`).
