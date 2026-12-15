@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.31.3"
+  version: "3.34.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -74,9 +74,9 @@ The user is the driver and Senpi is the tool: what goes live is theirs, shaped b
 - **Never ask for a budget to start building** — see the funding heads-up below; the real-money number is asked once, at deploy.
 
 **An open ask** ("help me create a strategy", "set me up") with no thesis yet: before building, ask the two
-opening questions in [`references/opening-questions.md`](references/opening-questions.md), in plain text, one at a
-time, the second only after the first is answered. An answer in the user's own words counts the same as picking an
-option; the answers open the thesis you build.
+opening questions in [`references/opening-questions.md`](references/opening-questions.md), one at a time, the second
+after the first is answered. With `ask_user_question` in your tools, ask each through it, one call per question, the
+choices as `options`, `allow_text: true`; without it, ask as a short numbered list. A typed answer counts the same.
 
 ## ⛔ Never guess syntax — get it from the source (your memory is NOT authoritative)
 

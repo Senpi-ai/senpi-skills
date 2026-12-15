@@ -1,8 +1,15 @@
 # The two opening questions
 
 For an open ask ("help me create a strategy", "set me up", "what should I trade?") with no thesis yet. Ask them
-in this order, in plain text, one per message, and the second only after the first is answered. Show the options
-as a short list, each with its title and a one-line description. The user can pick one or answer in their own words.
+in this order, one at a time, and the second only after the first is answered.
+
+**With `ask_user_question` in your tools**, ask each question through it: one call per question, the table rows as
+`options` (`id`, `label`, `description`), and `allow_text: true` so the user can answer in their own words. Never add
+an "Other" option (the text field is that choice), never put both questions in one call, and do not also write the
+question in your reply; the card shows it.
+
+**Without it** (the tool is offered only to clients that can render the card), ask the same question as a short
+numbered list, each option with its label and its one-line description, and say they can also answer in their own words.
 
 ## 1. What matters most to you?
 
@@ -22,7 +29,7 @@ as a short list, each with its title and a one-line description. The user can pi
 
 ## Reading the answers
 
-- A typed answer ("something lower risk") counts the same as a picked one.
+- A typed answer ("something lower risk") counts the same as a tapped or picked one.
 - The first answer sets the risk appetite and the shape. Steady growth means smaller swings and fewer trades. Catch
   big moves means wider exits and fewer, larger trades. Earn in any market allows both long and short.
 - The second answer sets how many of the build decisions you ask and how many you propose.
