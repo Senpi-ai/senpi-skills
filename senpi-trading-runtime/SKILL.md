@@ -1,20 +1,19 @@
 ---
 name: senpi-trading-runtime
 description: >-
-  How a Senpi trading strategy interacts with the runtime engine (@senpi-ai/runtime)
-  on Hyperliquid: a strategy runs from a runtime.yaml pointing at a Python module that
-  exports scan(inputs, ctx), which the runtime supervises and calls each interval, then
-  owns execution, risk guard_rails, and two-phase DSL trailing-stop exits. Use when
-  working with runtime.yaml, the scan(inputs, ctx) contract, external_scanner, ctx, or
+  The runtime engine (@senpi-ai/runtime) a Senpi strategy runs on: it calls the package's
+  scan(inputs, ctx) each interval, then owns execution, risk guard_rails and two-phase DSL
+  trailing-stop exits. Read it FIRST for "why did this trade open at this size / half margin /
+  not full margin" (live or simulation): the answer is the trade's signal.outcome event, not the
+  strategy's code. Use when working with runtime.yaml, the scan contract, external_scanner, ctx,
   the DSL exit engine (the Ratchet Stop / tier ladder) or the risk guard rails (a latched
   daily-loss or drawdown halt) — including verifying open positions are protected by DSL (have a
-  working stop-loss). The shared runtime contract the lifecycle skills reference. NOT
-  for building, installing, or picking a strategy (→ senpi-strategy-author /
+  working stop-loss). NOT for building, installing, or picking a strategy (→ senpi-strategy-author /
   senpi-strategy-ops / senpi-strategy-discover).
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "4.3.1"
+  version: "4.3.2"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -169,7 +168,8 @@ no row matches, since the row is written only after the whole batch ends) → `s
 (`signal_marginPct` = a per-signal override from the scanner or a decision; `config_margin_pct`;
 `margin_per_slot`; `budget_over_slots`), `senpi.outcome.margin_amount` (the margin requested) and, for the two
 percent sources, `senpi.outcome.margin_pct` (a percent of withdrawable, less margin held by entries already in
-flight when the batch started). Tie the row to the opening by `senpi.order.id`: an add, a rejected try or
+flight when the batch started). "Full" and "half" margin mean against the strategy's configured `margin_pct`:
+6 on a configured 12 is half. Tie the row to the opening by `senpi.order.id`: an add, a rejected try or
 another attempt on the same asset has its own row, and an entry that rested before it filled can sit well
 before the open and carry an `error` result. A resting or timed-out order's row can lack the order id. When no
 row matches by order id after that, even if other rows come back, say the sizing could not be confirmed, and
