@@ -112,11 +112,12 @@ to cancel; a wedged job times out and frees the slot on its own.
 ### `[E_BATCH_ALREADY_STARTED]`
 
 `plan`, `start-plan` or `call senpi.simulations.startBatch` was refused: this box started the same strategy with
-the same variants in the last 6 hours and at least one of those simulations still runs. Nothing was started.
-Read the earlier batch (`deploy.py batch-wait <requestId>`) and restart only rows that are not running, through
-the same batch (`deploy.py runtime <package> --simulation --request-id <requestId>`). `--again` only when the
-user explicitly asks to run the same versions again alongside the running ones. Closing the earlier batch lifts
-the refusal; an unreadable list of simulations never causes it.
+the same variants in the last 6 hours and at least one of the versions it names still runs (a book of it is
+open in the user's simulations, or still starting). Nothing was started. A version refused for room never ran, so
+it is never named: plan it again. Plan again with only the versions not named. Restart through the same batch
+(`deploy.py runtime <package> --simulation --request-id <requestId>`) only when the refusal says a row of it was
+interrupted. `--again` only when the user explicitly asks to run the same versions again alongside the running
+ones. Closing the earlier batch lifts the refusal; an unreadable list of simulations never causes it.
 
 ### `[E_ROLLBACK_INCOMPLETE]`
 

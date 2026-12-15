@@ -120,6 +120,8 @@ class Rig(unittest.TestCase):
             return _answer("ok", {"runtimes": []})
         if method == "sessions.list":
             return _answer("ok", {"sessions": [{"lastInteractionAt": time.time() * 1000}]})
+        if method == "senpi.getHealthStatus":
+            return _answer("ok", {"deploy": {"capabilities": {}}})
         raise AssertionError(f"unexpected gateway call {method} {params}")
 
     def _main(self, *argv):

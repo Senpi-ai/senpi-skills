@@ -168,16 +168,18 @@ Phase 2 is exchange-SL driven. It starts when the first tier is reached (always 
 
 ## Tier definition
 
-Each tier is a profit milestone. Tiers must be sorted ascending by `trigger_pct`. Each tier has exactly two fields.
+Each tier is a profit milestone. Tiers must be sorted ascending by `trigger_pct`. Each tier has a trigger and a lock.
 
-**Keep `lock_hw_pct` the same or higher at every tier.** A lower lock never protects more profit. At best the tier does nothing. At worst it loosens the stop. Not rejected at load.
+**Keep `lock_hw_pct` the same or higher at every tier.** A lower lock never protects more profit. At best the tier does nothing. At worst it loosens the stop.
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
 | `trigger_pct` | number | Yes | ROE % from entry that activates this tier. Must be > 0; strictly increasing across tiers. |
 | `lock_hw_pct` | number | Yes | Lock floor at this % of current high-water ROE (0-100). Floor trails every tick as high water advances. |
 
-Example: `{ trigger_pct: 7, lock_hw_pct: 40 }` means: when ROE reaches 7% from entry, lock a floor at 40% of the high-water ROE. If high-water ROE is 10%, the floor locks at 4% ROE equivalent price.
+| `trigger_r`, `lock_r` | number | Instead | The tier in R: [`tiers-in-r.md`](tiers-in-r.md). |
+
+Example: `{ trigger_pct: 7, lock_hw_pct: 40 }`: at 7% ROE the floor locks at 40% of high-water ROE (10% high water: 4%).
 
 ---
 

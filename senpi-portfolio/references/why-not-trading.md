@@ -24,7 +24,7 @@ so is the useful reply.
 | `below_min_notional` | The position would be smaller than the $10 exchange minimum. More budget, or higher leverage, would clear it. | their call |
 | `risk_gate_COOLDOWN` | A guard rail is holding it back — the per-asset or global cooldown from its own config. | no |
 | `risk_gate_CLOSED` | A guard rail tripped — daily loss limit, drawdown halt, or consecutive-loss brake. The gate carries its own `reason`, so name **which one**; never just "a risk gate". The daily loss and drawdown halts **latch**: they stay closed after PnL recovers. | no, until it resets — but a drawdown halt with `drawdown_reset_on_day_rollover: false` never resets on its own: that is **the user's decision**, never clear it for them |
-| `position_already_exists` | It already holds that asset; it will not double up. | no |
+| `position_already_exists` | It holds one position per asset and dex, and an open it sent but cannot yet see as a position counts as held. A second signal on that asset, either side and whatever the slots, is skipped: it is not flipped and not stacked. Answer it through "Skipped signals" below. | no |
 | `strategy_backend_paused` | The strategy is paused — it will not open anything until it is resumed. | **yes** — unpause it |
 | `position_open_failed` | It tried to open and the exchange rejected the order. Give the exchange's own message, which rides the outcome. | depends on the message |
 | `timeout` | **Not a rejection — the order may have filled.** The runtime recorded a failure after the send timed out, so the user can be holding a position it does not know about. Check live positions before saying anything, and never suggest retrying until you have. | check positions first |
@@ -63,6 +63,7 @@ re-derive.
   `scanner.empty_scan` record's `summary`, e.g. "last checked 22:19 UTC, 3 minutes ago: nothing qualified
   (Scan found no signals)". When the summary is only "Scan found no signals", the strategy does not record
   the values it compared: say so, and never present the rulebook as what it saw.
+  When the user asks why it did not flip or add, answer through "Skipped signals" below.
 - **The scanner is blind.** Its market-data connection broke and every read has failed since, while it
   kept reporting healthy. The tell is a scanner that **used to** produce signals and has produced none
   for hours with no errors.
@@ -75,6 +76,46 @@ them. When it is the second one, say so and give the action:
 > producing them before. That usually means its market-data connection dropped — the strategy isn't
 > broken and your funds aren't affected, but it isn't looking at the market either. Restarting clears
 > it. If it comes back, contact Senpi support (the chat on senpi.ai)."
+
+## Skipped signals: why it did not flip or add
+
+Read `deploy.py call senpi.getScanners --params '{"runtimeId":"<runtime>","limit":100}'`. Each scanner
+row's `skippedSignals` (a simulation's view calls it `skipped_signals`) holds one entry per asset and
+signal side: `direction`, `count`, and `lastAt`, which is the time of the newest skip only. `recent` holds
+one `signal.outcome` per skip with its own `at` and a `summary` such as
+"GOLD LONG signal → skipped: already in a position".
+
+**Match before you answer.** Use a skip only when its asset and side are the ones the user asked about
+and its time is the moment they asked about: `lastAt` for the newest skip, a `recent` record for an
+earlier one. A skip on another side, or from another time, is not the answer: say the runtime holds no
+reason for that signal, and never borrow one.
+
+**Missing, empty or no match:**
+- `skippedSignals` absent, or `skipped_signals: null`: this runtime does not report skips. Say nothing
+  can be told about skips from it.
+- `[]`, or no matching entry: no skip on record, not proof that none happened. Both lists live in the
+  runtime's memory since it last started, so an update or restart empties them. `skippedSignals` keeps at
+  most 50 entries per strategy across its scanners and drops the least recent first, and `recent` keeps
+  only the newest events.
+- A strategy whose entries an LLM decides (`decision_mode: llm`) records no skip when the LLM drops a
+  signal on a held asset: say the runtime does not record that, never that no signal came.
+
+**Say the side it tried, not the side it held.** `direction` is the skipped signal's side: "a GOLD LONG
+signal at 14:02 UTC was skipped because the strategy counted GOLD as already held". Name the held side
+only when a position read shows that position open at the skip's time. The skip alone does not show a
+position existed, and a later position can be on the other side.
+
+**Held includes opens that are not positions yet:**
+- an accepted open, until the position shows (up to a minute);
+- an open whose outcome is unknown (a timeout, a transport error), for up to 10 minutes;
+- a resting maker entry order, for 30 minutes, then until the runtime confirms it cancelled the order.
+  The cancel retries every 30 seconds and a failed cancel keeps it counting, so a resting order can block
+  well past 30 minutes. A cancel that finds the order partly filled or already gone counts it as an
+  accepted open. A resting order the runtime has no order id for stops counting at 30 minutes.
+
+So check live positions and open orders on that asset before saying it holds a position. When a resting
+order is the block, say so: "GOLD has an entry order still waiting on the book, so new GOLD signals are
+skipped until it fills or is cancelled."
 
 ## No reason codes at all — read it the right way round
 
