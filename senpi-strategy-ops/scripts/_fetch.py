@@ -365,14 +365,9 @@ def _out_path(dest_root, tree_path):
     return out
 
 
-def fetch_package(strategy_id, dest_root, ref=None, repo=None, timeout=30):
-    """Download strategies/<strategy_id>/ from the remote repo into <dest_root>/<strategy_id>.
-
-    Returns the local package Path. Raises FetchError on any network / not-found / digest failure,
-    writing nothing.
-    """
-    ref = ref or REF
-    repo = repo or REPO
+def _catalog_package(strategy_id, repo, ref, timeout):
+    """`(at, base, files)`: the commit the catalog listing names, the package `strategy_id` resolves to and its
+    `[(path under strategies/<base>/, sha256 or None)]`. Raises CatalogNotFound when there is none."""
     listing = _catalog_listing(repo, ref, timeout)
     at = listing.get("sha") if isinstance(listing.get("sha"), str) else ref
     catalog = listing.get("catalog")
@@ -390,6 +385,39 @@ def fetch_package(strategy_id, dest_root, ref=None, repo=None, timeout=30):
             f"A deployed package is usually a FORK named <username>-<template> and only the "
             f"template is in the repo — try the template id alone. Do not look for a GitHub "
             f"user or repo by that name: the prefix is a Senpi username.")
+    return at, base, packages[base]
+
+
+def _download(repo, at, base, rel, digest, timeout):
+    """strategies/<base>/<rel> at commit `at`, checked against the sha256 the catalog lists for it."""
+    status, content, _ = _get("raw.githubusercontent.com",
+                              f"/{repo}/{at}/{quote(f'strategies/{base}/{rel}')}", "*/*", timeout)
+    if status != 200:
+        raise FetchError(f"raw fetch HTTP {status} for strategies/{base}/{rel}")
+    if digest and hashlib.sha256(content).hexdigest() != digest:
+        raise FetchError(
+            f"strategies/{base}/{rel} at {at[:12]} does not match the sha256 catalog.json lists for it: "
+            f"the catalog's file list does not match its files. Nothing was installed; try again later.")
+    return content
+
+
+def catalog_manifest(strategy_id, ref=None, repo=None, timeout=30):
+    """The strategy.yaml text of the catalog package `strategy_id` names (a fork's, its template's), read at the
+    commit a fetch or a catalog batch reads. Writes nothing; raises FetchError on any failure."""
+    ref, repo = ref or REF, repo or REPO
+    at, base, files = _catalog_package(strategy_id, repo, ref, timeout)
+    return _download(repo, at, base, "strategy.yaml", dict(files).get("strategy.yaml"), timeout).decode()
+
+
+def fetch_package(strategy_id, dest_root, ref=None, repo=None, timeout=30):
+    """Download strategies/<strategy_id>/ from the remote repo into <dest_root>/<strategy_id>.
+
+    Returns the local package Path. Raises FetchError on any network / not-found / digest failure,
+    writing nothing.
+    """
+    ref = ref or REF
+    repo = repo or REPO
+    at, base, files = _catalog_package(strategy_id, repo, ref, timeout)
     # ALWAYS the id the CALLER asked for. deploy.py and close.py both rebuild this path from the id
     # they passed, so writing the template's own name instead means the package they just downloaded
     # is invisible to them — the download succeeds and the caller reports "no strategy.yaml", which
@@ -397,19 +425,11 @@ def fetch_package(strategy_id, dest_root, ref=None, repo=None, timeout=30):
     dest = Path(dest_root) / strategy_id
     prefix = f"strategies/{strategy_id}/"
     downloaded = []
-    for rel, digest in packages[base]:
+    for rel, digest in files:
         # The prefix is ours and only the relative tail comes from the listing, so _out_path's
         # traversal guard still governs every byte of the path it sees.
         out = _out_path(dest_root, prefix + rel)
-        status, content, _ = _get("raw.githubusercontent.com",
-                                  f"/{repo}/{at}/{quote(f'strategies/{base}/{rel}')}", "*/*", timeout)
-        if status != 200:
-            raise FetchError(f"raw fetch HTTP {status} for strategies/{base}/{rel}")
-        if digest and hashlib.sha256(content).hexdigest() != digest:
-            raise FetchError(
-                f"strategies/{base}/{rel} at {at[:12]} does not match the sha256 catalog.json lists for it: "
-                f"the catalog's file list does not match its files. Nothing was installed; try again later.")
-        downloaded.append((out, content))
+        downloaded.append((out, _download(repo, at, base, rel, digest, timeout)))
     for out, content in downloaded:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(content)

@@ -26,6 +26,16 @@ def _catalog_ids_unread(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _catalog_manifest_unread(monkeypatch):
+    """No test reads a catalog strategy.yaml from raw: a catalog strategy declares no runtime range unless a test
+    serves one. Its value is the real reader, for the reader's own tests."""
+    import _fetch
+    real = _fetch.catalog_manifest
+    monkeypatch.setattr(_fetch, "catalog_manifest", lambda *a, **k: "id: catalog\n")
+    return real
+
+
+@pytest.fixture(autouse=True)
 def _simulations_on(monkeypatch):
     """The account's Senpi MCP lists the simulation create unless a test says otherwise: no test reads the network."""
     monkeypatch.setattr(mcp_client.MCPClient, "list_tools", lambda self, *a, **k: list(SIMULATIONS_ON), raising=False)

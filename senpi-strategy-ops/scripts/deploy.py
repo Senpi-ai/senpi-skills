@@ -761,6 +761,74 @@ def _deploy_capabilities(as_json=False):
     return "ok", caps if isinstance(caps, dict) else {}
 
 
+def box_runtime_version(as_json=False):
+    """`(version, why)`: the runtime version the box's gateway runs (`senpi.getHealthStatus`
+    `updater.currentVersion`: the version that process loaded, the one `senpi validate`, `senpi.deploy.start`
+    and `senpi.simulations.startBatch` reach), else None and why it could not be read. `senpi --version` is
+    the installed package, which runs ahead of the gateway while an update waits to apply. A SIGKILLed read
+    exits with the out-of-memory stop."""
+    r = _gw("senpi.getHealthStatus", {}, _cli.READ_RPC_MS, _cli.READ_WALL_S)
+    if _cli.is_sigkill(r["rc"]):
+        sys.exit(_cli.emit_oom("  " + _cli.oom_stop(
+            "NOTHING WAS DISPATCHED: nothing was validated, quoted, started or changed.",
+            "the box is out of memory, so its runtime version could not be read"), as_json, {}))
+    if r["kind"] != "ok":
+        return None, f"senpi.getHealthStatus: {r['kind']}"
+    updater = r["payload"].get("updater") if isinstance(r["payload"], dict) else None
+    version = updater.get("currentVersion") if isinstance(updater, dict) else None
+    if not isinstance(version, str) or not version.strip():
+        return None, "its health answer has no updater.currentVersion"
+    return version.strip(), None
+
+
+def runtime_gate(manifest, as_json=False):
+    """The ONE check of a package's `requires: runtime:` range against the runtime this box runs, made before
+    anything validates, quotes or starts the package on every path that installs one. A box below the range
+    exits 2. A version or a range this cannot read is said on stderr and never blocks: the runtime still
+    validates the package before anything starts. A package with no range reads nothing."""
+    spec = _pkg.required_runtime(manifest)
+    if spec is None:
+        return
+    what = " ".join(str(manifest[k]) for k in ("id", "version") if manifest.get(k)) or "this package"
+    version, why = box_runtime_version(as_json)
+    met = None if version is None else _pkg.runtime_satisfies(version, spec)
+    if met is None:
+        print(f"note: {what} needs runtime {spec}, and "
+              + (f"this box's runtime version could not be read ({why})" if version is None else
+                 f"this box runs {version}, which this check cannot compare with that range")
+              + ", so it was not checked here; the runtime still validates the package before anything starts.",
+              file=sys.stderr)
+    elif not met:
+        print(f"[E_RUNTIME_TOO_OLD] {what} needs runtime {spec}, and this box runs {version}. Nothing was "
+              f"validated, quoted, started or changed. {RUNTIME_UPDATE_STEER} Never edit the package's "
+              f"`requires: runtime:` to get past this.", file=sys.stderr)
+        sys.exit(EXIT_CODES["refused"])
+
+
+def batch_runtime_gate(sources, as_json=False):
+    """`runtime_gate` for simulation batches, `sources` being their `_plan_batch_source` dicts: a package
+    directory's own strategy.yaml, a catalog batch's from the catalog. A batch from a running simulation
+    (`parentId`) runs a package this box already runs, so it reads nothing; so does a directory with no
+    readable package, which its start refuses on its own."""
+    src = next((s for s in sources if not s.get("parentId")), {})
+    if src.get("packageDir"):
+        try:
+            manifest = _pkg.load(src["packageDir"]).manifest
+        except (_pkg.BadPackage, OSError):
+            return
+        return runtime_gate(manifest, as_json)
+    sid = src.get("strategy")
+    if not isinstance(sid, str) or not sid.strip():
+        return
+    try:
+        manifest = _pkg.yaml.safe_load(_fetch.catalog_manifest(sid))
+    except Exception as e:  # noqa: BLE001 — an unread catalog is a note, never a block
+        print(f"note: {sid}'s strategy.yaml could not be read from the catalog ({e}), so its runtime range was not "
+              f"checked here; the runtime still validates the package before anything starts.", file=sys.stderr)
+        return
+    runtime_gate(manifest, as_json)
+
+
 def start_request_ids_supported(log, as_json=False):
     """`senpi.getHealthStatus` → True (`deploy.capabilities.deployStartRequestId` is true), False (a
     readable answer without it: the runtime does not honour an id), or None (the read failed, so
@@ -1253,6 +1321,8 @@ def cmd_call(a):
               f"it is: '<their word>|-|the strategy as it is'), relayed as given; end your turn; on their yes, "
               f"`deploy.py start-plan {params['strategy']} --budget {budget:g} --user-said-yes`.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    if a.method == "senpi.simulations.startBatch":
+        batch_runtime_gate([params])
     quote = starts and params.get("dryRun") is True
     batch_rows = (params["variants"] if starts and not quote and isinstance(params.get("variants"), list) else None)
     batch_key = _call_batch_key(params) if batch_rows else None
@@ -2958,6 +3028,7 @@ def cmd_update(a):
     if refusal:
         print(refusal, file=sys.stderr)
         return EXIT_CODES["refused"]
+    runtime_gate(getattr(pkg, "manifest", None), a.json)
     gate = full_validate(pkg)
     if gate:
         print(f"✗ {pkg.id}: {len(gate)} issue(s) to fix before it can be applied — the verb was not "
@@ -4234,7 +4305,7 @@ def _cmd_plan(a):
         if refusal:
             print(f"[INVALID_REQUEST] {refusal}. Nothing was quoted or started.", file=sys.stderr)
             return EXIT_CODES["refused"]
-    # + 2: the health read, and one more quote when the first names more books than the batches were split for
+    # + 2: the health reads, and one more quote when the first names more books than the batches were split for
     begin_command_budget(QUOTE_WALL_S * (len(budgets) * len(_plan_batches(variants, design_label, local)) + 2))
     try:
         return _plan_quote_and_print(a, variants, budgets, design_label, replaces, running)
@@ -4351,6 +4422,9 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     except PlanInputError as e:
         print(f"[INVALID_REQUEST] {e}. Nothing was quoted or started.", file=sys.stderr)
         return EXIT_CODES["refused"]
+    parent = None if local or not isinstance(replaces, dict) else replaces["id"]
+    batch_runtime_gate([_plan_batch_source(a.package, local, v.get("parent") or parent) for v in variants]
+                       or [_plan_batch_source(a.package, local, parent)])
     gaps = _package_gaps(local) if local else []
     copied = None if gaps or not local else _catalog_copy(_pkg.load(local))
     if copied:
@@ -4369,8 +4443,7 @@ def _plan_quote_and_print(a, variants, budgets, design_label=None, replaces=None
     legs = _plan_legs(local)
     for b in budgets:
         each, after, refusals, error, quoted, refused = _plan_quote(a.package, variants, b, local, a.forked_from,
-                                                           design_label, legs, with_design,
-                                                           None if local or not isinstance(replaces, dict) else replaces["id"])
+                                                           design_label, legs, with_design, parent)
         names = quoted or names
         proposal_id = _quoted_proposal_id
         legs = max(len(names), 1) if names else legs
@@ -5030,6 +5103,9 @@ def cmd_start_plan(a):
     plan_flag = "" if abs(budget - PLAN_BUDGET_USD) < 0.005 else f" --budget {budget:g}"
     earlier = [r for r in rec.get("startedBatches") or [rec.get("startedAs")] if isinstance(r, str) and r]
     auto = baseline and not rec.get("design_label")
+    sources = [_plan_batch_source(key, local_dir, _batch_parent(planned, n, reps[0]["id"] if reps else None))
+               for n in range(1, k + 1)]
+    batch_runtime_gate(sources, getattr(a, "json", False))
     begin_command_budget(START_WALL_S * k + BATCH_WAIT_BUDGET)
     try:
         refusal = _started_batch_guard(key, _batch_rows(batches, auto), rids, getattr(a, "again", False))
@@ -5062,7 +5138,7 @@ def cmd_start_plan(a):
             if slot is None:
                 unsent.append(f"{what} was not sent: this reply already had {START_TRIES} start tries.")
                 continue
-            source = _plan_batch_source(key, local_dir, _batch_parent(planned, n, reps[0]["id"] if reps else None))
+            source = sources[n - 1]
             r = _gw("senpi.simulations.startBatch", {"requestId": rid, **source, "budgetUsd": budget,
                                                      "dryRun": False, "userSaidYes": True, "variants": batch,
                                                      **forked}, START_RPC_MS, START_WALL_S)
@@ -5861,6 +5937,8 @@ def _main(argv):
     if a.cmd == "fork":
         _copy_needs_its_plans_fork_of(a)
         sys.exit(cmd_fork(pkg, a, log))
+    if not getattr(a, "dry_run", False):
+        runtime_gate(getattr(pkg, "manifest", None), a.json)
     if a.cmd in ("create", "runtime") and uploaded is None:
         pkg = _fork_for_deploy(pkg, a, log)
         refusal = outside_durable_root(pkg, a.cmd, getattr(a, "simulation", False),
