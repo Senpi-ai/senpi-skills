@@ -289,7 +289,7 @@ every open and every add to a held position; if `risk` is absent, none are evalu
 | `guard_rails.cooldown_seconds` | min 60 |
 | `guard_rails.drawdown_halt_pct` | 0–100. **Latches:** once breached it stays CLOSED even if drawdown recovers (release: next row) |
 | `guard_rails.drawdown_reset_on_day_rollover` | bool (default false). `true`: reset the PnL peak at UTC midnight AND release a latched drawdown halt then. `false`: the peak carries ~24h and a latched drawdown halt **never auto-resets** — tell the user and wait for their decision |
-| `guard_rails.per_asset_cooldown_seconds` | min 300. On each open or add, checks for a close of the asset visible in history, **whatever its PnL** (a win counts too); a close can take minutes to appear, and the window runs from the close time. There is no loss-only key; an invented one is ignored or refused, depending on the runtime version. A scanner can filter its own signals after losses only: `senpi-strategy-author/references/risk-gates.md` → *Loss-only per-asset cooldown* |
+| `guard_rails.per_asset_cooldown_seconds` | min 300. On each open or add, checks for a close of the asset visible in history, **whatever its PnL** (a win counts too); a close can take minutes to appear, and the window runs from the close time. There is no loss-only key; an invented one never works (a running strategy ignores it, even where validate or install refuses it). A scanner can filter its own signals after losses only: `senpi-strategy-author/references/risk-gates.md` → *Loss-only per-asset cooldown* |
 
 The two halt latches are saved in the strategy's state dir and survive runtime restarts and updates; editing a
 threshold does not release one, removing the rail drops it. A latched halt is the user's call — never clear it or

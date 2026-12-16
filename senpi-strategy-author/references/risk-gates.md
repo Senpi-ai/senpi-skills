@@ -61,7 +61,7 @@ Tune per strategy class: faders/scalpers want a **lower** `per_asset_cooldown_se
 
 ## Loss-only per-asset cooldown
 
-Gate 4 counts every close it can see in history, whatever its PnL, and there is no key for loss-only: an invented one such as `per_asset_cooldown_on_loss_only` is ignored or refused, depending on the runtime version. When the user wants to re-enter after a winner but wait after a loser, the strategy's `scan.py` can filter its own new signals; the runtime stays untouched.
+Gate 4 counts every close it can see in history, whatever its PnL, and there is no key for loss-only. An invented one such as `per_asset_cooldown_on_loss_only` never works: a running strategy ignores it, even on a runtime that refuses it at validate or install. When the user wants to re-enter after a winner but wait after a loser, the strategy's `scan.py` can filter its own new signals; the runtime stays untouched.
 
 **Tell the user what changes.** The long wait moves from the runtime's check on every order to this scanner's filter. It does not cover another scanner's entries, or a signal already sent when the loss happens. If every entry scanner can't run the filter, or the user needs the full wait enforced on every order, keep gate 4 as it is: loss-only is then a feature request.
 
