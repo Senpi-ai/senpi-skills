@@ -111,9 +111,9 @@ Deep references (edge cases; the guide links them):
 
 Hard-won invariants (each failed silently in production once):
 
-- **Per-signal sizing is `marginPct` (percent of withdrawable, (0,100]) + `leverage` — there is
-  no `marginUsd`.** An unknown top-level signal key is dropped with only a stderr warn and sizing
-  falls back to config.
+- **Per-signal sizing is `marginPct` (percent of withdrawable, (0,100]) + `leverage`, plus
+  `addMarginMultiple` on an add — there is no `marginUsd`.** A top-level signal key outside
+  `scan-contract.md`'s table is dropped with only a stderr warn and sizing falls back to config.
 - **Never hardcode a ticker you didn't verify** against `market_list_instruments`
   (`validate_universe.py`). `xyz:XYZ100`, not `xyz:NASDAQ`; quoted-in-the-leaderboard-feed ≠
   tradeable.

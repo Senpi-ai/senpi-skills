@@ -35,12 +35,16 @@ what they said yes to.
 |---|---|---|
 | Scoring | the entry score a signal needs | fewer, stronger entries against more, weaker ones |
 | Scanner thresholds | a lookback, the move or volume a signal needs, a trend filter on or off | what counts as a setup |
-| Entry management | cooldown, max entries a day, slots, size per position (margin %) | how hard it presses a setup |
+| Entry management | cooldown, max entries a day, slots, size per position (margin %), adds to a held position (`risk.position_scaling`) | how hard it presses a setup |
 | Exit management | the stop, tighter or looser, inside the design's own preset: the leverage moves it, `max_loss_pct` and the margin stay ([`fitting-the-exit.md`](fitting-the-exit.md)); a clock's length, on a short-term design only | how much room a trade gets |
 
 - **Keys come from the package, never memory.** A setting is a value its `runtime.yaml` already has, keyed
   `strategy.<key>`, `scanner.inputs.<name>`, `entry.<param>`, `exit.<path>` or `risk.<path>` (ops
   **Running variations**). A change to code (a scanner's logic, a new rule) is a fork, not a setting.
+- **Adds and reduces are settings only when the base `runtime.yaml` carries every `risk.position_scaling` key
+  the variation sets, limits included**; a variation with a key the base lacks is refused. To compare with
+  and without adds, build the base with `allow_add: true` and its four limits, and vary
+  `risk.position_scaling.allow_add=false` or one limit.
 - **Far enough apart to show.** Leverage 2 against 2.1 tells nothing in a few weeks; 2 against 4 does. Stay
   inside the strategy's own limits and each asset's maximum leverage.
 - **An exit variation changes one thing in the design's exit, never the preset.** A preset bundles a stop, a
