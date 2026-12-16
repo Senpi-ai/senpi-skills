@@ -67,19 +67,41 @@ Gate 4 counts every close it can see in history, whatever its PnL, and there is 
 
 1. **Lower `per_asset_cooldown_seconds` to 300** (the minimum), don't remove it. Gate 4 then still blocks opens and adds while history shows a close of that asset less than 300 seconds old, wins included. The window runs from the close time, so history lag can shorten it or use it up.
 2. **Set `state_history_max_count` above 0** on the scanner, or `ctx.state.append()` raises.
-3. **Each tick, read one page of closes** with `discovery_get_trader_history` (`trader_address`: `ctx.wallet`, `latest`: true, `limit`: 50, `sort_by`: `CLOSED_TIME`, `sort_direction`: `DESC`). `history` below is the reply's `data`, or `None` when the read failed. Never build `{"closed_positions": []}` for a failed read: an empty page lets coins without a pending close through. If the held-positions read fails, return `[]` and save nothing.
-4. **Copy both functions into `scoring.py`** as they are:
+3. **Each tick, read the closes back to the start of the window.** Copy this into `scan.py`. It reads one page unless 50 or more closes fall inside the window, and stops at 5 pages:
+
+```python
+def read_closes(ctx, cooldown_s, now, max_pages=5):
+    """Closes of this wallet, newest first, back to the start of the window. None when a read failed."""
+    rows, more = [], True
+    for n in range(max_pages):
+        try:
+            data = ctx.senpi_mcp.call_tool("discovery_get_trader_history", {
+                "trader_address": ctx.wallet, "latest": True, "limit": 50, "offset": n * 50,
+                "sort_by": "CLOSED_TIME", "sort_direction": "DESC"})["data"]
+            got = data["closed_positions"]
+            rows += got
+            more = bool(got) and (data.get("page_info") or {}).get("hasNextPage", len(got) == 50)
+            if not more or float(got[-1]["closeTime"]) < now - cooldown_s:
+                break
+        except Exception as exc:
+            print(f"loss cooldown: close history read failed, no entries this tick: {exc!r}", file=sys.stderr)
+            return None
+    return {"closed_positions": rows, "page_info": {"hasNextPage": more}}
+```
+
+   `history` below is what it returns. Never replace `None` with `{"closed_positions": []}`: an empty page lets coins without a pending close through. If the held-positions read fails, return `[]` and save nothing.
+4. **Copy both of these into `scoring.py`** as they are:
 
 ```python
 def loss_cooldown(history, held, saved, cooldown_s, now):
-    """history: the reply's data. held: coins held now. saved: what the last tick returned, or {}.
+    """history: from read_closes. held: coins held now. saved: what the last tick returned, or {}.
     Returns (blocked(coin), what to save)."""
     if not history or "closed_positions" not in history:
         return (lambda coin: True), saved                # failed read: block every coin this tick
     rows, latest = history["closed_positions"], {}      # newest first
     for r in rows:
         latest.setdefault(r["coin"].upper(), (float(r["closeTime"]), float(r["realizedPnl"])))
-    # More pages inside the window may hide an older loss: coins not on this page are unknown.
+    # Still more closes inside the window after the last page read: coins not seen so far are unknown.
     more = (history.get("page_info") or {}).get("hasNextPage", len(rows) >= 50)
     cut_off = bool(rows) and more and float(rows[-1]["closeTime"]) > now - cooldown_s
     # A coin that left the book waits until its own close shows up: [last tick it was held, first tick gone].
@@ -120,6 +142,7 @@ def drop_won_timers(history, timers):
 
 ```python
 # 1. after the held-positions and state reads, before any path that reads a timer or returns on "no candidates"
+history = read_closes(ctx, cooldown_s, now)
 loss_blocked, cooldown_state = scoring.loss_cooldown(history, held, saved, cooldown_s, now)
 signaled = scoring.drop_won_timers(history, signaled)                 # or winners stay blocked by the signal TTL
 
@@ -130,7 +153,7 @@ candidates = [c for c in candidates if not loss_blocked(c["asset"])]  # always: 
    If the scanner returns on an empty list before it reads held positions, move those reads up. Keep the name `loss_blocked`: many scanners already use `blocked` for a counter.
 
 5. **Save `cooldown_state` every tick**, on every return path, also when nothing is emitted, inside the one record the scanner already appends (`ctx.state.last()` returns only the newest record).
-6. **Check for other re-entry timers in the candidate loop.** `drop_won_timers` covers a signal map (`signaled`, `emitted`) checked against `recentSignalTtlSeconds`, often hours; change the key it builds if the map's keys are not `COIN_SIDE`. A close map (`last_closed`, `lastClosed`) blocks winners too: clear its entry when that close is a profit. The entry often holds the tick the coin was first seen gone, so match it to that disappearance, not to an equal `closeTime`. If the win is not on the page, leave the timer to run out. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
+6. **Check for other re-entry timers in the candidate loop.** `drop_won_timers` covers a signal map (`signaled`, `emitted`) checked against `recentSignalTtlSeconds`, often hours; change the key it builds if the map's keys are not `COIN_SIDE`. A close map (`last_closed`, `lastClosed`) blocks winners too: clear its entry when that close is a profit. The entry often holds the tick the coin was first seen gone, so match it to that disappearance, not to an equal `closeTime`. If the win is older than the closes read, leave the timer to run out. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
 
 **Limits to say out loud.** A close can take up to about 5 minutes to appear in history. A position opened and closed between two ticks, or closed while the saved state was lost, is invisible to the filter until then. `realizedPnl` is **before fees**: a $0.10 gain that paid $0.15 in fees counts as a win. If the user means net, subtract `totalFees` in both the filter and step 6.
 
