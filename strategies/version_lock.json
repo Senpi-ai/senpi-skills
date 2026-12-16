@@ -90,8 +90,8 @@
       "version": "1.2.1"
     },
     "chipmunk": {
-      "behaviour": "6c947be1dfc31b62",
-      "version": "1.0.0"
+      "behaviour": "6072f06e0a02630a",
+      "version": "1.0.1"
     },
     "condor": {
       "behaviour": "e996e039646c704e",
@@ -546,8 +546,8 @@
       "version": "1.0.1"
     },
     "squirrel": {
-      "behaviour": "df0b22b88e10133c",
-      "version": "1.0.0"
+      "behaviour": "b509473fbbe667cc",
+      "version": "1.0.1"
     },
     "stag": {
       "behaviour": "b9e405583be24fde",
@@ -562,8 +562,8 @@
       "version": "1.0.1"
     },
     "terrapin": {
-      "behaviour": "1987f3717537605d",
-      "version": "1.2.2"
+      "behaviour": "51dfeb7efc59c7b2",
+      "version": "1.2.3"
     },
     "thesis-fund": {
       "behaviour": "c67c45a3bfa4b518",
