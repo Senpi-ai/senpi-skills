@@ -5,7 +5,7 @@
 schema_version: 1
 
 id: relativity-xyz
-version: "1.1.0"
+version: "1.1.1"
 catalog:
   name: "Relativity XYZ — Cross-Asset Dispersion"
   emoji: "🌌"
@@ -22,6 +22,7 @@ catalog:
   tier: advanced
   time_horizon: intraday
   leverage_max: 10
+  leverage_ceiling: 10  # LEVERAGE_HIGH in main/scanners/scoring.py holds every signal at 10x or less; a simulation variant above it is refused
   max_slots: 4
   # The computed minimum is meaningless here. A clip is 25% of withdrawable at up to 10x,
   # so one clip clears the $12 venue minimum from about $10 — and a four-slot book at 10x
