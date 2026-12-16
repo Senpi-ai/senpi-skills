@@ -244,12 +244,7 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
 1. **Confirm the spec.** Replay name + thesis + all 7 + opening constraints → get a "yes." **The name is
    theirs**: ask what they want to call it — suggest one, take theirs; `id` is its lowercase slug and
    `catalog.name` their words. The catalog's names are ours; the user's strategy carries the user's name. *("You said
-   rotate the cohort every 3 days — that's in.")* Nothing is written before this yes.
-   **Ask for the yes through `ask_user_question` when it is in your tools**, after the replay, and do not
-   also write the question: `question` "Build `<id>` as specced?", `options` `build` "Build it" and
-   `change` "Change something", `allow_text: true` (they type the change or their own name); without it,
-   ask in one line of text. The user deciding every choice themselves ("decide the rest yourself") skips
-   the questions, never this yes.
+   rotate the cohort every 3 days — that's in.")* Nothing is written before this yes. **Ask for the yes through `ask_user_question` when it is in your tools**, after the replay, and do not also write the question: `question` "Build `<id>` as specced?", `options` `build` "Build it" and `change` "Change something", `allow_text: true` (they type the change or their own name); without it, ask in one line of text. The user deciding every choice themselves ("decide the rest yourself") skips the questions, never this yes.
    **Part of that replay is an EXIT PREVIEW — the ladder as outcomes, never as YAML.** Each rung is
    **floor ROE = the best ROE the trade ever reached × `lock_hw_pct` ÷ 100**, at the highest tier whose
    `trigger_pct` has been passed. Lead with the downside floor, climb, then give the preset's clocks, if
