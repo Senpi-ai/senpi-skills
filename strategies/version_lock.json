@@ -90,8 +90,8 @@
       "version": "1.2.1"
     },
     "chipmunk": {
-      "behaviour": "6c947be1dfc31b62",
-      "version": "1.0.0"
+      "behaviour": "6072f06e0a02630a",
+      "version": "1.0.1"
     },
     "condor": {
       "behaviour": "e996e039646c704e",
@@ -134,8 +134,8 @@
       "version": "1.2.2"
     },
     "dugong": {
-      "behaviour": "ebf7ec4d4c5aad3d",
-      "version": "1.1.0"
+      "behaviour": "d883ac5cb59ad185",
+      "version": "1.1.2"
     },
     "eel": {
       "behaviour": "6bfc8e9755b472b5",
@@ -294,8 +294,8 @@
       "version": "1.2.0"
     },
     "manatee": {
-      "behaviour": "d8510ca1a77838a6",
-      "version": "2.1.0"
+      "behaviour": "45a940499bc49cbf",
+      "version": "2.1.2"
     },
     "mandate": {
       "behaviour": "a2c5525700757374",
@@ -546,8 +546,8 @@
       "version": "1.0.1"
     },
     "squirrel": {
-      "behaviour": "df0b22b88e10133c",
-      "version": "1.0.0"
+      "behaviour": "b509473fbbe667cc",
+      "version": "1.0.1"
     },
     "stag": {
       "behaviour": "b9e405583be24fde",
@@ -562,16 +562,16 @@
       "version": "1.0.1"
     },
     "terrapin": {
-      "behaviour": "f558db049fde12b8",
-      "version": "1.2.1"
+      "behaviour": "51dfeb7efc59c7b2",
+      "version": "1.2.3"
     },
     "thesis-fund": {
       "behaviour": "c67c45a3bfa4b518",
       "version": "1.2.0"
     },
     "tortoise": {
-      "behaviour": "d6510df0e7399c6f",
-      "version": "2.0.1"
+      "behaviour": "c407f6bf68c4512c",
+      "version": "2.0.2"
     },
     "viper": {
       "behaviour": "6df37315776b09ff",

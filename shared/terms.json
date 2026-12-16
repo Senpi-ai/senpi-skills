@@ -1,4 +1,7 @@
 {
   "_about": "Where the in-app skills and the Senpi plugin name the same tool differently. A fragment in shared/ writes {{term}}; scripts/shared_text.py fills in each target's word.",
-  "list_my_simulations": {"skills": "simulation_list", "plugin": "list_my_simulations"}
+  "list_my_simulations": {"skills": "simulation_list", "plugin": "list_my_simulations"},
+  "signal_keys_link": {"skills": "[scan-contract.md](scan-contract.md) → *The signal dict*", "plugin": "[scanner-contract.md](scanner-contract.md) → The signal"},
+  "exit_engine": {"skills": "the DSL", "plugin": "the exit preset"},
+  "outcome_reader": {"skills": "Read the outcomes with `senpi events -r <id> --name signal.outcome`; `scan()` cannot read them.", "plugin": "Read the outcomes in `get_my_simulation {id, include: [scanners]}` → `scanner_activity`: its last 10 rows, on a running or paused simulation. `scan()` cannot read them."}
 }
