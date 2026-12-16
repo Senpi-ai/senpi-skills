@@ -6,12 +6,13 @@ REF = os.path.join(os.path.dirname(__file__), "..", "references", "risk-gates.md
 NOW, HOUR, WINDOW = 1_800_000_000, 3600, 12 * 3600
 
 
-def _run(rows, held=(), saved=None, now=NOW):
+def _run(rows, held=(), saved=None, now=NOW, **page_info):
     with open(REF, encoding="utf-8") as f:
         code = re.search(r"```python\n(def loss_cooldown\(.*?)```", f.read(), re.S).group(1)
     ns = {}
     exec(code, ns)
-    return ns["loss_cooldown"](rows, list(held), saved or {}, WINDOW, now)
+    history = {"closed_positions": rows, "page_info": page_info}
+    return ns["loss_cooldown"](history, list(held), saved or {}, WINDOW, now)
 
 
 def _row(coin, ago_s, pnl):
@@ -28,11 +29,13 @@ def test_only_a_recent_latest_loss_blocks():
     assert not blocked("BTC")       # never traded
 
 
-def test_a_full_page_inside_the_window_blocks_coins_it_does_not_show():
-    blocked, _ = _run([_row("BTC", HOUR, 1)] * 50)
-    assert blocked("SOL") and not blocked("BTC")
-    blocked, _ = _run([_row("BTC", HOUR, 1)] * 49 + [_row("BTC", 13 * HOUR, 1)])
-    assert not blocked("SOL")
+def test_unread_pages_inside_the_window_block_coins_this_page_does_not_show():
+    wins = [_row("BTC", HOUR, 1)] * 50
+    for info in ({"hasNextPage": True}, {}):        # a missing flag is treated as more pages
+        blocked, _ = _run(wins, **info)
+        assert blocked("SOL") and not blocked("BTC")
+    assert not _run(wins, hasNextPage=False)[0]("SOL")
+    assert not _run(wins[:49] + [_row("BTC", 13 * HOUR, 1)], hasNextPage=True)[0]("SOL")
 
 
 def test_a_vanished_position_waits_across_ticks_until_its_close_shows():
@@ -54,6 +57,9 @@ def test_a_close_in_the_same_second_as_the_last_tick_still_matches():
     assert not blocked("ETH")
 
 
-def test_a_wait_that_is_never_matched_expires():
-    blocked, _ = _run([], saved={"held": ["ETH"], "waiting": {}, "ts": NOW - WINDOW})
-    assert not blocked("ETH")
+def test_an_unmatched_wait_runs_from_the_first_tick_the_coin_was_gone():
+    gone = NOW - WINDOW + 60
+    _, saved = _run([], saved={"held": ["ETH"], "waiting": {}, "ts": gone - 300}, now=gone)
+    blocked, saved = _run([], saved=saved)
+    assert blocked("ETH")           # a full window since it was last held, but not since it closed
+    assert not _run([], saved=saved, now=NOW + 61)[0]("ETH")

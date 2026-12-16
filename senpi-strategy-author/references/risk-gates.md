@@ -65,26 +65,27 @@ Gate 4 counts every close it can see in history, whatever its PnL, and `guard_ra
 
 **Tell the user what changes.** The long wait moves from the runtime's check on every order to this scanner's filter. It does not cover another scanner's entries, or a signal already sent when the loss happens. If every entry scanner can't run the filter, or the user needs the full wait enforced on every order, keep gate 4 as it is: loss-only is then a feature request.
 
-1. **Lower `per_asset_cooldown_seconds` to 300** (the minimum), don't remove it: the runtime still brakes every entry for 5 minutes after a visible close, winners included.
+1. **Lower `per_asset_cooldown_seconds` to 300** (the minimum), don't remove it. Gate 4 then still blocks opens and adds while history shows a close of that asset less than 300 seconds old, wins included. The window runs from the close time, so history lag can shorten it or use it up.
 2. **Set `state_history_max_count` above 0** on the scanner, or `ctx.state.append()` raises.
-3. **Each tick, read one page of closes** with `discovery_get_trader_history` (`trader_address`: `ctx.wallet`, `latest`: true, `limit`: 50, `sort_by`: `CLOSED_TIME`, `sort_direction`: `DESC`). `rows` is `data.closed_positions`. If this read or the held-positions read fails, return `[]` and save nothing.
+3. **Each tick, read one page of closes** with `discovery_get_trader_history` (`trader_address`: `ctx.wallet`, `latest`: true, `limit`: 50, `sort_by`: `CLOSED_TIME`, `sort_direction`: `DESC`). `history` below is the reply's `data`. If this read or the held-positions read fails, return `[]` and save nothing.
 4. **Put this in `scoring.py`** and drop every candidate for which `blocked(coin)` is true:
 
 ```python
-def loss_cooldown(rows, held, saved, cooldown_s, now, page=50):
-    """rows: newest-first closes. held: coins held now. saved: what the last tick returned, or {}.
+def loss_cooldown(history, held, saved, cooldown_s, now):
+    """history: the reply's data. held: coins held now. saved: what the last tick returned, or {}.
     Returns (blocked(coin), what to save)."""
-    latest = {}
+    rows, latest = history["closed_positions"], {}      # newest first
     for r in rows:
         latest.setdefault(r["coin"], (float(r["closeTime"]), float(r["realizedPnl"])))
-    # A full page that ends inside the window may hide an older loss: coins not on it are unknown.
-    cut_off = len(rows) >= page and float(rows[-1]["closeTime"]) > now - cooldown_s
-    # A coin that left the book waits until its own close shows up in history.
+    # More pages inside the window may hide an older loss: coins not on this page are unknown.
+    more = (history.get("page_info") or {}).get("hasNextPage", True)
+    cut_off = bool(rows) and more and float(rows[-1]["closeTime"]) > now - cooldown_s
+    # A coin that left the book waits until its own close shows up: [last tick it was held, first tick gone].
     waiting = dict(saved.get("waiting", {}))
     for coin in set(saved.get("held", [])) - set(held):
-        waiting.setdefault(coin, int(saved["ts"]))
-    waiting = {c: t for c, t in waiting.items()
-               if c not in held and latest.get(c, (0, 0))[0] < t and now - t < cooldown_s}
+        waiting.setdefault(coin, [int(saved["ts"]), now])
+    waiting = {c: [seen, gone] for c, [seen, gone] in waiting.items()
+               if c not in held and latest.get(c, (0, 0))[0] < seen and now - gone < cooldown_s}
 
     def blocked(coin):
         if coin in waiting:
@@ -102,7 +103,7 @@ def loss_cooldown(rows, held, saved, cooldown_s, now, page=50):
 
 **Limits to say out loud.** A close can take up to about 5 minutes to appear in history. A position opened and closed between two ticks, or closed while the saved state was lost, is invisible to the filter until then. `realizedPnl` is **before fees**: a $0.10 gain that paid $0.15 in fees counts as a win. If the user means net, subtract `totalFees` in both the filter and step 6.
 
-`closeTime` is Unix **seconds**. Use one coin form for `rows`, `held` and candidates: HIP-3 closes carry their prefix (`xyz:RIVN`). Show the user the diff, `senpi validate` it, and recommend a simulation before it goes live.
+`closeTime` is Unix **seconds**. Use one coin form for closes, `held` and candidates: HIP-3 closes carry their prefix (`xyz:RIVN`). Show the user the diff, `senpi validate` it, and recommend a simulation before it goes live.
 
 ## Gate 5 timestamp arithmetic
 
