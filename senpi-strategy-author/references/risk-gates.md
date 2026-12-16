@@ -67,7 +67,7 @@ Gate 4 counts every close it can see in history, whatever its PnL, and there is 
 
 1. **Lower `per_asset_cooldown_seconds` to 300** (the minimum), don't remove it. Gate 4 then still blocks opens and adds while history shows a close of that asset less than 300 seconds old, wins included. The window runs from the close time, so history lag can shorten it or use it up.
 2. **Set `state_history_max_count` above 0** on the scanner, or `ctx.state.append()` raises.
-3. **Each tick, read one page of closes** with `discovery_get_trader_history` (`trader_address`: `ctx.wallet`, `latest`: true, `limit`: 50, `sort_by`: `CLOSED_TIME`, `sort_direction`: `DESC`). `history` below is the reply's `data`, or `None` when the read failed: never `{}` or an empty list, which would read as "no losses". If the held-positions read fails, return `[]` and save nothing.
+3. **Each tick, read one page of closes** with `discovery_get_trader_history` (`trader_address`: `ctx.wallet`, `latest`: true, `limit`: 50, `sort_by`: `CLOSED_TIME`, `sort_direction`: `DESC`). `history` below is the reply's `data`, or `None` when the read failed. Never build `{"closed_positions": []}` for a failed read: that means "no closes" and lets every coin through. If the held-positions read fails, return `[]` and save nothing.
 4. **Put this in `scoring.py`** and drop every candidate for which `blocked(coin)` is true:
 
 ```python
@@ -101,7 +101,7 @@ def loss_cooldown(history, held, saved, cooldown_s, now):
 ```
 
 5. **Save the second value every tick**, also when nothing is emitted, inside the one record the scanner already appends (`ctx.state.last()` returns only the newest record).
-6. **Clear the scanner's own re-entry timer after a win, or winners stay blocked.** Most scanners have one: `recentSignalTtlSeconds` (often hours) with a map such as `signaled`, `emitted` or `last_closed`. Clear an asset's entry when its latest close is a profit that belongs to it: later than a signal-time entry, or the same close for a close-time entry. An older win must not clear it. If the win is not on the page, leave the timer to run out. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
+6. **Clear every re-entry timer of the scanner's own after a win, or winners stay blocked.** Many scanners have one or two: a signal map (`signaled`, `emitted`) checked against `recentSignalTtlSeconds` (often hours), and a close map (`last_closed`, `lastClosed`). Check each one the candidate loop reads. Clear a signal entry when the asset's latest close is a profit and later than the entry. Clear a close entry when that close is a profit; the entry often holds the tick the coin was first seen gone, so match it to that disappearance, not to an equal `closeTime`. An older win must clear neither. If the win is not on the page, leave the timer to run out. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
 
 **Limits to say out loud.** A close can take up to about 5 minutes to appear in history. A position opened and closed between two ticks, or closed while the saved state was lost, is invisible to the filter until then. `realizedPnl` is **before fees**: a $0.10 gain that paid $0.15 in fees counts as a win. If the user means net, subtract `totalFees` in both the filter and step 6.
 
