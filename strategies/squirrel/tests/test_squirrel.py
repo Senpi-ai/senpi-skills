@@ -72,7 +72,7 @@ def test_three_rungs_three_wallets_split_one_two_three():
     # sizes about 1:2:3 — the deeper the step, the more it buys
     assert SHARES["rung2"] / SHARES["rung1"] == pytest.approx(2, abs=0.1)
     assert SHARES["rung3"] / SHARES["rung1"] == pytest.approx(3, abs=0.1)
-    assert MANIFEST["version"] == "1.0.0" and "varies" not in CATALOG
+    assert MANIFEST["version"] == "1.0.1" and "varies" not in CATALOG
 
 
 @pytest.mark.parametrize("rung", list(DEPTHS))
