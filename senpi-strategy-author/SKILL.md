@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.34.2"
+  version: "3.34.3"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -150,8 +150,8 @@ No design exists yet, so check the floor here; Handoff step 1 quotes the minimum
    build the cohort from `discovery_get_top_traders`"). This confirms you understood and teaches the
    user what their choice means.
 4. **Before writing any code, replay the FULL captured spec** (all 7 decisions + every opening
-   constraint) and get an explicit "yes." This is the checkpoint that catches a dropped detail — do
-   not skip it.
+   constraint) and get an explicit "yes" (on the card when `ask_user_question` is in your tools; see
+   "After the 7," step 1). This is the checkpoint that catches a dropped detail — do not skip it.
 5. **Then assemble → unit-test the math → smoke-test — in VISIBLE STAGES, narrating each.** Only after
    the user confirms. The build is the slow part; never do it as one silent block. See "After the 7."
 
@@ -244,7 +244,7 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
 1. **Confirm the spec.** Replay name + thesis + all 7 + opening constraints → get a "yes." **The name is
    theirs**: ask what they want to call it — suggest one, take theirs; `id` is its lowercase slug and
    `catalog.name` their words. The catalog's names are ours; the user's strategy carries the user's name. *("You said
-   rotate the cohort every 3 days — that's in.")* Nothing is written before this yes.
+   rotate the cohort every 3 days — that's in.")* Nothing is written before this yes. **Ask for the yes through `ask_user_question` when it is in your tools**, after the replay, and do not also write the question: `question` "Build `<id>` as specced?", `options` `build` "Build it" and `change` "Change something", `allow_text: true` (they type the change or their own name); without it, ask in one line of text. The user deciding every choice themselves ("decide the rest yourself") skips the questions, never this yes.
    **Part of that replay is an EXIT PREVIEW — the ladder as outcomes, never as YAML.** Each rung is
    **floor ROE = the best ROE the trade ever reached × `lock_hw_pct` ÷ 100**, at the highest tier whose
    `trigger_pct` has been passed. Lead with the downside floor, climb, then give the preset's clocks, if
