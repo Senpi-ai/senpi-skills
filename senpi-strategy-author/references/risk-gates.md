@@ -67,7 +67,7 @@ Gate 4 counts every close it can see in history, whatever its PnL, and there is 
 
 1. **Lower `per_asset_cooldown_seconds` to 300** (the minimum), don't remove it. Gate 4 then still blocks opens and adds while history shows a close of that asset less than 300 seconds old, wins included. The window runs from the close time, so history lag can shorten it or use it up.
 2. **Set `state_history_max_count` above 0** on the scanner, or `ctx.state.append()` raises.
-3. **Each tick, read one page of closes** with `discovery_get_trader_history` (`trader_address`: `ctx.wallet`, `latest`: true, `limit`: 50, `sort_by`: `CLOSED_TIME`, `sort_direction`: `DESC`). `history` below is the reply's `data`, or `None` when the read failed. Never build `{"closed_positions": []}` for a failed read: that means "no closes" and lets every coin through. If the held-positions read fails, return `[]` and save nothing.
+3. **Each tick, read one page of closes** with `discovery_get_trader_history` (`trader_address`: `ctx.wallet`, `latest`: true, `limit`: 50, `sort_by`: `CLOSED_TIME`, `sort_direction`: `DESC`). `history` below is the reply's `data`, or `None` when the read failed. Never build `{"closed_positions": []}` for a failed read: an empty page lets coins without a pending close through. If the held-positions read fails, return `[]` and save nothing.
 4. **Copy both functions into `scoring.py`** as they are:
 
 ```python
