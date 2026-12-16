@@ -88,8 +88,6 @@ exit:                            # DSL trailing-stop engine (optional but typica
       tiers:                     # MUST be sorted ascending by trigger_pct
         - { trigger_pct: 10, lock_hw_pct: 40 }
         - { trigger_pct: 50, lock_hw_pct: 85 }
-                                 # or in R (1R = max_loss_pct ROE), all tiers one form:
-                                 #   - { trigger_r: 2, lock_r: 1 }
   # take_profit_roe_pct: 30      # optional take profit, ROE % → take-profit.md
 
 risk:
@@ -124,7 +122,8 @@ notifications:
 | `risk` | — | Risk guard-rails |
 | `notifications` | — | Telegram + lifecycle toggles |
 
-> The schema is **passthrough** — unknown keys are accepted but ignored. Do not rely on undeclared
+> Unknown keys are accepted but ignored everywhere except `risk`, `risk.position_scaling` and `exit`
+> (including `exit.dsl_preset`), which reject them (`exit`: `UNKNOWN_DSL_CONFIG_KEY`). Do not rely on undeclared
 > fields (e.g. there is no `budget` field). Use `strategy:` (singular); plural `strategies:` is rejected.
 
 ### Environment substitution
@@ -258,16 +257,9 @@ Schema only; for the exit *behavior* (phases, floors, breach counting, time cuts
   only the phase-1 **trailing retrace/breach** logic; it does NOT remove the max-loss stop. When enabled,
   `retrace_threshold` (>0) and `consecutive_breaches_required` (int ≥1) are also required.
 - `phase2`: `enabled` (default true); when enabled, non-empty `tiers` **sorted ascending by
-  `trigger_pct`**. Each tier: `trigger_pct` (>0, ≤100), `lock_hw_pct` (0–100). A tier may instead be written in R:
-  `trigger_r` (>0) and `lock_r` (≥0, ≤ `trigger_r`), with 1R = `max_loss_pct` ROE. The runtime converts at
-  load: `trigger_pct = trigger_r × max_loss_pct`, `lock_hw_pct = lock_r ÷ trigger_r × 100`; an R tier may use
-  `lock_hw_pct` instead of `lock_r`. The floor is exactly `lock_r` R when the tier fires, then trails the best
-  ROE (max_loss_pct 10, `{trigger_r: 2, lock_r: 1}`: fires at +20% with the stop at +10%; at +29% it is at
-  +14.5%). Refused: `trigger_pct` and `trigger_r` tiers in one ladder, both trigger keys on one tier,
-  `lock_r` > `trigger_r`, `lock_r` on a `trigger_pct` tier, an R tier with no lock or two locks, a ladder not ascending, and R tiers with no explicit `max_loss_pct`
-  (`trigger_r/lock_r need an initial stop: set max_loss_pct (1R = max_loss_pct ROE)`). Phase-2
+  `trigger_pct`**. Each tier: `trigger_pct` (>0, ≤100), `lock_hw_pct` (0–100). Phase-2
   `retrace_threshold`/`consecutive_breaches_required` and tier `retrace`/`breaches` are **rejected**.
-- `max_loss_pct` resolution: `phase1.max_loss_pct` → `dsl_preset.max_loss_pct` → 1% if
+- `max_loss_pct` resolution: `dsl_preset.max_loss_pct` → `phase1.max_loss_pct` → 1% if
   `phase1.enabled: false` → else error. So a disabled phase1 still has a max-loss exchange stop from entry
   (1% when no value is set); it is never "no stop". The one case with no exchange stop is a 1x LONG
   with `max_loss_pct: 100`: its floor is price 0, so none is placed until a tier is reached, and the
@@ -278,7 +270,7 @@ Schema only; for the exit *behavior* (phases, floors, breach counting, time cuts
 ## `risk` block
 
 All durations are in **seconds** (the `*_minutes`/`*_hours` forms were removed). Gates are checked on
-every `OPEN_POSITION`; if `risk` is absent, none are evaluated.
+every open and every add to a held position; if `risk` is absent, none are evaluated.
 
 | Field | Constraints |
 |---|---|
@@ -296,6 +288,10 @@ The two halt latches are saved in the strategy's state dir and survive runtime r
 threshold does not release one, removing the rail drops it. A latched halt is the user's call — never clear it or
 resume entries without their explicit approval. Release rules, status fields and events:
 `senpi-strategy-author/references/risk-gates.md` → *Halt latch*.
+
+### `risk.position_scaling` — add to or reduce a held position
+
+Off by default. Keys, bounds and rules: [position-scaling.md](position-scaling.md).
 
 ---
 
@@ -326,7 +322,7 @@ A `runtime.yaml` that passes the schema still fails at load if any of these brea
    `scanners` = subscribes to all).
 3. Scanner names unique; **action names unique** (they key telemetry pairing + per-action state).
 4. Every `decision_prompt` placeholder resolves to a declared `context` entry or a `params` key.
-5. `phase2.tiers` sorted ascending by `trigger_pct` (or `trigger_r`); R-tier refusals as listed under `phase2` above.
+5. `phase2.tiers` sorted ascending by `trigger_pct`.
 6. `fee_optimized_limit_options` requires `order_type: FEE_OPTIMIZED_LIMIT` (else ignored with a warning).
 
 ---

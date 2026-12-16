@@ -1,7 +1,7 @@
 # Squirrel — the BTC/ETH dip ladder. A THREE-instance PACKAGE: this manifest + three self-contained
 # runtime.yaml rungs (rung1 buys 10% under the 60-day high, rung2 20%, rung3 30%) on THREE separate
-# wallets, each with its own scanners/. The runtime cannot add to an open position and has no partial
-# exits, so each step of the ladder is its own wallet. One engine: the six scanners/ copies (these three
+# wallets, each with its own scanners/. Each step of the ladder is its own wallet, so each rung keeps
+# its own entry and DSL exit. One engine: the six scanners/ copies (these three
 # and strategies/chipmunk's) are byte-identical, pinned by tests/test_engine_parity.py; every difference
 # is an input. Long only, 1x, a quarter of a rung's wallet per coin, DSL-only exits.
 # ADVANCED tier. Install/teardown via senpi-strategy-ops.
