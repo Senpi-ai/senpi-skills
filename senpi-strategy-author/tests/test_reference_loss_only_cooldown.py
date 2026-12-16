@@ -1,6 +1,7 @@
 """The loss-only cooldown snippet in risk-gates.md is copied into users' live scanners, so run it."""
 import os
 import re
+import sys
 
 REF = os.path.join(os.path.dirname(__file__), "..", "references", "risk-gates.md")
 NOW, HOUR, WINDOW = 1_800_000_000, 3600, 12 * 3600
@@ -95,3 +96,47 @@ def test_coin_case_does_not_matter():
     old = {"held": ["xyz:RIVN"], "waiting": {"xyz:BRENTOIL": [NOW - 600, NOW - 300]}, "ts": NOW - 300}
     blocked, after = _run([], held=["xyz:RIVN"], saved=old)
     assert blocked("xyz:BRENTOIL") and list(after["waiting"]) == ["XYZ:BRENTOIL"]
+
+
+class _Ctx:
+    wallet = "wallet"
+
+    def __init__(self, rows, fail_at=None, flag=True):
+        self.rows, self.fail_at, self.flag, self.calls, self.senpi_mcp = rows, fail_at, flag, 0, self
+
+    def call_tool(self, name, args):
+        assert name == "discovery_get_trader_history" and args["trader_address"] == "wallet"
+        self.calls += 1
+        if self.calls == self.fail_at:
+            raise RuntimeError("read failed")
+        o = args["offset"]
+        info = {"hasNextPage": o + 50 < len(self.rows)} if self.flag else None
+        return {"success": True, "data": {"closed_positions": self.rows[o:o + 50], "page_info": info}}
+
+
+def _read_then_block(ctx):
+    with open(REF, encoding="utf-8") as f:
+        code = re.search(r"```python\n(def read_closes\(.*?)```", f.read(), re.S).group(1)
+    ns = {"sys": sys}
+    exec(code, ns)
+    return _snippet()["loss_cooldown"](ns["read_closes"](ctx, WINDOW, NOW), [], {}, WINDOW, NOW)[0]
+
+
+def test_a_busy_strategy_can_still_enter_a_coin_it_never_traded():
+    for flag in (True, False):
+        ctx = _Ctx([_row("BTC", HOUR, 1)] * 70 + [_row("SOL", 2 * HOUR, -4), _row("ETH", 13 * HOUR, -4)], flag=flag)
+        blocked = _read_then_block(ctx)
+        assert not blocked("AVAX") and blocked("SOL") and ctx.calls == 2
+
+
+def test_reading_stops_at_the_window_and_at_the_page_cap():
+    old = _Ctx([_row("BTC", HOUR, 1)] * 49 + [_row("BTC", 13 * HOUR, 1)] * 100)
+    assert not _read_then_block(old)("AVAX") and old.calls == 1
+    busy = _Ctx([_row("BTC", HOUR, 1)] * 400)
+    assert _read_then_block(busy)("AVAX") and busy.calls == 5      # still unknown after the cap: block
+    assert not _read_then_block(_Ctx([]))("AVAX")
+
+
+def test_a_failed_read_on_any_page_blocks_every_coin():
+    for page in (1, 2):
+        assert _read_then_block(_Ctx([_row("BTC", HOUR, 1)] * 70, fail_at=page))("AVAX")
