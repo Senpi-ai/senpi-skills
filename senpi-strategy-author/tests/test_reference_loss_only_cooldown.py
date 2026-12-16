@@ -6,11 +6,16 @@ REF = os.path.join(os.path.dirname(__file__), "..", "references", "risk-gates.md
 NOW, HOUR, WINDOW = 1_800_000_000, 3600, 12 * 3600
 
 
-def _run(rows, held=(), saved=None, now=NOW, **page_info):
+def _snippet():
     with open(REF, encoding="utf-8") as f:
         code = re.search(r"```python\n(def loss_cooldown\(.*?)```", f.read(), re.S).group(1)
     ns = {}
     exec(code, ns)
+    return ns
+
+
+def _run(rows, held=(), saved=None, now=NOW, **page_info):
+    ns = _snippet()
     history = rows if rows is None else {"closed_positions": rows, "page_info": page_info}
     return ns["loss_cooldown"](history, list(held), saved or {}, WINDOW, now)
 
@@ -70,3 +75,12 @@ def test_a_failed_read_blocks_every_coin_and_keeps_the_saved_state():
     saved = {"held": ["ETH"], "waiting": {}, "ts": NOW - 300}
     blocked, after = _run(None, saved=saved)
     assert blocked("SOL") and after == saved
+
+
+def test_only_a_win_later_than_the_signal_clears_its_timer():
+    drop = _snippet()["drop_won_timers"]
+    timers = {"ETH_LONG": NOW - 2 * HOUR, "xyz:RIVN_SHORT": NOW - 2 * HOUR, "SOL_LONG": NOW - 2 * HOUR,
+              "BTC_LONG": NOW - 2 * HOUR}
+    rows = [_row("ETH", HOUR, 5), _row("xyz:RIVN", HOUR, 1), _row("SOL", HOUR, -5), _row("BTC", 3 * HOUR, 5)]
+    assert set(drop({"closed_positions": rows}, timers)) == {"SOL_LONG", "BTC_LONG"}
+    assert drop(None, timers) == timers
