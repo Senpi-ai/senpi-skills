@@ -68,7 +68,7 @@ Gate 4 counts every close it can see in history, whatever its PnL, and there is 
 1. **Lower `per_asset_cooldown_seconds` to 300** (the minimum), don't remove it. Gate 4 then still blocks opens and adds while history shows a close of that asset less than 300 seconds old, wins included. The window runs from the close time, so history lag can shorten it or use it up.
 2. **Set `state_history_max_count` above 0** on the scanner, or `ctx.state.append()` raises.
 3. **Each tick, read one page of closes** with `discovery_get_trader_history` (`trader_address`: `ctx.wallet`, `latest`: true, `limit`: 50, `sort_by`: `CLOSED_TIME`, `sort_direction`: `DESC`). `history` below is the reply's `data`, or `None` when the read failed. Never build `{"closed_positions": []}` for a failed read: that means "no closes" and lets every coin through. If the held-positions read fails, return `[]` and save nothing.
-4. **Put this in `scoring.py`** and drop every candidate for which `blocked(coin)` is true:
+4. **Copy both functions into `scoring.py`** as they are:
 
 ```python
 def loss_cooldown(history, held, saved, cooldown_s, now):
@@ -98,10 +98,31 @@ def loss_cooldown(history, held, saved, cooldown_s, now):
         return pnl < 0 and now - closed < cooldown_s
 
     return blocked, {"held": sorted(held), "waiting": waiting, "ts": now}
+
+
+def drop_won_timers(history, timers):
+    """timers: {"ETH_LONG": signal time}. Drops the ones a later winning close has answered."""
+    latest = {}
+    for r in (history or {}).get("closed_positions", []):
+        latest.setdefault(r["coin"], (float(r["closeTime"]), float(r["realizedPnl"])))
+
+    def won(key, since):
+        closed, pnl = latest.get(key.rsplit("_", 1)[0], (0, 0))
+        return pnl > 0 and closed > since
+
+    return {k: t for k, t in timers.items() if not won(k, t)}
+```
+
+   Then in `scan.py`, after the candidates are built and before any is emitted:
+
+```python
+blocked, cooldown_state = scoring.loss_cooldown(history, held, saved, cooldown_s, now)
+signaled = scoring.drop_won_timers(history, signaled)            # or winners stay blocked by the signal TTL
+candidates = [c for c in candidates if not blocked(c["asset"])]  # always: never skip this when history is None
 ```
 
 5. **Save the second value every tick**, also when nothing is emitted, inside the one record the scanner already appends (`ctx.state.last()` returns only the newest record).
-6. **Clear every re-entry timer of the scanner's own after a win, or winners stay blocked.** Many scanners have one or two: a signal map (`signaled`, `emitted`) checked against `recentSignalTtlSeconds` (often hours), and a close map (`last_closed`, `lastClosed`). Check each one the candidate loop reads. Clear a signal entry when the asset's latest close is a profit and later than the entry. Clear a close entry when that close is a profit; the entry often holds the tick the coin was first seen gone, so match it to that disappearance, not to an equal `closeTime`. An older win must clear neither. If the win is not on the page, leave the timer to run out. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
+6. **Check for other re-entry timers in the candidate loop.** `drop_won_timers` covers a signal map (`signaled`, `emitted`) checked against `recentSignalTtlSeconds`, often hours; change the key split if its keys are not `COIN_SIDE`. A close map (`last_closed`, `lastClosed`) blocks winners too: clear its entry when that close is a profit. The entry often holds the tick the coin was first seen gone, so match it to that disappearance, not to an equal `closeTime`. If the win is not on the page, leave the timer to run out. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
 
 **Limits to say out loud.** A close can take up to about 5 minutes to appear in history. A position opened and closed between two ticks, or closed while the saved state was lost, is invisible to the filter until then. `realizedPnl` is **before fees**: a $0.10 gain that paid $0.15 in fees counts as a win. If the user means net, subtract `totalFees` in both the filter and step 6.
 
