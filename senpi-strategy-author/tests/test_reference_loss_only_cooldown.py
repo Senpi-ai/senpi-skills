@@ -11,7 +11,7 @@ def _run(rows, held=(), saved=None, now=NOW, **page_info):
         code = re.search(r"```python\n(def loss_cooldown\(.*?)```", f.read(), re.S).group(1)
     ns = {}
     exec(code, ns)
-    history = {"closed_positions": rows, "page_info": page_info}
+    history = rows if rows is None else {"closed_positions": rows, "page_info": page_info}
     return ns["loss_cooldown"](history, list(held), saved or {}, WINDOW, now)
 
 
@@ -64,3 +64,9 @@ def test_an_unmatched_wait_runs_from_the_first_tick_the_coin_was_gone():
     blocked, saved = _run([], saved=saved)
     assert blocked("ETH")           # a full window since it was last held, but not since it closed
     assert not _run([], saved=saved, now=NOW + 61)[0]("ETH")
+
+
+def test_a_failed_read_blocks_every_coin_and_keeps_the_saved_state():
+    saved = {"held": ["ETH"], "waiting": {}, "ts": NOW - 300}
+    blocked, after = _run(None, saved=saved)
+    assert blocked("SOL") and after == saved
