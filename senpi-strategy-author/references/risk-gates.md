@@ -19,7 +19,7 @@ Every signal that reaches `open-position` triggers a real-time gate check via MC
 | 1 | **Daily Loss Halt** | `CLOSED` | `today_snapshot.pnl.delta_since_open` breaches `daily_loss_limit_usd` **or** `daily_loss_limit_pct` (OR logic) | Latched until UTC midnight |
 | 2 | **Drawdown Halt** | `CLOSED` | PnL drawdown from peak ≥ `drawdown_halt_pct`. PnL-based — immune to deposits/withdrawals | Latched. `drawdown_reset_on_day_rollover: true` releases it at UTC midnight; `false` (default) never auto-resets — the user decides |
 | 3 | **Consecutive Loss Cooldown** | `COOLDOWN` | Last `max_consecutive_losses` closed trades all have negative `realizedPnl` and the cooldown window has not expired | `cooldown_seconds` after the most recent loss close |
-| 4 | **Per-Asset Cooldown** | `COOLDOWN` | The candidate asset was closed, **at a profit or a loss**, within `per_asset_cooldown_seconds` of now | Time-based — expires naturally |
+| 4 | **Per-Asset Cooldown** | `COOLDOWN` | A close of the candidate asset visible in history, **whatever its PnL**, is less than `per_asset_cooldown_seconds` old | Time-based — expires naturally |
 | 5 | **Max Entries/Day** | `CLOSED` | `entries_today >= max_entries_per_day` (unless bypass + profit, see below) | UTC midnight |
 
 **Opt-in fields:** Omitting a threshold disables the gate. Gate 3 requires **both** `max_consecutive_losses` and `cooldown_seconds`. The entire `risk:` block is optional — without it, all gates are `OPEN` (no-op stub).
@@ -61,36 +61,48 @@ Tune per strategy class: faders/scalpers want a **lower** `per_asset_cooldown_se
 
 ## Loss-only per-asset cooldown
 
-Gate 4 has no win/loss filter, and `guard_rails` accepts unknown keys without an error, so an invented key such as `per_asset_cooldown_on_loss_only` does nothing. When the user wants to re-enter after a winner but wait after a loser, build it in the strategy's `scan.py`; the runtime stays untouched:
+Gate 4 counts every close it can see in history, whatever its PnL, and `guard_rails` accepts unknown keys without an error, so an invented key such as `per_asset_cooldown_on_loss_only` does nothing. When the user wants to re-enter after a winner but wait after a loser, the strategy's `scan.py` can filter its own new signals; the runtime stays untouched.
 
-1. **Remove `per_asset_cooldown_seconds`** from `runtime.yaml`. While it is set, gate 4 still blocks winners.
-2. **Block losers in `scan()`**, and drop every candidate whose coin is in `blocked`:
+**Tell the user what changes.** The long wait moves from the runtime's check on every order to this scanner's filter. It does not cover another scanner's entries, or a signal already sent when the loss happens. If every entry scanner can't run the filter, or the user needs the full wait enforced on every order, keep gate 4 as it is: loss-only is then a feature request.
+
+1. **Lower `per_asset_cooldown_seconds` to 300** (the minimum), don't remove it: the runtime still brakes every entry for 5 minutes after a visible close, winners included.
+2. **Set `state_history_max_count` above 0** on the scanner, or `ctx.state.append()` raises.
+3. **Each tick, read one page of closes** with `discovery_get_trader_history` (`trader_address`: `ctx.wallet`, `latest`: true, `limit`: 50, `sort_by`: `CLOSED_TIME`, `sort_direction`: `DESC`). `rows` is `data.closed_positions`. If this read or the held-positions read fails, return `[]` and save nothing.
+4. **Put this in `scoring.py`** and drop every candidate for which `blocked(coin)` is true:
 
 ```python
-def loss_cooldown(ctx, cooldown_s, now):
-    """(blocked coins, {coin: (close time, pnl)} of each latest close). None = unreadable."""
-    latest, offset = {}, 0
-    while True:
-        try:
-            raw = ctx.senpi_mcp.call_tool("discovery_get_trader_history", {
-                "trader_address": ctx.wallet, "latest": True, "limit": 50, "offset": offset,
-                "sort_by": "CLOSED_TIME", "sort_direction": "DESC"})
-            rows = raw["data"]["closed_positions"]
-            for r in rows:                            # newest first: keep each coin's latest close
-                latest.setdefault(r["coin"], (float(r["closeTime"]), float(r["realizedPnl"])))
-            if len(rows) < 50 or float(rows[-1]["closeTime"]) < now - cooldown_s:
-                break
-        except Exception:
-            return None                               # fail closed: the caller returns [] this tick
-        offset += 50
-    blocked = {c for c, (closed, pnl) in latest.items() if pnl < 0 and now - closed < cooldown_s}
-    return blocked, latest
+def loss_cooldown(rows, held, saved, cooldown_s, now, page=50):
+    """rows: newest-first closes. held: coins held now. saved: what the last tick returned, or {}.
+    Returns (blocked(coin), what to save)."""
+    latest = {}
+    for r in rows:
+        latest.setdefault(r["coin"], (float(r["closeTime"]), float(r["realizedPnl"])))
+    # A full page that ends inside the window may hide an older loss: coins not on it are unknown.
+    cut_off = len(rows) >= page and float(rows[-1]["closeTime"]) > now - cooldown_s
+    # A coin that left the book waits until its own close shows up in history.
+    waiting = dict(saved.get("waiting", {}))
+    for coin in set(saved.get("held", [])) - set(held):
+        waiting.setdefault(coin, int(saved["ts"]))
+    waiting = {c: t for c, t in waiting.items()
+               if c not in held and latest.get(c, (0, 0))[0] < t and now - t < cooldown_s}
+
+    def blocked(coin):
+        if coin in waiting:
+            return True
+        if coin not in latest:
+            return cut_off
+        closed, pnl = latest[coin]
+        return pnl < 0 and now - closed < cooldown_s
+
+    return blocked, {"held": sorted(held), "waiting": waiting, "ts": now}
 ```
 
-3. **Check the scanner's own re-entry timers.** `recentSignalTtlSeconds` and similar maps (`signaled`, `emitted`, `last_closed`) count from the signal or the close and block winners too. Clear an asset's entry only when its latest close is a profit **and newer than that entry**; clearing on an older win turns the dedup off. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
-4. **Cover the history lag.** A close can take up to about 5 minutes to appear. Keep the previous tick's held coins in `ctx.state`; when one is no longer held, block it until a close newer than that tick shows up.
+5. **Save the second value every tick**, also when nothing is emitted, inside the one record the scanner already appends (`ctx.state.last()` returns only the newest record).
+6. **Check the scanner's own re-entry timers.** `recentSignalTtlSeconds` and similar maps (`signaled`, `emitted`, `last_closed`) block winners too. Clear an asset's entry when its latest close is a profit that belongs to it: later than a signal-time entry, or the same close for a close-time entry. An older win must not clear it. If the win is not on the page, leave the timer to run out. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
 
-`closeTime` is Unix **seconds** and `realizedPnl` is a string. HIP-3 coins keep their prefix (`xyz:RIVN`), so compare the same form the candidate uses. This removes a guard rail the runtime enforced, so show the user the diff, `senpi validate` it, and recommend a simulation before it goes live.
+**Limits to say out loud.** A close can take up to about 5 minutes to appear in history. A position opened and closed between two ticks, or closed while the saved state was lost, is invisible to the filter until then. `realizedPnl` is **before fees**: a $0.10 gain that paid $0.15 in fees counts as a win. If the user means net, subtract `totalFees` in both the filter and step 6.
+
+`closeTime` is Unix **seconds**. Use one coin form for `rows`, `held` and candidates: HIP-3 closes carry their prefix (`xyz:RIVN`). Show the user the diff, `senpi validate` it, and recommend a simulation before it goes live.
 
 ## Gate 5 timestamp arithmetic
 

@@ -3,47 +3,57 @@ import os
 import re
 
 REF = os.path.join(os.path.dirname(__file__), "..", "references", "risk-gates.md")
-NOW, HOUR = 1_800_000_000, 3600
+NOW, HOUR, WINDOW = 1_800_000_000, 3600, 12 * 3600
 
 
-def _fn():
+def _run(rows, held=(), saved=None, now=NOW):
     with open(REF, encoding="utf-8") as f:
         code = re.search(r"```python\n(def loss_cooldown\(.*?)```", f.read(), re.S).group(1)
     ns = {}
     exec(code, ns)
-    return ns["loss_cooldown"]
+    return ns["loss_cooldown"](rows, list(held), saved or {}, WINDOW, now)
 
 
-class _Ctx:
-    wallet = "wallet"
-
-    def __init__(self, rows):
-        self.rows, self.senpi_mcp = rows, self
-
-    def call_tool(self, name, args):
-        assert name == "discovery_get_trader_history"
-        if self.rows is None:
-            raise RuntimeError("read failed")
-        page = self.rows[args["offset"]:args["offset"] + args["limit"]]
-        return {"success": True, "data": {"closed_positions": page}}
-
-
-def _row(coin, hours_ago, pnl):
-    return {"coin": coin, "closeTime": NOW - hours_ago * HOUR, "realizedPnl": str(pnl)}
+def _row(coin, ago_s, pnl):
+    return {"coin": coin, "closeTime": NOW - ago_s, "realizedPnl": str(pnl)}
 
 
 def test_only_a_recent_latest_loss_blocks():
-    rows = [_row("ETH", 1, 5), _row("xyz:RIVN", 2, -1), _row("ETH", 3, -9), _row("SOL", 13, -4)]
-    blocked, latest = _fn()(_Ctx(rows), 12 * HOUR, NOW)
-    assert blocked == {"xyz:RIVN"}          # ETH's latest close won; SOL's loss has expired
-    assert latest["ETH"] == (NOW - HOUR, 5.0)
+    rows = [_row("ETH", HOUR, 5), _row("xyz:RIVN", 2 * HOUR, -1), _row("ETH", 3 * HOUR, -9),
+            _row("SOL", 13 * HOUR, -4)]
+    blocked, _ = _run(rows)
+    assert blocked("xyz:RIVN")
+    assert not blocked("ETH")       # its latest close won
+    assert not blocked("SOL")       # its loss has expired
+    assert not blocked("BTC")       # never traded
 
 
-def test_reads_past_the_first_page():
-    rows = [_row("BTC", 1, 1)] * 50 + [_row("SOL", 2, -4)]
-    assert _fn()(_Ctx(rows), 12 * HOUR, NOW)[0] == {"SOL"}
+def test_a_full_page_inside_the_window_blocks_coins_it_does_not_show():
+    blocked, _ = _run([_row("BTC", HOUR, 1)] * 50)
+    assert blocked("SOL") and not blocked("BTC")
+    blocked, _ = _run([_row("BTC", HOUR, 1)] * 49 + [_row("BTC", 13 * HOUR, 1)])
+    assert not blocked("SOL")
 
 
-def test_empty_history_blocks_nothing_and_a_failed_read_is_none():
-    assert _fn()(_Ctx([]), 12 * HOUR, NOW) == (set(), {})
-    assert _fn()(_Ctx(None), 12 * HOUR, NOW) is None
+def test_a_vanished_position_waits_across_ticks_until_its_close_shows():
+    _, saved = _run([], held=["ETH"], now=NOW - 600.5)
+    old_win = _row("ETH", 2 * HOUR, 3)
+    blocked, saved = _run([old_win], saved=saved, now=NOW - 300)
+    assert blocked("ETH")           # gone from the book, its close is not in history yet
+    blocked, saved = _run([old_win], saved=saved)
+    assert blocked("ETH")           # still waiting on the second flat tick
+    won, after = _run([_row("ETH", 500, 2), old_win], saved=saved)
+    assert not won("ETH") and after["waiting"] == {}
+    lost, _ = _run([_row("ETH", 500, -2), old_win], saved=saved)
+    assert lost("ETH")
+
+
+def test_a_close_in_the_same_second_as_the_last_tick_still_matches():
+    _, saved = _run([], held=["ETH"], now=NOW - 300 + 0.7)
+    blocked, _ = _run([_row("ETH", 300, 2)], saved=saved)
+    assert not blocked("ETH")
+
+
+def test_a_wait_that_is_never_matched_expires():
+    blocked, _ = _run([], saved={"held": ["ETH"], "waiting": {}, "ts": NOW - WINDOW})
+    assert not blocked("ETH")
