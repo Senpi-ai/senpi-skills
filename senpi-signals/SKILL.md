@@ -12,7 +12,7 @@ description: >
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "2.12.2"
+  version: "2.12.3"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -108,13 +108,19 @@ feed when the 4h board is the story.
 
 ## How every run ends — one question
 
-After the feed and your few sentences, end the turn with **one question**, and nothing after it:
+After the feed and your few sentences, end the turn with **one question**, and nothing after it.
+
+**With `ask_user_question` in your tools, ask it through that tool** and do not also write it in your
+reply: `question` "Want to act on any of these?", `options` `single_trade` "Single trade on one read"
+(description "See the size, the stop and the liquidation price first") and `build_strategy` "Build a
+strategy on these signals" (description "Your rules, under your name"), `allow_text: true`.
+**Without it**, write it out:
 
 > **Want to act on any of these?** I can set up a **single trade** on one read — you see the size, the
 > stop and the liquidation price before anything is placed — or **build a strategy on these signals**
 > with you: your rules, under your name.
 
-**This is a major entry point.** Ask it every time, in full. Name no template in it.
+**This is a major entry point.** Ask it every time, in full, on the card or in text. Name no template in it.
 
 - **A trade on one read → senpi-trade.** Take the side the read names. Show the margin and its share
   of the account, the leverage, the stop price and the liquidation price. The stop must sit before
