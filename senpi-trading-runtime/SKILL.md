@@ -13,7 +13,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "4.4.1"
+  version: "4.4.2"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -52,9 +52,11 @@ division of labor is fixed:
 - **The runtime's own code can't change from the box.** Never edit, patch or reinstall the installed runtime,
   adapter or scaffold (`/data/runtime/**`, `node_modules/@senpi-ai/**`, `scaffold/*.py`, any `dist/` file), and
   never add hooks that re-apply a patch: every update installs a fresh copy, and a config key only a patch
-  accepts then stops the strategy (`UNKNOWN_DSL_CONFIG_KEY`). When the runtime blocks what the user wants, say
-  so plainly, offer the closest supported config, and ask them to send the feature request to Senpi support
-  (you can't send it).
+  accepts then stops the strategy (`UNKNOWN_DSL_CONFIG_KEY`). When the runtime blocks what the user wants, first
+  check whether the strategy's own `scan.py` can do it: an entry rule (when, what, how soon to re-enter)
+  usually can, and that code is the user's to change (loss-only cooldown: `senpi-strategy-author/references/risk-gates.md`).
+  Only when neither scan code nor config can, say so plainly, offer the closest supported config, and ask
+  them to send the feature request to Senpi support (you can't send it).
 - **What it does NOT own: partial exits.** Every exit the runtime can make (DSL, `CLOSE_POSITION`)
   closes the WHOLE position, and `edit_position` — the only reduce — is blocked to scanners. A rule
   like "take 25% off at +10% ROE and let the rest run" cannot be authored in a runtime package at

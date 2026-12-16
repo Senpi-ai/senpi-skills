@@ -19,7 +19,7 @@ Every signal that reaches `open-position` triggers a real-time gate check via MC
 | 1 | **Daily Loss Halt** | `CLOSED` | `today_snapshot.pnl.delta_since_open` breaches `daily_loss_limit_usd` **or** `daily_loss_limit_pct` (OR logic) | Latched until UTC midnight |
 | 2 | **Drawdown Halt** | `CLOSED` | PnL drawdown from peak ≥ `drawdown_halt_pct`. PnL-based — immune to deposits/withdrawals | Latched. `drawdown_reset_on_day_rollover: true` releases it at UTC midnight; `false` (default) never auto-resets — the user decides |
 | 3 | **Consecutive Loss Cooldown** | `COOLDOWN` | Last `max_consecutive_losses` closed trades all have negative `realizedPnl` and the cooldown window has not expired | `cooldown_seconds` after the most recent loss close |
-| 4 | **Per-Asset Cooldown** | `COOLDOWN` | The candidate asset was closed within `per_asset_cooldown_seconds` of now | Time-based — expires naturally |
+| 4 | **Per-Asset Cooldown** | `COOLDOWN` | The candidate asset was closed, **at a profit or a loss**, within `per_asset_cooldown_seconds` of now | Time-based — expires naturally |
 | 5 | **Max Entries/Day** | `CLOSED` | `entries_today >= max_entries_per_day` (unless bypass + profit, see below) | UTC midnight |
 
 **Opt-in fields:** Omitting a threshold disables the gate. Gate 3 requires **both** `max_consecutive_losses` and `cooldown_seconds`. The entire `risk:` block is optional — without it, all gates are `OPEN` (no-op stub).
@@ -58,6 +58,39 @@ risk:
 Tune per strategy class: faders/scalpers want a **lower** `per_asset_cooldown_seconds` and **higher** `max_entries_per_day`; conviction holders want the opposite. The fail-safe below means an over-tight envelope only ever *suspends* trading — it never forces a bad entry.
 
 **Fail-safe:** any risk MCP call that errors (network/timeout/missing snapshot) returns `CLOSED` for halt-class gates and `COOLDOWN` for asset checks — trading is suspended whenever risk state is unknown. There is no permissive fallback.
+
+## Loss-only per-asset cooldown
+
+Gate 4 has no win/loss filter, and `guard_rails` accepts unknown keys without an error, so an invented key such as `per_asset_cooldown_on_loss_only` does nothing. When the user wants to re-enter after a winner but wait after a loser, build it in the strategy's `scan.py`; the runtime stays untouched:
+
+1. **Remove `per_asset_cooldown_seconds`** from `runtime.yaml`. While it is set, gate 4 still blocks winners.
+2. **Block losers in `scan()`**, and drop every candidate whose coin is in `blocked`:
+
+```python
+def loss_cooldown(ctx, cooldown_s, now):
+    """(blocked coins, {coin: (close time, pnl)} of each latest close). None = unreadable."""
+    latest, offset = {}, 0
+    while True:
+        try:
+            raw = ctx.senpi_mcp.call_tool("discovery_get_trader_history", {
+                "trader_address": ctx.wallet, "latest": True, "limit": 50, "offset": offset,
+                "sort_by": "CLOSED_TIME", "sort_direction": "DESC"})
+            rows = raw["data"]["closed_positions"]
+            for r in rows:                            # newest first: keep each coin's latest close
+                latest.setdefault(r["coin"], (float(r["closeTime"]), float(r["realizedPnl"])))
+            if len(rows) < 50 or float(rows[-1]["closeTime"]) < now - cooldown_s:
+                break
+        except Exception:
+            return None                               # fail closed: the caller returns [] this tick
+        offset += 50
+    blocked = {c for c, (closed, pnl) in latest.items() if pnl < 0 and now - closed < cooldown_s}
+    return blocked, latest
+```
+
+3. **Check the scanner's own re-entry timers.** `recentSignalTtlSeconds` and similar maps (`signaled`, `emitted`, `last_closed`) count from the signal or the close and block winners too. Clear an asset's entry only when its latest close is a profit **and newer than that entry**; clearing on an older win turns the dedup off. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
+4. **Cover the history lag.** A close can take up to about 5 minutes to appear. Keep the previous tick's held coins in `ctx.state`; when one is no longer held, block it until a close newer than that tick shows up.
+
+`closeTime` is Unix **seconds** and `realizedPnl` is a string. HIP-3 coins keep their prefix (`xyz:RIVN`), so compare the same form the candidate uses. This removes a guard rail the runtime enforced, so show the user the diff, `senpi validate` it, and recommend a simulation before it goes live.
 
 ## Gate 5 timestamp arithmetic
 
