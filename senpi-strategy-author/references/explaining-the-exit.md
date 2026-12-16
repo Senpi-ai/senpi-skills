@@ -18,7 +18,8 @@ closes a winner. If the user says "take profit at X", that is a take profit, not
 `exit.take_profit_roe_pct` (`senpi-trading-runtime/references/take-profit.md`). With one set, add after the
 sentence: *"When a position's gain on your margin (ROE) reaches your target, the whole position is sold,
 unless the stop closes it first. This covers every position of the strategy, including ones already
-open."*
+open."* A `takeProfitRoePct` the scanner sends on a signal covers only the position that signal opens;
+say so.
 
 Field-by-field behaviour — close reasons, DSL events, how the exchange stop relates to the
 floor — is in [`dsl-configuration.md`](dsl-configuration.md).

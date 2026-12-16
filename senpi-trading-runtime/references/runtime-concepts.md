@@ -268,7 +268,7 @@ phase.
 | `flipped` | Position direction reversed (detected by `position_tracker`) |
 | `manual_close` | Closed by user or a close-position action |
 | `closed_externally` | Closed outside the runtime (e.g. exchange UI); detected by reconciliation |
-| `take_profit` | Runtime market close: price past the take profit ([take-profit.md](take-profit.md)). An exchange fill of it is an outside close |
+| `take_profit` | Runtime market close: price past the take profit ([take-profit.md](take-profit.md)). An exchange fill of it reads `manual_close` or `closed_externally` |
 
 ---
 

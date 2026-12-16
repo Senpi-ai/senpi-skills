@@ -31,7 +31,8 @@ Translate `closeReason`, never paste the enum:
   `exit.order_type`.
 - **`take_profit`** — the price was already past the strategy's take profit, so the runtime closed the
   position at market itself. A target reached, not a stop. When the take-profit order fills on the exchange
-  instead, the app shows take profit, but the runtime's records read it as a close the runtime did not make.
+  instead, the app shows take profit, but the runtime's records read `manual_close`, or `closed_externally`
+  (`senpi-trading-runtime/references/take-profit.md`).
 - **`hard_timeout`** — the clock, regardless of PnL. OFF on penguin / pelican.
 - **`weak_peak_cut`** — never reached `min_value` ROE inside the window. A **death** cut, not a profit cut.
 - **`dead_weight_cut`** — stagnation cut.
