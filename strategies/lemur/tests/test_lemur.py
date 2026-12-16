@@ -143,7 +143,7 @@ def test_one_slot_at_forty_percent_and_three_x_and_the_catalog_agrees():
     assert rails["drawdown_reset_on_day_rollover"] is False
     assert SIGNALS["timeout_seconds"] < SIGNALS["interval_seconds"] == 900
     assert INPUTS["minScore"] == 5 and INPUTS["minTraderCount"] == 10
-    assert MANIFEST["version"] == "1.2.0"
+    assert MANIFEST["version"] == "1.2.1"
 
 
 def test_the_text_quotes_the_files_numbers_and_the_boards_real_role():

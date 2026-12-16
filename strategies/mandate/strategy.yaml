@@ -6,7 +6,7 @@
 schema_version: 1
 
 id: mandate
-version: "1.3.0"
+version: "1.3.1"
 
 catalog:
   name: "Mandate — Capital-Preservation Portfolio (Crypto + RWA)"
@@ -23,6 +23,7 @@ catalog:
   risk_level: conservative
   tier: advanced
   leverage_max: 1
+  leverage_ceiling: 1  # the fixed "leverage": 1 in main/scanners/scan.py holds every signal at 1x or less; a simulation variant above it is refused
   max_slots: 8
   assets: ["BTC", "ETH", "SOL", "HYPE", "xyz:SP500", "xyz:XYZ100", "xyz:NVDA", "xyz:AAPL", "xyz:GOLD", "xyz:SILVER", "xyz:BRENTOIL"]
   tags: [capital-preservation, no-leverage, diversified, rwa, blue-chip, fee-aware, position-caps, long-only, institutional, portfolio, low-risk, conservative]
