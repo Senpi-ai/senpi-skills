@@ -88,6 +88,7 @@ exit:                            # DSL trailing-stop engine (optional but typica
       tiers:                     # MUST be sorted ascending by trigger_pct
         - { trigger_pct: 10, lock_hw_pct: 40 }
         - { trigger_pct: 50, lock_hw_pct: 85 }
+  # take_profit_roe_pct: 30      # optional take profit, ROE % → take-profit.md
 
 risk:
   data_retention_seconds: 345600 # integer 3600–604800 (7d)
@@ -243,6 +244,7 @@ Schema only; for the exit *behavior* (phases, floors, breach counting, time cuts
 | `order_type` | `MARKET` | `MARKET` \| `FEE_OPTIMIZED_LIMIT` |
 | `fee_optimized_limit_options` | — | `ensure_execution_as_taker`, `execution_timeout_seconds` (1–300) |
 | `dsl_preset` | — | the exit profile (below) |
+| `take_profit_roe_pct` | — | take profit, ROE %, 0.1 to 1000 inclusive → [take-profit.md](take-profit.md) |
 
 **`dsl_preset`:**
 

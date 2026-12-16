@@ -24,3 +24,8 @@ A structural level that moves per signal cannot be expressed this way at all —
 not per entry. Size the preset to the widest stop the thesis tolerates and say so to the user, rather than
 emitting a per-signal level that will not be honoured. Keep the level in `data{}` afterwards if you want it
 in the audit trail; never as the mechanism.
+
+## A take profit binds only at the top level
+
+A `take_profit` inside `data{}` does nothing. The override is the top-level `takeProfitRoePct`
+(`senpi-trading-runtime/references/take-profit.md`).

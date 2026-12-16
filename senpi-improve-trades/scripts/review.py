@@ -2000,12 +2000,15 @@ def _is_premature_exit(exit_reason):
           cuts a still-working position, OR
       (b) a LOW tier locked (0 <= tier_index/tier_reached <= 1) with a SMALL high-water ROE (<= ~5%) — the
           profit-lock armed and trailed out almost immediately.
+    A `take_profit` close is never premature: the take profit reached its target.
     Fail-soft: a missing/odd exit_reason → False (not premature; we don't invent an early exit)."""
     if not isinstance(exit_reason, dict):
         return False
     terminal = str(exit_reason.get("terminal") or "")
     if terminal == MANUAL_TRADE:
         return False                      # a saved wallet's exit is the user's own, never a DSL tier
+    if terminal == "take_profit":
+        return False                      # the take profit reached its target: never a DSL tier
     if terminal in _PREMATURE_TERMINALS:
         return True
     tier = _num(exit_reason.get("tier_index"))
@@ -2059,7 +2062,8 @@ def _dsl_close_reason_mix(trades):
         "by_strategy": by_strategy,             # keyed by strategy_label → 'why is [strategy] losing' filter
         "premature_exit_samples": premature_samples,
         "premature_note": ("premature = terminal in {trailing_floor, weak_peak, max_retrace} OR a low tier "
-                           "locked with a small high-water ROE → the DSL preset lever (phase1 retrace / a tier)"),
+                           "locked with a small high-water ROE → the DSL preset lever (phase1 retrace / a tier); "
+                           "a take_profit close is never premature"),
     }
 
 
