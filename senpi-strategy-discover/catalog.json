@@ -1066,11 +1066,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "482638e4a9bb527fbdc4a8f5694866231cbc6a2ee6a758b4645ff90991af7ed8"
+          "sha256": "25dcea31ec68c210e611197f64641eb4f8e4a802b91cb29289df2f0124530aa7"
         },
         {
           "path": "tests/test_chipmunk.py",
-          "sha256": "6299f7ca234be22fdfd392be196e3a32e21362bbce81b2bb5936ccdff1062336"
+          "sha256": "e4d01289a2983d1f4cffa2ff4c716b6ba05f8ea1b598cdb81285617b46c6c42d"
         },
         {
           "path": "tests/test_engine_parity.py",
@@ -1181,7 +1181,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "191f4211bf9c11e97aa695d2ea4e844cc66bea17914d38151597348971276bb0"
+          "sha256": "292e942aabc721fe1c47d282b313c37d99ed374e9e37c8492391fe03d57890d2"
         },
         {
           "path": "tests/test_engine_parity.py",
@@ -1189,7 +1189,7 @@
         },
         {
           "path": "tests/test_squirrel.py",
-          "sha256": "815e2f5ddc16363e8d5123c15f4ae912bea0693698eb7b27e9b5550e024c5030"
+          "sha256": "5736d6a8c0017c6d1302cb16024212ebd65f93f4149e0aad22f66f602c04a0ef"
         }
       ]
     },
@@ -10709,7 +10709,7 @@
       "files": [
         {
           "path": "strategy.yaml",
-          "sha256": "5bbb26f730c8ae32f3928169b016d5296ad195b0980810dc8287e05a72238f19"
+          "sha256": "1ea7ebedc76a284bb2a54d9424dd1dcfa55b22a0907c558253c714af76dad325"
         },
         {
           "path": "tests/test_engine.py",
