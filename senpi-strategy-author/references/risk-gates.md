@@ -83,8 +83,9 @@ def loss_cooldown(history, held, saved, cooldown_s, now):
     more = (history.get("page_info") or {}).get("hasNextPage", len(rows) >= 50)
     cut_off = bool(rows) and more and float(rows[-1]["closeTime"]) > now - cooldown_s
     # A coin that left the book waits until its own close shows up: [last tick it was held, first tick gone].
-    waiting, held = dict(saved.get("waiting", {})), {c.upper() for c in held}
-    for coin in set(saved.get("held", [])) - held:
+    held = {c.upper() for c in held}
+    waiting = {c.upper(): t for c, t in saved.get("waiting", {}).items()}
+    for coin in {c.upper() for c in saved.get("held", [])} - held:
         waiting.setdefault(coin, [int(saved["ts"]), now])
     waiting = {c: [seen, gone] for c, [seen, gone] in waiting.items()
                if c not in held and latest.get(c, (0, 0))[0] < seen and now - gone < cooldown_s}
@@ -118,15 +119,17 @@ def drop_won_timers(history, timers):
    Then wire them into `scan.py`, with the scanner's own names for its timer map and candidate coin field:
 
 ```python
-# 1. right after the held-positions read, before anything reads a timer
-blocked, cooldown_state = scoring.loss_cooldown(history, held, saved, cooldown_s, now)
-signaled = scoring.drop_won_timers(history, signaled)            # or winners stay blocked by the signal TTL
+# 1. after the held-positions and state reads, before any path that reads a timer or returns on "no candidates"
+loss_blocked, cooldown_state = scoring.loss_cooldown(history, held, saved, cooldown_s, now)
+signaled = scoring.drop_won_timers(history, signaled)                 # or winners stay blocked by the signal TTL
 
-# 2. once the candidates are built, before the "no candidates" return
-candidates = [c for c in candidates if not blocked(c["asset"])]  # always: never skip this when history is None
+# 2. once the candidates are built
+candidates = [c for c in candidates if not loss_blocked(c["asset"])]  # always: never skip this when history is None
 ```
 
-5. **Save the second value every tick**, also when nothing is emitted, inside the one record the scanner already appends (`ctx.state.last()` returns only the newest record).
+   If the scanner returns on an empty list before it reads held positions, move those reads up. Keep the name `loss_blocked`: many scanners already use `blocked` for a counter.
+
+5. **Save `cooldown_state` every tick**, on every return path, also when nothing is emitted, inside the one record the scanner already appends (`ctx.state.last()` returns only the newest record).
 6. **Check for other re-entry timers in the candidate loop.** `drop_won_timers` covers a signal map (`signaled`, `emitted`) checked against `recentSignalTtlSeconds`, often hours; change the key it builds if the map's keys are not `COIN_SIDE`. A close map (`last_closed`, `lastClosed`) blocks winners too: clear its entry when that close is a profit. The entry often holds the tick the coin was first seen gone, so match it to that disappearance, not to an equal `closeTime`. If the win is not on the page, leave the timer to run out. Don't just shorten the TTL: it also stops a sustained signal from repeating every tick.
 
 **Limits to say out loud.** A close can take up to about 5 minutes to appear in history. A position opened and closed between two ticks, or closed while the saved state was lost, is invisible to the filter until then. `realizedPnl` is **before fees**: a $0.10 gain that paid $0.15 in fees counts as a win. If the user means net, subtract `totalFees` in both the filter and step 6.

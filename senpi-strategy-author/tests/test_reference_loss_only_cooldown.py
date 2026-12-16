@@ -92,3 +92,6 @@ def test_coin_case_does_not_matter():
     assert blocked("XYZ:BRENTOIL") and blocked("xyz:BRENTOIL")
     _, saved = _run([], held=["xyz:RIVN"], now=NOW - 300)
     assert _run([], held=["XYZ:RIVN"], saved=saved)[1]["waiting"] == {}
+    old = {"held": ["xyz:RIVN"], "waiting": {"xyz:BRENTOIL": [NOW - 600, NOW - 300]}, "ts": NOW - 300}
+    blocked, after = _run([], held=["xyz:RIVN"], saved=old)
+    assert blocked("xyz:BRENTOIL") and list(after["waiting"]) == ["XYZ:BRENTOIL"]
