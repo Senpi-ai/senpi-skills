@@ -10,6 +10,8 @@ on candles and the recipe's inputs.
 
 
 def _f(v, d=0.0):
+    if v is None:                # an absent field: the default, without raising and swallowing a TypeError
+        return d
     try:
         return float(v)
     except (TypeError, ValueError):
@@ -77,11 +79,12 @@ def build_thesis(asset, candles, inputs):
     }
 
 
-def sizing_for(inputs, add=False):
-    """(leverage, marginPct). marginPct is a PERCENT in (0,100] — never a fraction. Every clip is the
-    same size, entry or add: the ladder is the sizing."""
-    key = "addMarginPct" if add else "marginPct"
-    mgn = _f(inputs.get(key), _f(inputs.get("marginPct"), 2.0))
+def sizing_for(inputs):
+    """(leverage, marginPct) of an OPEN. marginPct is a PERCENT in (0,100] — never a fraction. An add
+    carries no size of its own: the runtime sizes it as a multiple of the position's cost basis at
+    its first add, and the scanner sends the multiple that buys addMarginMultiple entry clips
+    (scan._add_size), so at 1.0 every add is the entry clip again. The ladder is the sizing."""
+    mgn = _f(inputs.get("marginPct"), 2.0)
     lev = max(1, int(_f(inputs.get("leverage"), 1)))
     return lev, mgn
 

@@ -3,18 +3,20 @@
 # a name 5% or more below its 7-day mean, SHORT one 5% or more above it. Up to two adds, one per
 # further 3% the next daily close moves against an under-water position. Exit by the DSL only, around
 # the clock: a lock that arms at +1.4% over the (merged) average entry and keeps 95% of it — the
-# vault's fixed-size harvest as a ratchet, tightened — and a 30% max-loss floor. No clocks. An add
-# re-anchors the DSL on the new average entry. The engine reads CLOSED daily bars: market_get_asset_data serves 90 days of them
+# vault's fixed-size harvest as a ratchet, tightened — and a 30% max-loss floor. No clocks. An add is
+# an `intent: "add"` signal (risk.position_scaling below): a MARKET order at the position's leverage,
+# after which the DSL keeps the position and moves its max-loss floor to the new average entry. The
+# engine reads CLOSED daily bars: market_get_asset_data serves 90 days of them
 # with the in-progress bar last, and the scanner drops that bar and acts once per closed bar.
 name: manatee-main
 group: manatee
 version: 1.0.0
 description: >
-  MANATEE — Mean-Reversion Inventory. Keeps up to 19 small positions, one per liquid asset on
+  MANATEE — Mean-Reversion Inventory. Keeps up to 10 small positions, one per liquid asset on
   either venue board, long when the asset's daily close is at least 5% below its one-week average
   and short when it is at least 5% above it; the sign of the stretch is the direction, there is no bias. When a
-  later daily close is a further 3% against a position that is under water it adds one more clip,
-  up to two, so the average entry follows the move. The DSL alone closes a position, at any hour: a lock that arms
+  later daily close is a further 3% against a position that is under water it adds one more clip of
+  the same size, up to two, so the average entry follows the move. The DSL alone closes a position, at any hour: a lock that arms
   at +1.4% over the average entry and keeps 95% of it, and a 30% max-loss floor that only a sustained
   one-way move reaches. Modelled on a public mean-reversion vault's observed engine (inventory that
   scales as the move deepens, fixed-size harvests over average cost), replayed minute by minute over
@@ -69,19 +71,34 @@ scanners:
       expectedCapturePct: 2.8           # = the DSL's first trigger, in ROE (2.8 ROE = 1.4% of price at 2x)
       # ── sizing (marginPct is a PERCENT of withdrawable): every entry and every add is one clip ──
       marginPct: 1.5                    # unchanged from 1.x — the clip floor in min_budget/validate rejects
-      addMarginPct: 1.5                 #   any marginPct <= 1 as a pasted fraction, so the "same notional on
-      leverage: 2                       #   half the margin" version (0.75 at 2x) is not shippable. SLOTS carry
+      leverage: 2                       #   any marginPct <= 1 as a pasted fraction, so the "same notional on
+                                        #   half the margin" version (0.75 at 2x) is not shippable. SLOTS carry
                                         #   the adjustment instead: 10 x 3% notional = 30% gross, against 19 x
                                         #   1.5% = 28.5% at 1x. Same book size, half the margin behind it.
-      # ── inventory scaling: one more clip per further addStepPct against an under-water position
-      #    (the runtime merges the add; the DSL re-anchors on the new average entry) ──
+      # ── inventory scaling: one more clip per further addStepPct against an under-water position,
+      #    sent as `intent: "add"` (risk.position_scaling below). The add carries no marginPct and no
+      #    leverage: the runtime adds at the position's own leverage and sizes it as a multiple of the
+      #    position's cost basis at its first add. addMarginMultiple is the add in ENTRY CLIPS, the clip
+      #    the entry asked for; the scanner sends the runtime the multiple that buys it, so an entry
+      #    that filled double still adds one clip, not two. 1.0 = three equal clips, whatever free
+      #    margin has done since the entry. ──
+      addMarginMultiple: 1.0
       maxAddsPerAsset: 2
       addStepPct: 3.0
-      # % of ACCOUNT VALUE per name, checked against the LIVE position's marginUsed, not against a
-      # tally of what this scanner emitted: an emit tally cannot see a fill that did not happen, nor
-      # one that happened twice (FEE_OPTIMIZED_LIMIT can double-fill), and this book adds into losers.
-      maxMarginPctPerAsset: 4.5         # 4.5% margin at 2x = 9% NOTIONAL per name; 10 names caps the book at
-                                        #   90% gross, against 85.5% at 1x with 19. A name on its stop costs
+      minSecondsBetweenAdds: 43200      # = risk.position_scaling.min_seconds_between_adds: after an add the
+                                        #   scanner waits this out rather than spend a close on a refusal
+      # % of ACCOUNT VALUE per name, checked against the position's COST BASIS on the book (size x
+      # entry / leverage), not against a tally of what this scanner emitted: an emit tally cannot see
+      # a fill that did not happen, nor one that happened twice (FEE_OPTIMIZED_LIMIT can double-fill),
+      # and this book adds into losers. Cost basis because it does not shrink as a loss deepens, and
+      # it is what the runtime caps and sizes an add with.
+      maxMarginPctPerAsset: 5.0         # the full ladder is 3 x 1.5% = 4.5% of the account the clips were
+                                        #   sized off; the cap is a share of the account NOW, so 5.0 leaves
+                                        #   the second add room until the account is ~10% below where it
+                                        #   was at the entry. An entry that filled oversized adds one clip
+                                        #   at a time and stops at three clips' worth (scan._add_size), so
+                                        #   the cap is a backstop. 4.5% margin at 2x = 9% NOTIONAL per name; ten
+                                        #   full names = 90% gross. A full name on its stop costs
                                         #   4.5% x 60 ROE = 2.7% of the account; all ten = 27%.
       # ── free-margin gate ──
       venueMinNotionalUsd: 12.0         # the engine's bumped minimum order
@@ -148,6 +165,19 @@ risk:
     # At 25 that window's reported +2.4% was unreachable — the strategy would have stopped at -25%.
     drawdown_halt_pct: 30
     per_asset_cooldown_seconds: 1800
+  # Lets the scanner's `intent: "add"` signals add to a held position. Without this block the runtime
+  # skips every add, which is what 2.x did (position_already_exists): the ladder was described and
+  # signalled but never traded. Each limit is a backstop for one the scanner already applies, so a
+  # scanner fault cannot run past the recipe. Adds go as MARKET orders, are refused while a profit
+  # lock is engaged or an exit is pending, and count toward max_entries_per_day like an open.
+  position_scaling:
+    allow_add: true
+    max_adds_per_position: 2            # = maxAddsPerAsset
+    max_asset_margin_pct: 5.5           # cost basis + the add, % of account value; above the scanner's
+                                        #   5.0, and under four clips' worth (6%)
+    min_liquidation_distance_pct: 10    # at 2x liquidation sits ~50% away; the 30% max-loss floor fires first
+    min_seconds_between_adds: 43200     # 12h: never two adds from one daily close, while a late first tick
+                                        #   after a restart can still add on the next close
 notifications:
   dsl_lifecycle: true
   dsl_notify_sl_updates: false
