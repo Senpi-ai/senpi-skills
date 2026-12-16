@@ -61,7 +61,7 @@ Tune per strategy class: faders/scalpers want a **lower** `per_asset_cooldown_se
 
 ## Loss-only per-asset cooldown
 
-Gate 4 counts every close it can see in history, whatever its PnL, and `guard_rails` accepts unknown keys without an error, so an invented key such as `per_asset_cooldown_on_loss_only` does nothing. When the user wants to re-enter after a winner but wait after a loser, the strategy's `scan.py` can filter its own new signals; the runtime stays untouched.
+Gate 4 counts every close it can see in history, whatever its PnL, and there is no key for loss-only: an invented one such as `per_asset_cooldown_on_loss_only` is ignored or refused, depending on the runtime version. When the user wants to re-enter after a winner but wait after a loser, the strategy's `scan.py` can filter its own new signals; the runtime stays untouched.
 
 **Tell the user what changes.** The long wait moves from the runtime's check on every order to this scanner's filter. It does not cover another scanner's entries, or a signal already sent when the loss happens. If every entry scanner can't run the filter, or the user needs the full wait enforced on every order, keep gate 4 as it is: loss-only is then a feature request.
 
@@ -78,7 +78,7 @@ def loss_cooldown(history, held, saved, cooldown_s, now):
     for r in rows:
         latest.setdefault(r["coin"], (float(r["closeTime"]), float(r["realizedPnl"])))
     # More pages inside the window may hide an older loss: coins not on this page are unknown.
-    more = (history.get("page_info") or {}).get("hasNextPage", True)
+    more = (history.get("page_info") or {}).get("hasNextPage", len(rows) >= 50)
     cut_off = bool(rows) and more and float(rows[-1]["closeTime"]) > now - cooldown_s
     # A coin that left the book waits until its own close shows up: [last tick it was held, first tick gone].
     waiting = dict(saved.get("waiting", {}))

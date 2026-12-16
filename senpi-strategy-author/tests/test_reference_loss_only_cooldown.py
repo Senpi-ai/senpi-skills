@@ -31,10 +31,11 @@ def test_only_a_recent_latest_loss_blocks():
 
 def test_unread_pages_inside_the_window_block_coins_this_page_does_not_show():
     wins = [_row("BTC", HOUR, 1)] * 50
-    for info in ({"hasNextPage": True}, {}):        # a missing flag is treated as more pages
+    for info in ({"hasNextPage": True}, {}):        # no flag: a full page may have more behind it
         blocked, _ = _run(wins, **info)
         assert blocked("SOL") and not blocked("BTC")
     assert not _run(wins, hasNextPage=False)[0]("SOL")
+    assert not _run(wins[:1])[0]("SOL")           # no flag, short page: nothing is hidden
     assert not _run(wins[:49] + [_row("BTC", 13 * HOUR, 1)], hasNextPage=True)[0]("SOL")
 
 
