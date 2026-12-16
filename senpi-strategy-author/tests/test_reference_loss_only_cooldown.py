@@ -77,10 +77,18 @@ def test_a_failed_read_blocks_every_coin_and_keeps_the_saved_state():
     assert blocked("SOL") and after == saved
 
 
-def test_only_a_win_later_than_the_signal_clears_its_timer():
+def test_only_a_later_win_on_the_same_side_clears_a_timer():
     drop = _snippet()["drop_won_timers"]
-    timers = {"ETH_LONG": NOW - 2 * HOUR, "xyz:RIVN_SHORT": NOW - 2 * HOUR, "SOL_LONG": NOW - 2 * HOUR,
-              "BTC_LONG": NOW - 2 * HOUR}
-    rows = [_row("ETH", HOUR, 5), _row("xyz:RIVN", HOUR, 1), _row("SOL", HOUR, -5), _row("BTC", 3 * HOUR, 5)]
-    assert set(drop({"closed_positions": rows}, timers)) == {"SOL_LONG", "BTC_LONG"}
+    keys = ["ETH_LONG", "ETH_SHORT", "XYZ:RIVN_SHORT", "SOL_LONG", "BTC_LONG"]
+    timers = dict.fromkeys(keys, NOW - 2 * HOUR)
+    rows = [dict(_row("ETH", HOUR, 5), type="Close Long"), dict(_row("xyz:RIVN", HOUR, 1), type="Close Short"),
+            dict(_row("SOL", HOUR, -5), type="Close Long"), dict(_row("BTC", 3 * HOUR, 5), type="Close Long")]
+    assert set(drop({"closed_positions": rows}, timers)) == {"ETH_SHORT", "SOL_LONG", "BTC_LONG"}
     assert drop(None, timers) == timers
+
+
+def test_coin_case_does_not_matter():
+    blocked, _ = _run([_row("xyz:BRENTOIL", HOUR, -5)])
+    assert blocked("XYZ:BRENTOIL") and blocked("xyz:BRENTOIL")
+    _, saved = _run([], held=["xyz:RIVN"], now=NOW - 300)
+    assert _run([], held=["XYZ:RIVN"], saved=saved)[1]["waiting"] == {}
