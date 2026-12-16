@@ -2,11 +2,11 @@
 
 Once per closed DAILY bar, for an identity basket of large caps: a name whose daily close is at
 least devPct below its one-week mean is a LONG, one at least devPct above it is a SHORT. No bias:
-the sign of the stretch is the direction. A held name gets one more clip (an add) when the next
+the sign of the stretch is the direction. A held name gets one more signal (an add) when the next
 daily close is a further addStepPct against the position AND the position is under water, up to
-maxAddsPerAsset; the runtime merges the add into the open position and the DSL re-anchors on the
-new average entry (it archives the old state as position_increased and tracks the merged position
-from scratch), which is the modelled vault's "harvest over average cost". NEVER closes: the DSL
+maxAddsPerAsset. That signal carries no `intent`, so the runtime skips it as position_already_exists
+and the position is never added to: a real add needs `intent: "add"` and `risk.position_scaling`,
+which this package does not use. NEVER closes: the DSL
 owns every exit, every hour of the day. Read-only, single-pass. marginPct is a PERCENT in (0,100]
 of withdrawable.
 

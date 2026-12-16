@@ -173,8 +173,6 @@ raises `PermissionError` (loud, fail-fast — never a silent `None`).
 The allowlist is scaffold-owned in source and **empty by default** — there is no env/operator/author
 knob. As an author: **assume you cannot mutate anything.** Produce signals; the runtime executes.
 
-No partial exits: every runtime close is full (`runtime-concepts.md` → DSL Exit Engine).
-
 ---
 
 ## Market data types
@@ -238,10 +236,12 @@ Return a `list[dict]`, one per candidate. Keys:
 | `direction` | ✅ | normalized to `LONG` / `SHORT` (case-insensitive in) |
 | `marginPct` | — | **top-level**, PERCENT of withdrawable in (0,100]; the runtime sizes `(marginPct/100) × withdrawable`. Positive when present; a present-but-non-positive value is a **loud reject** |
 | `leverage` | — | **top-level**, positive number when present |
+| `takeProfitRoePct` | — | **top-level**, take profit in ROE %, 0.1 to 1000 inclusive, for this open only ([take-profit.md](take-profit.md)) |
 | `data` | — | validated against the recipe's `signal_data_schema`: unknown key → reject, missing required key → reject, wrong type → reject (types `string`/`number`/`boolean`/`object`/`array`) |
 | `valid_for_seconds` | — | per-signal TTL (relative); a non-positive/non-int falls back to `default_signal_validity_seconds` |
 | `signal_id` | — | a stable string for your own dedup; **omit and the scaffold mints a uuid**. It is the intake dedup key |
 | `signal_type` | — | optional label |
+| `intent`, `reducePct`, `addMarginMultiple` | — | **top-level**, only to add to or reduce a held position: [position-scaling.md](position-scaling.md) |
 
 **The scaffold owns:** `produced_at`, `valid_until` (= `produced_at + (valid_for_seconds or
 default_signal_validity_seconds)`), the wire envelope, delivery, and dedup. **Do not set
@@ -251,10 +251,10 @@ default_signal_validity_seconds)`), the wire envelope, delivery, and dedup. **Do
 `marginPct` (percent of withdrawable) and `leverage` are the canonical **top-level** sizing fields
 (the runtime reads `signal.marginPct`/`signal.leverage` directly) — don't bury them inside `data{}`.
 
-> **Per-signal sizing is exactly two top-level keys: `marginPct` and `leverage`.** Any other
-> top-level key is **dropped with only a stderr warning**, and sizing falls back to the recipe's
-> configured margin — so an invented sizing field does not fail loudly, it quietly sizes the
-> position differently than you intended.
+> **The top-level keys are exactly the ones in this table.** Any other top-level key is **dropped
+> with only a stderr warning**, and sizing falls back to the recipe's configured margin — so an
+> invented sizing field does not fail loudly, it quietly sizes the position differently than you
+> intended.
 
 ---
 
@@ -287,7 +287,7 @@ Both are valid — it's your thesis:
 - ✅ Keep dedup / rotation / first-seen ledgers in `ctx.state` (`last()` → mutate → `append()`).
 - ✅ Declare every `data{}` key in `signal_data_schema`; set `default_signal_validity_seconds`.
 - ✅ Read every numeric field through `_f()` — no-op on numbers, required on strings.
-- ✅ Put `marginPct` and `leverage` — the only two sizing keys — at the **top level**, not inside `data{}`.
+- ✅ Put `marginPct`, `leverage` and the `intent` keys at the **top level**, not inside `data{}`.
 - ✅ On any failure, **return `[]`** (or a partial list) — don't crash.
 - ✅ If a gate can make `scan()` return **before it reads anything**, let `ctx.dry_run` bypass it — a
   tick that reads nothing validates as **UNPROVEN**, not as a pass.
