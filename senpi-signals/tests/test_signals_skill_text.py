@@ -124,7 +124,20 @@ def test_the_closing_question_is_treated_as_a_major_entry_point():
     says so in as many words."""
     closing = _closing(_flat(SKILL))
     assert "**This is a major entry point.**" in closing
-    assert "Ask it every time, in full." in closing
+    assert "Ask it every time, in full, on the card or in text." in closing
+
+
+def test_the_closing_question_goes_on_the_card_when_the_tool_is_offered():
+    """With the question card in the session, the closing choice is a card the user taps, not a typed
+    question; without it, the same question in text."""
+    closing = _closing(_flat(SKILL))
+    assert "**With `ask_user_question` in your tools, ask it through that tool** and do not also write it in your reply" in closing
+    for fragment in ('`question` "Want to act on any of these?"',
+                     '`single_trade` "Single trade on one read"',
+                     '`build_strategy` "Build a strategy on these signals"',
+                     "`allow_text: true`",
+                     "**Without it**, write it out:"):
+        assert fragment in closing, fragment
 
 
 def test_a_template_is_a_starting_point_never_a_promise():
