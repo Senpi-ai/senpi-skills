@@ -16,7 +16,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.9.0"
+  version: "1.9.1"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -287,7 +287,11 @@ Formatting: short addresses, `Δ%`, labels as given; emoji sparingly.
 
 ## Mandatory closing — render as a LIST, each option on its OWN line (never a run-on paragraph)
 
-End with these two as a real numbered list on **separate lines** — never collapse them into one sentence:
+**With `ask_user_question` in your tools, ask it through that tool** and do not also write it in your
+reply: `question` "What next?", `options` `mirror` "Set up the mirror" (description "Simulate it at
+your budget first, then fund it") and `explore` "Explore first" (description "Compare a couple, vet one
+in depth, or go hands-off"), `allow_text: true`. **Without it**, end with these two as a real numbered
+list on **separate lines** — never collapse them into one sentence:
 
 > **What next?**
 > 1. **Set up the mirror** — I'll simulate it at your budget first (show exactly what would open), then fund it.
