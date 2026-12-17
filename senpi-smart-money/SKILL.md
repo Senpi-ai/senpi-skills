@@ -12,7 +12,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.8.1"
+  version: "1.8.2"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -163,6 +163,13 @@ Formatting: tables with `bias`, `direction`, and `members` columns; emoji sparin
 bias with its member count — conviction is the whole point.
 
 ## Mandatory closing (verbatim)
+
+**With `ask_user_question` in your tools, ask it through that tool** and do not also write it in your
+reply: `question` "What next?", `options` `positions` "Check my positions against smart money"
+(description "Is your book with or against the proven cohort"), `strategy` "Set up a strategy on this"
+(description "Follow the smart money or fade the crowd") and `mirror` "Find a trader to mirror"
+(description "One of these smart-money traders, copied directly"), `allow_text: true`.
+**Without it**, write it out verbatim:
 
 > **1. Want me to check how our positions align with where smart money is moving?**
 > **2. Want me to set up a strategy that follows the smart money (or fades the crowd) on this?**

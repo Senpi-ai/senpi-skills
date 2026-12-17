@@ -152,6 +152,8 @@ Then the two CTAs. CTA 1 and CTA 2 are about managed wallets only (`kind: manage
 `meta.no_strategy_path` the saved-wallets closing replaces them — see "One wallet list — every wallet
 first-class".
 
+With `ask_user_question` in your tools, ask both CTAs on one card (`allow_text: true`); else as text:
+
 > **1. Want me to rebalance or adjust any of these positions?**
 > **2. Want me to put the idle capital to work in a new strategy?**
 
