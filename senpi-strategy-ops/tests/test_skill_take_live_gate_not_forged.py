@@ -12,8 +12,15 @@ TAKE_LIVE = SKILL[SKILL.find("**Taking a simulation live**"):SKILL.find("**Runni
 
 
 class TheGateIsNeverForged(unittest.TestCase):
-    def test_no_folder_edit_no_marker_file_no_other_path(self):
-        self.assertIn("edit its folder, write `.package.json` or deploy it any other way", UPLOADED)
+    def test_no_gate_file_is_written_edited_or_deleted(self):
+        self.assertIn("edit its folder, write, edit or delete a file the gate reads", UPLOADED)
+        for f in ("`.package.json`", "`live-code-approvals.json`", "`uploaded-code-digests.json`"):
+            self.assertIn(f, UPLOADED)
+        self.assertIn("or deploy it any other way", UPLOADED)
+
+    def test_it_says_why_and_which_package_goes_live(self):
+        self.assertIn("the gate is the user's check that real money runs only code they approved", UPLOADED)
+        self.assertIn("the box always deploys the simulation's own package", UPLOADED)
 
     def test_two_approvals_still_refused_stops(self):
         self.assertIn("Refused after two approvals: stop; tell the user to report it to Senpi support.", UPLOADED)
