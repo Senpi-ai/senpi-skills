@@ -59,8 +59,10 @@ jobs:
       # rules (top-up precheck + Spot recovery, exact-figure withdrawals, fees before money moves).
       # `quant-desk/tests` joined this run 2026-10-19: it ran on its own while senpi-signals shipped a
       # second scripts/score.py (both importable as `score`); senpi-signals no longer has one.
+      # `community/hyperodds-outcomes/tests` joined this run 2026-12-07: an outside contribution, not
+      # installed on agents; recorded API reads and a 127.0.0.1 test server, no outside network.
       - name: full suites (ops + discover + author + trading-runtime + catalog guards)
-        run: python3 -m pytest senpi-strategy-ops/tests senpi-strategy-discover/tests senpi-strategy-author/tests senpi-trading-runtime/tests senpi-trader-research/tests senpi-market-pulse/tests senpi-portfolio/tests senpi-trade/tests senpi-improve-trades/tests senpi-signals/tests senpi-smart-money/tests senpi-deposit-withdraw-transfer/tests strategies/tests quant-desk/tests -q
+        run: python3 -m pytest senpi-strategy-ops/tests senpi-strategy-discover/tests senpi-strategy-author/tests senpi-trading-runtime/tests senpi-trader-research/tests senpi-market-pulse/tests senpi-portfolio/tests senpi-trade/tests senpi-improve-trades/tests senpi-signals/tests senpi-smart-money/tests senpi-deposit-withdraw-transfer/tests strategies/tests quant-desk/tests community/hyperodds-outcomes/tests -q
 
       # Repo-root `tests/` added 2026-10-21: the context-budget gate for the OpenClaw 10.x migration.
       # Every */SKILL.md ≤ 56,000 est chars (10.4 refuses an over-cap SKILL.md read whole), and the
