@@ -6,7 +6,7 @@
 schema_version: 1
 
 id: jaguar
-version: "1.1.5"
+version: "1.1.4"
 
 catalog:
   name: "Jaguar — Striker Rank-Jump Detector"
@@ -24,7 +24,6 @@ catalog:
   tier: advanced
   time_horizon: intraday
   leverage_max: 10
-  leverage_ceiling: 10  # MAX_LEVERAGE in main/scanners/scoring.py holds every signal at 10x or less; a simulation variant above it is refused
   max_slots: 2
   assets: []                      # derived universe (leaderboard_get_markets); main-DEX crypto only (XYZ banned)
   tags: [momentum, leader-momentum, rank-jump, striker, conviction-leverage, multi-asset]

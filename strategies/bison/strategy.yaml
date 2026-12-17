@@ -6,7 +6,7 @@
 schema_version: 1
 
 id: bison
-version: "1.3.1"
+version: "1.3.0"
 catalog:
   name: "Bison — Conviction Momentum Holder"
   emoji: "🦬"
@@ -22,7 +22,6 @@ catalog:
   risk_level: aggressive
   tier: advanced
   leverage_max: 5
-  leverage_ceiling: 5  # _MAX_LEVERAGE in main/scanners/scan.py holds every signal at 5x or less; a simulation variant above it is refused
   max_slots: 3
   assets: ["BTC", "ETH", "SOL"]
   tags: [btc, eth, sol, multi-asset, momentum, conviction, leader-momentum, conviction-margin, let-winners-run]

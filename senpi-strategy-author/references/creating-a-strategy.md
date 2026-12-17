@@ -198,7 +198,7 @@ def _dynamic_from_board(ctx, inputs):
 ```
 - **`ctx` is frozen:** `ctx.senpi_mcp.call_tool(name, args)` (read-only), `ctx.state` (`.last()/.recent(n)/.append()/len()`), `ctx.wallet`, `ctx.scanner_name`, `ctx.interval_seconds`. No logging handle — `print(..., file=sys.stderr)`.
 - **The package folder is read-only in a sim**, and the strategy id differs per sim and redeploy: keep memory in `ctx.state` with `state_history_max_count` > 0 on that scanner (it defaults to 0, and `ctx.state.append()` then raises) — never a file in the package folder, and key reads on `ctx.wallet` (never a strategy-id literal: it is usually the live strategy). `strategy_get_clearinghouse_state` replies `{success, data: {main|xyz: {assetPositions: [{position: {coin, szi, entryPx, marginUsed, ...}}], marginSummary, withdrawable}}}` — no `positions` key and no entry time. `validate_strategy.py` refuses all four, and an `inputs` key spelled differently from runtime.yaml (`require_x` vs `requireX`).
-- **Signal dict keys:** `asset`✅, `direction`✅ (LONG/SHORT), `marginPct` (sizing), `leverage` (optional), `data{}` (validated against `signal_data_schema`), optional `valid_for_seconds` / `signal_id`, and, only to change a held position, `intent` (`add`/`reduce`) with `reducePct` / `addMarginMultiple`: never on an open or a close (a close that carries any `intent` is skipped). The scaffold owns `produced_at`/`valid_until`/dedup — don't set them.
+- **Signal dict keys:** `asset`✅, `direction`✅ (LONG/SHORT), `marginPct` (sizing), `leverage` (optional), `data{}` (validated against `signal_data_schema`), optional `valid_for_seconds` / `signal_id`, and `intent` (`open`/`add`/`reduce`) with `reducePct` / `addMarginMultiple` to change a held position. The scaffold owns `produced_at`/`valid_until`/dedup — don't set them.
 - **Enter at a price, not at market:** add `"entry": {"limit_price": <price>}` (top-level, open signals only) with `valid_for_seconds` as the window. The runtime rounds the price to a valid one away from the market (LONG down, SHORT up), rests a GTC limit there until then, and cancels what is left about 30 s after (the sweep interval; it can still fill in those seconds); a part that filled stays a position. A LONG limit must sit below the mid and a SHORT above it, or the signal is skipped `limit_through_mid`; a window over 24 h is skipped `limit_expiry_too_far`. Only `decision_mode: rule` takes `entry`: in any other mode the signal is skipped `limit_entry_rule_mode_only` (runtimes before that code open it at market). Not a stop entry (buy above market).
 - **Anchor every `call_tool` on the published MCP I/O reference** (`read_senpi_guide`). A guessed tool name, interval string, or output field = a silent dead scanner.
 - **Bind every name before the branch that reads it.** Python fixes a function's locals at compile time, so a read on a path that runs before the assignment raises `UnboundLocalError` — it does NOT fall back to a module-level name of the same spelling — and a nested `_persist()` defined above its free variable raises `NameError` the first time an early return calls it. Both compile, both pass a scan of the happy path, and both crash EVERY tick once the branch is first taken, which can be days later. `validate_strategy.py` now fails the package on either; keep the catalog's shape — give `_persist(result=None, signaled=None)` parameters rather than closing over values bound further down.
@@ -243,7 +243,7 @@ actions:
     scanners: [<id>_signals]
     params: { order_type: FEE_OPTIMIZED_LIMIT, fee_optimized_limit_options: { ensure_execution_as_taker: true, execution_timeout_seconds: 30 } }
     context: [ { type: signal, scanner: <id>_signals } ]
-exit:   { engine: dsl, dsl_preset: { ... } }   # <-- a named preset (§7)
+exit:   { engine: dsl, dsl_preset: { ... } }   # <-- a named preset (§7); optional take_profit_roe_pct (§7)
 risk:   { guard_rails: { drawdown_halt_pct: 25, daily_loss_limit_pct: 15, cooldown_seconds: 3600, ... } }
 ```
 
@@ -263,7 +263,11 @@ consumed by its own action:
 ```
 The lint refuses a scanner no action lists and a `direction` literal that names a close (`CLOSE`, `FLAT`, `EXIT`).
 
-To add to or reduce a held position, see `senpi-trading-runtime/references/position-scaling.md`.
+**Adding to or reducing a held position.** Not a close and not a new open: the entry scanner, heard by the
+`OPEN_POSITION` action in `decision_mode: rule`, emits `intent: "add"` or `intent: "reduce"` + `reducePct`
+for an asset it holds, and the recipe turns it on under `risk.position_scaling`. Copy the keys and rules from
+`senpi-trading-runtime/references/position-scaling.md`. The lint refuses a scanner that emits `intent: "add"` /
+`"reduce"` while that switch is not `true` under `risk.position_scaling`.
 
 ### `strategy.yaml` — the manifest
 ```yaml
@@ -289,6 +293,8 @@ Pick by how long the thesis needs to hold, from the table in SKILL.md decision 7
 Each preset's numbers (stop, rungs, time cuts) are in `dsl-presets.yaml`: read them there, then fit them.
 
 `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %** (the engine divides by leverage). `parabolic_runner` is a scalpel — only when you've *already* identified the setup.
+
+**Take profit, only if the user wants one:** `exit.take_profit_roe_pct` under `exit:` (never inside `dsl_preset`). Rules: `senpi-trading-runtime/references/take-profit.md`.
 
 ## 8. Catalog — how users find you (a controlled vocabulary)
 

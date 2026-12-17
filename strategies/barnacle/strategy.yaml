@@ -10,7 +10,7 @@
 schema_version: 1
 
 id: barnacle
-version: "1.2.4"
+version: "1.2.3"
 
 catalog:
   name: "Barnacle — Stealth Accumulation Detector"
@@ -28,7 +28,6 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
-  leverage_ceiling: 5  # clamp_leverage in main/scanners/scoring.py holds every signal at 5x or less; a simulation variant above it is refused
   max_slots: 3
   assets: []
   tags: [accumulation, decoupler, relative-strength, excess-return, leader-momentum, volume-persistence, xyz, equities, commodities, indices, trend-following, long-short, autonomous, universe]

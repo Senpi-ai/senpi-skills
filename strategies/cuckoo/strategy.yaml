@@ -9,7 +9,7 @@
 schema_version: 1
 
 id: cuckoo
-version: "1.2.2"
+version: "1.2.1"
 
 catalog:
   name: "Cuckoo — Copy-the-Copiers"
@@ -27,7 +27,6 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 10
-  leverage_ceiling: 10  # _MAX_LEVERAGE in main/scanners/scan.py holds every signal at 10x or less; a simulation variant above it is refused
   max_slots: 1
   min_budget_floor: 50       # 15% margin x 4x must clear the venue minimum; at $20 a live wallet logged 1,090 sub-$10 skips
   assets: []

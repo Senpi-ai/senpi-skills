@@ -7,7 +7,7 @@
 schema_version: 1
 
 id: aegis
-version: "1.5.1"
+version: "1.5.0"
 
 catalog:
   name: "Aegis — Regime-Adaptive Dynamic Hedge"
@@ -25,7 +25,6 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
-  leverage_ceiling: 5  # _MAX_LEVERAGE in main/scanners/scan.py holds every signal at 5x or less; a simulation variant above it is refused
   max_slots: 4
   assets: [BTC, ETH, SOL, HYPE, "xyz:SP500", "xyz:XYZ100", "xyz:GOLD", "xyz:JPY", "xyz:BRENTOIL", "xyz:NATGAS"]
   tags: [hedge, dynamic-hedge, regime-adaptive, risk-off, funding-regime, haven-flows, gold, yen, oi-velocity, cross-asset, long-short, cash-in-neutral, phalanx-companion]

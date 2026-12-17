@@ -67,7 +67,7 @@ def test_three_rungs_three_wallets_split_one_two_three():
     assert [i["name"] for i in insts] == list(DEPTHS)
     assert {i["name"]: i["funding_share"] for i in insts} == SHARES
     assert [i["wallet_env"] for i in insts] == [f"CHIPMUNK_{r.upper()}_WALLET" for r in DEPTHS]
-    assert MANIFEST["version"] == "1.0.1"
+    assert MANIFEST["version"] == "1.0.0"
     assert "varies" not in CATALOG, "chipmunk must surface on its own for conservative asks"
 
 

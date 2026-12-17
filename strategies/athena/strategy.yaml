@@ -13,7 +13,7 @@
 schema_version: 1
 
 id: athena
-version: "2.0.1"
+version: "2.0.0"
 
 catalog:
   name: "Athena — Smart-Money Hedge Fund"
@@ -31,7 +31,6 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
-  leverage_ceiling: 5  # _MAX_LEVERAGE in aegis/scanners/scan.py (4 in phalanx/scanners/scan.py) holds every signal at 5x or less; a simulation variant above it is refused
   max_slots: 4
   assets: []
   tags: [smart-money, hedge-fund, smart-money-hedge-fund, alpha-plus-hedge, proven-cohort, rotation, regime-hedge, dynamic-hedge, cross-asset, long-short, phalanx, aegis]

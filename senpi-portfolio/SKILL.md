@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.40.11"
+  version: "1.40.9"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -326,7 +326,7 @@ question needs before you answer. These hold always:
 - No signals, scanner healthy: **Nothing qualified.** The entry bar has not been met — name it, never
   "being selective": the binding gate, its threshold and the universe count from its `runtime.yaml`
   (`senpi-strategy-ops` `references/liveness-verification.md`, "Healthy, live — and it has never traded").
-  **Always say when it last looked and what it saw:** `deploy.py call senpi.getScanners` (the call and `skippedSignals`: `references/why-not-trading.md`), then the signal scanner's `lastCheckAt` in UTC with how long ago, and the newest `summary` quoted. A bare "Scan found no signals" carries no values: say so, never present its rulebook as what it saw.
+  **Always say when it last looked and what it saw:** `deploy.py call senpi.getScanners` (the call: `references/why-not-trading.md`), then the signal scanner's `lastCheckAt` in UTC with how long ago, and the newest `summary` quoted. A bare "Scan found no signals" carries no values: say so, never present its rulebook as what it saw.
 - **Do not offer "close and relaunch" for `withdrawable_unavailable`.** Wait, then support. Do not send
   anyone to redeploy over a row marked "no". ("do they act?" in `references/why-not-trading.md`.)
 - `position_open_failed` (the exchange rejected the order): Give the exchange's own message, which rides
@@ -673,14 +673,12 @@ Show strategy wallet addresses in short form (`0x35d1...acb1`) unless asked for 
 
 ## Mandatory closing (verbatim)
 
-**First, the deep-dive question** when `book.deep_dive.offer` is true — see "One wallet
-list — every wallet first-class".
+**First, the deep-dive question** when `book.deep_dive.offer` is true — see the end of "One wallet
+list — every wallet first-class" above.
 
 Then the two CTAs. CTA 1 and CTA 2 are about managed wallets only (`kind: managed`). On
 `meta.no_strategy_path` the saved-wallets closing replaces them — see "One wallet list — every wallet
 first-class".
-
-With `ask_user_question` in your tools, ask both CTAs on one card (`allow_text: true`); else as text:
 
 > **1. Want me to rebalance or adjust any of these positions?**
 > **2. Want me to put the idle capital to work in a new strategy?**
@@ -702,7 +700,7 @@ With `ask_user_question` in your tools, ask both CTAs on one card (`allow_text: 
 
 ## Reference index (`references/`)
 
-Read the file before doing what its line names.
+Read the file before doing what its line names; each is short enough to keep whole.
 
 - `why-not-trading.md` — "why hasn't it traded / why didn't it open X": every reason code, no signals,
   no reason codes.
@@ -719,5 +717,5 @@ Read the file before doing what its line names.
 ## Install — both scripts are required
 
 The engine is **two files** in `scripts/`: `portfolio.py` (the engine) and `mcp_client.py` (its vendored
-MCP helper). **Install the whole `scripts/` directory** — copying `portfolio.py`
+MCP helper, imported at runtime). **Install the whole `scripts/` directory** — copying `portfolio.py`
 alone fails with `No module named 'mcp_client'`. Stdlib only, no other runtime dependencies.

@@ -81,14 +81,14 @@ def test_leverage_is_raised_in_both_places_and_past_the_clamp():
 
 
 def test_the_parent_is_untouched_by_the_clamp_becoming_an_input():
-    """hornet's clamp stays the old hardcoded 5, whether runtime.yaml leaves `maxLeverage` out or sets it to 5."""
+    """`maxLeverage` absent must mean exactly the old hardcoded behaviour."""
     src = open(os.path.join(ROOT, "strategies", PARENT, "main", "scanners", "scan.py"),
                encoding="utf-8").read()
     assert 'inputs.get("maxLeverage", _MAX_LEVERAGE)' in src, (
         "the clamp must read from the input with the hardcoded value as its DEFAULT")
     assert "_MAX_LEVERAGE = 5" in src, "the default ceiling is no longer hornet's original 5"
-    assert _inputs(_rt(PARENT)).get("maxLeverage", 5) == 5, (
-        "hornet sets maxLeverage only to the old 5 (so a simulation variant can raise it) — its behaviour has to be unchanged")
+    assert "maxLeverage" not in yaml.dump(_inputs(_rt(PARENT))), (
+        "hornet must NOT set maxLeverage — its behaviour has to be unchanged")
     assert _lev(_rt(PARENT)) == 4, "hornet's own leverage moved; this PR must not change it"
 
 

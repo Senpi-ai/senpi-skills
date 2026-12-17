@@ -74,7 +74,6 @@ scanners:
       minTraderCount: 10                   # 4h-board headcount floor: a lean whose leading side has fewer traders is refused
       marginPctBase: 18                    # PERCENT of withdrawable (0,100]; flat
       leverage: 4                          # clamped to [1,5] in scan.py
-      maxLeverage: 5                       # clamps leverage (scan.py's fallback _MAX_LEVERAGE, set here so a variant can raise it)
       maxEmit: 2                           # emit the top 1-2 by score
       recentSignalTtlSeconds: 240          # race-window dedup
     signal_data_schema:

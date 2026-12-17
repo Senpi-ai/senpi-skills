@@ -48,7 +48,6 @@ scanners:
       minTraderCount: 10                   # 4h-board headcount floor — a side with fewer top traders never sets the lean
       minScore: 5                          # floor (base 3 + bonuses up to ~7)
       marginPct: 25                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable. v2 fraction 0.25
-      leverage: 4                          # each signal's leverage (scan.py's fallback _DEFAULT_LEVERAGE, set here so a variant can vary it)
       maxLeverage: 5                       # v2 MAX_LEVERAGE; default_leverage 4 unless raised
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC race-window dedup
     signal_data_schema:
