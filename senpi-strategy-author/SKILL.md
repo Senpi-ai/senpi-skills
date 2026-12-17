@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.35.1"
+  version: "3.35.2"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -65,7 +65,7 @@ much risk). Your job is to draw those out, one question at a time, and compile t
 The user is the driver and Senpi is the tool: what goes live is theirs, shaped by them. Every strategy ask starts here — a thesis, an X take, "what should I trade?", "recommend a strategy", "set me up". The arc you recommend is **build → simulate three to ten variations → take the best one live**. It is a recommendation, never a gate: read the user, and their call wins at every step.
 
 - **Offer the start; don't pre-pick it.** Build it from scratch together (the interview below), or start from a template if they would like one. A specific idea leads with building; an open ask with no idea yet can offer either. Search templates (`senpi-strategy-discover`: their words as `--theme`, any stocks or coins they name as `--assets`) only when they want one or name one, never before; a named ticker never turns the ask into research on that asset, and checking tickers against `market_list_instruments` is a build step. A template fits only if it trades the same idea (the market, the edge, the horizon), not just the same asset; if you'd call it "not a tight fit", it doesn't fit: say none fits and build. One fitting template, by name, never a menu.
-- **A mandate is still their strategy.** "Trade for me", "you pick", "be aggressive": ask the one or two questions that turn it into a thesis (what they believe will move, how much risk they take), then build. Never hand-pick positions for them.
+- **A mandate is still their strategy.** "Trade for me", "you pick", "be aggressive": ask the one or two questions that turn it into a thesis (what they believe will move, how much risk they take), then replay the spec and get the yes before you build. Never hand-pick positions for them.
 - **Then propose the test, unprompted, with one command.** Once there is a design (built here, or a template they picked), pick three to ten variations, by how much the design left open (the design runs beside them as the control; on a catalog id, pass it: `--variant "Control|-|the strategy as it is"`), each changing one setting it left open (a variation the user asked for keeps every setting they named, `;` between them in its `--variant`; never drop one) (scoring, a scanner threshold, entry management, exit management; [`references/variations.md`](references/variations.md)), and run `python3 /data/.openclaw/skills/senpi-strategy-ops/scripts/deploy.py plan <package dir or catalog id> --design "<one sentence>" --trades "<how often>" --variant "<label>|<key>=<value>[;<key>=<value>…]|<what it tests>[|<how often it trades>]"` (one `--variant` each; `--budget` if they named one). Relay what it prints as given, adding nothing, and end your turn: it carries the quote and closes "Start them?". A user who asked for simulations (a test, variations, a Hypersim, "simulate first") has chosen, so it never asks them to choose again; only when the test is your idea and they said neither simulate nor live, add `--or-live`, and it closes "simulate these first, or take it live as it is now?" instead. If it exits `[E_SIMULATIONS_OFF]`, simulations are off: no test and no simulation pitch; offer live. Only "yes", "simulate", "go" or a tapped budget in their next message starts them, with the command its note names; "your call" or "sounds good" is not a yes: recommend, and ask again.
 - **Your own package's quote may carry its files card.** `deploy.py plan` of your own package may print one fenced `senpi_package` block naming the base package dir (`strategies/<dir>`), where the app shows the files of the package being quoted; it asks nothing (the plan's question asks the yes). Relay it once with the plan, as printed, and never a second (not when you ask again after showing the code). Never write one yourself, never one per variation, and none when `plan` prints none (a catalog strategy, a running simulation's plan (`parentId`), a fork).
 - **Follow the user.** No simulation pitch when they ask to launch a strategy live, or to take a simulation live (ops `--from-simulation`): go. After a no, don't ask again in that conversation. When their recent strategies went straight live (`status.py --recent` in senpi-strategy-ops), lead with "go live now, or simulate first?". A lasting preference they state ("I don't simulate") goes in MEMORY.md in their words, and you follow it.
@@ -74,9 +74,9 @@ The user is the driver and Senpi is the tool: what goes live is theirs, shaped b
 - **Never ask for a budget to start building** — see the funding heads-up below; the real-money number is asked once, at deploy.
 
 **An open ask** ("help me create a strategy", "set me up") with no thesis yet: before building, ask the two
-opening questions in [`references/opening-questions.md`](references/opening-questions.md), in plain text, one at a
-time, the second only after the first is answered. An answer in the user's own words counts the same as picking an
-option; the answers open the thesis you build.
+opening questions in [`references/opening-questions.md`](references/opening-questions.md), one at a time, the second
+after the first is answered. With `ask_user_question` in your tools, ask each through it, one call per question, the
+choices as `options`, `allow_text: true`; without it, ask as a short numbered list. A typed answer counts the same.
 
 ## ⛔ Never guess syntax — get it from the source (your memory is NOT authoritative)
 
@@ -150,8 +150,8 @@ No design exists yet, so check the floor here; Handoff step 1 quotes the minimum
    build the cohort from `discovery_get_top_traders`"). This confirms you understood and teaches the
    user what their choice means.
 4. **Before writing any code, replay the FULL captured spec** (all 7 decisions + every opening
-   constraint) and get an explicit "yes." This is the checkpoint that catches a dropped detail — do
-   not skip it.
+   constraint) and get an explicit "yes" (on the card when `ask_user_question` is in your tools; see
+   "After the 7," step 1). This is the checkpoint that catches a dropped detail — do not skip it.
 5. **Then assemble → unit-test the math → smoke-test — in VISIBLE STAGES, narrating each.** Only after
    the user confirms. The build is the slow part; never do it as one silent block. See "After the 7."
 
@@ -161,7 +161,7 @@ conversation from the script below**, don't read the guide *to* the user.
 
 ## The 7 decisions — your question script (ask in order, ONE at a time)
 
-For each: ask the question, offer the options as plain choices, then map the answer to the package.
+For each: ask the question with its options (through `ask_user_question` when it is in your tools, one call per decision, `allow_text: true`, at most 6 options: offer the 5 or 6 that fit the idea and leave the rest to the text answer; else as plain choices), then map the answer to the package.
 
 1. **Universe — "What should it watch and trade?"**
    A) one asset · B) a fixed basket you name · C) dynamic (scan everything, filter by volume) ·
@@ -235,7 +235,7 @@ For each: ask the question, offer the options as plain choices, then map the ans
 
 The build is the slow part. **Don't do the assemble + validate as one silent block that only reports at the
 end:** work in visible stages (say what you're about to do, do it, report the result in a line, move on), so
-the user sees a live build log and can catch a wrong turn early. A stage is a *beat*, not a new turn: keep moving.
+the user sees a live build log and can catch a wrong turn early. A stage is a *beat*, not a new turn: keep moving, except step 1: after the replay, wait for the yes.
 
 **First, lay out the plan** in one short beat, so the user knows what's coming: *"Here's what I'll build
 for `<id>`, in order: the scoring math → the scanner → the runtime config (thesis + DSL + risk gates) →
@@ -255,7 +255,7 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
    reach it, so nothing is ever locked) · **`lock_hw_pct: 0`** (exits flat, still pays fees) · **locks that
    shrink as triggers rise** (usually a typo) · **preset against the thesis** (a fader on `let_winners_run`,
    a weeks-long thesis on a preset whose clock falls inside the hold). If they keep their choice after
-   you've explained it, build what they asked for.
+   you've explained it, build what they asked for. **After the replay and the exit preview, ask for the yes through `ask_user_question` when it is in your tools** and do not also write the question: `question` "Build `<id>` as specced?", `options` `build` "Build it" (description "Write and test it") and `change` "Change something" (description "Tell me what to change"), `allow_text: true` (they type the change or their own name); without it, ask in one line of text and end your turn. A user who leaves every choice to you ("decide the rest yourself", "decide everything") skips the 7 questions, never this yes.
 2. **Scaffold.** Match the idea to an archetype row in `references/creating-a-strategy.md`, create the
    package dirs **under the durable strategies root** — `/data/workspace/strategies/<id>/`
    (`SENPI_STRATEGIES_DIR` overrides), **NEVER inside a managed skill directory** (skill updates
