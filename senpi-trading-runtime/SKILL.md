@@ -13,7 +13,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "4.6.2"
+  version: "4.7.0"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -52,16 +52,14 @@ division of labor is fixed:
 - **The runtime's own code can't change from the box.** Never edit, patch or reinstall the installed runtime,
   adapter or scaffold (`/data/runtime/**`, `node_modules/@senpi-ai/**`, `scaffold/*.py`, any `dist/` file), and
   never add hooks that re-apply a patch: every update installs a fresh copy, and a config key only a patch
-  accepts then stops the strategy (`UNKNOWN_DSL_CONFIG_KEY`). When the runtime blocks what the user wants, first
-  check whether the strategy's own `scan.py` can do it: an entry rule (when, what, how soon to re-enter)
-  usually can, and that code is the user's to change (loss-only cooldown: `senpi-strategy-author/references/risk-gates.md`).
-  Only when neither scan code nor config can, say so plainly, offer the closest supported config, and ask
-  them to send the feature request to Senpi support (you can't send it).
-- **Adding to and reducing a held position is a signal, not a tool call.** The DSL and `CLOSE_POSITION`
-  close the WHOLE position, and `edit_position` is blocked to scanners (`PermissionError` every tick while
-  the log reads as if the rule fired). A rule like "take 25% off at +10% ROE" or "add on a dip" is a signal
-  with `intent: "reduce"` + `reducePct` or `intent: "add"`, turned on under `risk.position_scaling`:
-  `references/position-scaling.md`.
+  accepts then stops the strategy (`UNKNOWN_DSL_CONFIG_KEY`). When the runtime blocks what the user wants, say
+  so plainly, offer the closest supported config, and ask them to send the feature request to Senpi support
+  (you can't send it).
+- **What it does NOT own: partial exits.** Every exit the runtime can make (DSL, `CLOSE_POSITION`)
+  closes the WHOLE position, and `edit_position` — the only reduce — is blocked to scanners. A rule
+  like "take 25% off at +10% ROE and let the rest run" cannot be authored in a runtime package at
+  all; a scanner that tries raises `PermissionError` every tick while the log reads as if the rule
+  is working. Details: `references/runtime-concepts.md` → DSL Exit Engine.
 
 ## How your code talks to the runtime
 
@@ -78,7 +76,7 @@ The interaction surface is small and one-directional — you read, you return si
   - **`ctx.wallet`** — the strategy's wallet address.
   - → `references/scan-contract.md`
 - **The return value** is a `list[dict]`, one per candidate signal (`asset`, `direction`,
-  `marginPct`, `leverage`, `data{}`; `intent` to add to or reduce a held position). The runtime validates each `data{}` against the runtime.yaml's
+  `marginPct`, `leverage`, `data{}`). The runtime validates each `data{}` against the runtime.yaml's
   `signal_data_schema`, then sizes, executes, and manages exits.
 
 Keep the thesis logic in a sibling pure **`scoring.py`** (no I/O, no MCP) so it is unit-testable;

@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.35.5"
+  version: "3.36.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -74,9 +74,9 @@ The user is the driver and Senpi is the tool: what goes live is theirs, shaped b
 - **Never ask for a budget to start building** — see the funding heads-up below; the real-money number is asked once, at deploy.
 
 **An open ask** ("help me create a strategy", "set me up") with no thesis yet: before building, ask the two
-opening questions in [`references/opening-questions.md`](references/opening-questions.md), one at a time, the second
-after the first is answered. With `ask_user_question` in your tools, ask each through it, one call per question, the
-choices as `options`, `allow_text: true`; without it, ask as a short numbered list. A typed answer counts the same.
+opening questions in [`references/opening-questions.md`](references/opening-questions.md), in plain text, one at a
+time, the second only after the first is answered. An answer in the user's own words counts the same as picking an
+option; the answers open the thesis you build.
 
 ## ⛔ Never guess syntax — get it from the source (your memory is NOT authoritative)
 
@@ -150,8 +150,8 @@ No design exists yet, so check the floor here; Handoff step 1 quotes the minimum
    build the cohort from `discovery_get_top_traders`"). This confirms you understood and teaches the
    user what their choice means.
 4. **Before writing any code, replay the FULL captured spec** (all 7 decisions + every opening
-   constraint) and get an explicit "yes" (on the card when `ask_user_question` is in your tools; see
-   "After the 7," step 1). This is the checkpoint that catches a dropped detail — do not skip it.
+   constraint) and get an explicit "yes." This is the checkpoint that catches a dropped detail — do
+   not skip it.
 5. **Then assemble → unit-test the math → smoke-test — in VISIBLE STAGES, narrating each.** Only after
    the user confirms. The build is the slow part; never do it as one silent block. See "After the 7."
 
@@ -161,7 +161,7 @@ conversation from the script below**, don't read the guide *to* the user.
 
 ## The 7 decisions — your question script (ask in order, ONE at a time)
 
-For each: ask the question with its options (through `ask_user_question` when it is in your tools, one call per decision, `allow_text: true`, at most 6 options: offer the 5 or 6 that fit the idea and leave the rest to the text answer; else as plain choices), then map the answer to the package.
+For each: ask the question, offer the options as plain choices, then map the answer to the package.
 
 1. **Universe — "What should it watch and trade?"**
    A) one asset · B) a fixed basket you name · C) dynamic (scan everything, filter by volume) ·
@@ -244,11 +244,11 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
 1. **Confirm the spec.** Replay name + thesis + all 7 + opening constraints → get a "yes." **The name is
    theirs**: ask what they want to call it — suggest one, take theirs; `id` is its lowercase slug and
    `catalog.name` their words. The catalog's names are ours; the user's strategy carries the user's name. *("You said
-   rotate the cohort every 3 days — that's in.")* Nothing is written before this yes. **Ask for the yes through `ask_user_question` when it is in your tools**, after the replay, and do not also write the question: `question` "Build `<id>` as specced?", `options` `build` "Build it" and `change` "Change something", `allow_text: true` (they type the change or their own name); without it, ask in one line of text. The user deciding every choice themselves ("decide the rest yourself") skips the questions, never this yes.
+   rotate the cohort every 3 days — that's in.")* Nothing is written before this yes.
    **Part of that replay is an EXIT PREVIEW — the ladder as outcomes, never as YAML.** Each rung is
    **floor ROE = the best ROE the trade ever reached × `lock_hw_pct` ÷ 100**, at the highest tier whose
    `trigger_pct` has been passed. Lead with the downside floor, climb, then give the preset's clocks, if
-   any, by what they do (a timeout closes whatever is still open when it runs out, winner or not).
+   any, by what they do (a timeout closes whatever is still open when it runs out, winner or not). A ladder in R (`trigger_r`/`lock_r`, 1R = `max_loss_pct`) previews the same way: see the R section of the reference below.
    Template, worked example and the wording for each mismatch: [`references/explaining-the-exit.md`](references/explaining-the-exit.md).
    **Sanity-check the ladder first and say so when it doesn't fit** — never silently build what the user
    can't get; offer a concrete alternative, not a warning: **first rung above ~40% ROE** (most trades never
@@ -372,7 +372,7 @@ makes one new wallet per instance). Authoring just designs the package; **concur
   otherwise validation sees a tick that read nothing, which is reported as **UNPROVEN** and is not a
   pass. Returning `[]` is fine; returning `[]` *without having read* proves nothing about the scanner.
 - **Emit a `marginPct` *intent*, not dollars** — top-level, not inside `data{}`. The runtime sizes the
-  dollars off the live account; don't read the clearinghouse to size. **Adding to or reducing a held position is supported**: a signal with `intent: "add"` or `intent: "reduce"` (+ `reducePct`), turned on under `risk.position_scaling`. Keys and rules: `senpi-trading-runtime/references/position-scaling.md`.
+  dollars off the live account; don't read the clearinghouse to size.
 - **Pure thesis math in `scoring.py`** (no I/O, no MCP, no clock) so it unit-tests. Put the computed **score into the emitted `data`** — it is the signal's audit trail; the runtime's log line prints `score 0` for every emit fleet-wide, so never verify it from there. **`data{}` records, it never instructs**: a `stop_price` emitted there does NOT bind — the floor is the instance's `exit.dsl_preset`, so express the intended stop as a preset ([signal-data-does-not-bind.md](references/signal-data-does-not-bind.md)).
 - **Memory = `ctx.state`** (`.last()/.recent()/.append()`); set `state_history_max_count` > 0. Cohort
   rotation, dedup, and first-seen ledgers all live here. **Editing a LIVE scanner is an instant, unvalidated production change** (the scaffold re-reads it each tick) and **the universe must be bounded by the thesis**, never by a scoring condition: [creating-a-strategy.md](references/creating-a-strategy.md#bound-the-universe-to-the-thesis).

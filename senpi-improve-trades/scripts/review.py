@@ -2063,7 +2063,10 @@ def _dsl_close_reason_mix(trades):
         "premature_exit_samples": premature_samples,
         "premature_note": ("premature = terminal in {trailing_floor, weak_peak, max_retrace} OR a low tier "
                            "locked with a small high-water ROE → the DSL preset lever (phase1 retrace / a tier); "
-                           "a take_profit close is never premature"),
+                           "a take_profit close is never premature. A take-profit order that fills on the "
+                           "exchange is recorded as manual_close or closed_externally, and no field tells it "
+                           "apart: one closed at about the strategy's take_profit_roe_pct is likely its take "
+                           "profit, not a premature exit"),
     }
 
 
