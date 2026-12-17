@@ -583,6 +583,17 @@ def test_a_take_profit_close_is_never_a_premature_exit():
     assert mix["overall"]["by_terminal"].get("take_profit") == 1
 
 
+def test_premature_note_names_the_exchange_filled_take_profit():
+    """A take-profit order that fills on the exchange closes as manual_close or closed_externally, and the
+    exit record has no field that marks it, so the rule still counts a low-tier small-ROE one as premature.
+    The note tells the reader which of those closes is likely the take profit."""
+    fill = {"terminal": "manual_close", "tier_index": 0, "high_water_roe": 4.0}
+    mix = review._dsl_close_reason_mix([{"asset": "SOL", "exit_reason": fill}])
+    assert mix["overall"]["premature_exits"] == 1
+    note = mix["premature_note"]
+    assert "manual_close" in note and "closed_externally" in note and "take_profit_roe_pct" in note
+
+
 def test_blocked_summary_tallies_reason_codes_by_strategy():
     """'What did my own limits block?' — blocked_summary tallies missed_signals by reason_code, overall +
     by strategy_label. HYPE/no_slots + AVAX/risk_gate_max_drawdown, both on kodiak."""
