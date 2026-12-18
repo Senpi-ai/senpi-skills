@@ -12,7 +12,7 @@
 schema_version: 1
 
 id: hornet
-version: "1.2.1"
+version: "1.2.2"
 catalog:
   name: "Hornet — Semiconductor Supply-Chain Momentum"
   emoji: "🐝"
@@ -29,6 +29,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 3
   assets: ["xyz:ASML", "xyz:AMAT", "xyz:MRVL", "xyz:NVDA", "xyz:AMD", "xyz:AVGO", "xyz:TSM", "xyz:QCOM", "xyz:ARM", "xyz:INTC", "xyz:SMH", "xyz:MU", "xyz:SNDK", "xyz:SMSN", "xyz:SKHX", "xyz:WDC"]
   tags: [semiconductors, ai-capex, supply-chain, sector-breadth, equities, xyz, nvda, asml, tsm, momentum, leader-momentum, basket, long-short, advanced, 23-5]

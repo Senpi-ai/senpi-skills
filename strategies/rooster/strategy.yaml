@@ -4,7 +4,7 @@
 schema_version: 1
 
 id: rooster
-version: "1.2.0"
+version: "1.2.1"
 catalog:
   name: "Rooster — The Opener"
   emoji: "🐓"
@@ -21,6 +21,7 @@ catalog:
   tier: starter
   time_horizon: swing
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 1
   assets: ["BTC"]
   tags: [session, market-open, time-of-day, opener, pre-open, clock, intraday, btc, single-asset, long-short, beginner]
