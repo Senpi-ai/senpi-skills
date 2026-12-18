@@ -5,7 +5,7 @@
 schema_version: 1
 
 id: crane
-version: "1.1.0"
+version: "1.1.1"
 catalog:
   name: "Crane — Managed Pairs / Stat-Arb"
   emoji: "🕊️"
@@ -22,6 +22,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 8
   assets: []                 # configured correlated pairs (identity baskets)
   status: blocked            # ⚠️ not deployable — see crane/DESIGN.md

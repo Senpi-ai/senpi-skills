@@ -9,7 +9,7 @@
 schema_version: 1
 
 id: lemur
-version: "1.2.1"
+version: "1.2.2"
 catalog:
   name: "Lemur — Pre-IPO Perpetual Trend Follower"
   emoji: "🦤"
@@ -25,6 +25,7 @@ catalog:
   risk_level: moderate
   tier: starter
   leverage_max: 3
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   leverage_ceiling: 5  # MAX_LEVERAGE in main/scanners/scoring.py holds every signal at 5x or less; a simulation variant above it is refused
   max_slots: 1
   assets: ["xyz:SPCX"]
