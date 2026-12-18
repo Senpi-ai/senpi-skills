@@ -29,7 +29,8 @@ its local API, so it answers while the OpenClaw gateway sleeps, and prints what 
 (`senpi` answers "not installed on this box yet") the same call goes to `openclaw gateway call` — but
 **only when `senpi` sent nothing** (not installed, daemon unreachable, unknown method). Never after an
 answer, a refusal, a timeout or a kill: that call may have been taken, and a second one could start a
-deploy twice. Budgets (RPC / wall, shared by both attempts): START 30 s / 40 s, job status 30 s / 40 s,
+deploy twice. Budgets (RPC / wall, shared by both attempts): `create`/`runtime` START 90 s / 100 s (a take-live
+reads the simulation and the catalog before it answers), a batch row's start 30 s / 40 s, job status 30 s / 40 s,
 runtime list and health 15 s / 25 s, delete 90 s / 100 s. On a wall timeout the call's whole process
 group is killed (`OPENCLAW_NO_RESPAWN=1`, own session, SIGTERM then SIGKILL), so nothing it started keeps
 running after the script answers. `senpi validate`, `senpi status|state -r` and `deploy.py update`
@@ -38,8 +39,12 @@ the availability probe is `senpi --version`, then `openclaw --version`.
 
 **A START whose reply is lost** (timeout, dropped connection, unreadable answer) may still have been
 taken by the gateway. `deploy.py` waits 2 s, then reads `senpi.deploy.status` up to 3 times, 3 s apart,
-and follows the job that matches. If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may
-already be funded. Run `deploy.py status` until it shows that job's outcome (if status exits 9, out of
+and follows the job that matches. On a runtime with `deploy.capabilities.deployStartOutcomeById` it asks
+for the START's own request id (`senpi.deploy.status {"requestId": …}`): a START still running its checks
+is read again until it answers, and a refused one exits `2` with the runtime's refusal (its code and next
+step, e.g. code `E_UPLOADED_PACKAGE_NOT_LIVE` with its `senpi_approve_live_code` step); the id stays open, so the
+`create` re-run after the user acts sends it again and the runtime runs every check again. If none turns
+up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run `deploy.py status` until it shows that job's outcome (if status exits 9, out of
 memory, stop as that stop says; don't poll now). Never re-run `create`.
 A START the gateway never received (`unknown method`, a command line openclaw rejected, no `openclaw` on
 the host) exits `1` with NOTHING WAS DISPATCHED.
@@ -58,7 +63,7 @@ triggered, or every strategy already closed.
   exits `0`, even when that job goes live. Capability
   read failed: refused `[E_OPEN_DEPLOY_REQUEST]` (read `deploy.py status`; if it shows the job, report it;
   if not, re-run nothing and ask the user). Runtime without ids: the command reads the job record itself.
-  No job running and the START over 40 s old closes the entry and the new parameters go out; otherwise
+  No job running and the START over 100 s old closes the entry and the new parameters go out; otherwise
   refused `[E_OPEN_DEPLOY_REQUEST]` (re-run once `deploy.py status` shows no job running).
 - **An earlier job that had already ended.** A `repeated` job that is `done`/`interrupted` is reported
   as the earlier START's outcome, not a new deploy, and never exits `0`.
@@ -70,7 +75,7 @@ triggered, or every strategy already closed.
   id (or the START time) to look for in `deploy.py status`, whose summary line shows `request id …`.
 
 **One budget per command.** `create`/`runtime` run inside one wall-clock budget: the poll budget plus
-90 s (240 s by default; `--max-wait M` makes it M + 90). Every gateway call, recovery read, poll and
+150 s (300 s by default; `--max-wait M` makes it M + 150). Every gateway call, recovery read, poll and
 the stale-proof re-validation gets what is left of it, and the last line states the budget and the time
 used. START is never sent with under 10 s left (NOTHING WAS DISPATCHED), and a re-validation cut short by
 the budget says so instead of reporting a validate failure.

@@ -107,14 +107,17 @@ import _fetch  # noqa: E402
 import _pkg  # noqa: E402
 from mcp_client import MCPClient  # noqa: E402
 
-# Direct gateway calls (`_cli.gateway_call`). The start handler runs local gates and detaches the job,
-# so it answers in RPC time (about 1 s on 10.10). The status read of an INTERRUPTED job makes up to
-# two MCP strategy reads (`readDeployLiveLayer`, 90 s deadline each), so its budget is larger than a
-# plain read; a status read that still times out is "could not check", never "no job". A START with
+# Direct gateway calls (`_cli.gateway_call`). A simulation batch row's start answers in RPC time. A
+# `create`/`runtime` START answers only after its gates: a take-live reads the simulation over MCP and
+# the catalog's code from GitHub (up to 60 s) before the approval check, and a loaded box took about
+# 41 s end to end, so it waits 90 s (DEPLOY_START_*). The status read of an INTERRUPTED job makes up
+# to two MCP strategy reads (`readDeployLiveLayer`, 90 s deadline each), so its budget is larger than
+# a plain read; a status read that still times out is "could not check", never "no job". A START with
 # no answer is never "nothing started" either: the gateway may have read the request before we gave
 # up (a 60 s CLI START once did, and the job funded a wallet after this script had exited), so it
 # goes through `_recover_lost_start`.
 START_RPC_MS, START_WALL_S = 30000, 40
+DEPLOY_START_RPC_MS, DEPLOY_START_WALL_S = 90000, 100
 # A simulation quote (`startBatch` dry run) resolves every row and leg before it answers, and the bridge
 # records it whatever this script does. A plan of a strategy with several wallets on a box running many
 # simulations took 21-57 s, so a quote gets its own longer budget: a quote that times out is a plan the
@@ -124,6 +127,8 @@ STATUS_RPC_MS, STATUS_WALL_S = 30000, 40
 STATUS_TIMEOUT = 30     # MCP `strategy_list` budget in verify
 # After a START whose reply was lost: how long to keep reading the job record for our job.
 RECOVER_READS, RECOVER_EVERY = 3, 3
+# How many more reads a START the runtime says is still running its checks gets (by request id).
+RECOVER_PENDING_WAITS = 40
 # A job counts as ours only if it started no earlier than this before our START was sent.
 RECOVER_SKEW_S = 5
 # The JOB's wallet-ACTIVE budget, forwarded verbatim to the verb — so this default MIRRORS the verb's
@@ -146,10 +151,10 @@ POLL_EVERY = 5
 # ONE wall-clock budget per `create`/`runtime` (K2). Every gateway call, sleep and the stale-proof
 # validate gets what is left of it, never more than its own cap above, so START + lost-reply recovery
 # + polling cannot add up past it. It is the poll budget plus START_RESERVE_S for the capability
-# read, START and its recovery reads: 150 + 90 = 240 s by default; an explicit --max-wait M makes it
-# M + 90 in both directions. KILL_RESERVE_S is kept back from each call's wall clock for the
+# read, START and its recovery reads: 150 + 150 = 300 s by default; an explicit --max-wait M makes it
+# M + 150 in both directions. KILL_RESERVE_S is kept back from each call's wall clock for the
 # SIGTERM grace `_cli._kill_tree` spends after a timeout.
-START_RESERVE_S = 90
+START_RESERVE_S = 150
 KILL_RESERVE_S = 3
 # START is never sent with less than this much wall clock left: a START that times out on a sliver of
 # budget is a MAY BE RUNNING the agent then has to chase. Below it nothing is sent (NOTHING WAS
@@ -169,6 +174,9 @@ START_MIN_WALL_S = 10
 # Only an answer naming a job closes an entry this run did not mint, so a later deliberate deploy
 # gets a new id once the first START is accounted for.
 REQUEST_DIR = _journal.REQUEST_DIR
+# Set by `start_request_ids_supported`: the runtime advertises `deploy.capabilities.deployStartOutcomeById`,
+# so `senpi.deploy.status {requestId}` names a START that is still running or was refused.
+_START_OUTCOME_BY_ID = False
 
 # D-12: the verb's exit-code contract (runtime `exitCodeForDeploy`), mirrored here so `deploy.py
 # status` and `senpi deploy status` answer identically.
@@ -764,13 +772,18 @@ def _deploy_capabilities(as_json=False):
 def start_request_ids_supported(log, as_json=False):
     """`senpi.getHealthStatus` → True (`deploy.capabilities.deployStartRequestId` is true), False (a
     readable answer without it: the runtime does not honour an id), or None (the read failed, so
-    whether it does is unknown). Only True lets anything rely on an id."""
+    whether it does is unknown). Only True lets anything rely on an id. Also records whether the
+    runtime answers `senpi.deploy.status {requestId}` with a refused or still-running START
+    (`deployStartOutcomeById`), which `_recover_lost_start` reads."""
+    global _START_OUTCOME_BY_ID
     kind, caps = _deploy_capabilities(as_json)
     if caps is None:
         log(f"  (senpi.getHealthStatus: {kind}; START request id support unknown)")
         return None
     ok = caps.get("deployStartRequestId") is True
-    log(f"  (senpi.getHealthStatus: ok; START request ids {'supported' if ok else 'not advertised'})")
+    _START_OUTCOME_BY_ID = ok and caps.get("deployStartOutcomeById") is True
+    log(f"  (senpi.getHealthStatus: ok; START request ids {'supported' if ok else 'not advertised'}"
+        f"{'; START outcomes readable by id' if _START_OUTCOME_BY_ID else ''})")
     return ok
 
 
@@ -1490,8 +1503,8 @@ def _why_a_job_may_be_running(entry):
     An unreadable record comes back as a `_cli.Cause` carrying the read's rc, so a caller sees a
     SIGKILLed read (`_cli.sigkilled(why)`) and gives the out-of-memory stop, never "poll status"."""
     sent = _iso_ts(entry.get("sentAt"))
-    if sent is None or time.time() - sent < START_WALL_S:
-        return f"that START was sent under {START_WALL_S}s ago, so its job may not show yet"
+    if sent is None or time.time() - sent < DEPLOY_START_WALL_S:
+        return f"that START was sent under {DEPLOY_START_WALL_S}s ago, so its job may not show yet"
     payload, message, no_job = read_status(None)
     if payload is None and not no_job and _cli.sigkilled(message):
         return _cli.Cause(f"the read of the job record was {_cli.killed_note(message.rc)}", message.rc)
@@ -1614,19 +1627,34 @@ def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, re
 
     A SIGKILLed read ends the reads (the next one is killed too) and its rc goes to `kills`. `reads`,
     a list, receives each read's rc, so the caller never says "the reads found no job" when the
-    command's budget left room for none."""
+    command's budget left room for none.
+
+    With `rid` on a runtime that advertises `deployStartOutcomeById`, each read asks for that id: a
+    refusal comes back as `{"refused": <the runtime's start record>}`, and a START still running its
+    gates is read again until it answers or the budget runs out, without spending a read."""
+    by_id = bool(rid) and _START_OUTCOME_BY_ID
     _sleep(2)
-    for i in range(RECOVER_READS):
+    i = waits = 0
+    while i < RECOVER_READS:
         if _budget_spent():
             break
         log(f"  reading the job record for a job the lost START may have started ({i + 1}/{RECOVER_READS})…")
-        r = _gw("senpi.deploy.status", {}, STATUS_RPC_MS, STATUS_WALL_S)
+        r = _gw("senpi.deploy.status", {"requestId": rid} if by_id else {}, STATUS_RPC_MS, STATUS_WALL_S)
         if reads is not None:
             reads.append(r["rc"])
         if _cli.is_sigkill(r["rc"]):
             if kills is not None:
                 kills.append(r["rc"])
             break
+        start = r["payload"].get("start") if by_id and r["kind"] == "ok" and isinstance(r["payload"], dict) else None
+        if isinstance(start, dict) and start.get("requestId") == rid:
+            if start.get("outcome") == "refused":
+                return {"refused": start}
+            if start.get("outcome") == "pending" and waits < RECOVER_PENDING_WAITS:
+                waits += 1
+                log(f"  the runtime is still running the START's checks (since {start.get('startedAt', '?')}); waiting for its answer…")
+                _sleep(RECOVER_EVERY)
+                continue
         snap = _job_snapshot(r["payload"]) if r["kind"] == "ok" else None
         meta = (snap or {}).get("meta") or {}
         if rid:
@@ -1638,7 +1666,8 @@ def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, re
                     and (meta.get("simulation") is True) == bool(simulation)
                     and started >= t0 - RECOVER_SKEW_S and meta.get("deployId")):
                 return meta["deployId"]
-        if i + 1 < RECOVER_READS:
+        i += 1
+        if i < RECOVER_READS:
             _sleep(RECOVER_EVERY)
     return None
 
@@ -1658,7 +1687,7 @@ def start_deploy(pkg, a, log):
     if getattr(a, "dry_run", False):
         if simulation:
             _simulation_dry_run(pkg, method, params, a)
-        print("planned: " + shlex.join(_cli.gateway_argv(method, params, START_RPC_MS)))
+        print("planned: " + shlex.join(_cli.gateway_argv(method, params, DEPLOY_START_RPC_MS)))
         raise SystemExit(0)
     if params.get("fromSimulationId"):
         _take_live_needs_the_runtime(a)
@@ -1686,7 +1715,7 @@ def start_deploy(pkg, a, log):
         pass
     log("  starting the deploy job…" + _rid_tag(rid))
     t0 = time.time()
-    r = _gw(method, params, START_RPC_MS, START_WALL_S, min_wall_s=START_MIN_WALL_S)
+    r = _gw(method, params, DEPLOY_START_RPC_MS, DEPLOY_START_WALL_S, min_wall_s=START_MIN_WALL_S)
     log(f"  ({method}: {r['kind']} in {r['elapsed']}s)")
     kind = r["kind"]
     if kind == "ok":
@@ -1778,6 +1807,15 @@ def start_deploy(pkg, a, log):
     # else known: the stop too, never "poll now".
     kills, reads = [], []
     adopted = _recover_lost_start(pkg, t0, log, rid_by, simulation=simulation, kills=kills, reads=reads)
+    if isinstance(adopted, dict):
+        # The id stays open: a START sent again reuses it, and the runtime runs every gate again.
+        refusal = adopted["refused"]
+        print(f"note: the START reply was lost, but the runtime kept its answer for request id {rid_by}: "
+              f"it was REFUSED ({refusal.get('code', '?')}) at {refusal.get('at', '?')}. Nothing was "
+              f"started, no wallet created, no funds moved. The refusal, as the runtime gave it:",
+              file=sys.stderr)
+        print(refusal.get("message") or f"[{refusal.get('code', '?')}]", file=sys.stderr)
+        raise SystemExit(EXIT_CODES["refused"])
     if adopted:
         how = (f"the job record shows request id {rid_by} on job {adopted}" if rid_by else
                f"the gateway took job {adopted} for {pkg.id} after this command sent it")
