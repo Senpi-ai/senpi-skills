@@ -98,7 +98,7 @@ def test_sizing_re_entry_and_version():
     rails = RUNTIME["risk"]["guard_rails"]
     assert "max_entries_per_day" not in rails          # one position, one pending marker, a 7-day cooldown: no calendar cap
     assert rails["drawdown_reset_on_day_rollover"] is False
-    assert MANIFEST["version"] == "2.0.0"
+    assert MANIFEST["version"] == "2.0.1"
     assert "90" not in MANIFEST["catalog"]["tagline"] and "three months" not in MANIFEST["catalog"]["belief_plain"]
 
 
