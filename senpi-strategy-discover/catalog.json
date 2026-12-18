@@ -2733,7 +2733,7 @@
         },
         {
           "path": "tests/test_lemur.py",
-          "sha256": "58154c9fe4d60d49171f120252a38c077652ef067b4131dc998f849ee347a7a6"
+          "sha256": "0ae0960e71a3ecc7ffbe41f0a559c5b91ec77e52943a0ace8977673d699993ba"
         }
       ]
     },
@@ -10038,7 +10038,7 @@
         },
         {
           "path": "tests/test_koala.py",
-          "sha256": "848ff72eee57603bf84d7b9b1015bb125d1a07a85189a0541ca6ce76cfe1c375"
+          "sha256": "38004100899c95817b226f72143f5d6558760331d404a2185316517ea1311ac2"
         }
       ]
     },
