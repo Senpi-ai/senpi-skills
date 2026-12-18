@@ -11,7 +11,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.11.1"
+  version: "1.11.2"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -180,7 +180,12 @@ after the narrow answer):
 2. **Three numbered next steps, last block of the answer.** A reader who has just been handed a
    market read and a signals brief is deciding, not reading — so the routes are a short numbered
    list they can answer with a digit, not a sentence they have to unpick. The signals offer is
-   first. Print it exactly like this, the heading bold and the three items numbered:
+   first. **With `ask_user_question` in your tools, ask it through that tool** and do not also write
+   it in your reply: `question` "What do you want to do next?", `options` `signals_sweep` "Full Senpi
+   Signals sweep" (description "Every ranked read, trade and news"), `positions` "Check my positions"
+   (description "How your positions sit in this market") and `plan_strategy` "Plan a strategy"
+   (description "Build one with you to trade this setup"), `allow_text: true`. **Without it**, print
+   it exactly like this, the heading bold and the three items numbered:
 
 > **What do you want to do next?**
 >

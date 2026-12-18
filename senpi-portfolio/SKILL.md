@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.40.10"
+  version: "1.40.11"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -673,12 +673,14 @@ Show strategy wallet addresses in short form (`0x35d1...acb1`) unless asked for 
 
 ## Mandatory closing (verbatim)
 
-**First, the deep-dive question** when `book.deep_dive.offer` is true — see the end of "One wallet
-list — every wallet first-class" above.
+**First, the deep-dive question** when `book.deep_dive.offer` is true — see "One wallet
+list — every wallet first-class".
 
 Then the two CTAs. CTA 1 and CTA 2 are about managed wallets only (`kind: managed`). On
 `meta.no_strategy_path` the saved-wallets closing replaces them — see "One wallet list — every wallet
 first-class".
+
+With `ask_user_question` in your tools, ask both CTAs on one card (`allow_text: true`); else as text:
 
 > **1. Want me to rebalance or adjust any of these positions?**
 > **2. Want me to put the idle capital to work in a new strategy?**
@@ -700,7 +702,7 @@ first-class".
 
 ## Reference index (`references/`)
 
-Read the file before doing what its line names; each is short enough to keep whole.
+Read the file before doing what its line names.
 
 - `why-not-trading.md` — "why hasn't it traded / why didn't it open X": every reason code, no signals,
   no reason codes.
@@ -717,5 +719,5 @@ Read the file before doing what its line names; each is short enough to keep who
 ## Install — both scripts are required
 
 The engine is **two files** in `scripts/`: `portfolio.py` (the engine) and `mcp_client.py` (its vendored
-MCP helper, imported at runtime). **Install the whole `scripts/` directory** — copying `portfolio.py`
+MCP helper). **Install the whole `scripts/` directory** — copying `portfolio.py`
 alone fails with `No module named 'mcp_client'`. Stdlib only, no other runtime dependencies.

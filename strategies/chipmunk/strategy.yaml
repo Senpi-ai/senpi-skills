@@ -10,7 +10,7 @@
 schema_version: 1
 
 id: chipmunk
-version: "1.0.0"
+version: "1.0.1"
 
 catalog:
   name: "Chipmunk — Conservative BTC & ETH Dip Buyer"
