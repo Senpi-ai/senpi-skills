@@ -26,3 +26,8 @@ say so to the user. Then write the exits in R (`trigger_r` / `lock_r`, 1R = `max
 follows that stop when `max_loss_pct` or the leverage changes
 ([`tiers-in-r.md`](tiers-in-r.md)). Keep the level in `data{}` afterwards
 if you want it in the audit trail; never as the mechanism.
+
+## A take profit binds only at the top level
+
+A `take_profit` inside `data{}` does nothing. The override is the top-level `takeProfitRoePct`
+(`senpi-trading-runtime/references/take-profit.md`).

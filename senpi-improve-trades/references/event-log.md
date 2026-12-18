@@ -31,7 +31,8 @@ Same `{ok, asset, entries[]}` — the asset's lifecycle events, oldest-first, th
 | `dsl.tier_advanced` | `senpi.position.id`, `senpi.dsl.tier_index`, `.current_roe`, `.floor_price`, `.new_floor_price` |
 | `order.filled` | `senpi.order.id`, `senpi.position.id`, `senpi.asset`, `senpi.order.fill_price`, `.fill_size`, `.execution_as_maker` |
 | `order.failed` | `senpi.order.id`, `senpi.asset`, `senpi.order.reason`, `.error_name` |
-| **`signal.outcome`** | `senpi.signal.asset`, `senpi.signal.direction`, `senpi.signal.score`, **`senpi.outcome.result`** (`accepted`/`rejected`/`blocked`/`error`), **`senpi.outcome.reason_code`** (`submitted`/`no_slots`/`risk_gate_leverage`/`risk_gate_max_drawdown`/`risk_gate_notional`/`no_margin`/`signal_not_ready`/`asset_banned`), `senpi.outcome.margin_pct`, `.leverage`, `.notional_value`, `senpi.position.id?`, `senpi.order.id?` |
+| **`signal.outcome`** | `senpi.signal.asset`, `senpi.signal.direction`, `senpi.signal.score`, **`senpi.outcome.result`** (`accepted`/`rejected`/`blocked`/`error`), **`senpi.outcome.reason_code`** (`submitted`/`no_slots`/`risk_gate_leverage`/`risk_gate_max_drawdown`/`risk_gate_notional`/`no_margin`/`signal_not_ready`/`asset_banned`/`invalid_take_profit`), `senpi.outcome.margin_pct`, `.leverage`, `.notional_value`, `senpi.position.id?`, `senpi.order.id?` |
+| `take_profit.not_placed` | `senpi.asset`, `senpi.dex?`, `senpi.position.direction`, `senpi.take_profit.roe_pct`, `senpi.take_profit.not_placed_reason` (`short_target_at_or_below_zero`/`edit_failed`): a position has no take profit; WARN, at most once per coin per 10 min (`senpi-trading-runtime/references/take-profit.md`) |
 
 **Exit reason (fixes `exit_reason: UNKNOWN`)** = the `close_reason` on `dsl.closed` (or `position.closed`) for a position id. Native, no reconstruction.
 **"What did I miss"** = `signal.outcome` where `senpi.outcome.result ∈ {rejected, blocked}` — the signals that never became trades, with the granular `reason_code`.

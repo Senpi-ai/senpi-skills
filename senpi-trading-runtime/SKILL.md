@@ -13,7 +13,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "4.6.1"
+  version: "4.7.0"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -41,8 +41,8 @@ division of labor is fixed:
 - **The runtime owns everything downstream:** scheduling (`interval_seconds`), spawning +
   supervising + restarting the scanner, validating (`signal_data_schema`) + de-duplicating the
   signals you return, **sizing & order execution** (`FEE_OPTIMIZED_LIMIT`), slot accounting,
-  `risk.guard_rails`, the two-phase **DSL** trailing-stop exits, and **crash-safe position reconcile**
-  on restart.
+  `risk.guard_rails`, the two-phase **DSL** trailing-stop exits, an optional **take profit**
+  (`references/take-profit.md`), and **crash-safe position reconcile** on restart.
 - **Every DSL position has a hard stop, including `phase1.enabled: false` (every catalog strategy).**
   `max_loss_pct` is an exchange stop-loss at -max_loss_pct ROE from entry; `enabled: false` turns off
   the phase-1 trailing only. Asked "does it have a hard stop?", answer yes with that number, and never
@@ -204,6 +204,7 @@ that run through another tool or script. A trade the user set to "Always allow" 
 |---|---|
 | `references/runtime-concepts.md` | How the runtime behaves end to end: the runtime pipeline, `position_tracker`, and the two-phase DSL exit engine |
 | `references/runtime-yaml.md` | The `runtime.yaml` schema — every section, the `external_scanner` fields, the risk guard-rails |
+| `references/take-profit.md` | The take profit: `exit.take_profit_roe_pct` and the signal's `takeProfitRoePct` |
 | `references/scan-contract.md` | The author contract in depth: `scan(inputs, ctx)`, the `ctx` surface, the signal shape, and `scoring.py` |
 | `references/runtime-cli.md` | The full `senpi …` command surface — **validate** (the pre-deploy gate: flags, depths, exit codes, the proof it records), deploy, runtime, dsl, action, status/state, skills, guide |
 | `references/dsl-protection-check.md` | **Verify open positions are DSL-protected** — the PROTECTED / UNPROTECTED / STOP-NOT-ON-VENUE verdict + the open-vs-tracked reconciliation |

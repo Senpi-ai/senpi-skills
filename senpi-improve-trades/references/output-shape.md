@@ -108,7 +108,7 @@ dsl_close_reason_mix   "shaken out too early / how are my exits firing" (from tr
   overall        { by_terminal{}, trade_count, premature_exits }
   by_asset_class { crypto|equity/index: {…same…} }
   by_strategy    { <strategy_label>: {…same…} }   # filter by label → "why is [strategy] losing"
-  premature_exit_samples[], premature_note        # premature = trailing_floor/weak_peak/max_retrace OR low-tier+small-ROE
+  premature_exit_samples[], premature_note        # premature = trailing_floor/weak_peak/max_retrace OR low-tier+small-ROE; take_profit never
 
 blocked_summary   "what did my own limits block" (from missed_signals[]):
   total_blocked, by_reason_code{ no_slots|no_margin|risk_gate_*|asset_banned|… },
@@ -161,7 +161,7 @@ meta          { warnings[], sources[], window, degraded,
 
 `exit_reason.terminal` — **when telemetry enriched it** (`source: "telemetry"`) it's the native
 `close_reason`: `tier_breach`, `max_retrace`, `trailing_floor`, `weak_peak`, `dead_weight`, `hard_timeout`,
-`manual`, `sl_hit`. **When it fell back to the ratchet record** (`source: "ratchet"`) it's `SL_TRIGGERED`,
+`manual`, `sl_hit`, `take_profit` (never premature). **When it fell back to the ratchet record** (`source: "ratchet"`) it's `SL_TRIGGERED`,
 `CLOSED_OFF_LADDER`, `LIQUIDATED`, `ADL`. **`CLOSED_OFF_LADDER` does NOT mean the user closed it** — the DSL
 ladder ended for a reason that was not its own stop: the runtime closing on signal invalidation or a time cut,
 the agent calling `close_position`, and the user closing on the venue are indistinguishable in this record.
