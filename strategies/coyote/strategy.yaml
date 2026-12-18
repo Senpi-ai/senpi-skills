@@ -8,7 +8,7 @@
 schema_version: 1
 
 id: coyote
-version: "1.2.1"
+version: "1.2.2"
 
 catalog:
   name: "Coyote — Regime Classifier (BTC)"
@@ -25,6 +25,7 @@ catalog:
   risk_level: moderate
   tier: advanced
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 1
   assets: ["BTC"]
   tags: [btc, single-asset, regime, macro, trend, realized-vol, dispersion, balanced-dsl, let-winners-run]

@@ -8,7 +8,7 @@
 schema_version: 1
 
 id: volcano
-version: "1.0.0"
+version: "1.0.1"
 
 catalog:
   name: "Volcano — 4h Squeeze Breakout"
@@ -26,6 +26,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 3
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 4
   assets: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA",
            "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP",

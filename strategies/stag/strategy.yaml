@@ -8,7 +8,7 @@
 schema_version: 1
 
 id: stag
-version: "1.1.1"
+version: "1.1.2"
 catalog:
   name: "Stag — Parabolic-Run Hunter"
   emoji: "🦌"
@@ -24,6 +24,7 @@ catalog:
   risk_level: aggressive
   tier: advanced
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 1
   assets: ["BTC", "ETH", "SOL", "HYPE"]
   tags: [parabolic, momentum, runner, leader-momentum, long-only, wide-dsl, regime-selective, large-cap]

@@ -6,7 +6,7 @@
 schema_version: 1
 
 id: terrapin
-version: "1.2.2"
+version: "1.2.3"
 catalog:
   name: "Terrapin — Turtle-Style Breakout Pyramid"
   emoji: "🐢"
@@ -23,6 +23,7 @@ catalog:
   tier: advanced
   time_horizon: position
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 4
   assets: ["BTC"]
   tags: [turtle, breakout, donchian, pyramid, add-to-winner, atr, macd, trend-following, multi-wallet, position-trading, long-short]

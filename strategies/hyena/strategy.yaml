@@ -10,7 +10,7 @@
 schema_version: 1
 
 id: hyena
-version: "1.2.2"
+version: "1.2.3"
 
 catalog:
   name: "Hyena — Risk-Off Crypto Short (Hedge Sleeve)"
@@ -28,6 +28,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 2
   assets: ["BTC", "ETH", "SOL", "HYPE", "xyz:MSTR", "xyz:COIN", "xyz:CRCL"]
   tags: [short-only, hedge, risk-off, defense, funding-regime, leader-momentum, rotation, contrarian, crypto-proxy, btc, eth, sol, hype, mstr, coin, crcl, idles-when-uncertain]

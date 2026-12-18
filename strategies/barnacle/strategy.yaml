@@ -10,7 +10,7 @@
 schema_version: 1
 
 id: barnacle
-version: "1.2.3"
+version: "1.2.4"
 
 catalog:
   name: "Barnacle — Stealth Accumulation Detector"
@@ -28,6 +28,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 3
   assets: []
   tags: [accumulation, decoupler, relative-strength, excess-return, leader-momentum, volume-persistence, xyz, equities, commodities, indices, trend-following, long-short, autonomous, universe]
