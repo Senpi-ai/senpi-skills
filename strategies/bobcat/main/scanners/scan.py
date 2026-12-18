@@ -30,7 +30,8 @@ FIDELITY NOTES vs the v2 producer (bobcat-producer.py v1.0.1):
     converts any pasted FRACTION (<1.0) to a PERCENT (*100), matching dire/koala.
   - v2 emitted exactly one signal (best). Preserved: scan() emits <= 1 signal/tick.
   - v2 recent-signals JSON cache -> ctx.state dedup map (same TTL semantics, TTL 240s).
-  - v2 leverage = min(config.leverage, MAX_LEVERAGE 5); preserved (clamped to 5).
+  - v2 leverage = min(config.leverage, MAX_LEVERAGE 5); preserved. The cap is the `maxLeverage`
+    input, whose default is 5 (_MAX_LEVERAGE), so a simulation variant can raise it.
 """
 
 import sys
@@ -68,7 +69,7 @@ _DEFAULT_SM_TILT_MIN = 55         # v2 DEFAULT_SM_TILT_MIN
 _DEFAULT_SM_STRONG = 70          # v2 DEFAULT_SM_STRONG
 _DEFAULT_MARGIN_PCT = 20          # v2 config 0.20 FRACTION -> 20 PERCENT
 _DEFAULT_LEVERAGE = 5             # v2 DEFAULT_LEVERAGE
-_MAX_LEVERAGE = 5                # v2 MAX_LEVERAGE (hardcoded clamp)
+_MAX_LEVERAGE = 5                # v2 MAX_LEVERAGE; the `maxLeverage` input's default (the clamp)
 _DEFAULT_RECENT_TTL = 240        # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
 
 
@@ -243,6 +244,9 @@ def scan(inputs, ctx):
     min_score = float(inputs.get("minScore", _DEFAULT_MIN_SCORE))
     min_traders = int(inputs.get("minTraderCount", _DEFAULT_MIN_TRADER_COUNT))   # 4h-board headcount floor
     lev_cfg = int(inputs.get("leverage", _DEFAULT_LEVERAGE))
+    # leverage clamp: the `maxLeverage` input; _MAX_LEVERAGE when it is missing, not a number or below 1.
+    max_leverage = scoring._f(inputs.get("maxLeverage", _MAX_LEVERAGE), _MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     # marginPct: PERCENT in (0,100]. Defensive fraction guard (dire/koala pattern):
@@ -291,8 +295,8 @@ def scan(inputs, ctx):
         candidates.sort(key=lambda x: x["score"], reverse=True)
         best = candidates[0]
 
-        # leverage: clamp v2 config default to MAX_LEVERAGE (verbatim min(cfg, 5)).
-        leverage = min(lev_cfg, _MAX_LEVERAGE)
+        # leverage: clamp v2 config default to the maxLeverage input (v2 min(cfg, 5) at its default).
+        leverage = min(lev_cfg, max_leverage)
 
         signaled[best["coin"].upper()] = now
         result = {"ts": now, "scanned": scanned, "emitted": True,
@@ -306,7 +310,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes (marginPct/100)*withdrawable
-            "leverage": leverage,             # flat 5x; runtime applies it
+            "leverage": leverage,             # flat (5x by default); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

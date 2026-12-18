@@ -6,6 +6,8 @@ import os
 import sys
 from types import SimpleNamespace
 
+import yaml
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "main", "scanners"))
 
 import scan  # noqa: E402
@@ -89,3 +91,21 @@ def test_weekend_scan_emits_on_the_xyz_row(monkeypatch):
     out = scan.scan({}, _ctx())
     assert [o["asset"] for o in out] == ["xyz:NVDA"]      # the SM gate passes; GOLD has no board row
     assert (out[0]["direction"], out[0]["data"]["smTiltPct"]) == ("SHORT", 75.0)   # the xyz lean, not the twin's LONG 60
+
+
+def test_the_5x_cap_is_the_maxLeverage_input_so_a_variant_can_raise_it(monkeypatch):
+    """1.2.5: the 5x cap was a constant, so a simulation variant above 5x was refused outright. It is now
+    the `maxLeverage` input with that 5 as its default: shipped or unset, every signal is what it was."""
+    monkeypatch.setattr(scan.scoring, "in_weekend_window", lambda _now: True)
+    runtime = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), "..", "main", "runtime.yaml"),
+                                  encoding="utf-8"))
+    shipped = next(s for s in runtime["scanners"] if s["name"] == "raccoon_main_signals")["inputs"]
+
+    def lev(inputs):
+        return scan.scan(inputs, _ctx())[0]["leverage"]
+
+    assert shipped["maxLeverage"] == scan.scoring.MAX_LEVERAGE == 5
+    assert lev(dict(shipped)) == lev({}) == 3
+    assert lev({"leverage": 8}) == 5                                   # the default cap holds it
+    assert lev({"leverage": 8, "maxLeverage": 8}) == 8                 # raised with the leverage
+    assert lev({"leverage": 2, "maxLeverage": 8}) == 2

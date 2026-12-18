@@ -25,7 +25,7 @@ and unit-testable.
 QUALITY_TIERS = {"ELITE", "RELIABLE", "PROFITABLE"}
 
 # v2 producer constants (remora-producer.py).
-MAX_LEVERAGE = 10
+MAX_LEVERAGE = 10                 # default of the `maxLeverage` input; scan.py clamps every signal to it
 DEFAULT_LEVERAGE = 4
 DEFAULT_MIN_SCORE = 4
 DEFAULT_MIN_NOTIONAL_USD = 5000   # ignore dust positions

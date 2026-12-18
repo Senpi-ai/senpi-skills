@@ -51,6 +51,7 @@ scanners:
       marginPctBase: 15
       marginPctMax: 0
       leverageDefault: 3
+      maxLeverage: 4                      # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       maxLong: 2
       maxShort: 2
       recentSignalTtlSeconds: 21600       # 6h. Was 240s against a 300s scan — the dedup

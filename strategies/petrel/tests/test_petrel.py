@@ -247,6 +247,27 @@ def test_leverage_puts_the_stop_nearest_the_signal_distance():
     assert scoring.has_split([100, 101, 12.6]) and not scoring.has_split([100, 130, 100])
 
 
+def test_max_leverage_is_an_input_that_ships_as_the_old_ceiling():
+    assert INPUTS["maxLeverage"] == scan._LEV_CEILING == MANIFEST["catalog"]["leverage_max"] == 20
+    assert scan._params(INPUTS)["maxLeverage"] == scan._params({})["maxLeverage"] == 20
+    for bad in (None, "", "abc", 0, -3, 0.5, float("nan"), float("inf"), True):   # unreadable -> 20
+        assert scan._params({"maxLeverage": bad})["maxLeverage"] == 20, bad
+    assert scan._params({"maxLeverage": 7.9})["maxLeverage"] == 7                   # whole leverage only
+
+
+def test_max_leverage_moves_the_cap_and_the_recipe_and_venue_caps_still_hold():
+    """A 0.2% stop wants 100x. The cap is maxLeverage, then the recipe's maxLev, then the venue's max_leverage."""
+    def lev(asset, venue, max_leverage):
+        ceiling = scan._params({"maxLeverage": max_leverage})["maxLeverage"]
+        return scoring.leverage_for(0.002, 20, scan._cap(asset, INPUTS["maxLev"], {"max_leverage": venue}, ceiling))
+    assert lev("BTC", 40, 20) == 20 == scoring.leverage_for(0.002, 20, scan._cap("BTC", INPUTS["maxLev"], {"max_leverage": 40}))
+    assert lev("BTC", 40, 5) == 5
+    assert lev("BTC", 40, 30) == 30
+    assert lev("BTC", 40, 60) == 40                          # the recipe's maxLev (and the venue) still cap
+    assert lev("xyz:GOLD", 25, 60) == 25
+    assert lev("BTC", 10, 30) == 10                          # the venue's own max wins when it is lower
+
+
 # ── 4. the scanner ───────────────────────────────────────────────────────────────────────
 
 class _State:
@@ -355,6 +376,17 @@ def test_the_ledger_trade_carries_the_leverage_the_signal_carries(monkeypatch):
         tr = st.log[-1]["m"]["xyz:GOLD"]["tr"]
         assert tr["e"] == rows[-1]["o"] and tr["risk"] == 0.2 / want          # 20% ROE at the signal's leverage
         assert abs(tr["stop"] - tr["e"] * (1 - 0.2 / want)) < 1e-9
+
+
+def test_a_lower_max_leverage_reaches_the_signal_and_its_ledger_trade(monkeypatch):
+    """The sweep asks for ~3.1x on a 25x market (3x at the shipped 20); maxLeverage 2 sends, and replays, 2x."""
+    lev_map = {"xyz:GOLD": 25, "BTC": 40}
+    for max_leverage, want in ((20, 3), (2, 2)):
+        st, mcp = _State(), _MCP({"xyz:GOLD": _storm_sweep(1)})
+        out = _run(monkeypatch, mcp, st, BAR + H + 60_000, switchEnabled=False, maxLev=lev_map,
+                   maxLeverage=max_leverage)
+        assert [s["leverage"] for s in out] == [want]
+        assert st.log[-1]["m"]["xyz:GOLD"]["tr"]["lev"] == want
 
 
 def test_the_short_side_and_a_held_market_under_either_spelling(monkeypatch):

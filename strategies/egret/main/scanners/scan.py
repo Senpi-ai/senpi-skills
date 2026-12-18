@@ -26,7 +26,9 @@ FIDELITY NOTES vs the v2 producer (egret-producer.py v1.0.1):
     score (unlike bison) — v2 used a single flat marginPct for every emit.
   - v2 emitted exactly one signal (best, highest score). Preserved: scan() emits
     <= 1 signal/tick.
-  - v2 leverage = min(config.leverage=4, MAX_LEVERAGE=5) = 4. Clamp preserved.
+  - v2 leverage = min(config.leverage=4, MAX_LEVERAGE=5) = 4. Clamp preserved; the cap
+    is the `maxLeverage` input, whose default is 5 (_MAX_LEVERAGE), so a simulation
+    variant can raise it.
   - v2 `fetch_sm_direction` returns the CROWDED SIDE + concentration (long_ratio if
     >= 50 else SHORT/100-long_ratio) — DIFFERENT from bison's net-lean 58/42
     thresholds. Ported verbatim from egret's own producer (_get_sm_direction).
@@ -63,7 +65,7 @@ _DEFAULT_UNIVERSE = ["BTC", "ETH", "SOL", "HYPE"]
 _DEFAULT_MIN_SCORE = 5            # v2 DEFAULT_MIN_SCORE / config minScore
 _DEFAULT_MARGIN_PCT = 15.0        # v2 config marginPct=0.15 (FRACTION) -> 15 PERCENT
 _DEFAULT_LEVERAGE = 4            # v2 DEFAULT_LEVERAGE
-_MAX_LEVERAGE = 5               # v2 MAX_LEVERAGE
+_MAX_LEVERAGE = 5               # v2 MAX_LEVERAGE; the `maxLeverage` input's default (the clamp)
 _DEFAULT_RECENT_TTL = 240        # v2 RECENT_SIGNAL_TTL_SEC — race-window dedup
 
 
@@ -239,7 +241,10 @@ def scan(inputs, ctx):
     if margin_pct < 1.0:
         margin_pct = margin_pct * 100.0
     lev_default = int(inputs.get("leverage", _DEFAULT_LEVERAGE))
-    leverage = min(lev_default, _MAX_LEVERAGE)   # v2 min(config.leverage, MAX_LEVERAGE)
+    # leverage clamp: the `maxLeverage` input; _MAX_LEVERAGE when it is missing, not a number or below 1.
+    max_leverage = scoring._num(inputs.get("maxLeverage", _MAX_LEVERAGE), _MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
+    leverage = min(lev_default, max_leverage)    # v2 min(config.leverage, MAX_LEVERAGE)
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     account_value, positions = _get_account(ctx)
@@ -300,7 +305,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],            # the FADE direction (opposite the crowd)
             "marginPct": margin_pct,                   # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,                      # clamped to <= 5
+            "leverage": leverage,                      # clamped to <= maxLeverage (5 by default)
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

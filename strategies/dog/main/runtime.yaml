@@ -28,7 +28,7 @@ strategy:
   wallet: "${DOG_WALLET}"
   slots: 1                                # v2 strategy.slots 1
   margin_pct: 30                          # FLAT %; scan emits the same marginPct per signal (v2 30, a PERCENT)
-  default_leverage: 7                     # fallback; scan emits 7-10x per signal
+  default_leverage: 7                     # fallback; scan emits 7-10x per signal (leverageScale / maxLeverage move it)
   trading_risk: conservative              # v2 strategy.trading_risk
   enabled: true
 
@@ -48,6 +48,8 @@ scanners:
       assets: ["BTC", "ETH", "SOL", "HYPE"]  # v2.5 ASSETS (validated live on HL main DEX 2026-06-29)
       minScore: 8                          # v2.5 MIN_SCORE (contrarian floor)
       marginPct: 30                        # PERCENT of withdrawable (0,100]; flat (v2 did not tier margin)
+      leverageScale: 1                     # multiplies both leverage tiers (7x / 10x), rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 10                      # caps the scaled leverage before each asset's venue cap; default 10 = the top tier
       leaderboardLimit: 100                # v2 leaderboard_get_markets limit
       minTraderCount: 30                   # skip a board side thinner than this many traders at the read — a thin side never sets the lean (scoring's >=30 gate stays)
     signal_data_schema:

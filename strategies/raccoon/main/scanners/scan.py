@@ -37,7 +37,8 @@ FIDELITY NOTES vs the v2 producer (raccoon-producer.py v1.0.1):
     `marginPct`; the runtime sizes (marginPct/100)*withdrawable. Value preserved
     (0.15 -> 15%). Defensive koala-pattern guard: an input < 1.0 is treated as a
     pasted v2 fraction and x100'd.
-  - leverage clamp min(leverage, MAX_LEVERAGE=5) preserved verbatim.
+  - leverage clamp min(leverage, MAX_LEVERAGE=5) preserved, the fixed 5 now the default
+    of the `maxLeverage` input so a simulation variant can raise it.
   - v2 recent-signals JSON cache (RECENT_SIGNAL_TTL_SEC=240) -> ctx.state dedup map
     (same TTL semantics, same 4x-TTL prune horizon).
   - v2 emitted exactly one signal (best). Preserved: scan() emits <= 1 signal/tick.
@@ -266,6 +267,12 @@ def scan(inputs, ctx):
     now_dt = datetime.now(timezone.utc)
     min_score = float(inputs.get("minScore", scoring.DEFAULT_MIN_SCORE))
     lev_default = int(inputs.get("leverage", scoring.DEFAULT_LEVERAGE))
+    # maxLeverage: the ceiling every signal's leverage is clamped to. An INPUT whose default is
+    # v2's fixed MAX_LEVERAGE = 5 (also used when it is missing, not a number or below 1), so a
+    # simulation variant can raise it together with the leverage. Not minMaxLeverage, which
+    # only picks the universe.
+    max_lev = scoring._f(inputs.get("maxLeverage"), scoring.MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else scoring.MAX_LEVERAGE
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     # marginPct is a PERCENT in (0,100]. Defensive koala-pattern guard: a value
@@ -357,8 +364,8 @@ def scan(inputs, ctx):
         _persist({"ts": now, "emitted": False, "gate": "dedup", "best": best["coin"]})
         return []
 
-    # leverage: clamp v2 default into [1, MAX_LEVERAGE=5] (verbatim).
-    leverage = min(lev_default, scoring.MAX_LEVERAGE)
+    # leverage: v2's clamp min(leverage, cap), the cap now the maxLeverage input (default 5).
+    leverage = min(lev_default, max_lev)
 
     signaled[bu] = now
     result = {"ts": now, "emitted": True, "gate": "pass", "coin": best["coin"],
@@ -373,7 +380,7 @@ def scan(inputs, ctx):
         "asset": best["coin"],
         "direction": best["direction"],
         "marginPct": margin_pct,                 # PERCENT in (0,100] — runtime sizes the dollars
-        "leverage": leverage,                    # <= 5; runtime clamps to venue max
+        "leverage": leverage,                    # <= maxLeverage; runtime clamps to venue max
         "data": {
             "score": best["score"],
             "leverage": leverage,

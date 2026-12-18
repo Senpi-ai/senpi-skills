@@ -41,6 +41,7 @@ import time
 import scoring
 
 _TAG = "[snapback]"
+_MAX_LEVERAGE = 20           # default of the `maxLeverage` input, the ceiling _cap starts from
 _MAX_DELAY_S = 1200          # a closed 1h bar is acted on only within 20 minutes of its close
 # The runtime discards a tick that outlives the scanner's timeout_seconds, its state and signals with it.
 # One read can take (1 + mcp_call_retries) x the scaffold's 30 s call bound (defaults: 1 retry = 60 s).
@@ -145,9 +146,14 @@ def _config(inputs):
     uni = [str(a).strip() for a in (uni if isinstance(uni, list) else []) if str(a).strip()]
     max_lev = inputs.get("maxLev")
     mode = str(inputs.get("stopMode", "fixed")).strip().lower()
+    # maxLeverage (a number; maxLev is the per-market map): the ceiling every signal's leverage is
+    # clamped to before the market maximums. An INPUT whose default is the old fixed 20 (also used
+    # when it is missing, not a number or below 1), so a simulation variant can raise it.
+    lev_cap = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
     return {
         "universe": uni,
         "max_lev": max_lev if isinstance(max_lev, dict) else {},
+        "lev_cap": int(lev_cap) if 1 <= lev_cap < float("inf") else _MAX_LEVERAGE,
         "z_min": scoring._f(inputs.get("zThreshold"), 2.5),
         "vwap_bars": max(1, int(scoring._f(inputs.get("vwapBars"), 4))),
         "atr_bars": max(2, int(scoring._f(inputs.get("atrBars"), 14))),
@@ -243,7 +249,7 @@ def _market(ctx, asset, now, cfg, t1, need_4h):
 
 
 def _cap(cfg, asset, reading):
-    cap = 20
+    cap = cfg["lev_cap"]                     # the maxLeverage input (default 20), then each market's maximum
     m = cfg["max_lev"].get(asset)
     if m is not None and scoring._f(m) >= 1:
         cap = min(cap, int(scoring._f(m)))

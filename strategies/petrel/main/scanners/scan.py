@@ -49,7 +49,7 @@ _TICK_S = 240
 _CALL_S = 60
 _AFTER_S = 20
 _MAX_DELAY_S = 1200               # signals only in the first 20 minutes after the close (4 ticks)
-_LEV_CEILING = 20
+_LEV_CEILING = 20                 # default of the `maxLeverage` input: no signal carries more
 _MAX_FAILS_PER_BAR = 2            # a market whose read failed twice for this bar is skipped until the next
 _KEEP_4H_FROM_H = 800             # 4h closes kept from earlier reads: closes 680-800 hours before the
 _KEEP_4H_TO_H = 680               # current 4h boundary (the baseline needs back to 792)
@@ -106,7 +106,15 @@ def _params(inputs):
         "maxLossRoe": f(inputs.get("maxLossRoe"), 20.0),
         "marginPct": min(max(f(inputs.get("marginPct"), 5.0), 0.1), 100.0),
         "maxSameSide": max(0, int(f(inputs.get("maxSameSide"), 3))),     # 0 = no limit
+        "maxLeverage": _max_leverage(inputs),
     }
+
+
+def _max_leverage(inputs):
+    """The `maxLeverage` input, the most leverage any signal may carry: a whole number of at least
+    1x. Missing, not a number, or below 1 -> _LEV_CEILING (20x)."""
+    v = scoring._f(inputs.get("maxLeverage"), _LEV_CEILING)
+    return int(v) if 1 <= v < float("inf") else _LEV_CEILING    # NaN fails both bounds
 
 
 def _load(ctx):
@@ -133,10 +141,11 @@ def _behind(rec):
     return t if isinstance(t, (int, float)) and not isinstance(t, bool) else -1
 
 
-def _cap(asset, lev_map, d):
-    """The most leverage a signal on `asset` may carry: 20x, the recipe's maxLev, the venue's max_leverage."""
+def _cap(asset, lev_map, d, ceiling=_LEV_CEILING):
+    """The most leverage a signal on `asset` may carry: `ceiling` (the maxLeverage input, 20x as shipped),
+    the recipe's maxLev, the venue's max_leverage."""
     venue = max(0.0, scoring._f(d.get("max_leverage"), 0.0))
-    return min(_LEV_CEILING, scoring._f(lev_map.get(asset), _LEV_CEILING), venue or _LEV_CEILING)
+    return min(ceiling, scoring._f(lev_map.get(asset), ceiling), venue or ceiling)
 
 
 def _read(ctx, asset):
@@ -341,7 +350,7 @@ def scan(inputs, ctx):
         read_ok += 1
         try:
             rec, rows, sig, note = _process(asset, d, markets.get(asset), bar_t, now, p, ladder,
-                                            _cap(asset, lev_map, d))
+                                            _cap(asset, lev_map, d, p["maxLeverage"]))
         except Exception as exc:  # noqa: BLE001 (one market's bad data must not stop the others)
             print(f"[petrel.scan] {asset}: skipped, {exc!r}", file=sys.stderr)
             notes[asset] = "error"

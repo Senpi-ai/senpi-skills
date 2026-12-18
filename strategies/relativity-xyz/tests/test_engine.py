@@ -137,6 +137,23 @@ def test_leverage_is_clamped_to_the_venue_cap():
     assert scoring.clamp_leverage(1, 1) == 1
 
 
+def test_the_tier_inputs_set_each_tier_and_ship_as_5_7_10():
+    """leverageTierBase/Mid/High were declared in runtime.yaml and never read: constants held every signal
+    at 10x or less and a lowered tier did nothing. They are read now, and ship as the old constants."""
+    assert [scoring.leverage_from_inputs(s, INPUTS) for s in (5, 7, 8, 9, 10, 99)] == [5, 5, 7, 7, 10, 10]
+    assert [scoring.leverage_from_inputs(s, {}) for s in (5, 7, 8, 9, 10, 99)] == [5, 5, 7, 7, 10, 10]
+
+
+def test_raising_the_top_tier_needs_max_leverage_too_and_a_lowered_tier_lowers():
+    assert scoring.leverage_from_inputs(10, {**INPUTS, "leverageTierHigh": 20, "maxLeverage": 20}) == 20
+    assert scoring.leverage_from_inputs(10, {**INPUTS, "leverageTierHigh": 20}) == 10    # maxLeverage still caps
+    down = {**INPUTS, "leverageTierBase": 2, "leverageTierMid": 3, "leverageTierHigh": 4}
+    assert [scoring.leverage_from_inputs(s, down) for s in (5, 8, 10)] == [2, 3, 4]
+    assert [scoring.leverage_from_inputs(s, {**INPUTS, "maxLeverage": 3}) for s in (5, 8, 10)] == [3, 3, 3]
+    for bad in ("abc", 0, -1, float("nan"), float("inf"), None):            # unreadable -> the shipped tier
+        assert scoring.leverage_from_inputs(10, {**INPUTS, "leverageTierHigh": bad, "maxLeverage": bad}) == 10
+
+
 # ── the funding term is DEAD as shipped, and that is pinned on purpose ────────────────
 
 def test_the_funding_squeeze_bonus_cannot_fire_at_the_shipped_threshold():
@@ -320,6 +337,24 @@ def test_scan_suppresses_a_name_it_just_signalled():
 def test_leverage_reaching_the_order_is_clamped_to_the_venue_cap():
     out = scan.scan(INPUTS, _ctx(lev=3))
     assert out and all(o["leverage"] <= 3 for o in out), out
+
+
+def test_the_tier_inputs_reach_the_order_under_the_venue_cap():
+    """LEAD and LAG score below 8, so they take the base tier."""
+    assert {o["leverage"] for o in scan.scan(INPUTS, _ctx(lev=20))} == {5}
+    up = {**INPUTS, "leverageTierBase": 15, "maxLeverage": 20}
+    assert {o["leverage"] for o in scan.scan(up, _ctx(lev=20))} == {15}
+    assert {o["leverage"] for o in scan.scan(up, _ctx(lev=10))} == {10}           # the venue cap still binds
+    assert {o["leverage"] for o in scan.scan({**INPUTS, "leverageTierBase": 2}, _ctx())} == {2}
+
+
+def test_a_row_without_its_venue_cap_is_capped_at_max_leverage():
+    row = _inst("xyz:AAA")
+    del row["max_leverage"]
+    assert scan.build_universe([row], INPUTS, "xyz:SP500")[0]["max_leverage"] == 10
+    assert scan.build_universe([row], {**INPUTS, "maxLeverage": 20}, "xyz:SP500")[0]["max_leverage"] == 20
+    capped = scan.build_universe([_inst("xyz:AAA", lev=5)], {**INPUTS, "maxLeverage": 20}, "xyz:SP500")
+    assert capped[0]["max_leverage"] == 5
 
 
 # ── config guards ─────────────────────────────────────────────────────────────────────

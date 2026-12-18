@@ -69,7 +69,7 @@ class _State:
 
 # ── phalanx ───────────────────────────────────────────────────────────────────
 
-def _phalanx(monkeypatch, headcount, prev_tilts, c1h, crowd=None):
+def _phalanx(monkeypatch, headcount, prev_tilts, c1h, crowd=None, **over):
     monkeypatch.setattr(PHALANX, "_get_account", lambda ctx: (1000.0, []))
     monkeypatch.setattr(PHALANX, "_get_cohort", lambda ctx, inputs_, prev: ([_WALLET], time.time()))
     monkeypatch.setattr(PHALANX, "_cohort_headcount", lambda ctx, cohort, inputs_: headcount)
@@ -77,7 +77,7 @@ def _phalanx(monkeypatch, headcount, prev_tilts, c1h, crowd=None):
     monkeypatch.setattr(PHALANX, "_asset_data", lambda ctx, coin: (c1h, []))
     last = {"cohort": {"addresses": [_WALLET], "refreshed_at": time.time()}, "prev_tilts": prev_tilts}
     ctx = types.SimpleNamespace(state=_State(last), wallet=_WALLET, senpi_mcp=None)
-    return PHALANX.scan(_inputs("phalanx"), ctx)
+    return PHALANX.scan({**_inputs("phalanx"), **over}, ctx)
 
 
 def _side(sym, long_n, short_n):
@@ -166,9 +166,9 @@ class _MCP:
         raise AssertionError(f"unexpected tool {name}")
 
 
-def _aegis(c1h):
+def _aegis(c1h, **over):
     ctx = types.SimpleNamespace(senpi_mcp=_MCP(c1h), state=_State(), wallet="0x0")
-    return AEGIS.scan(_inputs("aegis"), ctx)
+    return AEGIS.scan({**_inputs("aegis"), **over}, ctx)
 
 
 def test_aegis_shorts_the_risk_off_tape_unless_price_bounced_against_it(capsys):
@@ -176,3 +176,19 @@ def test_aegis_shorts_the_risk_off_tape_unless_price_bounced_against_it(capsys):
     assert len(out) == 2 and {s["direction"] for s in out} == {"SHORT"}
     assert not [s for s in _aegis(UP) if s["direction"] == "SHORT"]
     assert "1h momentum +1.50% against entry" in capsys.readouterr().err
+
+
+# ── leverage ceiling ──────────────────────────────────────────────────────────
+
+def test_each_sleeve_opens_at_its_shipped_leverage_and_the_ceiling_is_an_input(monkeypatch):
+    """Both sleeves clamp every signal at the `maxLeverage` input, whose defaults are the old fixed
+    ceilings (aegis 5, phalanx 4). The shipped config opens at 5x and 4x exactly as before, a
+    leverageDefault above the ceiling alone is still clamped, and a simulation variant that raises
+    both opens at what it asked for."""
+    lev = lambda out: {s["leverage"] for s in out}
+    phalanx = lambda **over: lev(_phalanx(monkeypatch, ETH_SHORT, ETH_PREV, FLAT, **over))
+    aegis = lambda **over: lev(_aegis(FLAT, **over))
+    assert (aegis(), phalanx()) == ({5}, {4})
+    assert (aegis(leverageDefault=8), phalanx(leverageDefault=8)) == ({5}, {4})
+    assert (aegis(leverageDefault=8, maxLeverage=8), phalanx(leverageDefault=8, maxLeverage=8)) == ({8}, {8})
+    assert (aegis(leverageDefault=2), phalanx(leverageDefault=2)) == ({2}, {2})

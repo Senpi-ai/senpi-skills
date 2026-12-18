@@ -469,6 +469,25 @@ def test_leverage_is_a_whole_number_capped_at_the_market_maximum(monkeypatch):
     assert "not a whole number" in out[0]["data"]["reasons"][-1]
 
 
+def test_the_20x_ceiling_is_the_maxLeverage_input_so_a_variant_can_raise_it(monkeypatch):
+    """1.0.2: the 20x ceiling was a constant, so a simulation variant above 20x was refused outright. It is
+    now the `maxLeverage` input (a number; maxLev stays the per-market map) with that 20 as its default:
+    shipped or unset, every signal is what it was, and each market's maximum still applies."""
+    assert INPUTS["maxLeverage"] == scan._MAX_LEVERAGE == 20
+    wide = {"success": True, "data": {"candles": {"4h": DATA["AAA"]}, "max_leverage": 50}}   # AAA allows 50x
+    unset = {k: v for k, v in TWO.items() if k != "maxLeverage"}
+
+    def lev(base, **kw):
+        inputs = dict(base, maxLev={"AAA": 50, "xyz:BBB": 3}, **kw)
+        out = _run(monkeypatch, _MCP(DATA, answer={"AAA": wide}), state=_State(), inputs=inputs)
+        return [s["leverage"] for s in out]
+
+    assert lev(TWO) == lev(unset) == [3, 3]
+    assert lev(TWO, leverage=25) == lev(unset, leverage=25) == [20, 3]      # the default ceiling; BBB's own 3x
+    assert lev(TWO, leverage=25, maxLeverage=25) == [25, 3]                 # raised with the leverage
+    assert lev(TWO, leverage=25, maxLeverage=0) == [20, 3]                  # not a usable cap: the default
+
+
 def test_without_scanner_memory_only_the_first_tick_decides(monkeypatch):
     assert len(_run(monkeypatch, _MCP(DATA), state=None)) == 2
     mcp = _MCP(DATA)

@@ -21,7 +21,8 @@ FIDELITY NOTES vs the v2 producer (hawk-producer.py v1.0.1 / SKILL.md v1.0.0):
     x100" guard converts a config that still carries 0.20 -> 20. Flat sizing (no
     conviction tiers) is preserved verbatim.
   - v2 leverage = min(config.leverage(5), MAX_LEVERAGE(5)). Preserved: clamp the
-    input leverage to MAX_LEVERAGE (5).
+    input leverage to the `maxLeverage` input, whose default is MAX_LEVERAGE (5), so a
+    simulation variant can raise it.
   - v2 emitted exactly one signal (best, highest score). Preserved: scan() emits
     <= 1 signal/tick.
   - v2 recent-signals JSON cache (RECENT_SIGNAL_TTL_SEC=240) -> ctx.state dedup
@@ -66,7 +67,7 @@ _UNIVERSE_DEFAULT = ["BTC", "ETH", "SOL"]
 _DEFAULT_MIN_SCORE = 5            # v1 DEFAULT_MIN_SCORE / config.minScore
 _DEFAULT_MARGIN_PCT = 20         # PERCENT; v2 config.marginPct=0.20 fraction -> 20%
 _DEFAULT_LEVERAGE = 5            # v1 DEFAULT_LEVERAGE / config.leverage
-_MAX_LEVERAGE = 5               # v1 MAX_LEVERAGE (hardcoded, not configurable)
+_MAX_LEVERAGE = 5               # v1 MAX_LEVERAGE; the `maxLeverage` input's default (the clamp)
 _DEFAULT_RECENT_TTL = 240        # v1 RECENT_SIGNAL_TTL_SEC — race-window dedup
 
 
@@ -250,6 +251,9 @@ def scan(inputs, ctx):
     if base_margin_pct < 1.0:
         base_margin_pct *= 100
     lev_default = int(inputs.get("leverage", _DEFAULT_LEVERAGE))
+    # leverage clamp: the `maxLeverage` input; _MAX_LEVERAGE when it is missing, not a number or below 1.
+    max_leverage = scoring._f(inputs.get("maxLeverage", _MAX_LEVERAGE), _MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     account_value, positions = _get_account(ctx)
@@ -293,9 +297,9 @@ def scan(inputs, ctx):
         candidates.sort(key=lambda x: x["score"], reverse=True)
         best = candidates[0]
 
-        # flat margin PERCENT (v2 had no conviction tiers); leverage clamped to MAX.
+        # flat margin PERCENT (v2 had no conviction tiers); leverage clamped to the maxLeverage input.
         margin_pct = base_margin_pct
-        leverage = min(lev_default, _MAX_LEVERAGE)
+        leverage = min(lev_default, max_leverage)
 
         signaled[best["coin"].upper()] = now
         result = {"ts": now, "scanned": scanned, "emitted": True,
@@ -309,7 +313,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # clamped to MAX_LEVERAGE (5); runtime applies it
+            "leverage": leverage,             # clamped to maxLeverage (5 by default); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

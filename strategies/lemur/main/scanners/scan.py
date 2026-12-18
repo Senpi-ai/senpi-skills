@@ -35,7 +35,8 @@ FIDELITY NOTES vs lemur-producer.py v1.0.1:
   - v2 recent-signals JSON cache -> ctx.state dedup map (same TTL semantics:
     240s race-window, pruned at 4x TTL).
   - v2 leverage = min(config_leverage, instrument max_leverage_cap, MAX_LEVERAGE=5).
-    Preserved verbatim in scoring.leverage_for.
+    Preserved in scoring.leverage_for, the fixed 5 now the default of the
+    `maxLeverage` input so a simulation variant can raise it.
   - DROPPED (read-only scan cannot mutate): the v2 producer had no explicit
     order-lifecycle management (no cancel_order / stale-order purge), so nothing
     is dropped on that front. The v2 push_signal / record_signal mutations are
@@ -277,6 +278,12 @@ def scan(inputs, ctx):
     min_score = float(inputs.get("minScore", _DEFAULT_MIN_SCORE))
     min_traders = int(inputs.get("minTraderCount", _DEFAULT_MIN_TRADER_COUNT))   # 4h-board headcount floor
     config_leverage = int(inputs.get("leverage", _DEFAULT_LEVERAGE))
+    # maxLeverage: the global ceiling every signal's leverage is clamped to (with the IPOP's
+    # own max_leverage). An INPUT whose default is v2's fixed MAX_LEVERAGE = 5 (also used when
+    # it is missing, not a number or below 1), so a simulation variant can raise it together
+    # with the leverage. Not ipopMaxLeverageCap, which only decides which names are IPOPs.
+    max_lev = scoring._f(inputs.get("maxLeverage"), scoring.MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else scoring.MAX_LEVERAGE
     margin_pct = _resolve_margin_pct(inputs)
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_TTL))
 
@@ -339,9 +346,9 @@ def scan(inputs, ctx):
     candidates.sort(key=lambda c: c["score"], reverse=True)
     best = candidates[0]
 
-    # leverage: min(config_leverage, instrument cap, venue MAX_LEVERAGE=5) — verbatim.
+    # leverage: min(config_leverage, instrument cap, maxLeverage (default 5)) — v2's clamp.
     leverage = scoring.leverage_for(config_leverage,
-                                    best.get("max_leverage_cap", scoring.MAX_LEVERAGE))
+                                    best.get("max_leverage_cap", max_lev), max_lev)
 
     signaled[best["coin"].upper()] = now
     result = {"ts": now, "emitted": True, "gate": "pass", "coin": best["coin"],
@@ -356,7 +363,7 @@ def scan(inputs, ctx):
         "asset": best["coin"],
         "direction": best["direction"],
         "marginPct": margin_pct,             # SIZING INTENT — PERCENT (0,100]; runtime sizes USD
-        "leverage": leverage,                # min(config, instrument cap, 5); runtime clamps to venue max
+        "leverage": leverage,                # min(config, instrument cap, maxLeverage); runtime clamps to venue max
         "data": {
             "score": best["score"],
             "leverage": leverage,

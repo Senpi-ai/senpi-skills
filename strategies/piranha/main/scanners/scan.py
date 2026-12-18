@@ -65,7 +65,7 @@ def _sm_row_matches(row, token, target):
 # v2 defaults (piranha-producer.py / piranha-config.json)
 _DEFAULT_UNIVERSE = ["BTC", "ETH", "SOL", "HYPE"]
 _DEFAULT_MIN_SCORE = 5
-_MAX_LEVERAGE = 5                # v2 MAX_LEVERAGE
+_MAX_LEVERAGE = 5                # v2 MAX_LEVERAGE; the default of the `maxLeverage` input (the clamp)
 _DEFAULT_LEVERAGE = 4           # v2 DEFAULT_LEVERAGE
 _DEFAULT_RECENT_TTL = 240       # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
 
@@ -239,7 +239,11 @@ def scan(inputs, ctx):
     # defensive: a pasted FRACTION (e.g. 0.15) means percent — convert x100 (dire/koala guard)
     if margin_pct < 1.0:
         margin_pct *= 100
-    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), _MAX_LEVERAGE)
+    # cap = the `maxLeverage` input, default _MAX_LEVERAGE (missing, not a number or below 1
+    # -> the default), so a simulation variant can raise it along with `leverage`.
+    max_lev = scoring._f(inputs.get("maxLeverage"), default=_MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
+    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), max_lev)
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     account_value, positions = _get_account(ctx)
@@ -305,7 +309,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # 1..5; runtime applies it
+            "leverage": leverage,             # 1..maxLeverage (default 5); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

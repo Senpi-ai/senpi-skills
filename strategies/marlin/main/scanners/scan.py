@@ -18,7 +18,8 @@ FIDELITY NOTES vs the v2 producer (marlin-producer.py v1.0.1 / SKILL.md v1.0.0):
   - v2 fixed margin: marginPct=0.15 (a FRACTION) * account_value -> marginUsd. This
     port uses marginPct=15 (a PERCENT) and emits `marginPct`; the runtime sizes
     (marginPct/100)*withdrawable. The <1.0 guard converts a pasted fraction defensively.
-  - v2 leverage: min(int(leverage), MAX_LEVERAGE=5). Preserved: clamp to [1, 5].
+  - v2 leverage: min(int(leverage), MAX_LEVERAGE=5). Preserved: clamp to [1, maxLeverage],
+    where the `maxLeverage` input defaults to 5 (_MAX_LEVERAGE) and a variant can raise it.
   - v2 emitted exactly one signal (best, highest score). Preserved: scan() emits <=1/tick.
   - v2 recent-signals JSON cache (RECENT_SIGNAL_TTL_SEC=240, 4x-TTL prune) -> ctx.state
     dedup map (same TTL semantics).
@@ -62,7 +63,7 @@ _UNIVERSE_DEFAULT = ["BTC", "ETH", "SOL", "HYPE"]
 _DEFAULT_MIN_SCORE = 5            # v2 minScore / DEFAULT_MIN_SCORE
 _DEFAULT_MARGIN_PCT = 15.0       # v2 marginPct 0.15 fraction -> 15 PERCENT
 _DEFAULT_LEVERAGE = 4            # v2 DEFAULT_LEVERAGE
-_MAX_LEVERAGE = 5               # v2 MAX_LEVERAGE (hardcoded, not configurable)
+_MAX_LEVERAGE = 5               # v2 MAX_LEVERAGE; the default of the `maxLeverage` input (the clamp)
 _DEFAULT_RECENT_TTL = 240        # v2 RECENT_SIGNAL_TTL_SEC — race-window dedup
 
 
@@ -229,8 +230,12 @@ def scan(inputs, ctx):
     if margin_pct < 1.0:   # a value <1.0 is a pasted FRACTION (e.g. 0.15) -> x100
         margin_pct *= 100
 
+    # cap = the `maxLeverage` input, default _MAX_LEVERAGE (missing, not a number or below 1
+    # -> the default), so a simulation variant can raise it along with `leverage`.
+    max_lev = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
     leverage = int(inputs.get("leverage", _DEFAULT_LEVERAGE))
-    leverage = max(1, min(leverage, _MAX_LEVERAGE))
+    leverage = max(1, min(leverage, max_lev))
 
     account_value, positions = _get_account(ctx)
     if account_value <= 0:
@@ -288,7 +293,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # 1..5; runtime applies it
+            "leverage": leverage,             # 1..maxLeverage (default 5); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

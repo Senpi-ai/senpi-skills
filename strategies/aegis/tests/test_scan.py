@@ -89,6 +89,27 @@ def test_a_wallet_too_small_for_the_cap_emits_nothing_and_says_why(capsys):
     assert "wallet too small" in capsys.readouterr().err
 
 
+def test_the_leverage_ceiling_is_the_maxLeverage_input_with_the_old_5_as_its_default():
+    """The clamp was a fixed _MAX_LEVERAGE = 5. It is the `maxLeverage` input now, defaulting to 5, so
+    the shipped config opens exactly as before and a simulation variant can raise both together."""
+    import yaml
+    rt = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), "..", "main", "runtime.yaml"),
+                             encoding="utf-8"))
+    shipped = next(s for s in rt["scanners"] if s.get("type") == "external_scanner")["inputs"]
+
+    def lev(**inputs):
+        ctx = SimpleNamespace(senpi_mcp=_MCP([]), state=_State(), wallet="0x0")
+        out = scan.scan({"maxSlots": 4, "minScore": 25, **inputs}, ctx)
+        assert out, inputs
+        return {o["leverage"] for o in out}
+
+    assert lev(**shipped) == {3}
+    assert lev(leverageDefault=8) == {5}                         # above the default ceiling: still 5x
+    assert lev(leverageDefault=8, maxLeverage=8) == {8}          # raised together: 8x
+    assert lev(leverageDefault=2, maxLeverage=8) == {2}          # lowering the leverage lowers it
+    assert lev(leverageDefault=8, maxLeverage=0) == lev(leverageDefault=8, maxLeverage="x") == {5}
+
+
 def test_the_aegis_copies_stay_identical():
     """aegis/main and athena-x/aegis run the same engine, so a fix applied to one and not the other
     is the worst outcome here. athena/aegis runs it too, plus a 1h momentum gate (Athena 2.0.0):

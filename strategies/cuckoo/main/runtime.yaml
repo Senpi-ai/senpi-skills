@@ -27,7 +27,7 @@ strategy:
   wallet: "${CUCKOO_WALLET}"
   slots: 1                                # v2 slots 1 (emits the single best consensus)
   margin_pct: 15                          # baseline %; scan emits marginPct per signal (v2 0.15 fraction ×100)
-  default_leverage: 4                     # v2 DEFAULT_LEVERAGE; scan emits 1-10x per signal
+  default_leverage: 4                     # v2 DEFAULT_LEVERAGE; scan emits up to scanner.inputs.maxLeverage (10) per signal
   trading_risk: moderate
   enabled: true
 
@@ -52,7 +52,8 @@ scanners:
       highWeight: 6.0                      # v2 DEFAULT_HIGH_WEIGHT — aggregate weight that earns the bonus point
       minScore: 4                          # v2 DEFAULT_MIN_SCORE — consensus-score floor
       marginPct: 15                        # PERCENT of withdrawable (0,100] (v2 0.15 fraction ×100)
-      leverage: 4                          # v2 DEFAULT_LEVERAGE; clamped to <= 10 (MAX_LEVERAGE) in scan.py
+      leverage: 4                          # v2 DEFAULT_LEVERAGE; clamped to maxLeverage in scan.py
+      maxLeverage: 10                      # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

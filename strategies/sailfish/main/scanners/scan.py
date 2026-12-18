@@ -52,7 +52,7 @@ _DEFAULT_LEADER_MARGIN_PCT = 1.5   # leader must beat the runner-up by this much
 _DEFAULT_MIN_SCORE = 4             # v2 DEFAULT_MIN_SCORE
 _DEFAULT_MARGIN_PCT = 20.0         # PERCENT in (0,100] — v2 fraction 0.20 x100
 _DEFAULT_LEVERAGE = 3              # v2 DEFAULT_LEVERAGE
-_MAX_LEVERAGE = 5                  # v2 MAX_LEVERAGE (hardcoded clamp)
+_MAX_LEVERAGE = 5                  # v2 MAX_LEVERAGE; the default of the `maxLeverage` input (the clamp)
 _DEFAULT_RECENT_TTL = 240          # v2 RECENT_SIGNAL_TTL_SEC — race-window dedup
 
 
@@ -172,7 +172,11 @@ def scan(inputs, ctx):
     margin_pct_threshold = float(inputs.get("leaderMarginPct", _DEFAULT_LEADER_MARGIN_PCT))
     min_score = int(inputs.get("minScore", _DEFAULT_MIN_SCORE))
     margin_pct = float(inputs.get("marginPct", _DEFAULT_MARGIN_PCT))   # PERCENT in (0,100]
-    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), _MAX_LEVERAGE)
+    # cap = the `maxLeverage` input, default _MAX_LEVERAGE (missing, not a number or below 1
+    # -> the default), so a simulation variant can raise it along with `leverage`.
+    max_lev = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
+    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), max_lev)
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     account_value, positions = _get_account(ctx)
@@ -223,7 +227,7 @@ def scan(inputs, ctx):
                     "asset": leader_asset,
                     "direction": "LONG",                       # Sailfish is LONG-only
                     "marginPct": margin_pct,                   # PERCENT in (0,100] — runtime sizes the dollars
-                    "leverage": leverage,                      # 1..5; runtime applies it
+                    "leverage": leverage,                      # 1..maxLeverage (default 5); runtime applies it
                     "data": {
                         "score": score,
                         "leverage": leverage,

@@ -55,7 +55,7 @@ scanners:
     state_history_max_count: 3             # the ledger of hypothetical trades + aged-out 4h closes
     inputs:
       universe: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA", "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP", "xyz:SKHY", "xyz:KORU", "xyz:SPCX", "xyz:GOOGL", "xyz:BRENTOIL", "xyz:NBIS", "xyz:SMSN", "xyz:CL", "xyz:MSTR", "XMR", "xyz:CRCL", "xyz:AAPL", "xyz:EWY", "xyz:META", "xyz:KIOXIA", "xyz:TSLA", "xyz:SNXX", "xyz:NET", "xyz:AMZN", "TRUMP", "xyz:MINIMAX", "xyz:NATGAS", "LIT", "xyz:INTC", "xyz:CXMT", "xyz:AMD", "PUMP", "BNB", "xyz:CRWV", "xyz:SOXS", "DOGE", "xyz:ORCL", "xyz:UNITREE", "ENA", "xyz:MSFT", "UNI", "xyz:ZHIPU", "ALGO", "xyz:CBRS", "VVV", "ADA", "xyz:IREN", "SUI", "xyz:BE", "xyz:COIN", "kPEPE", "xyz:MRVL", "xyz:ARM", "xyz:STRC", "xyz:EUR", "AAVE", "AVAX", "xyz:PURRDAT", "WLFI", "XPL", "LTC", "FARTCOIN", "xyz:TSM", "TAO", "LINK", "xyz:COPPER", "ASTER"]
-      # each market's maximum leverage on the venue (4 Dec 2026); a signal never asks for more, nor above 20x
+      # each market's maximum leverage on the venue (4 Dec 2026); a signal never asks for more, nor above maxLeverage
       maxLev: {"BTC": 40, "ETH": 25, "ZEC": 10, "HYPE": 10, "xyz:XYZ100": 30, "xyz:ANT": 10, "xyz:SP500": 50, "xyz:SKHX": 10, "SOL": 20, "xyz:NVDA": 10, "xyz:SOXL": 10, "xyz:SNDK": 10, "xyz:SILVER": 25, "xyz:MU": 10, "NEAR": 10, "xyz:GOLD": 25, "xyz:DRAM": 20, "STRK": 5, "XRP": 20, "xyz:SKHY": 10, "xyz:KORU": 10, "xyz:SPCX": 20, "xyz:GOOGL": 20, "xyz:BRENTOIL": 20, "xyz:NBIS": 10, "xyz:SMSN": 10, "xyz:CL": 20, "xyz:MSTR": 10, "XMR": 5, "xyz:CRCL": 10, "xyz:AAPL": 20, "xyz:EWY": 20, "xyz:META": 20, "xyz:KIOXIA": 10, "xyz:TSLA": 20, "xyz:SNXX": 10, "xyz:NET": 10, "xyz:AMZN": 20, "TRUMP": 10, "xyz:MINIMAX": 10, "xyz:NATGAS": 10, "LIT": 5, "xyz:INTC": 10, "xyz:CXMT": 10, "xyz:AMD": 10, "PUMP": 10, "BNB": 10, "xyz:CRWV": 10, "xyz:SOXS": 10, "DOGE": 10, "xyz:ORCL": 10, "xyz:UNITREE": 10, "ENA": 10, "xyz:MSFT": 20, "UNI": 10, "xyz:ZHIPU": 10, "ALGO": 5, "xyz:CBRS": 10, "VVV": 3, "ADA": 10, "xyz:IREN": 10, "SUI": 10, "xyz:BE": 10, "xyz:COIN": 10, "kPEPE": 10, "xyz:MRVL": 10, "xyz:ARM": 10, "xyz:STRC": 10, "xyz:EUR": 50, "AAVE": 10, "AVAX": 10, "xyz:PURRDAT": 10, "WLFI": 5, "XPL": 10, "LTC": 10, "FARTCOIN": 10, "xyz:TSM": 10, "TAO": 5, "LINK": 10, "xyz:COPPER": 20, "ASTER": 5}
       rangeBars: 24                        # the hours before the signal bar whose low/high is swept
       pierceSigma: 0.25                    # the sweep goes past that low/high by this many daily sigmas
@@ -69,6 +69,7 @@ scanners:
       switchMinSamples: 5                  # ... over at least this many trades
       maxLossRoe: 20                       # MUST equal exit.dsl_preset.phase1.max_loss_pct (tests pin it)
       marginPct: 5                         # PERCENT of withdrawable; 5% x 20% ROE = 1% of the balance at the stop
+      maxLeverage: 20                      # the most leverage any signal carries (then maxLev and the venue's max); default 20
       maxSameSide: 3                       # at most this many positions on one side, as in the replay (0 = no limit)
     signal_data_schema:
       score: { type: number }

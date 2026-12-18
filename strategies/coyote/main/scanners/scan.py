@@ -23,8 +23,9 @@ FIDELITY NOTES vs the v2 producer (coyote-producer.py v1.0.1):
     (0,100], so this port emits `marginPct` = 25 (0.25 * 100). The defensive
     "<1.0 means a pasted fraction, *100" guard is applied so an operator who
     leaves the v2-style 0.25 in inputs still gets 25%.
-  - v2 leverage: min(int(config.leverage=3), MAX_LEVERAGE=5) -> clamped to 5.
-    Preserved verbatim (DEFAULT_LEVERAGE=3, MAX_LEVERAGE=5).
+  - v2 leverage: min(int(config.leverage=3), MAX_LEVERAGE=5). Preserved
+    (DEFAULT_LEVERAGE=3); the cap is the `maxLeverage` input, whose default is 5
+    (_MAX_LEVERAGE), so a simulation variant can raise it.
   - v2 published the regime in EVERY tick output (incl. no-trade). Preserved:
     the regime view is written to ctx.state every tick + a one-line stderr.
   - v2 emitted exactly one signal (BTC). Preserved: scan() emits <= 1/tick.
@@ -53,7 +54,7 @@ _DEFAULT_MAX_VOL_FOR_TREND_PCT = 80.0
 _DEFAULT_MIN_VOL_FOR_CRASH_PCT = 60.0
 _DEFAULT_MARGIN_PCT = 25                # PERCENT (v2 fraction 0.25 * 100)
 _DEFAULT_LEVERAGE = 3
-_MAX_LEVERAGE = 5                       # v2 MAX_LEVERAGE (hardcoded)
+_MAX_LEVERAGE = 5                       # v2 MAX_LEVERAGE; the `maxLeverage` input's default (the clamp)
 _DEFAULT_RECENT_TTL = 240              # v2 RECENT_SIGNAL_TTL_SEC
 
 
@@ -187,7 +188,10 @@ def scan(inputs, ctx):
     max_vol_trend = float(inputs.get("maxVolForTrendPct", _DEFAULT_MAX_VOL_FOR_TREND_PCT))
     min_vol_crash = float(inputs.get("minVolForCrashPct", _DEFAULT_MIN_VOL_FOR_CRASH_PCT))
     margin_pct = _to_percent(inputs.get("marginPct", _DEFAULT_MARGIN_PCT), _DEFAULT_MARGIN_PCT)
-    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), _MAX_LEVERAGE)
+    # leverage clamp: the `maxLeverage` input; _MAX_LEVERAGE when it is missing, not a number or below 1.
+    max_leverage = scoring._f(inputs.get("maxLeverage", _MAX_LEVERAGE), default=_MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
+    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), max_leverage)
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     account_value, held = _get_account(ctx)
@@ -252,7 +256,7 @@ def scan(inputs, ctx):
             "asset": btc_asset,
             "direction": direction,
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # 1..5; runtime applies it
+            "leverage": leverage,             # <= maxLeverage (5 by default); runtime applies it
             "data": {
                 "score": 5,                   # constant (v2 data score=5; regime IS the gate)
                 "leverage": float(leverage),

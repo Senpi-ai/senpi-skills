@@ -34,8 +34,9 @@ def test_scanners_are_byte_identical_to_the_source_templates():
 # 14-day replay of this package's own round trips (34 aegis over 7 coins, 54 phalanx over 11):
 # the stop moved onto each arm's measured adverse p90, the first rung onto 2.00% of price where
 # it arms on 41% / 60% of trades instead of 29% / 36%, and the locks onto what the give-back
-# distribution supports. Leverage went to each scanner's hard ceiling (aegis 5x, phalanx 4x) and
-# every ROE number was re-derived so the price distances are deliberate rather than a side effect.
+# distribution supports. Leverage went to each scanner's ceiling, the `maxLeverage` default (aegis
+# 5x, phalanx 4x), and every ROE number was re-derived so the price distances are deliberate
+# rather than a side effect.
 #
 # Listing the exact lines means a FIFTH change to either arm fails here instead of quietly
 # becoming part of "the concentration experiment". The detail — why each number is what it is —

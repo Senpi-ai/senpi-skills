@@ -116,7 +116,7 @@ def test_sizing_cap_rails_cadence_and_version():
     assert rails["drawdown_halt_pct"] > worst, (rails["drawdown_halt_pct"], worst)
     assert SIGNALS["timeout_seconds"] < SIGNALS["interval_seconds"]
     assert INPUTS["intervalHours"] == 24
-    assert MANIFEST["version"] == "2.0.2"
+    assert MANIFEST["version"] == "2.0.3"
 
 
 def test_the_card_and_the_runtime_text_no_longer_promise_what_the_code_does_not_do():
@@ -218,6 +218,25 @@ def test_a_pasted_fraction_margin_becomes_a_percent_and_one_percent_stays_one():
 def test_leverage_is_clamped_to_the_package_cap():
     out, _ = _tick(dict(INPUTS, leverage=5))
     assert out and out[0]["leverage"] == 2 and out[0]["data"]["leverage"] == 2   # 1.x let 3x through
+
+
+def test_the_cap_is_the_max_leverage_input_and_a_variant_can_raise_it():
+    """2.0.3: the 2x clamp is the `maxLeverage` input's default (scan._MAX_LEVERAGE), so a simulation
+    variant can test more leverage. As shipped, or with the key absent, every signal is still 2x."""
+    assert INPUTS["maxLeverage"] == scan._MAX_LEVERAGE == 2
+
+    def lev(inputs):
+        out, _ = _tick(inputs)
+        assert len(out) == 1
+        return out[0]["leverage"], out[0]["data"]["leverage"]
+
+    bare = {k: v for k, v in INPUTS.items() if k != "maxLeverage"}
+    assert lev(INPUTS) == lev(bare) == (2, 2)                             # the default is unchanged
+    assert lev(dict(bare, leverage=5)) == (2, 2)                          # no key: still capped at 2
+    assert lev(dict(INPUTS, leverage=8, maxLeverage=8)) == (8, 8)         # the variant trades 8x
+    for junk in ("eight", None, 0, -3):                                   # not a number / below 1 -> 2
+        assert lev(dict(INPUTS, leverage=8, maxLeverage=junk)) == (2, 2), junk
+    assert lev(dict(INPUTS, leverage=1)) == (1, 1)                        # a lower leverage still lowers it
 
 
 def test_a_one_x_record_still_ends_a_hold_after_the_upgrade():

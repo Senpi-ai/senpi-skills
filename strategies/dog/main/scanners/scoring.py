@@ -16,6 +16,8 @@ The only thing the caller owns that this module reproduces as an INPUT is the cl
 v2 read datetime.utcnow().hour for the US-session bonus; here `utc_hour` is passed in.
 """
 
+from decimal import ROUND_HALF_UP, Decimal
+
 
 ASSETS = ["BTC", "ETH", "SOL", "HYPE"]
 
@@ -25,12 +27,15 @@ MIN_EXHAUSTION_PCT = 3.0               # v2.5 sweet spot (2.5 too loose, 4.5 nev
 EXHAUSTION_BONUS_SEVERE_PCT = 4.0      # +2 points for deep exhaustion
 EXHAUSTION_BONUS_MODERATE_PCT = 2.5    # +1 point
 
-# Leverage tiers — conservative for contrarian (verbatim from v2.5)
+# Leverage tiers — conservative for contrarian (verbatim from v2.5). The scanner inputs
+# `leverageScale` (1 = these tiers as written) and `maxLeverage` (default MAX_LEVERAGE,
+# the top tier) move them; ASSET_MAX_LEVERAGE still clamps last.
 LEVERAGE_TIERS = [
     {"min_score": 10, "leverage": 10},
     {"min_score": 8,  "leverage": 7},
 ]
 DEFAULT_LEVERAGE = 7
+MAX_LEVERAGE = 10                      # default of the `maxLeverage` input (= the top tier)
 
 # Max leverage caps per asset (from Hyperliquid meta; validated 2026-06-29:
 # BTC 40 / ETH 25 / SOL 20 / HYPE 10 all match live HL maxLeverage exactly).
@@ -46,6 +51,31 @@ def safe_float(v, d=0.0):
         return d
 
 
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    try:
+        s = float((inputs or {}).get("leverageScale", 1))
+    except (TypeError, ValueError):
+        return 1.0
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs, default=MAX_LEVERAGE):
+    """The `maxLeverage` input: a whole number of at least 1x, else `default`."""
+    try:
+        m = float((inputs or {}).get("maxLeverage", default))
+    except (TypeError, ValueError):
+        return default
+    return int(m) if 1 <= m < float("inf") else default
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
+
+
 def regime_confirms_fade(fade_direction, regime):
     """Fade is confirmed when regime shows crowding in the OPPOSITE direction of
     the trade. Dog goes SHORT to fade LONG_CROWDED. Returns True/False/None
@@ -59,7 +89,7 @@ def regime_confirms_fade(fade_direction, regime):
     return False
 
 
-def score_market(m, regime, fh, asset_funding, utc_hour):
+def score_market(m, regime, fh, asset_funding, utc_hour, lev_scale=1.0, max_lev=MAX_LEVERAGE):
     """Score one market. Returns a candidate dict (post contrarian flip) or None
     to skip. v2.5 `score_market` logic preserved VERBATIM.
 
@@ -70,6 +100,8 @@ def score_market(m, regime, fh, asset_funding, utc_hour):
                       or None.
       asset_funding — per-asset 8h funding rate (float), 0.0 if unavailable.
       utc_hour      — current UTC hour (int) for the US-session bonus.
+      lev_scale, max_lev — the `leverageScale` / `maxLeverage` inputs
+                      (leverage_for_score); the defaults are the v2.5 tiers.
     """
     if not isinstance(m, dict):
         return None
@@ -221,13 +253,8 @@ def score_market(m, regime, fh, asset_funding, utc_hour):
     # CONTRARIAN FLIP: emit OPPOSITE direction
     reasons.insert(0, f"CONTRARIAN_FLIP {token} (SM is {sm_direction})")
 
-    # Leverage tier (verbatim from v2.5)
-    leverage = DEFAULT_LEVERAGE
-    for tier in LEVERAGE_TIERS:
-        if score >= tier["min_score"]:
-            leverage = tier["leverage"]
-            break
-    leverage = min(leverage, ASSET_MAX_LEVERAGE.get(token, 10))
+    # Leverage tier (v2.5 tiers), scaled and capped by the inputs, then the per-asset cap
+    leverage = leverage_for_score(score, token, lev_scale, max_lev)
 
     return {
         "asset": token,
@@ -250,12 +277,14 @@ def score_market(m, regime, fh, asset_funding, utc_hour):
     }
 
 
-def leverage_for_score(score, token):
-    """Conviction-tiered leverage, clamped to the per-asset cap. Verbatim from
-    v2.5 (10x at score >=10, else 7x), then min() against ASSET_MAX_LEVERAGE."""
+def leverage_for_score(score, token, lev_scale=1.0, max_lev=MAX_LEVERAGE):
+    """Conviction-tiered leverage. The v2.5 tier (10x at score >=10, else 7x) times
+    `lev_scale` (rounded half-up, at least 1x), capped at `max_lev`, then min() against
+    ASSET_MAX_LEVERAGE. At the defaults (1, 10) this is v2.5 verbatim."""
     leverage = DEFAULT_LEVERAGE
     for tier in LEVERAGE_TIERS:
         if score >= tier["min_score"]:
             leverage = tier["leverage"]
             break
+    leverage = scale_leverage(leverage, lev_scale, max_lev)
     return min(leverage, ASSET_MAX_LEVERAGE.get(token, 10))

@@ -14,7 +14,7 @@ description: >
 strategy:
   wallet: "${BEAVER_WALLET}"
   slots: 1                                # single asset, single position
-  default_leverage: 5                     # flat; scan also emits leverage=5 per signal
+  default_leverage: 5                     # flat; equals scanner input `leverage`, which every signal carries
   trading_risk: moderate
   enabled: true
 
@@ -34,6 +34,7 @@ scanners:
       asset: "BTC"
       minScore: 5
       marginPct: 25                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable
+      leverage: 5                          # flat leverage on every signal (whole number >= 1; default 5, the v2 value)
       smTiltMinPct: 60                     # SM gate floor (hard)
       smStrongTiltPct: 70                  # +1 score when SM tilt >= this
       minTraderCount: 10                   # 4h-board headcount floor: a lean whose leading side has fewer traders is refused

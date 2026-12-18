@@ -61,7 +61,7 @@ def _sm_row_matches(row, token, target):
 # v2 defaults (hedgehog-producer.py / hedgehog-config.json)
 _UNIVERSE_DEFAULT = ["BTC", "ETH", "SOL"]
 _DEFAULT_RECENT_TTL = 240        # v1.0.1 RECENT_SIGNAL_TTL_SEC — race-window dedup
-_MAX_LEVERAGE = 5                # v1.0.1 MAX_LEVERAGE
+_MAX_LEVERAGE = 5                # v1.0.1 MAX_LEVERAGE; the `maxLeverage` input's default (the clamp)
 _DEFAULT_LEVERAGE = 5            # v1.0.1 DEFAULT_LEVERAGE
 
 
@@ -239,8 +239,11 @@ def scan(inputs, ctx):
     if margin_pct < 1.0:
         margin_pct = margin_pct * 100.0
 
-    # leverage clamp: v1.0.1 min(int(leverage), MAX_LEVERAGE)
-    leverage = max(1, min(leverage, _MAX_LEVERAGE))
+    # leverage clamp: v1.0.1 min(int(leverage), MAX_LEVERAGE), the cap now the `maxLeverage` input;
+    # _MAX_LEVERAGE when it is missing, not a number or below 1.
+    max_leverage = scoring._f(inputs, "maxLeverage", default=_MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
+    leverage = max(1, min(leverage, max_leverage))
 
     account_value, positions = _get_account(ctx)
     if account_value <= 0:
@@ -294,7 +297,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — flat per leg; runtime sizes the dollars
-            "leverage": leverage,             # 1..5; runtime applies it
+            "leverage": leverage,             # 1..maxLeverage (5 by default); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

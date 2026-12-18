@@ -16,7 +16,7 @@ from datetime import timezone
 # CONSTANTS — preserved verbatim from the v2 raccoon-producer.py v1.0.1
 # ═══════════════════════════════════════════════════════════════
 
-MAX_LEVERAGE = 5
+MAX_LEVERAGE = 5                 # default of the `maxLeverage` input; scan.py clamps every signal to it
 DEFAULT_LEVERAGE = 3
 DEFAULT_MIN_SCORE = 5
 DEFAULT_SM_TILT_MIN = 55          # smTiltMinPct — SM-agreement floor (gate)

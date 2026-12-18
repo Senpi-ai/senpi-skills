@@ -44,7 +44,8 @@ scanners:
       smStrongTiltPct: 70                  # SM tilt for the strong-SM bonus
       minScore: 5                          # v2 minScore floor (max score ~8)
       marginPct: 15                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable
-      leverage: 4                          # v2 DEFAULT_LEVERAGE; clamped to per-instrument cap and 10x in scan
+      leverage: 4                          # v2 DEFAULT_LEVERAGE; clamped to per-instrument cap and maxLeverage in scan
+      maxLeverage: 10                      # clamps every signal's leverage (scoring.py's fallback MAX_LEVERAGE); a simulation variant raises it with the leverage. Not ipopMaxLeverageCap, which only classifies IPOPs
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC race-window dedup
     signal_data_schema:
       score: { type: number }

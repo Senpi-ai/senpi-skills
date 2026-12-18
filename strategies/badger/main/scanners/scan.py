@@ -36,7 +36,8 @@ FIDELITY NOTES vs the v2 producer (badger-producer.py v1.0.1):
   - v2 emitted exactly one signal (best). Preserved: scan() emits <= 1 signal/tick.
   - v2 recent-signals JSON cache (RECENT_SIGNAL_TTL_SEC=240) -> ctx.state dedup map
     (same TTL semantics, same 4x-TTL prune horizon).
-  - leverage clamp min(leverage, MAX_LEVERAGE=5) preserved verbatim.
+  - leverage clamp min(leverage, MAX_LEVERAGE=5) preserved; the cap is the `maxLeverage`
+    input, whose default is 5 (_MAX_LEVERAGE), so a simulation variant can raise it.
   - FLAG: the v2 runtime.yaml template said strategy.margin_pct: 25, which
     CONTRADICTS the producer + config (marginPct 0.20 = 20%). Per the spec
     source-of-truth order (producer + config + SKILL over a stale runtime template)
@@ -76,7 +77,7 @@ _DEFAULT_SM_TILT_MIN = 55            # v2 DEFAULT_SM_TILT_MIN
 _DEFAULT_SM_STRONG = 70              # v2 DEFAULT_SM_STRONG
 _DEFAULT_MARGIN_PCT = 20.0           # v2 config marginPct 0.20 -> 20 PERCENT
 _DEFAULT_LEVERAGE = 5                # v2 DEFAULT_LEVERAGE
-_MAX_LEVERAGE = 5                    # v2 MAX_LEVERAGE (hardcoded clamp)
+_MAX_LEVERAGE = 5                    # v2 MAX_LEVERAGE; the `maxLeverage` input's default (the clamp)
 _DEFAULT_RECENT_TTL = 240           # v2 RECENT_SIGNAL_TTL_SEC — race-window dedup
 
 
@@ -272,6 +273,9 @@ def scan(inputs, ctx):
     oi_min = float(inputs.get("oiRisingMinPct", _DEFAULT_OI_RISING_MIN_PCT))
     sm_min = float(inputs.get("smTiltMinPct", _DEFAULT_SM_TILT_MIN))
     lev_default = int(inputs.get("leverage", _DEFAULT_LEVERAGE))
+    # leverage clamp: the `maxLeverage` input; _MAX_LEVERAGE when it is missing, not a number or below 1.
+    max_leverage = scoring._f(inputs.get("maxLeverage", _MAX_LEVERAGE), _MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     # marginPct is a PERCENT in (0,100]. Defensive koala-pattern guard: a value
@@ -360,7 +364,7 @@ def scan(inputs, ctx):
         candidates.sort(key=lambda c: c["score"], reverse=True)
         best = candidates[0]
 
-        leverage = min(lev_default, _MAX_LEVERAGE)          # v2 clamp verbatim
+        leverage = min(lev_default, max_leverage)           # v2 clamp; the cap is the maxLeverage input
 
         signaled[best["coin"].upper()] = now
         result = {"ts": now, "scanned": scanned, "emitted": True,
@@ -374,7 +378,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # 1..5; runtime applies it
+            "leverage": leverage,             # <= maxLeverage (5 by default); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

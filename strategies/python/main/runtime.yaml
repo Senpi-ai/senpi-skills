@@ -27,7 +27,7 @@ strategy:
   wallet: "${PYTHON_WALLET}"
   slots: 2                                # v2 MAX_POSITIONS 2
   margin_pct: 25                          # baseline %; scan emits the conviction-tier marginPct per signal
-  default_leverage: 3                     # v2 DEFAULT_LEVERAGE; scan emits 3/5/7 per score
+  default_leverage: 3                     # v2 DEFAULT_LEVERAGE; scan emits 3/5/7 per score (leverageScale / maxLeverage move it)
   trading_risk: moderate
   enabled: true
 
@@ -49,6 +49,8 @@ scanners:
       minDayNtlVlm: 1000000                # 24h notional volume >= $1M floor (v2)
       minScore: 8                          # v2 MIN_SCORE (casts a wider net than Condor's 12)
       maxPositions: 2                      # v2 MAX_POSITIONS
+      leverageScale: 1                     # multiplies the leverage tiers (3x / 5x / 7x), rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 7                       # caps the scaled leverage (the runtime still clamps to each asset's venue max); default 7 = the top tier
       minTraderCount: 30                   # SM-map trader-depth gate (v2 MIN_TRADER_COUNT)
       recentSignalTtlSeconds: 240          # race-window dedup (belt-and-suspenders vs runtime cooldown)
     signal_data_schema:

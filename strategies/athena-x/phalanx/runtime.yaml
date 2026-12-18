@@ -50,6 +50,9 @@ scanners:
       marginPctBase: 25
       marginPctMax: 0
       leverageDefault: 5
+      # maxLeverage 4 is the phalanx scanner's old fixed ceiling, kept so nothing changes: this sleeve's
+      # signals open at 4x, not the 5x above, as they always have. Raise it to 5 to trade the card's 5x.
+      maxLeverage: 4                      # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       maxLong: 2
       maxShort: 2
       recentSignalTtlSeconds: 21600       # 6h. Was 240s against a 300s scan — the dedup

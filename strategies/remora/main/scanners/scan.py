@@ -20,7 +20,7 @@ positions (read-guarded), take the single largest-notional position above
 minNotionalUsd, aggregate across whales into (asset, direction) candidates, score
 by consensus count + whale quality, and emit the top `emitTopN` (default 2)
 candidates at/above minScore. Direction comes from the mirrored position; leverage
-is clamped to [1, MAX_LEVERAGE].
+is clamped to [1, maxLeverage] (an input; default MAX_LEVERAGE = 10).
 
 Read-only + single-pass — emits `marginPct` (PERCENT) + `leverage` intents; the
 runtime sizes the dollars, owns cooldowns/risk gates/dedup, and trails the DSL
@@ -45,7 +45,8 @@ FIDELITY NOTES:
   - marginPct emitted as PERCENT in (0,100] at the top level; the runtime sizes
     (marginPct/100)*withdrawable. Default 15. A defensive "<1.0 means a pasted
     fraction, x100" guard preserves either input form.
-  - leverage clamped to [1, MAX_LEVERAGE].
+  - leverage clamped to [1, maxLeverage]; the input's default is v2's MAX_LEVERAGE = 10,
+    so a simulation variant can raise it with the leverage.
   - v2 recent-signals.json race-window dedup -> ctx.state dedup map (TTL=240s,
     prune at 4x TTL). On-chain held-asset filter preserved (held names skipped
     before scoring).
@@ -275,7 +276,12 @@ def scan(inputs, ctx):
     use_tier = bool(inputs.get("useWhaleQuality", True))
     min_notional = float(inputs.get("minNotionalUsd", scoring.DEFAULT_MIN_NOTIONAL_USD))
     min_score = int(inputs.get("minScore", scoring.DEFAULT_MIN_SCORE))
-    leverage = min(max(int(inputs.get("leverage", scoring.DEFAULT_LEVERAGE)), 1), scoring.MAX_LEVERAGE)
+    # maxLeverage: the ceiling every signal's leverage is clamped to. An INPUT whose default is v2's
+    # fixed MAX_LEVERAGE = 10 (also used when it is missing, not a number or below 1), so a
+    # simulation variant can raise it together with the leverage.
+    max_lev = scoring.safe_float(inputs.get("maxLeverage"), scoring.MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else scoring.MAX_LEVERAGE
+    leverage = min(max(int(inputs.get("leverage", scoring.DEFAULT_LEVERAGE)), 1), max_lev)
     ttl = float(inputs.get("recentSignalTtlSeconds", 240))
     min_add_pct = float(inputs.get("minWhaleAddPct", 20))   # below this, a size change is noise, not an add
     emit_top_n = max(1, min(2, int(inputs.get("emitTopN", 2))))   # 1-2 emit allowance
@@ -389,7 +395,7 @@ def scan(inputs, ctx):
                 "asset": cand["asset"],
                 "direction": cand["direction"],
                 "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-                "leverage": leverage,             # clamped to [1, MAX_LEVERAGE]; runtime applies it
+                "leverage": leverage,             # clamped to [1, maxLeverage]; runtime applies it
                 "data": {
                     "score": score_val,
                     "leverage": leverage,

@@ -29,7 +29,7 @@ strategy:
   wallet: "${BOBCAT_WALLET}"
   slots: 3                                # v2 SKILL "Slots: 3"
   margin_pct: 20                          # baseline %; scan emits the flat marginPct per signal (v2 0.20 FRACTION -> 20 PERCENT)
-  default_leverage: 5                     # fallback; scan emits 5x per signal (v2 DEFAULT_LEVERAGE/MAX_LEVERAGE)
+  default_leverage: 5                     # fallback; scan emits 5x per signal (v2 DEFAULT_LEVERAGE, clamped to scanner.inputs.maxLeverage)
   trading_risk: moderate
   enabled: true
 
@@ -53,7 +53,8 @@ scanners:
       smStrongTiltPct: 70                  # v2 DEFAULT_SM_STRONG / config smStrongTiltPct (+1 bonus)
       minTraderCount: 10                   # 4h-board headcount floor: a lean whose leading side has fewer traders is refused
       marginPct: 20                        # PERCENT of withdrawable (0,100]; v2 config marginPct 0.20 (FRACTION) -> 20
-      leverage: 5                          # v2 DEFAULT_LEVERAGE; clamped to MAX_LEVERAGE 5 in scan.py
+      leverage: 5                          # v2 DEFAULT_LEVERAGE; clamped to maxLeverage in scan.py
+      maxLeverage: 5                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

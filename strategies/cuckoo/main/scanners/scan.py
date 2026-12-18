@@ -54,7 +54,7 @@ _DEFAULT_HIGH_WEIGHT = 6.0      # aggregate weight that earns the bonus point
 _DEFAULT_MIN_SCORE = 4
 _DEFAULT_MARGIN_PCT = 15.0      # PERCENT of withdrawable (v2 0.15 fraction ×100)
 _DEFAULT_LEVERAGE = 4
-_MAX_LEVERAGE = 10              # v2 MAX_LEVERAGE (hardcoded clamp)
+_MAX_LEVERAGE = 10              # v2 MAX_LEVERAGE; the `maxLeverage` input's default (the clamp)
 _DEFAULT_RECENT_TTL = 240       # v2 RECENT_SIGNAL_TTL_SEC — race-window dedup
 _CACHE_VERSION = 1             # bump if cohort-BUILDING logic changes (busts stale cache)
 
@@ -209,7 +209,10 @@ def scan(inputs, ctx):
     high_weight = float(inputs.get("highWeight", _DEFAULT_HIGH_WEIGHT))
     min_score = int(inputs.get("minScore", _DEFAULT_MIN_SCORE))
     base_margin_pct = _normalize_margin_pct(inputs.get("marginPct", _DEFAULT_MARGIN_PCT))
-    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), _MAX_LEVERAGE)
+    # leverage clamp: the `maxLeverage` input; _MAX_LEVERAGE when it is missing, not a number or below 1.
+    max_leverage = scoring.safe_float(inputs.get("maxLeverage", _MAX_LEVERAGE), _MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
+    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), max_leverage)
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     last = (ctx.state.last() or {}) if ctx.state is not None else {}
@@ -307,7 +310,7 @@ def scan(inputs, ctx):
         "asset": best["asset"],
         "direction": best["direction"],
         "marginPct": base_margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-        "leverage": leverage,                  # 1..10; runtime applies it
+        "leverage": leverage,                  # <= maxLeverage (10 by default); runtime applies it
         "data": {
             "score": best_score,
             "leverage": leverage,

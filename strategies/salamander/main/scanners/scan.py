@@ -29,7 +29,8 @@ cited as authoritative):
     carries a fraction (0.40 -> 40). Flat sizing (no conviction tiers) is
     preserved verbatim.
   - v2 leverage = min(config.leverage(5), MAX_LEVERAGE(5)). Preserved: clamp the
-    input leverage to MAX_LEVERAGE (5).
+    input leverage to the `maxLeverage` input, default 5 (_MAX_LEVERAGE), which a
+    variant can raise.
   - v2 emitted exactly one signal (best, highest score). Preserved: scan() emits
     <= 1 signal/tick.
   - v2 recent-signals JSON cache (RECENT_SIGNAL_TTL_SEC=240) -> ctx.state dedup
@@ -89,7 +90,7 @@ _UNIVERSE_DEFAULT = ["BTC", "ETH", "SOL"]
 _DEFAULT_MIN_SCORE = 5            # v1 DEFAULT_MIN_SCORE / config.minScore
 _DEFAULT_MARGIN_PCT = 40         # PERCENT; runtime.yaml ships 40 (1.3.0; v2 config.marginPct=0.20 fraction -> 20%)
 _DEFAULT_LEVERAGE = 5            # v1 DEFAULT_LEVERAGE / config.leverage
-_MAX_LEVERAGE = 5               # v1 MAX_LEVERAGE (hardcoded, not configurable)
+_MAX_LEVERAGE = 5               # v1 MAX_LEVERAGE; the default of the `maxLeverage` input (the clamp)
 _DEFAULT_RECENT_TTL = 240        # v1 RECENT_SIGNAL_TTL_SEC — race-window dedup
 
 
@@ -332,9 +333,13 @@ def scan(inputs, ctx):
         candidates.sort(key=lambda x: x["score"], reverse=True)
         best = candidates[0]
 
-        # flat margin PERCENT (v2 had no conviction tiers); leverage clamped to MAX.
+        # flat margin PERCENT (v2 had no conviction tiers); leverage clamped to the cap = the
+        # `maxLeverage` input, default _MAX_LEVERAGE (missing, not a number or below 1 -> the
+        # default), so a simulation variant can raise it along with `leverage`.
         margin_pct = base_margin_pct
-        leverage = min(lev_default, _MAX_LEVERAGE)
+        max_lev = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+        max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
+        leverage = min(lev_default, max_lev)
 
         signaled[best["coin"].upper()] = now
         result = {"ts": now, "scanned": scanned, "emitted": True, "gate": "emit",
@@ -348,7 +353,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # clamped to MAX_LEVERAGE (5); runtime applies it
+            "leverage": leverage,             # clamped to maxLeverage (default 5); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

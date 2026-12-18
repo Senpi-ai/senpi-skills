@@ -19,7 +19,7 @@ description: >
   The re-buy clock is keyed to the EXIT, not the buy, so a stop-out is not bought
   straight back. No prediction, no scoring, no timing; the most-overdue eligible
   name wins each tick, everything else is silent. Sizing is fixed: 3 slots x 25%
-  of the wallet at 2x (the package cap). DSL is the ONLY exit — a wide 30% ROE
+  of the wallet at 2x (maxLeverage cap, default 2x). DSL is the ONLY exit — a wide 30% ROE
   stop (15% of price at 2x), a ratchet that only locks gains, no hard_timeout.
   THE most beginner-accessible trade in crypto. Onboarding tier.
 
@@ -27,7 +27,7 @@ strategy:
   wallet: "${TORTOISE_WALLET}"
   slots: 3                                # one position per asset: BTC, ETH, SOL
   margin_pct: 25                          # PERCENT of the wallet per position; 3 x 25% = 75%
-  default_leverage: 2                     # the package cap; scan.py clamps to 2x (_MAX_LEVERAGE)
+  default_leverage: 2                     # the design leverage; scan.py clamps to scanner.inputs.maxLeverage (default 2)
   trading_risk: conservative
   enabled: true
 
@@ -47,7 +47,8 @@ scanners:
       assets: ["BTC", "ETH", "SOL"]        # v2 DEFAULT_ASSETS (validated live on HL main DEX 2026-06-29)
       intervalHours: 24                    # a name is re-bought no sooner than this after its last buy or exit
       marginPct: 25                        # PERCENT of the wallet (0,100] per position; must equal strategy.margin_pct
-      leverage: 2                          # the package cap; clamped to _MAX_LEVERAGE=2 in scan.py
+      leverage: 2                          # the design leverage; clamped to maxLeverage in scan.py
+      maxLeverage: 2                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup; ALO fill window + next-tick refresh)
     signal_data_schema:
       score: { type: number }

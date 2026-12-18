@@ -4,9 +4,9 @@ Single-asset (BTC). Reads BTC candles (1h/4h) and smart-money positioning
 (leaderboard_get_markets); scores via the pure `scoring.build_thesis`; and emits
 ONE flat-5x signal when the composite clears `minScore` AND the SM direction gate
 agrees with the 4h trend. Read-only + single-pass — emits a `marginPct` intent
-plus a fixed `leverage` (5x; v2 had no conviction tiers); the runtime sizes the
-dollars, owns the cooldowns/risk gates, and trails the DSL exit. No daemon, no
-push_signal.
+plus a flat `leverage` (the `leverage` input, 5x as shipped; v2 had no conviction
+tiers); the runtime sizes the dollars, owns the cooldowns/risk gates, and trails
+the DSL exit. No daemon, no push_signal.
 
 Onboarding tier: SIMPLER than kodiak — no funding/OI, no BTC-macro driver, no
 RSI/time-of-day, no 5m/15m bars. The whole thesis is "is BTC trending on the 4h
@@ -37,7 +37,18 @@ def _sm_row_matches(row, token, target):
 
 _DEFAULT_TTL = 14400          # 240m — mirror the v2 per-asset cooldown (4h, anti re-fire)
 _FIXED_LEVERAGE = 5           # v2-quirk: Beaver has NO conviction tiers — flat 5x
-                              # (producer MAX_LEVERAGE=DEFAULT_LEVERAGE=5).
+                              # (producer MAX_LEVERAGE=DEFAULT_LEVERAGE=5). Default of the
+                              # `leverage` input, which every signal carries.
+
+
+def _leverage(inputs):
+    """The flat leverage every signal carries: the `leverage` input as a whole number of at least
+    1x. Missing, not a number, or below 1 -> _FIXED_LEVERAGE (5x), the v2 value."""
+    try:
+        lev = float(inputs.get("leverage", _FIXED_LEVERAGE))
+    except (TypeError, ValueError):
+        return _FIXED_LEVERAGE
+    return int(lev) if 1 <= lev < float("inf") else _FIXED_LEVERAGE   # NaN fails both bounds
 
 
 def _asset_data(ctx, asset, intervals):
@@ -166,7 +177,7 @@ def scan(inputs, ctx):
               f"4h={th['trend_4h']} {th['trend_4h_strength']:.0%} SM={th['sm_tilt_pct']:.0f}% | {th['reasons']}",
               file=sys.stderr)
     else:
-        leverage = _FIXED_LEVERAGE             # flat 5x — no conviction tiers in v2 Beaver
+        leverage = _leverage(inputs)           # flat (5x as shipped) — no conviction tiers in v2 Beaver
         recent[asset] = now
         result = {"ts": now, "asset": asset, "emitted": True, "gate": "pass", "score": th["score"],
                   "direction": th["direction"], "leverage": leverage, "trend4h": th["trend_4h"],
@@ -178,7 +189,7 @@ def scan(inputs, ctx):
             "asset": asset,
             "direction": th["direction"],
             "marginPct": margin_pct,          # SIZING INTENT — runtime sizes the dollars
-            "leverage": leverage,             # flat 5x; runtime applies it
+            "leverage": leverage,             # flat, the `leverage` input; runtime applies it
             "data": {
                 "score": th["score"], "leverage": leverage, "direction": th["direction"],
                 "reasons": th["reasons"],

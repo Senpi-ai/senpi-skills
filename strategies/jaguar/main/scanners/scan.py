@@ -112,6 +112,8 @@ def scan(inputs, ctx):
     min_score = int(inputs.get("minScore", scoring.MIN_SCORE))
     margin_pct = float(inputs.get("marginPct", 50))      # PERCENT of withdrawable (0,100], not a fraction
     tiers = inputs.get("leverageTiers", scoring.DEFAULT_LEVERAGE_TIERS)
+    lev_scale = scoring.leverage_scale(inputs)           # 1 = every tier's leverage as written
+    max_lev = scoring.max_leverage(inputs)               # 10 = the v2 apex cap
     max_history = int(inputs.get("scanHistoryLen", 60))  # mirrors v2 MAX_SCAN_HISTORY
     now_iso = _now_iso()
 
@@ -169,13 +171,13 @@ def scan(inputs, ctx):
         # conviction is sized through MARGIN now, not leverage — see get_sizing_for_score.
         # A 2-element tier still yields margin None and falls back to the flat marginPct, so an
         # old-shape config behaves exactly as before.
-        leverage, tier_label, tier_margin = scoring.get_sizing_for_score(c["score"], tiers)
+        leverage, tier_label, tier_margin = scoring.get_sizing_for_score(c["score"], tiers, lev_scale, max_lev)
         cand_margin_pct = _scaled_margin(tier_margin, inputs) if tier_margin else margin_pct
         out.append({
             "asset": c["token"],
             "direction": c["direction"],
             "marginPct": cand_margin_pct,               # SIZING INTENT — runtime sizes the dollars
-            "leverage": leverage,                  # conviction-tiered (7/10); runtime clamps to venue max
+            "leverage": leverage,                  # the tier's (flat 10x as shipped) x leverageScale, cap maxLeverage; runtime clamps to venue max
             # raw wire score preserved at v2 denominator (score/14); data{}.score carries the points
             "data": {
                 "score": c["score"],

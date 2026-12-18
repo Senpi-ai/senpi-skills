@@ -8,7 +8,7 @@
 schema_version: 1
 
 id: sailfish
-version: "1.2.1"
+version: "1.2.2"
 
 catalog:
   name: "Sailfish — Relative-Strength Rotator"
@@ -25,7 +25,6 @@ catalog:
   risk_level: moderate
   tier: advanced
   leverage_max: 5
-  leverage_ceiling: 5  # _MAX_LEVERAGE in main/scanners/scan.py holds every signal at 5x or less; a simulation variant above it is refused
   max_slots: 1
   assets: ["BTC", "ETH", "SOL", "HYPE"]
   tags: [btc, eth, sol, hype, multi-asset, momentum, relative-strength, rotation, single-position, let-winners-run]

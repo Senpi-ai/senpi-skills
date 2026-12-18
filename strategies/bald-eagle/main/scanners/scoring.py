@@ -17,6 +17,8 @@ Single-pass, unit-testable on plain candle lists + a normalized SM candidate dic
 module stays pure.
 """
 
+from decimal import ROUND_HALF_UP, Decimal
+
 
 # ── safe numeric coercion (v2 safe_float) ──
 
@@ -114,7 +116,8 @@ def volume_trend(candles, lookback=6):
 
 # ── conviction-scaled leverage (ported verbatim from v2 get_leverage_for_score) ──
 
-# Conviction-scaled leverage (XYZ macro caps lower than crypto agents)
+# Conviction-scaled leverage (XYZ macro caps lower than crypto agents). The scanner inputs
+# `leverageScale` (1 = these tiers as written) and `maxLeverage` (7 as shipped) move them.
 DEFAULT_LEVERAGE_TIERS = [
     {"min_score": 10, "leverage": 7},
     {"min_score": 8,  "leverage": 5},
@@ -124,16 +127,37 @@ MAX_LEVERAGE = 7
 MIN_LEVERAGE = 3
 
 
-def get_leverage_for_score(score, tiers=None, max_leverage=MAX_LEVERAGE):
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    s = _f((inputs or {}).get("leverageScale", 1), 1.0)
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs, default=MAX_LEVERAGE):
+    """The `maxLeverage` input: a whole number of at least 1x, else `default`."""
+    m = _f((inputs or {}).get("maxLeverage", default), default)
+    return int(m) if 1 <= m < float("inf") else default
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
+
+
+def get_leverage_for_score(score, tiers=None, max_leverage=MAX_LEVERAGE, lev_scale=1.0):
     """Conviction-scaled leverage. Higher score = higher leverage. Verbatim from v2:
       score >= 10 -> 7x ; score >= 8 -> 5x ; else -> DEFAULT_LEVERAGE (5x).
-    Each tier is clamped to MAX_LEVERAGE, exactly as v2."""
+    Each tier (and the default) is multiplied by `lev_scale` (rounded half-up, at least 1x) and
+    clamped to `max_leverage`; at the defaults (1, 7) that is exactly v2. MIN_LEVERAGE is not
+    applied here (v2 never applied it either)."""
     if tiers is None:
         tiers = DEFAULT_LEVERAGE_TIERS
     for tier in tiers:
         if score >= tier["min_score"]:
-            return min(tier["leverage"], max_leverage)
-    return DEFAULT_LEVERAGE
+            return scale_leverage(tier["leverage"], lev_scale, max_leverage)
+    return scale_leverage(DEFAULT_LEVERAGE, lev_scale, max_leverage)
 
 
 # ── candidate scoring (ported VERBATIM from v2 score_candidate) ──

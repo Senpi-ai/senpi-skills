@@ -280,7 +280,8 @@ def build_thesis(coin, candles_1h, candles_4h, benchmark_ret, sm, inputs):
 
 def clamp_leverage(desired, venue_max, lo=1, hi=5):
     """Clamp `desired` into [lo, hi] then to the instrument's venue max (if known
-    and positive). Returns an int >= lo. Mirrors the octopus/dire venue clamp."""
+    and positive). Returns an int >= lo. Mirrors the octopus/dire venue clamp.
+    scan.py passes hi = the `maxLeverage` input, whose default is this 5."""
     lev = int(desired)
     lev = max(lo, min(lev, hi))
     if venue_max:

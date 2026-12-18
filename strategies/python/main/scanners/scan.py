@@ -16,7 +16,8 @@ multi-day-hold agent (SKILL.md v2.0.0 / python-producer.py v2.0.1):
      verbatim v2 scoring table + LONG-bias bonus).
   4. Emit ONE signal for the single highest-scoring candidate clearing
      MIN_SCORE (8) — a marginPct sizing INTENT (PERCENT, conviction-tiered
-     25/30/40) plus a per-score leverage tier (3/5/7). v2 main() emitted only
+     25/30/40) plus a per-score leverage tier (3/5/7 as shipped; the
+     `leverageScale` and `maxLeverage` inputs move it). v2 main() emitted only
      `best`.
 
 Read-only + single-pass. NO daemon, NO push_signal, NO create_position — the
@@ -35,7 +36,8 @@ FIDELITY NOTES vs python-producer.py v2.0.1:
   - DROPPED v2 get_safe_leverage (strategy_get_asset_trading_limits read that
     clamped desired leverage to the per-asset HL max). The runtime clamps
     leverage to the venue max at execution, so the extra read is redundant in
-    Runtime 3.0; the score-tier leverage (3/5/7, MAX 7) is emitted directly.
+    Runtime 3.0; the score-tier leverage (3/5/7, capped at the `maxLeverage`
+    input, 7 as shipped) is emitted directly.
     FLAGGED — the emitted leverage may briefly exceed a thin coin's venue cap
     before the runtime clamps it; the cap was always <= the asset max anyway.
   - DROPPED v2 cfg.is_asset_cooled_down (12h per-asset cooldown via a local JSON
@@ -348,8 +350,10 @@ def scan(inputs, ctx):
         _persist({"ts": now, "emitted": False, "gate": "dedup", "best": best["coin"]})
         return []
 
-    # Conviction-scaled sizing — per-score leverage tier + margin PERCENT intent.
-    leverage = scoring.get_leverage_for_score(best["score"])
+    # Conviction-scaled sizing — per-score leverage tier (x leverageScale, capped at
+    # maxLeverage) + margin PERCENT intent.
+    leverage = scoring.get_leverage_for_score(best["score"], scoring.leverage_scale(inputs),
+                                              scoring.max_leverage(inputs))
     margin_pct = scoring.get_margin_pct(best["score"])
     # Defensive fraction->percent guard (per dire/koala): a value < 1.0 is a
     # pasted FRACTION (e.g. 0.25); scale ×100. v2 tiers already emit 25/30/40.
@@ -369,7 +373,7 @@ def scan(inputs, ctx):
         "asset": best["coin"],
         "direction": best["direction"],
         "marginPct": margin_pct,                 # SIZING INTENT — PERCENT (0,100]; runtime sizes USD
-        "leverage": leverage,                    # score-tiered 3/5/7 (MAX 7); runtime clamps to venue max
+        "leverage": leverage,                    # score-tiered (3/5/7 as shipped, cap maxLeverage); runtime clamps to venue max
         "data": {
             "score": best["score"],
             "leverage": leverage,

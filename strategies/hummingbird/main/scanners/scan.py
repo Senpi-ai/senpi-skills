@@ -39,7 +39,7 @@ def _sm_row_matches(row, token, target):
 
 _DEFAULT_TTL = 14400          # 240m — mirror the v2 per-asset cooldown (anti re-fire)
 _DEFAULT_LEVERAGE = 5         # v2: DEFAULT_LEVERAGE == MAX_LEVERAGE == 5 (NOT tiered)
-_MAX_LEVERAGE = 5             # v2 hardcoded cap — operator capital risk (SKILL.md RULE 5)
+_MAX_LEVERAGE = 5             # v2 cap (operator capital risk, SKILL.md RULE 5); the `maxLeverage` input's default
 
 
 def _asset_data(ctx, asset, intervals):
@@ -118,7 +118,10 @@ def scan(inputs, ctx):
     min_score = float(inputs.get("minScore", 5))
     min_traders = int(inputs.get("minTraderCount", _DEFAULT_MIN_TRADER_COUNT))   # 4h-board headcount floor
     margin_pct = float(inputs.get("marginPct", 25))   # PERCENT of withdrawable (0,100], not a fraction
-    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), _MAX_LEVERAGE)
+    # leverage clamp: the `maxLeverage` input; _MAX_LEVERAGE when it is missing, not a number or below 1.
+    max_leverage = scoring._f(inputs.get("maxLeverage", _MAX_LEVERAGE), _MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
+    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), max_leverage)
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_TTL))
     now = time.time()
 
@@ -173,7 +176,7 @@ def scan(inputs, ctx):
             "asset": asset,
             "direction": th["direction"],
             "marginPct": margin_pct,          # SIZING INTENT — runtime sizes the dollars
-            "leverage": leverage,             # flat 5x (v2 was NOT conviction-tiered); runtime applies it
+            "leverage": leverage,             # flat, <= maxLeverage (5x by default; v2 was NOT conviction-tiered); runtime applies it
             "data": {
                 "score": th["score"], "leverage": leverage, "direction": th["direction"],
                 "reasons": th["reasons"],
