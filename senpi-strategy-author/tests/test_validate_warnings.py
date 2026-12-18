@@ -104,6 +104,14 @@ def test_inline_preset_and_scanner_leverage_are_read(tmp_path):
     assert [x for x in vs.warnings(d) if "[stop]" in x]
 
 
+def test_a_cap_above_the_declared_leverage_does_not_tighten_the_stop(tmp_path):
+    # 10% ROE at the 4x each signal carries is 2.5% of price; only a variation raised to the 10x cap is 1%.
+    d = _package(tmp_path, leverage=4, exit_block="  dsl_preset:\n    max_loss_pct: 10\n    phase1:\n      enabled: false")
+    rt = d / "runtime.yaml"
+    rt.write_text(rt.read_text().replace("inputs: {}", "inputs:\n      leverage: 4\n      maxLeverage: 10"))
+    assert not [x for x in vs.warnings(d) if "[stop]" in x]
+
+
 def test_unknown_leverage_or_preset_is_silent(tmp_path):
     d = _package(tmp_path, leverage=10, exit_block="  dsl_preset: no_such_preset")
     assert not [x for x in vs.warnings(d) if "[stop]" in x]

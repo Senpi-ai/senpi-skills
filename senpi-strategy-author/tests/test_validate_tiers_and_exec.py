@@ -18,6 +18,16 @@ def test_row_shaped_tiers_read_the_leverage_column_not_the_score_or_margin():
     assert vs.max_leverage(grizzly) == 10                     # not 14
 
 
+def test_a_declared_leverage_is_read_under_its_cap_not_at_it():
+    # Each signal carries `leverage`, clamped by `maxLeverage`: the cap is how far a variation may raise it.
+    meerkat = {"strategy": {"default_leverage": 4},
+               "scanners": [{"type": "external_scanner", "inputs": {"leverage": 4, "maxLeverage": 10}}]}
+    assert vs.max_leverage(meerkat) == 4                      # not 10
+    assert vs.max_leverage({"scanners": [{"inputs": {"leverage": 12, "maxLeverage": 10}}]}) == 10
+    # A cap alone: the scanner's code works the leverage out (tiers, risk sizing), so the cap is what it reaches.
+    assert vs.max_leverage({"scanners": [{"inputs": {"leverageScale": 1, "maxLeverage": 7}}]}) == 7
+
+
 def test_map_shaped_tiers_are_all_leverages():
     starling = {"scanners": [{"type": "external_scanner", "inputs": {"leverageTiers": {"apex": 5, "good": 4, "base": 3}}}]}
     assert vs.max_leverage(starling) == 5

@@ -1639,7 +1639,10 @@ def r_ladder_notes(pkg: Path) -> list:
 def max_leverage(rt_doc):
     """The highest leverage the recipe can trade at, or None: `strategy.default_leverage`, the
     per-risk `leverage_multipliers`, and the scanner inputs' `leverage` / `maxLeverage` /
-    `leverageTiers` in whatever shape they take (scalar, per-risk map, tier list)."""
+    `leverageTiers` in whatever shape they take (scalar, per-risk map, tier list). A scanner that
+    declares `leverage` beside a cap (`maxLeverage`) sends that leverage held under the cap, so the
+    cap is not the leverage traded: it is how far a variation may raise it (meerkat: 4x, cap 10).
+    A cap alone (the scanner's code works the leverage out) is read as the leverage it reaches."""
     found = []
     strat = rt_doc.get("strategy") if isinstance(rt_doc, dict) else None
     if isinstance(strat, dict):
@@ -1647,8 +1650,9 @@ def max_leverage(rt_doc):
     for sc in (rt_doc.get("scanners") or []) if isinstance(rt_doc, dict) else []:
         inp = sc.get("inputs") if isinstance(sc, dict) else None
         if isinstance(inp, dict):
-            for k in ("leverage", "maxLeverage", "max_leverage", "leverageCap"):
-                found += _nums(inp.get(k))
+            declared = [v for v in _nums(inp.get("leverage")) if v > 0]
+            caps = [v for k in ("maxLeverage", "max_leverage", "leverageCap") for v in _nums(inp.get(k)) if v > 0]
+            found += [min(max(declared), min(caps))] if declared and caps else declared + caps
             found += tier_leverages(inp.get("leverageTiers"))
     found = [v for v in found if v > 0]
     return max(found) if found else None
