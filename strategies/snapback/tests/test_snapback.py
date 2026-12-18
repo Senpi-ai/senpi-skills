@@ -211,10 +211,43 @@ def test_leverage():
     assert scoring.leverage_for("vol", 2, 6, 0.004, 40) == 15
     assert scoring.leverage_for("vol", 2, 6, 0.001, 50) == 50          # the cap it is given ...
     cfg = scan._config(dict(INPUTS))
-    assert scan._cap(cfg, "xyz:EUR", {"live_max_lev": 50}) == 20       # ... is never above 20
+    assert scan._cap(cfg, "xyz:EUR", {"live_max_lev": 50}) == 20       # ... is never above maxLeverage (20)
     assert scan._cap(cfg, "VVV", {"live_max_lev": 3}) == 3             # and never above the market's own
     assert scoring.leverage_for("vol", 2, 6, 0.2, 40) == 1            # never under 1x
     assert scoring.leverage_for("vol", 2, 6, None, 40) is None
+
+
+def test_the_20x_ceiling_is_the_maxLeverage_input_so_a_variant_can_raise_it():
+    """1.0.2: the 20x ceiling in _cap was a constant, so a simulation variant above 20x was refused outright.
+    It is now the `maxLeverage` input (a number; maxLev stays the per-market map) with that 20 as its
+    default: shipped or unset, every signal is what it was, and each market's maximum still applies."""
+    assert INPUTS["maxLeverage"] == scan._MAX_LEVERAGE == 20
+    unset = {k: v for k, v in INPUTS.items() if k != "maxLeverage"}
+    for bad in (0, -5, "x", None):                                      # not a usable cap: the default
+        assert scan._config(dict(INPUTS, maxLeverage=bad))["lev_cap"] == 20
+    eur = {"live_max_lev": 50}                                          # xyz:EUR: 50x in maxLev and live
+    assert scan._cap(scan._config(unset), "xyz:EUR", eur) == 20
+    assert scan._cap(scan._config(dict(INPUTS, maxLeverage=30)), "xyz:EUR", eur) == 30
+    assert scan._cap(scan._config(dict(INPUTS, maxLeverage=30)), "SOL", {"live_max_lev": 20}) == 20   # SOL's own
+
+    def lev(**kw):
+        """The leverage of one tick's signals, on a desk that lists every market at 50x."""
+        mk = {u: _market() for u in UNI}
+        mk["SOL"] = _market(stretch=4.0)
+        ctx = _Ctx(mk)
+        desk = ctx.call_tool
+
+        def call_tool(name, args):
+            resp = desk(name, args)
+            if name == "market_get_asset_data":
+                resp["data"]["max_leverage"] = 50
+            return resp
+        ctx.senpi_mcp = mock.Mock(call_tool=call_tool)
+        return [s["leverage"] for s in _run(ctx, NOW_CLOSE + 90, _inputs(maxLev={u: 50 for u in UNI}, **kw))]
+
+    assert lev() == [2]
+    assert lev(leverage=25) == [20]                                     # the default ceiling holds it
+    assert lev(leverage=25, maxLeverage=25) == [25]                     # raised with the leverage
 
 
 # ── 4. the scanner ───────────────────────────────────────────────────────────────────────

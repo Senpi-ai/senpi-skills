@@ -43,6 +43,7 @@ scanners:
       marginPctBase: 20
       marginPctMax: 25
       leverageDefault: 5
+      maxLeverage: 5                     # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       maxSlots: 5
       minScore: 25
       recentSignalTtlSeconds: 300

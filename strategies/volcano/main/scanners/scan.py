@@ -14,7 +14,7 @@ so a tick that cannot read the strategy's positions sends nothing. A signal goes
 the `maxSignalAgeSeconds` window: once every read of the tick is done, one clock decides whether
 the window is still open and how long each signal has left, so every signal expires when the
 window ends. Leverage is `leverage`, capped at the market's maximum (`maxLev`, and the venue's own
-figure) and at 20, as a whole number.
+figure) and at `maxLeverage` (default 20), as a whole number.
 """
 import sys
 import time
@@ -29,7 +29,7 @@ _CANDLE_LIMIT = 180
 _TICK_S = 240                # runtime.yaml timeout_seconds for this scanner (a test pins it)
 _CALL_S = 60                 # the longest one read can take, its retry included
 _AFTER_S = 20                # the rest of the tick after the last read, with room to spare
-_MAX_LEVERAGE = 20
+_MAX_LEVERAGE = 20           # default of the `maxLeverage` input, the ceiling _leverage starts from
 _TAG = "[volcano.scan]"
 
 # Markets this process decided without a signal, for the bar in progress. The scaffold throws away
@@ -165,10 +165,11 @@ def _held(ctx):
     return held
 
 
-def _leverage(asset, lev_cfg, lev_map, venue_max):
-    """Whole-number leverage: `leverage` capped at the market's maximum and at 20, never below 1.
-    Also says whether a fractional setting was rounded down."""
-    caps = [float(_MAX_LEVERAGE)]
+def _leverage(asset, lev_cfg, lev_map, venue_max, max_lev=_MAX_LEVERAGE):
+    """Whole-number leverage: `leverage` capped at the market's maximum and at `max_lev` (the
+    `maxLeverage` input, default 20), never below 1. Also says whether a fractional setting was
+    rounded down."""
+    caps = [float(max_lev)]
     listed = scoring._f(lev_map.get(asset), 0.0) if isinstance(lev_map, dict) else 0.0
     if listed >= 1:
         caps.append(listed)
@@ -186,6 +187,11 @@ def scan(inputs, ctx):
     lev_map = inputs.get("maxLev") if isinstance(inputs.get("maxLev"), dict) else {}
     p = _params(inputs)
     lev_cfg = scoring._f(inputs.get("leverage"), 3.0)
+    # maxLeverage (a number; maxLev is the per-market map): the ceiling every signal's leverage is
+    # clamped to before the market maximums. An INPUT whose default is the old fixed 20 (also used
+    # when it is missing, not a number or below 1), so a simulation variant can raise it.
+    max_lev = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
     margin_pct = scoring._f(inputs.get("marginPct"), 6.67)
     if margin_pct <= 0:
         margin_pct = 6.67
@@ -271,7 +277,7 @@ def scan(inputs, ctx):
             pending.append(asset)
             continue
         done.add(asset)
-        lev, rounded = _leverage(asset, lev_cfg, lev_map, venue_max)
+        lev, rounded = _leverage(asset, lev_cfg, lev_map, venue_max, max_lev)
         if first is None:
             first = (asset, lev)
         if res["status"] != "ok":

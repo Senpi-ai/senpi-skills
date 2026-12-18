@@ -103,6 +103,25 @@ def test_the_floor_is_configurable(monkeypatch):
     assert [(s["asset"], s["direction"]) for s in out] == [("ETH", "SHORT")]
 
 
+def test_the_leverage_ceiling_is_the_maxLeverage_input_with_the_old_4_as_its_default(monkeypatch):
+    """Rides the standing-consensus emit above. The clamp was a fixed _MAX_LEVERAGE = 4; it is the
+    `maxLeverage` input now, defaulting to 4, so the shipped config opens exactly as before and a
+    simulation variant can raise both together."""
+    rt = yaml.safe_load(open(os.path.join(HERE, "..", "main", "runtime.yaml"), encoding="utf-8"))
+    shipped = next(s for s in rt["scanners"] if s.get("inputs", {}).get("deltaMin"))["inputs"]
+
+    def lev(**inputs):
+        out, _ = _run(monkeypatch, _FLAT, _prev(11), inputs={**shipped, **inputs})
+        assert out, inputs
+        return [s["leverage"] for s in out]
+
+    assert lev() == [3]
+    assert lev(leverageDefault=8, maxLeverage=None) == [4]      # no ceiling given: the old 4x
+    assert lev(leverageDefault=8) == [4]                        # shipped ceiling: still 4x
+    assert lev(leverageDefault=8, maxLeverage=8) == [8]         # raised together: 8x
+    assert lev(leverageDefault=2, maxLeverage=8) == [2]         # lowering the leverage lowers it
+
+
 def test_the_dedup_ttl_outlives_the_scan_interval():
     """Was 240s against a 300s scan — it expired before the next tick could consult it, so a
     sustained name would have re-signalled on EVERY tick once the standing path opened up.

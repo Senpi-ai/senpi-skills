@@ -26,7 +26,7 @@ description: >
   aggregates across whales into (asset, direction) candidates, scores by consensus
   (how many whales agree) + whale quality (the cohort row's ELITE/RELIABLE tcsLabel
   when useWhaleQuality), and mirrors the strongest 1-2 — sized by
-  Remora's own marginPct (default 15%), leverage clamped to [1,10]. Producer enters
+  Remora's own marginPct (default 15%), leverage clamped to [1, maxLeverage] (default 10). Producer enters
   only — the DSL owns exits: let-winners-run preset (wide ladder, first lock at +10%
   ROE, max_loss 18%) with a 120h hard_timeout staleness cap. Mirror scoring verbatim
   from the v2 Remora producer; smart-money cohort engine reused from WhaleHunter.
@@ -35,7 +35,7 @@ strategy:
   wallet: "${REMORA_WALLET}"
   slots: 2                                  # auto-cohort mode emits up to 2 strongest mirrors
   margin_pct: 15                            # baseline %; scan emits the marginPct intent per signal
-  default_leverage: 4                       # v2 DEFAULT_LEVERAGE; scan emits leverage (clamped [1,10])
+  default_leverage: 4                       # v2 DEFAULT_LEVERAGE; scan emits leverage (clamped [1, maxLeverage])
   trading_risk: moderate
   enabled: true
 
@@ -70,7 +70,8 @@ scanners:
       minScore: 4                            # v2 DEFAULT_MIN_SCORE — producer floor
       emitTopN: 2                            # emit the strongest 1-2 mirrors per tick (clamped 1..2)
       marginPct: 15                          # PERCENT of withdrawable (0,100]; v2 stored fraction 0.15 -> 15%
-      leverage: 4                            # v2 config.leverage default; clamped to [1,10] in scan.py
+      leverage: 4                            # v2 config.leverage default; clamped to [1, maxLeverage] in scan.py
+      maxLeverage: 10                        # clamps every signal's leverage (scoring.py's fallback MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240            # race-window dedup (re-fire suppression per coin)
     signal_data_schema:
       score: { type: number }

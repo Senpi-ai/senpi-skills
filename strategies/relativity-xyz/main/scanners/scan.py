@@ -165,6 +165,8 @@ def build_universe(rows, inputs, regime_asset):
     max_names = int(inputs.get("universeMaxNames", DEFAULT_UNIVERSE_MAX))
     vol_floor_pct = float(inputs.get("volFloorPctOfMedian", DEFAULT_VOL_FLOOR_PCT))
     min_vol_m = float(inputs.get("minVolumeUsdM", DEFAULT_MIN_VOLUME_USD_M))
+    # a row that does not state its venue cap is capped at the strategy's own maxLeverage
+    no_venue_cap = scoring.whole_input(inputs, "maxLeverage", DEFAULT_MAX_LEVERAGE)
 
     out = []
     for inst in rows or []:
@@ -191,7 +193,7 @@ def build_universe(rows, inputs, regime_asset):
         if prev <= 0 or mark <= 0:
             continue
         out.append({"name": str(name), "prev": prev, "mark": mark, "vol_m": vol_m,
-                    "max_leverage": int(inst.get("max_leverage", 10) or 10)})
+                    "max_leverage": int(inst.get("max_leverage", no_venue_cap) or no_venue_cap)})
 
     out.sort(key=lambda x: -x["vol_m"])
     out = out[:max_names]

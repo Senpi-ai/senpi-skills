@@ -25,7 +25,7 @@ strategy:
   wallet: "${LYNX_WALLET}"
   slots: 1                                # v2 single-best emit, one position
   margin_pct: 20                          # baseline %; scan emits per-signal marginPct
-  default_leverage: 3                     # fallback; scan emits 1-5x per signal (clamped to MAX_LEVERAGE 5)
+  default_leverage: 3                     # fallback; scan emits 1-5x per signal (clamped to scanner.inputs.maxLeverage, default 5)
   trading_risk: aggressive
   enabled: true
 
@@ -48,7 +48,8 @@ scanners:
       smTiltMinPct: 55                     # v2 smTiltMinPct (SM-alignment gate)
       minTraderCount: 10                   # 4h-board headcount floor — a side with fewer top traders never sets the lean
       marginPct: 20                        # PERCENT of withdrawable (0,100]; <=1.0 treated as a fraction (x100)
-      leverage: 3                          # v2 leverage; clamped to [1,5] in scan.py (MAX_LEVERAGE)
+      leverage: 3                          # v2 leverage; clamped to [1, maxLeverage] in scan.py
+      maxLeverage: 5                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
       # ── self-tuning audit (archetype #15) ──
       # auditUserId enables the audit. Empty -> audit skipped, floor stays at

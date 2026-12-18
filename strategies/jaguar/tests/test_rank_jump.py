@@ -14,12 +14,15 @@ import os
 import sys
 
 import pytest
+import yaml
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "main", "scanners"))
 import scoring  # noqa: E402
 import scan  # noqa: E402
 
 ZERO = "0x" + "0" * 40
+_RT = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), "..", "main", "runtime.yaml"), encoding="utf-8"))
+INPUTS = next(s for s in _RT["scanners"] if s["name"] == "jaguar_main_signals")["inputs"]
 
 
 def _row(token, share, **kw):
@@ -108,6 +111,39 @@ def test_scan_emits_across_two_ticks_from_the_real_envelope():
     assert len(out) == 1 and out[0]["asset"] == "ZEC" and out[0]["direction"] == "LONG"
     assert out[0]["leverage"] == 10 and out[0]["data"]["rankJump"] == 23 and out[0]["data"]["currentRank"] == 12
     assert ctx.state.rows[-1]["scan"]["markets"][0]["rank"] == 1                            # rank lives in the snapshot state
+
+
+def _emit(**over):
+    """The ZEC jump (score 14, the apex tier) through scan() at the shipped inputs plus `over`."""
+    ctx = _Ctx([_board(0.4), _board(8.0, **_JUMP)])
+    inputs = dict(INPUTS, **over)
+    assert scan.scan(inputs, ctx) == []
+    return scan.scan(inputs, ctx)
+
+
+def test_the_leverage_inputs_ship_as_a_no_op():
+    """leverageScale 1 and maxLeverage 10 give every tier exactly the leverage it is written with."""
+    assert (INPUTS["leverageScale"], INPUTS["maxLeverage"]) == (1, scoring.MAX_LEVERAGE)
+    for tiers in (INPUTS["leverageTiers"], scoring.DEFAULT_LEVERAGE_TIERS):
+        for score in range(-5, 30):
+            want = next((min(int(t[1]), 10) for t in tiers if score >= t[0]), scoring.DEFAULT_LEVERAGE)
+            assert scoring.get_sizing_for_score(score, tiers, 1, 10)[0] == want
+            assert scoring.get_sizing_for_score(score, tiers) == scoring.get_sizing_for_score(score, tiers, 1, 10)
+    assert [(o["leverage"], o["data"]["leverage"], o["marginPct"]) for o in _emit()] == [(10, 10, 50.0)]
+
+
+def test_leverage_scale_and_max_leverage_move_every_signal():
+    """A simulation variant sets scalars, never the tier list: leverageScale multiplies every tier
+    (rounded half-up, at least 1x) and maxLeverage caps the result. Margin and label never move."""
+    assert [(o["leverage"], o["data"]["leverage"]) for o in _emit(leverageScale=2, maxLeverage=20)] == [(20, 20)]
+    assert [o["leverage"] for o in _emit(leverageScale=0.5)] == [5]
+    assert [o["leverage"] for o in _emit(leverageScale=2)] == [10]                 # maxLeverage still caps
+    assert [o["leverage"] for o in _emit(maxLeverage=4)] == [4]
+    assert [(o["marginPct"], o["data"]["tier"]) for o in _emit(leverageScale=2, maxLeverage=20)] == [(50.0, "apex")]
+    assert scoring.get_sizing_for_score(9, [[10, 10], [9, 7]], 0.5, 10)[0] == 4     # 3.5 rounds up, never to even
+    assert scoring.get_sizing_for_score(9, [[10, 10], [9, 7]], 0.01, 10)[0] == 1    # never under 1x
+    for bad in ("abc", 0, -1, float("nan"), float("inf"), None):                   # unreadable -> the shipped value
+        assert [o["leverage"] for o in _emit(leverageScale=bad, maxLeverage=bad)] == [10]
 
 
 if __name__ == "__main__":

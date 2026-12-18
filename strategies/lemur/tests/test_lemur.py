@@ -143,7 +143,7 @@ def test_one_slot_at_forty_percent_and_three_x_and_the_catalog_agrees():
     assert rails["drawdown_reset_on_day_rollover"] is False
     assert SIGNALS["timeout_seconds"] < SIGNALS["interval_seconds"] == 900
     assert INPUTS["minScore"] == 5 and INPUTS["minTraderCount"] == 10
-    assert MANIFEST["version"] == "1.2.1"
+    assert MANIFEST["version"] == "1.2.2"
 
 
 def test_the_text_quotes_the_files_numbers_and_the_boards_real_role():
@@ -205,6 +205,22 @@ def test_leverage_is_the_min_of_config_instrument_cap_and_venue_cap():
     assert _tick(_MCP([_inst(IPOP, max_lev=2)], MAJORS))[0][0]["leverage"] == 2                   # the name's own cap
     assert _tick(_MCP([_inst(IPOP)], MAJORS), dict(INPUTS, leverage=10))[0][0]["leverage"] == 5   # the 5x venue cap
     assert scoring.leverage_for(3, 5) == 3 and scoring.leverage_for(10, 5) == 5
+
+
+def test_the_5x_ceiling_is_the_maxLeverage_input_so_a_variant_can_raise_it():
+    """1.2.2: the 5x ceiling was a constant, so a simulation variant above 5x was refused outright. It is
+    now the `maxLeverage` input with that 5 as its default: unset, every signal is what it was."""
+    assert INPUTS["maxLeverage"] == scoring.MAX_LEVERAGE == 5
+    unset = {k: v for k, v in INPUTS.items() if k != "maxLeverage"}
+    assert _tick(_MCP([_inst(IPOP)], MAJORS), unset)[0][0]["leverage"] == 3
+    assert _tick(_MCP([_inst(IPOP)], MAJORS), dict(unset, leverage=10))[0][0]["leverage"] == 5
+    # a name whose own cap is 10x (an IPOP here only because ipopMaxLeverageCap is raised to match)
+    wide = _MCP([_inst(IPOP, max_lev=10)], MAJORS)
+    raised = dict(INPUTS, ipopMaxLeverageCap=10, leverage=8)
+    assert _tick(wide, raised)[0][0]["leverage"] == 5                               # the default still holds it
+    assert _tick(wide, dict(raised, maxLeverage=8))[0][0]["leverage"] == 8          # raised with the leverage
+    assert _tick(wide, dict(raised, maxLeverage=8, leverage=2))[0][0]["leverage"] == 2
+    assert scoring.leverage_for(8, 10) == 5 and scoring.leverage_for(8, 10, 8) == 8
 
 
 def test_a_pasted_fraction_margin_becomes_a_percent_and_one_percent_stays_one():

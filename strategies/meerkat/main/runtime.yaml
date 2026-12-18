@@ -51,7 +51,8 @@ scanners:
       minScore: 4                           # v2 minScore — producer floor (fresh tier-2 clears)
       marginPct: 15                         # PERCENT of withdrawable (0,100]. v2 config marginPct=0.15 (FRACTION) ×100.
                                             # v2 runtime.yaml had margin_pct:20 — producer/config win per port rule.
-      leverage: 4                           # v2 leverage default; scan clamps to MAX_LEVERAGE=10
+      leverage: 4                           # v2 leverage default; scan clamps it to maxLeverage
+      maxLeverage: 10                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240           # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

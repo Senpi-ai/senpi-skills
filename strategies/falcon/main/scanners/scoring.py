@@ -15,7 +15,7 @@ caches (ctx.state); this module stays pure and unit-testable on plain dicts.
 # CONSTANTS — preserved verbatim from v2 falcon-producer.py v1.0.1
 # ═══════════════════════════════════════════════════════════════
 
-MAX_LEVERAGE = 10
+MAX_LEVERAGE = 10                  # default of the `maxLeverage` input (scan.py reads it; leverage_for clamps to it)
 DEFAULT_LEVERAGE = 4
 DEFAULT_MIN_SCORE = 5
 DEFAULT_SM_TILT_MIN = 55
@@ -185,7 +185,8 @@ def build_thesis(name, scan_info, candles, sm_dir, sm_tilt, inputs=None):
     }
 
 
-def leverage_for(config_leverage, max_leverage_cap):
+def leverage_for(config_leverage, max_leverage_cap, max_leverage=MAX_LEVERAGE):
     """Clamp config leverage to the instrument's post-conversion leverage cap and
-    the global MAX_LEVERAGE. Verbatim from v2 main()'s clamp."""
-    return min(int(config_leverage), int(max_leverage_cap), MAX_LEVERAGE)
+    the global cap: v2 main()'s clamp, its fixed MAX_LEVERAGE now the default of
+    `max_leverage` (scan.py passes the `maxLeverage` input)."""
+    return min(int(config_leverage), int(max_leverage_cap), int(max_leverage))

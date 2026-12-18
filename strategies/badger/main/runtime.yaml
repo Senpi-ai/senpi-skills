@@ -23,7 +23,7 @@ strategy:
   wallet: "${BADGER_WALLET}"
   slots: 1                                # v2 emitted a single best candidate / 1 slot
   margin_pct: 20                          # baseline %; scan emits a flat marginPct per signal (v2 config 0.20)
-  default_leverage: 5                     # fallback; scan emits 1-5x per signal (v2 MAX_LEVERAGE 5)
+  default_leverage: 5                     # fallback; scan emits up to scanner.inputs.maxLeverage (5) per signal
   trading_risk: moderate
   enabled: true
 
@@ -49,7 +49,8 @@ scanners:
       smStrongTiltPct: 70                  # v2 smStrongTiltPct
       minTraderCount: 10                   # 4h-board headcount floor: a lean whose leading side has fewer traders is refused
       marginPct: 20                        # PERCENT of withdrawable (0,100]; v2 config 0.20 -> 20%
-      leverage: 5                          # clamped to MAX_LEVERAGE 5 in scan.py
+      leverage: 5                          # clamped to maxLeverage in scan.py
+      maxLeverage: 5                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

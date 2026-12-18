@@ -2,7 +2,7 @@
 # Runtime 3.0 port of the v2 Egret (SKILL.md v1.0.0 / producer v1.0.1). Multi-asset
 # whitelist (BTC/ETH/SOL/HYPE). Two hard gates: SM concentration >= 70% AND price
 # NOT confirming the crowd (divergence). Fades the exhausted crowd; RSI exhaustion
-# adds conviction. FLAT margin (15%), leverage clamped <=5. TIGHT fader DSL (T0
+# adds conviction. FLAT margin (15%), leverage clamped to maxLeverage (5). TIGHT fader DSL (T0
 # +5% / lock 30 — bank the bounded snapback) + ENABLED time-cuts + MAKER-ONLY entry.
 # Faithful port of the v2 producer thesis — see scanners/scoring.py (math verbatim).
 name: egret-main
@@ -18,14 +18,14 @@ description: >
   This is a mean-reversion / unwind play, tuned OPPOSITE the momentum agents:
   TIGHT DSL ladder (first lock at +5% — bank the bounded snapback fast), MAKER-ONLY
   entry (a fade is non-urgent and fee-sensitive), time-cuts ENABLED (a fade resolves
-  quickly or the thesis failed). Flat 15% margin, leverage <=5. DSL owns all exits.
+  quickly or the thesis failed). Flat 15% margin, 4x leverage (clamped to maxLeverage, default 5x). DSL owns all exits.
   Faithful port of the v2 Egret v1.0.1 thesis (all scoring/thresholds verbatim).
 
 strategy:
   wallet: "${EGRET_WALLET}"
   slots: 1                                # v2 slots 1
   margin_pct: 15                          # flat baseline %; scan emits the same marginPct per signal
-  default_leverage: 4                     # fallback; scan emits 4x (clamped <=5) per signal
+  default_leverage: 4                     # fallback; scan emits 4x (clamped to scanner.inputs.maxLeverage) per signal
   trading_risk: moderate                  # v2 trading_risk "balanced" -> moderate (canonical)
   enabled: true
 
@@ -50,7 +50,8 @@ scanners:
       confirmMaxPct: 0.5                   # v2 DEFAULT_CONFIRM_MAX_PCT — divergence threshold (GATE 2)
       divergenceLookbackHours: 4           # v2 DEFAULT_DIVERGENCE_LOOKBACK — 1h bars
       marginPct: 15                        # PERCENT of withdrawable (0,100]; flat (NOT tiered)
-      leverage: 4                          # clamped to <=5 in scan.py (MAX_LEVERAGE)
+      leverage: 4                          # clamped to maxLeverage in scan.py
+      maxLeverage: 5                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

@@ -18,7 +18,7 @@ description: >
 strategy:
   wallet: "${RACCOON_WALLET}"
   slots: 3                                 # SKILL.md slots 3
-  default_leverage: 3                       # fallback; scan emits 3x (5x cap; auto-clamped to venue max)
+  default_leverage: 3                       # fallback; scan emits 3x (maxLeverage cap; auto-clamped to venue max)
   trading_risk: moderate
   enabled: true
 
@@ -43,7 +43,8 @@ scanners:
       smStrongTiltPct: 70                   # SM strongly-tilted scoring bonus
       minTraderCount: 10                    # refuse the lean when the side the long/short ratio picks has fewer 4h leaders than this — the ratio itself is never altered
       marginPct: 15                         # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable
-      leverage: 3                           # v2 DEFAULT_LEVERAGE (clamped to 5 in scan)
+      leverage: 3                           # v2 DEFAULT_LEVERAGE (clamped to maxLeverage in scan)
+      maxLeverage: 5                        # clamps every signal's leverage (scoring.py's fallback MAX_LEVERAGE); a simulation variant raises it with the leverage. Not minMaxLeverage, which only picks the universe
       recentSignalTtlSeconds: 240           # v2 RECENT_SIGNAL_TTL_SEC race-window dedup
     signal_data_schema:
       score: { type: number }

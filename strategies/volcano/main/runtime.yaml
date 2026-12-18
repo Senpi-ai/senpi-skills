@@ -57,7 +57,7 @@ scanners:
     inputs:
       # The 61 markets with at least $10M of 24h volume on 4 Dec 2026 (main + xyz), exact names from
       # market_list_instruments. maxLev is each one's venue maximum the same day; leverage is capped by
-      # it (and by the venue's live figure, and by 20), so VVV (3x max) never exceeds 3x.
+      # it (and by the venue's live figure, and by maxLeverage), so VVV (3x max) never exceeds 3x.
       universe: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA", "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP", "xyz:SKHY", "xyz:KORU", "xyz:SPCX", "xyz:GOOGL", "xyz:BRENTOIL", "xyz:NBIS", "xyz:SMSN", "xyz:CL", "xyz:MSTR", "XMR", "xyz:CRCL", "xyz:AAPL", "xyz:EWY", "xyz:META", "xyz:KIOXIA", "xyz:TSLA", "xyz:SNXX", "xyz:NET", "xyz:AMZN", "TRUMP", "xyz:MINIMAX", "xyz:NATGAS", "LIT", "xyz:INTC", "xyz:CXMT", "xyz:AMD", "PUMP", "BNB", "xyz:CRWV", "xyz:SOXS", "DOGE", "xyz:ORCL", "xyz:UNITREE", "ENA", "xyz:MSFT", "UNI", "xyz:ZHIPU", "ALGO", "xyz:CBRS", "VVV", "ADA", "xyz:IREN"]
       maxLev: {"BTC": 40, "ETH": 25, "ZEC": 10, "HYPE": 10, "xyz:XYZ100": 30, "xyz:ANT": 10, "xyz:SP500": 50, "xyz:SKHX": 10, "SOL": 20, "xyz:NVDA": 10, "xyz:SOXL": 10, "xyz:SNDK": 10, "xyz:SILVER": 25, "xyz:MU": 10, "NEAR": 10, "xyz:GOLD": 25, "xyz:DRAM": 20, "STRK": 5, "XRP": 20, "xyz:SKHY": 10, "xyz:KORU": 10, "xyz:SPCX": 20, "xyz:GOOGL": 20, "xyz:BRENTOIL": 20, "xyz:NBIS": 10, "xyz:SMSN": 10, "xyz:CL": 20, "xyz:MSTR": 10, "XMR": 5, "xyz:CRCL": 10, "xyz:AAPL": 20, "xyz:EWY": 20, "xyz:META": 20, "xyz:KIOXIA": 10, "xyz:TSLA": 20, "xyz:SNXX": 10, "xyz:NET": 10, "xyz:AMZN": 20, "TRUMP": 10, "xyz:MINIMAX": 10, "xyz:NATGAS": 10, "LIT": 5, "xyz:INTC": 10, "xyz:CXMT": 10, "xyz:AMD": 10, "PUMP": 10, "BNB": 10, "xyz:CRWV": 10, "xyz:SOXS": 10, "DOGE": 10, "xyz:ORCL": 10, "xyz:UNITREE": 10, "ENA": 10, "xyz:MSFT": 20, "UNI": 10, "xyz:ZHIPU": 10, "ALGO": 5, "xyz:CBRS": 10, "VVV": 3, "ADA": 10, "xyz:IREN": 10}
       bbBars: 20                           # Bollinger window (closes)
@@ -69,6 +69,7 @@ scanners:
       squeezeValidBars: 3                  # a breakout counts on a squeeze bar or the 3 after the last one
       rangeBars4h: 6                       # the breakout range: the 6 bars (24h) before the decision bar
       leverage: 3                          # whole number; capped per market at maxLev
+      maxLeverage: 20                      # clamps every signal's leverage before maxLev (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       marginPct: 6.67                      # PERCENT of withdrawable; 6.67 x 15% ROE stop = 1% at risk
       maxSameSide: 3                       # no more signals on a side already holding 3 (0 = off)
       maxSignalAgeSeconds: 900             # a bar not decided within 15 minutes of its close is skipped

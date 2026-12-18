@@ -27,8 +27,10 @@ No daemon, no push_signal, no create_position. The DSL owns ALL exits.
   - This was never dollar-cost averaging: one position per asset, re-bought on
     the schedule after that position has exited. The card now says so.
   - marginPct pasted as a fraction (0.25 for 25%) is converted to a percent.
-  - Leverage is capped at 2x (the catalog cap). The scanner reads no instrument
-    list, so there is no per-name venue clamp: 2x is under every venue cap.
+  - Leverage is capped by the `maxLeverage` input, default 2x (_MAX_LEVERAGE); the
+    catalog's leverage_max 2 is the design leverage, not the cap. The scanner reads
+    no instrument list, so there is no per-name venue clamp: the default 2x is under
+    every venue cap.
 
 STATE (ctx.state, one record per tick, bounded by state_history_max_count):
   dca_history {ASSET: last BUY epoch}, exits {ASSET: last observed EXIT epoch},
@@ -54,7 +56,7 @@ _DEFAULT_ASSETS = ["BTC", "ETH", "SOL"]      # v2 DEFAULT_ASSETS
 _DEFAULT_INTERVAL_HOURS = 24.0               # v2 DEFAULT_INTERVAL_HOURS
 _DEFAULT_MARGIN_PCT = 25.0                    # PERCENT; 3 slots x 25% = 75% of the wallet
 _DEFAULT_LEVERAGE = 2                         # v2 DEFAULT_LEVERAGE
-_MAX_LEVERAGE = 2                             # the catalog cap (leverage_max 2) — under every venue cap
+_MAX_LEVERAGE = 2                             # the default of the `maxLeverage` input (the clamp) — under every venue cap
 _DEFAULT_RECENT_TTL = 240                     # v2 RECENT_SIGNAL_TTL_SEC — race-window dedup
 _DIRECTION = "LONG"                           # v2 DEFAULT_DIRECTION — a buyer, never a seller
 _PRODUCER_FIXED_SCORE = 5                     # v2 data.score (producer-fixed; Tortoise has no scoring)
@@ -170,7 +172,11 @@ def scan(inputs, ctx):
         print(f"[tortoise.scan] marginPct={margin_pct} looks like a fraction; "
               f"converting to PERCENT ({margin_pct * 100})", file=sys.stderr)
         margin_pct = margin_pct * 100.0
-    leverage = max(1, min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), _MAX_LEVERAGE))   # package cap 2x
+    # cap = the `maxLeverage` input, default _MAX_LEVERAGE (missing, not a number or below 1
+    # -> the default), so a simulation variant can raise it along with `leverage`.
+    max_lev = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
+    leverage = max(1, min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), max_lev))   # default cap 2x
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     history, exits, prev_held, signaled = _load_state(ctx)
@@ -246,7 +252,7 @@ def scan(inputs, ctx):
         "asset": chosen,
         "direction": _DIRECTION,
         "marginPct": margin_pct,              # PERCENT in (0,100] — runtime sizes the dollars
-        "leverage": leverage,                 # 1..2; runtime applies it
+        "leverage": leverage,                 # 1..maxLeverage (default 2); runtime applies it
         "data": {
             "score": _PRODUCER_FIXED_SCORE,   # v2 producer-fixed 5 (Tortoise has no scoring)
             "leverage": leverage,

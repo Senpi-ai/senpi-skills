@@ -35,6 +35,17 @@ import scoring
 
 _DEFAULT_POST_CLOSE_SECONDS = 600   # v2 POST_CLOSE_COOLDOWN_MINUTES: 10
 _DEFAULT_RECENT_TTL = 60            # don't re-emit a coin within one tick window
+_DEFAULT_LEVERAGE = 5               # v2 had no per-signal tiers; default of the `leverage` input
+
+
+def _leverage(inputs):
+    """The flat leverage every signal carries: the `leverage` input as a whole number of at least
+    1x. Missing, not a number, or below 1 -> 5x, the v2 value."""
+    try:
+        lev = float(inputs.get("leverage", _DEFAULT_LEVERAGE))
+    except (TypeError, ValueError):
+        return _DEFAULT_LEVERAGE
+    return int(lev) if 1 <= lev < float("inf") else _DEFAULT_LEVERAGE   # NaN fails both bounds
 
 
 # ── guarded MCP reads ──────────────────────────────────────────
@@ -172,6 +183,7 @@ def scan(inputs, ctx):
     margin_pct = float(inputs.get("marginPct", 25))   # PERCENT of withdrawable (0,100], not a fraction
     post_close_seconds = float(inputs.get("postCloseCooldownSeconds", _DEFAULT_POST_CLOSE_SECONDS))
     recent_ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
+    leverage = _leverage(inputs)
 
     # 1) READ + SCORE every market row (verbatim v2 thesis)
     markets = _get_markets(ctx, int(inputs.get("minTraderCount", 10)))
@@ -237,7 +249,7 @@ def scan(inputs, ctx):
             "asset": asset,
             "direction": c["direction"],
             "marginPct": margin_pct,           # SIZING INTENT (PERCENT) — runtime sizes the dollars
-            "leverage": 5,                     # v2 had no per-signal tiers; moderate default (also strategy.default_leverage)
+            "leverage": leverage,              # flat, the `leverage` input (5x as shipped, = strategy.default_leverage)
             "data": {
                 "score": c["score"],
                 "isXyz": c["is_xyz"],

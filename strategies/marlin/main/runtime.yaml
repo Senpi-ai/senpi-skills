@@ -17,7 +17,7 @@ description: >
   >= smTiltMinPct (default 55%). Composite score (max ~9) with strong-imbalance,
   5m-momentum, strong-SM, and volume-rising bonuses; floor minScore 5. Emits the
   single highest-scoring candidate per tick. Fixed margin 15% of withdrawable,
-  leverage 4x (clamped to 5x max). DSL is the ONLY exit — wide ratchet ladder
+  leverage 4x (maxLeverage cap, default 5x). DSL is the ONLY exit — wide ratchet ladder
   (first lock at +10% ROE) + a 24h hard_timeout (the short-horizon outer bound).
   Faithful port of the v2 Marlin v1.0.0 thesis (all scoring/thresholds verbatim).
 
@@ -25,7 +25,7 @@ strategy:
   wallet: "${MARLIN_WALLET}"
   slots: 1                                # v2 emitted exactly one signal (best)
   margin_pct: 15                          # baseline %; scan emits the fixed marginPct per signal
-  default_leverage: 4                     # fallback; scan emits 4x (clamped to 5x max) per signal
+  default_leverage: 4                     # fallback; scan emits 4x per signal (clamped to scanner.inputs.maxLeverage, default 5)
   trading_risk: moderate
   enabled: true
 
@@ -51,7 +51,8 @@ scanners:
       smTiltMinPct: 55                     # v2 smTiltMinPct — 4h-leader tilt floor
       minTraderCount: 10                   # 4h-board headcount floor — a side with fewer top traders never sets the lean
       marginPct: 15                        # PERCENT of withdrawable (v2 0.15 fraction -> 15 percent)
-      leverage: 4                          # clamped to [1,5] in scan.py (MAX_LEVERAGE=5)
+      leverage: 4                          # clamped to [1, maxLeverage] in scan.py
+      maxLeverage: 5                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

@@ -86,7 +86,7 @@ _DEFAULT_MIN_LEADER_MOVE = 2.0       # leader must move at least this % to matte
 _DEFAULT_MIN_SCORE = 4               # v2 DEFAULT_MIN_SCORE
 _DEFAULT_MARGIN_PCT = 15.0           # PERCENT of withdrawable (v2 fraction 0.15 -> 15%)
 _DEFAULT_LEVERAGE = 4                # v2 DEFAULT_LEVERAGE
-_MAX_LEVERAGE = 10                   # v2 MAX_LEVERAGE (hardcoded cap)
+_MAX_LEVERAGE = 10                   # v2 MAX_LEVERAGE; the default of the `maxLeverage` input (the clamp)
 _DEFAULT_RECENT_TTL = 240            # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
 
 
@@ -298,8 +298,12 @@ def scan(inputs, ctx):
               f"converting to PERCENT ({margin_pct * 100})", file=sys.stderr)
         margin_pct = margin_pct * 100.0
 
-    # leverage clamp: min(default, MAX_LEVERAGE) — verbatim from v2 main()
-    leverage = min(lev_default, _MAX_LEVERAGE)
+    # leverage clamp: min(default, cap) — v2 main()'s min(default, MAX_LEVERAGE), where the cap is
+    # the `maxLeverage` input, default _MAX_LEVERAGE (missing, not a number or below 1 -> the
+    # default), so a simulation variant can raise it along with `leverage`.
+    max_lev = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
+    leverage = min(lev_default, max_lev)
 
     account_value, positions = _get_account(ctx)
     if account_value <= 0:
@@ -374,7 +378,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # 1..10; runtime applies it
+            "leverage": leverage,             # 1..maxLeverage (default 10); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

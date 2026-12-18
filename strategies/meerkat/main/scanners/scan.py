@@ -38,7 +38,8 @@ FIDELITY NOTES vs the v2 producer (meerkat-producer.py v1.0.1):
     returned dict). v2 never called any mutation tool (close/cancel) — DSL owns
     exits — so there is NO order-lifecycle behaviour to drop.
   - leverage: v2 clamped `min(config.leverage, MAX_LEVERAGE=10)` (default 4).
-    Preserved verbatim (no MIN clamp in v2).
+    Preserved (no MIN clamp in v2); the cap is the `maxLeverage` input, default 10
+    (_MAX_LEVERAGE), so a variant can raise it.
 """
 
 import sys
@@ -72,7 +73,7 @@ _DEFAULT_SM_STRONG = 70             # v2 DEFAULT_SM_STRONG
 _DEFAULT_MIN_SCORE = 4              # v2 DEFAULT_MIN_SCORE (producer floor)
 _DEFAULT_MARGIN_PCT = 15.0         # v2 config marginPct 0.15 (FRACTION) ×100 -> 15 PERCENT
 _DEFAULT_LEVERAGE = 4              # v2 DEFAULT_LEVERAGE
-_MAX_LEVERAGE = 10                # v2 MAX_LEVERAGE (hardcoded clamp)
+_MAX_LEVERAGE = 10                # v2 MAX_LEVERAGE; the default of the `maxLeverage` input (the clamp)
 _DEFAULT_RECENT_TTL = 240        # v2 RECENT_SIGNAL_TTL_SEC — race-window dedup
 
 
@@ -262,7 +263,11 @@ def scan(inputs, ctx):
     min_score = int(inputs.get("minScore", _DEFAULT_MIN_SCORE))
     min_traders = int(inputs.get("minTraderCount", 10))   # 4h-board headcount floor
     margin_pct = _resolve_margin_pct(inputs.get("marginPct", _DEFAULT_MARGIN_PCT))  # PERCENT (0,100]
-    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), _MAX_LEVERAGE)
+    # cap = the `maxLeverage` input, default _MAX_LEVERAGE (missing, not a number or below 1
+    # -> the default), so a simulation variant can raise it along with `leverage`.
+    max_lev = scoring.safe_float(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
+    leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), max_lev)
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     # event-classification config consumed by scoring.build_thesis
@@ -338,7 +343,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # 1..10; runtime applies + clamps to venue max
+            "leverage": leverage,             # 1..maxLeverage (default 10); runtime applies + clamps to venue max
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

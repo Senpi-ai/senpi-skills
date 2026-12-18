@@ -16,7 +16,7 @@ description: >
 strategy:
   wallet: "${JAGUAR_WALLET}"
   slots: 2                                  # v2 RULE 3: max 2 concurrent positions
-  default_leverage: 10                      # fallback; scan emits a FLAT 10x (venue-clamped in scan.py)
+  default_leverage: 10                      # fallback; scan emits a FLAT 10x (leverageScale / maxLeverage move it; the runtime clamps to the venue max)
   trading_risk: aggressive
   enabled: true
 
@@ -63,6 +63,8 @@ scanners:
       # Was [[10, 10], [9, 7]].
       leverageTiers: [[10, 10, 50.0], [9, 10, 35.0]]     # leverage FLAT 10x; conviction is the
                                                          # third element: 50% apex, 35% conviction
+      leverageScale: 1                      # multiplies every tier's leverage, rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 10                       # caps the scaled leverage; default 10 = the v2 apex cap
       scanHistoryLen: 60                    # how many prior snapshots to compare velocity across
       minTraderCount: 10                    # skip a board side thinner than this many traders at the read — a thin side never enters the rank order
     signal_data_schema:

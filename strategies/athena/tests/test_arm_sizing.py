@@ -90,13 +90,15 @@ def test_leverage_is_raised_in_both_places(arm):
 
 
 @pytest.mark.parametrize("arm", sorted(SHAPE))
-def test_leverage_is_at_the_scanners_hard_ceiling_not_above_it(arm):
-    """Both scanners clamp with `min(_MAX_LEVERAGE, requested)`, so a config above the ceiling is
-    SILENTLY reduced and every card then overstates the leverage. aegis caps at 5, phalanx at 4."""
+def test_leverage_is_at_the_scanners_ceiling_not_above_it(arm):
+    """Both scanners clamp with `min(maxLeverage, requested)`, so a config above the ceiling is
+    SILENTLY reduced and every card then overstates the leverage. The ceiling is the `maxLeverage`
+    input, falling back to the scanner's `_MAX_LEVERAGE`: aegis caps at 5, phalanx at 4."""
     lev = SHAPE[arm][0]
     src = open(os.path.join(PKG, arm, "scanners", "scan.py"), encoding="utf-8").read()
-    ceiling = next(int(l.split("=")[1].split("#")[0].strip())
-                   for l in src.splitlines() if l.startswith("_MAX_LEVERAGE"))
+    fallback = next(int(l.split("=")[1].split("#")[0].strip())
+                    for l in src.splitlines() if l.startswith("_MAX_LEVERAGE"))
+    ceiling = _inputs(_rt(arm)).get("maxLeverage", fallback)
     assert lev <= ceiling, (
         f"{arm}: configured {lev}x but the scanner clamps at {ceiling}x — the orders would go out "
         f"at {ceiling}x while the manifest claims {lev}x")

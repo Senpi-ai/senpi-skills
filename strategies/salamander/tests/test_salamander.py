@@ -140,7 +140,7 @@ def test_sizing_leverage_rails_cadence_and_version():
     assert rails["max_entries_per_day"] > RUNTIME["strategy"]["slots"]
     assert rails["drawdown_reset_on_day_rollover"] is False
     assert SIGNALS["timeout_seconds"] < SIGNALS["interval_seconds"]
-    assert MANIFEST["version"] == "1.3.1"
+    assert MANIFEST["version"] == "1.3.2"
 
 
 def test_the_card_and_the_runtime_quote_the_shipped_stop():
@@ -207,6 +207,25 @@ def test_a_tick_emits_the_best_dip_at_forty_percent_and_five_x():
     assert {k for k, v in schema.items() if v.get("required", True)} <= set(sig["data"])
     rec = ctx.state.last()
     assert rec["result"]["gate"] == "emit" and rec["signaled"]["ETH"] > 0
+
+
+def test_the_leverage_cap_is_the_max_leverage_input_and_a_variant_can_raise_it():
+    """1.3.2: the clamp is the `maxLeverage` input, default 5 (scan._MAX_LEVERAGE), so a simulation
+    variant can test more leverage. As shipped, or with the key absent, every signal is still 5x."""
+    assert INPUTS["maxLeverage"] == scan._MAX_LEVERAGE == 5
+
+    def lev(inputs):
+        out = scan.scan(inputs, _Ctx(_MCP()))
+        assert len(out) == 1
+        return out[0]["leverage"], out[0]["data"]["leverage"]
+
+    bare = {k: v for k, v in INPUTS.items() if k != "maxLeverage"}
+    assert lev(dict(INPUTS)) == lev(bare) == (5, 5)                       # the default is unchanged
+    assert lev(dict(bare, leverage=8)) == (5, 5)                          # no key: still capped at 5
+    assert lev(dict(INPUTS, leverage=8, maxLeverage=8)) == (8, 8)         # the variant trades 8x
+    for junk in ("eight", None, 0, -3):                                   # not a number / below 1 -> 5
+        assert lev(dict(INPUTS, leverage=8, maxLeverage=junk)) == (5, 5), junk
+    assert lev(dict(INPUTS, leverage=3)) == (3, 3)                        # a lower leverage still lowers it
 
 
 def test_the_board_is_read_once_a_tick_not_once_per_coin():

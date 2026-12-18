@@ -20,7 +20,7 @@ Per tick it:
      bonus; score via the pure `scoring.build_thesis`.
   5. Emit ONE signal for the single highest-scoring candidate clearing minScore
      — a marginPct sizing INTENT plus a leverage clamped to the post-conversion
-     cap and MAX_LEVERAGE.
+     cap and the `maxLeverage` input (default MAX_LEVERAGE = 10).
 
 Read-only + single-pass. NO daemon, NO push_signal, NO create_position — the
 runtime sizes the dollars, owns the cooldowns/risk gates/slots, and trails the
@@ -45,7 +45,8 @@ FIDELITY NOTES vs the v2 producer (falcon-producer.py v1.0.1):
   - v2 margin was a FRACTION (0.15) * account_value -> marginUsd. This port emits
     the PERCENT (15) as `marginPct`; the runtime sizes (marginPct/100)*
     withdrawable. Defensive <1.0 fraction->percent guard applied (koala/dire
-    pattern). Leverage clamp min(config, post-conversion cap, 10) is verbatim.
+    pattern). Leverage clamp min(config, post-conversion cap, 10) is verbatim, with
+    the 10 now the default of the `maxLeverage` input so a variant can raise it.
   - DROPPED (read-only scan() cannot mutate): nothing — v2 Falcon had NO
     order-lifecycle management (no cancel_order / resting-order purge). The
     producer NEVER closed positions; the DSL owns exits, ported verbatim.
@@ -276,6 +277,12 @@ def scan(inputs, ctx):
     now = time.time()
     min_score = int(inputs.get("minScore", scoring.DEFAULT_MIN_SCORE))
     config_leverage = int(inputs.get("leverage", scoring.DEFAULT_LEVERAGE))
+    # maxLeverage: the global ceiling every signal's leverage is clamped to (with the
+    # post-conversion cap). An INPUT whose default is v2's fixed MAX_LEVERAGE = 10 (also
+    # used when it is missing, not a number or below 1), so a simulation variant can
+    # raise it together with the leverage. Not ipopMaxLeverageCap, which picks IPOPs.
+    max_lev = scoring._f(inputs.get("maxLeverage"), default=scoring.MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else scoring.MAX_LEVERAGE
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_TTL))
 
     # marginPct is a PERCENT in (0,100]. FLAGGED: defensively convert a value
@@ -379,7 +386,7 @@ def scan(inputs, ctx):
     best = candidates[0]
     bu = best["coin"].upper()
 
-    leverage = scoring.leverage_for(config_leverage, best.get("max_leverage_cap", scoring.MAX_LEVERAGE))
+    leverage = scoring.leverage_for(config_leverage, best.get("max_leverage_cap", max_lev), max_lev)
     signaled[bu] = now
 
     result = {"ts": now, "emitted": True, "gate": "pass", "coin": best["coin"],
@@ -397,7 +404,7 @@ def scan(inputs, ctx):
         "asset": best["coin"],
         "direction": best["direction"],
         "marginPct": margin_pct,                 # SIZING INTENT — PERCENT (0,100]; runtime sizes USD
-        "leverage": leverage,                    # clamped to post-conversion cap + 10x; runtime clamps to venue max
+        "leverage": leverage,                    # clamped to post-conversion cap + maxLeverage; runtime clamps to venue max
         "data": {
             "score": best["score"],
             "leverage": leverage,

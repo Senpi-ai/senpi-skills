@@ -17,7 +17,7 @@ description: >
   SHORT on a break below the 7-day low with SM net short. The breakout and the
   SM-direction agreement are HARD GATES; 4h-trend alignment and a volume-spike
   confirm are score contributors (5 components, max ~9, floor 5). Flat sizing:
-  20% margin, 5x leverage (clamped to 5x max). Asymmetric DSL — tight Phase 1
+  20% margin, 5x leverage (clamped to maxLeverage, default 5x). Asymmetric DSL — tight Phase 1
   (max_loss 8%) cuts failed breakouts fast, while a wide Phase 2 ratchet (first
   lock at +10% ROE) lets a real breakout run; hard_timeout 24h kills a breakout
   that never works. Onboarding-grade. Faithful port of the v2 Hawk v1.0.0 thesis
@@ -27,7 +27,7 @@ strategy:
   wallet: "${HAWK_WALLET}"
   slots: 1                                 # v2 strategy.slots 1
   margin_pct: 20                           # baseline %; scan emits the flat marginPct per signal
-  default_leverage: 5                      # fallback; scan emits 5x per signal (clamped to MAX 5)
+  default_leverage: 5                      # fallback; scan emits 5x per signal (clamped to scanner.inputs.maxLeverage)
   trading_risk: moderate
   enabled: true
 
@@ -47,7 +47,8 @@ scanners:
       universe: ["BTC", "ETH", "SOL"]       # v1 DEFAULT_UNIVERSE (validated live on HL main DEX 2026-06-29)
       minScore: 5                           # v1 DEFAULT_MIN_SCORE / config.minScore
       marginPct: 20                         # PERCENT of withdrawable (0,100]; flat (no conviction tiers)
-      leverage: 5                           # clamped to MAX_LEVERAGE 5 in scan.py
+      leverage: 5                           # clamped to maxLeverage in scan.py
+      maxLeverage: 5                        # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       smTiltMinPct: 55                      # v1 DEFAULT_SM_TILT_MIN — SM-agreement gate
       smStrongTiltPct: 70                   # v1 DEFAULT_SM_STRONG — +1 "strongly tilted" component
       minTraderCount: 10                    # 4h-board headcount floor: a lean whose leading side has fewer traders is refused

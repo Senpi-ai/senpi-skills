@@ -14,7 +14,7 @@ description: >
   triple-timeframe stack is a visual rule a beginner can sanity-check on any
   chart. Score = 3 (full stack) + bonuses for wider 4h spread (>=1%), wider 1h
   spread (>=0.5%), and an aligned 4h leader lean (>=55%, +1 strong >=70%); floor
-  minScore 4. Single best emit/tick, 20% margin, 3x (cap 5x). DSL is the ONLY
+  minScore 4. Single best emit/tick, 20% margin, 3x (maxLeverage cap, default 5x). DSL is the ONLY
   exit (balanced preset: max_loss 12%, 72h hard_timeout, weak_peak_cut at 6h/3%,
   laddered phase-2 lock). Faithful port of the v2 Sheep v1.0.0 thesis. ONBOARDING.
 
@@ -22,7 +22,7 @@ strategy:
   wallet: "${SHEEP_WALLET}"
   slots: 1                                 # v2 strategy.slots 1
   margin_pct: 20                           # baseline %; scan emits the per-signal marginPct
-  default_leverage: 3                      # fallback; scan emits 3x (cap 5x) per signal
+  default_leverage: 3                      # fallback; scan emits 3x per signal (clamped to scanner.inputs.maxLeverage, default 5)
   trading_risk: conservative
   enabled: true
 
@@ -48,7 +48,8 @@ scanners:
       minTraderCount: 10                   # 4h-board headcount floor — a side with fewer top traders never sets the lean
       minScore: 4                          # v2 minScore / DEFAULT_MIN_SCORE (floor)
       marginPct: 20                        # PERCENT of withdrawable (0,100]; v2 fraction 0.20 -> 20
-      leverage: 3                          # clamped to [1,5] in scan.py (MAX_LEVERAGE=5)
+      leverage: 3                          # clamped to maxLeverage in scan.py
+      maxLeverage: 5                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

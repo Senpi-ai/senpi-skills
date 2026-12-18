@@ -63,7 +63,7 @@ _DEFAULT_WHITELIST = ["BTC", "ETH", "SOL", "HYPE"]
 _DEFAULT_MIN_SCORE = 4            # v2 DEFAULT_MIN_SCORE / config minScore
 _DEFAULT_MARGIN_PCT = 20.0       # PERCENT (v2 fraction 0.20 -> 20)
 _DEFAULT_LEVERAGE = 3            # v2 DEFAULT_LEVERAGE / config leverage
-_MAX_LEVERAGE = 5               # v2 MAX_LEVERAGE (hardcoded cap)
+_MAX_LEVERAGE = 5               # v2 MAX_LEVERAGE; the default of the `maxLeverage` input (the clamp)
 _DEFAULT_TTL = 240              # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
 
 
@@ -288,8 +288,12 @@ def scan(inputs, ctx):
         candidates.sort(key=lambda c: (c["score"], c["spread_4h_pct"]), reverse=True)
         best = candidates[0]
 
-        # leverage: clamp v2 default into [1, MAX_LEVERAGE] (verbatim min(lev, MAX))
-        leverage = min(lev_default, _MAX_LEVERAGE)
+        # leverage: clamp v2 default to the cap (verbatim min(lev, MAX)), where the cap is the
+        # `maxLeverage` input, default _MAX_LEVERAGE (missing, not a number or below 1 -> the
+        # default), so a simulation variant can raise it along with `leverage`.
+        max_lev = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+        max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
+        leverage = min(lev_default, max_lev)
 
         signaled[best["coin"].upper()] = now
         result = {"ts": now, "scanned": scanned, "emitted": True,
@@ -304,7 +308,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": "LONG",                 # Sheep never shorts
             "marginPct": margin_pct,             # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,                # 1..5; runtime applies it
+            "leverage": leverage,                # 1..maxLeverage (default 5); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

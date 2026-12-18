@@ -17,6 +17,8 @@ all I/O: it fetches `leaderboard_get_markets`, builds the current snapshot, and 
 the previous snapshot(s) back out of `ctx.state`. This module only does the numbers.
 """
 
+from decimal import ROUND_HALF_UP, Decimal
+
 
 # ═══════════════════════════════════════════════════════════════
 # CONSTANTS — preserved verbatim from v2 producer v4.0.2
@@ -36,9 +38,11 @@ MIN_DAY_NOTIONAL_VOLUME_USD = 3_000_000   # $3M 24h liquidity floor
 
 # Conviction-scaled leverage. Fleet analysis: >10x destroys edge via fee
 # amplification. Striker apex still capped at 10x. tiers = [[min_score, leverage], ...]
+# The scanner inputs `leverageScale` (1 = the tiers as written) and `maxLeverage`
+# (default MAX_LEVERAGE) move every tier; see get_sizing_for_score.
 DEFAULT_LEVERAGE_TIERS = [[10, 10], [9, 7]]
 DEFAULT_LEVERAGE = 7
-MAX_LEVERAGE = 10
+MAX_LEVERAGE = 10                   # default of the `maxLeverage` input
 
 # Score normaliser for the wire score (data{}.score carries the raw points).
 # v2 emitted score/14.0 on the wire; we preserve the same denominator. # v2-quirk
@@ -52,17 +56,36 @@ def safe_float(val, default=0.0):
         return default
 
 
-def get_leverage_for_score(score, tiers=None):
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    s = safe_float((inputs or {}).get("leverageScale", 1), 1.0)
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs, default=MAX_LEVERAGE):
+    """The `maxLeverage` input: a whole number of at least 1x, else `default`."""
+    m = safe_float((inputs or {}).get("maxLeverage", default), default)
+    return int(m) if 1 <= m < float("inf") else default
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
+
+
+def get_leverage_for_score(score, tiers=None, lev_scale=1.0, max_lev=MAX_LEVERAGE):
     """Conviction-tiered leverage. tiers = [[min_score, leverage], ...] desc by score.
-    Returns (leverage, label). Clamped to MAX_LEVERAGE. Verbatim from v2
-    get_leverage_for_score (the runtime owns the per-asset venue clamp downstream).
+    Returns (leverage, label). Scaled and capped as get_sizing_for_score. Verbatim from v2
+    get_leverage_for_score at the defaults (the runtime owns the per-asset venue clamp downstream).
 
     Kept for callers that only want the leverage; get_sizing_for_score is the one scan.py uses."""
-    lev, label, _margin = get_sizing_for_score(score, tiers)
+    lev, label, _margin = get_sizing_for_score(score, tiers, lev_scale, max_lev)
     return lev, label
 
 
-def get_sizing_for_score(score, tiers=None):
+def get_sizing_for_score(score, tiers=None, lev_scale=1.0, max_lev=MAX_LEVERAGE):
     """Resolve (leverage, label, marginPct) for a score. Accepts BOTH tier shapes.
 
     `[min_score, leverage]`            -> (lev, label, None); caller falls back to the flat marginPct.
@@ -72,14 +95,18 @@ def get_sizing_for_score(score, tiers=None):
     floor by DIVIDING BY LEVERAGE. Scaling conviction through LEVERAGE therefore rescales the whole
     exit ladder per trade, and in the wrong direction — the lowest-conviction tier gets the lowest
     leverage and so the WIDEST stop. Scaling conviction through MARGIN instead leaves leverage, and
-    therefore the ladder's meaning in price, constant across every trade."""
+    therefore the ladder's meaning in price, constant across every trade.
+
+    The leverage is the tier's (or DEFAULT_LEVERAGE) times `lev_scale` (the `leverageScale` input,
+    rounded half-up, at least 1x), capped at `max_lev` (the `maxLeverage` input). At the defaults
+    (1, MAX_LEVERAGE) every tier comes back as written; the label and margin never move."""
     tiers = tiers or DEFAULT_LEVERAGE_TIERS
     for t in tiers:
         if score >= t[0]:
-            lev = min(int(t[1]), MAX_LEVERAGE)
+            lev = scale_leverage(int(t[1]), lev_scale, max_lev)
             label = "apex" if t[0] >= 10 else ("conviction" if t[0] >= 9 else "tier")
             return lev, label, (float(t[2]) if len(t) > 2 else None)
-    return DEFAULT_LEVERAGE, "default", None
+    return scale_leverage(DEFAULT_LEVERAGE, lev_scale, max_lev), "default", None
 
 
 def check_4h_alignment(direction, price_chg_4h):

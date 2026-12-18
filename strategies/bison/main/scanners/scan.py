@@ -60,8 +60,8 @@ _DEFAULT_RECENT_TTL = 180        # v3.0.1 RECENT_SIGNAL_TTL_SEC — race-window 
 _DEFAULT_TIERS = [[12, 1.5], [10, 1.25]]   # informational; tiering lives in scoring.margin_tier_pct
 # Was 7-10x (v2.1). At 10x the 8%-of-margin phase-1 cap is a 0.8% price move, and 77 of 132 closes
 # were stops at -6.1% ROE — 64% of them traded back through entry within 4h on a multi-day thesis.
-_MAX_LEVERAGE = 5
-_MIN_LEVERAGE = 4
+_MAX_LEVERAGE = 5               # DEFAULT ceiling: the `maxLeverage` input overrides it
+_MIN_LEVERAGE = 1               # no floor above 1x: a lower leverageDefault is traded as given
 
 
 def _dex_for(asset):
@@ -239,6 +239,10 @@ def scan(inputs, ctx):
     min_traders = int(inputs.get("minTraderCount", _DEFAULT_MIN_TRADER_COUNT))   # 4h-board headcount floor
     base_margin_pct = float(inputs.get("marginPctBase", 25))   # PERCENT in (0,100]
     lev_default = int(inputs.get("leverageDefault", 10))
+    # the ceiling is the `maxLeverage` input (_MAX_LEVERAGE when missing, not a number or below 1),
+    # so a simulation variant that raises the leverage can raise the ceiling with it
+    max_leverage = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_RECENT_TTL))
 
     account_value, positions = _get_account(ctx)
@@ -289,8 +293,8 @@ def scan(inputs, ctx):
         # conviction-scaled margin PERCENT (verbatim tier multipliers/cutoffs)
         margin_pct = scoring.margin_tier_pct(best["score"], base_margin_pct)
 
-        # leverage: clamp v2.1 default into [MIN_LEVERAGE, MAX_LEVERAGE] (verbatim)
-        leverage = min(lev_default, _MAX_LEVERAGE)
+        # leverage: clamp the default into [_MIN_LEVERAGE, maxLeverage]
+        leverage = min(lev_default, max_leverage)
         leverage = max(leverage, _MIN_LEVERAGE)
 
         signaled[best["coin"].upper()] = now
@@ -305,7 +309,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # 7..10; runtime applies it
+            "leverage": leverage,             # [1, maxLeverage]; runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

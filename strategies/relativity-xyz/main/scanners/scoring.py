@@ -16,7 +16,8 @@ hourly rows (19 Oct 2026): max |funding| 0.0000523, median 0.0000063 -- the thre
 carried it, and removing it would change scores. See runtime.yaml for the retune note.
 """
 
-# -- Leverage tiers --
+# -- Leverage tiers: the defaults of the leverageTierBase / leverageTierMid / leverageTierHigh
+#    inputs; maxLeverage (default LEVERAGE_HIGH) caps all three, the venue cap comes after --
 LEVERAGE_BASE = 5
 LEVERAGE_MID = 7
 LEVERAGE_HIGH = 10
@@ -80,13 +81,33 @@ def calc_rsi(closes, period=14):
     return 100.0 - (100.0 / (1.0 + avg_g / avg_l))
 
 
-def get_leverage_for_score(score, max_leverage=LEVERAGE_HIGH):
-    """Conviction-scaled leverage: 10x at score >=10, 7x at >=8, 5x base."""
+def whole_input(inputs, key, default):
+    """inputs[key] as a whole number of at least 1; missing, not a number, or below 1 -> default."""
+    try:
+        v = float((inputs or {}).get(key, default))
+    except (TypeError, ValueError):
+        return default
+    return int(v) if 1 <= v < float("inf") else default    # NaN fails both bounds
+
+
+def get_leverage_for_score(score, max_leverage=LEVERAGE_HIGH, base=LEVERAGE_BASE, mid=LEVERAGE_MID,
+                           high=LEVERAGE_HIGH):
+    """Conviction-scaled leverage: `high` at score >=10, `mid` at >=8, `base` below (10/7/5x as
+    shipped), each capped at `max_leverage`."""
     if score >= LEVERAGE_HIGH_THRESHOLD:
-        return min(LEVERAGE_HIGH, max_leverage)
+        return min(high, max_leverage)
     if score >= LEVERAGE_MID_THRESHOLD:
-        return min(LEVERAGE_MID, max_leverage)
-    return LEVERAGE_BASE
+        return min(mid, max_leverage)
+    return min(base, max_leverage)
+
+
+def leverage_from_inputs(score, inputs):
+    """get_leverage_for_score with the maxLeverage / leverageTierBase / leverageTierMid /
+    leverageTierHigh inputs (each a whole number >= 1; anything else falls back to its default)."""
+    return get_leverage_for_score(score, whole_input(inputs, "maxLeverage", LEVERAGE_HIGH),
+                                  whole_input(inputs, "leverageTierBase", LEVERAGE_BASE),
+                                  whole_input(inputs, "leverageTierMid", LEVERAGE_MID),
+                                  whole_input(inputs, "leverageTierHigh", LEVERAGE_HIGH))
 
 
 def score_candidate(coin, candles_1h, candles_4h, excess, own24h, leg, inputs,
@@ -208,7 +229,7 @@ def score_candidate(coin, candles_1h, candles_4h, excess, own24h, leg, inputs,
         "coin": coin,
         "direction": "LONG" if leg == "long" else "SHORT",
         "score": score,
-        "leverage": get_leverage_for_score(score, int(inputs.get("maxLeverage", 10))),
+        "leverage": leverage_from_inputs(score, inputs),
         "reasons": reasons,
         "price": price,
         "rsi": rsi,

@@ -14,7 +14,7 @@ strategy:
   wallet: "${MANDATE_WALLET}"
   slots: 8
   margin_pct: 5                          # fallback; scan emits per-signal capped allocation
-  default_leverage: 1                    # NO leverage — the mandate's defining constraint
+  default_leverage: 1                    # NO leverage — the mandate's defining constraint; equals scanner input `leverage`
   trading_risk: conservative
   enabled: true
 
@@ -47,6 +47,7 @@ scanners:
       minAllocationPct: 3.0
       baseAllocationPct: 5.0            # the mandate's default 5% position size
       maxAllocationPct: 10.0            # the mandate's hard 10% ceiling — never exceeded
+      leverage: 1                       # leverage on every signal (whole number >= 1; default 1 = no leverage, the mandate)
       goodScore: 7.0
       recentSignalTtlSeconds: 43200     # 12h anti-re-add per name
     signal_data_schema:

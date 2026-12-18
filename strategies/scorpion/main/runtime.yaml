@@ -16,7 +16,7 @@ description: >
 strategy:
   wallet: "${SCORPION_WALLET}"
   slots: 2                                # v2 strategy.slots: 2
-  default_leverage: 5                     # v2 had no per-signal leverage tiers; single moderate default
+  default_leverage: 5                     # v2 had no per-signal leverage tiers; equals scanner input `leverage`
   trading_risk: moderate                  # v2 trading_risk: moderate
   enabled: true
 
@@ -45,6 +45,7 @@ scanners:
       minTraderCount: 10                   # skip a board side thinner than this many traders at the read — a thin side never sets the lean (the scoring gate above stays)
       # ── sizing ──
       marginPct: 25                        # PERCENT of withdrawable (0,100] — v2 strategy.margin_pct: 25. runtime sizes (marginPct/100)*withdrawable
+      leverage: 5                          # flat leverage on every signal (whole number >= 1; default 5, the v2 value)
       # ── dedup / cooldown (v2 producer + runtime intent) ──
       postCloseCooldownSeconds: 600        # v2 POST_CLOSE_COOLDOWN_MINUTES: 10 (serial-reentry backstop)
       recentSignalTtlSeconds: 60           # don't re-emit a coin within one tick window while a signal is in flight

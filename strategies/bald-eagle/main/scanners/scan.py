@@ -21,7 +21,8 @@ FIDELITY NOTES vs eagle-producer.py v5.0.1 (thesis verbatim from v4.1):
   - SCORING (scoring.score_candidate): SM concentration, trader depth, contribution
     velocity (1h/4h), 4h price alignment, move-exhaustion bonus (XYZ 1-2% bands), 4h
     trend structure, 1h momentum, volume trend, funding alignment — ALL VERBATIM.
-    MIN_SCORE 8 verbatim. Leverage tiers (5x/7x; cap 7) verbatim.
+    MIN_SCORE 8 verbatim. Leverage tiers (5x/7x; cap 7) verbatim at the shipped inputs
+    (`leverageScale` 1, `maxLeverage` 7); those two inputs move them.
   - CONTRARIAN FLIP: scoring runs in the SM consensus direction; scan() emits the
     OPPOSITE direction (scoring.fade_direction) — verbatim v2 main() behaviour.
   - SPREAD HARD GATE (<0.1%, MAX_SPREAD_PCT 0.001): preserved as a producer-side
@@ -268,7 +269,8 @@ def scan(inputs, ctx):
     allowed = inputs.get("trackedAssets", _DEFAULT_TRACKED_XYZ)
     min_score = float(inputs.get("minScore", _DEFAULT_MIN_SCORE))
     max_spread_pct = float(inputs.get("maxSpreadPct", _DEFAULT_MAX_SPREAD_PCT))
-    max_leverage = int(inputs.get("maxLeverage", _DEFAULT_MAX_LEVERAGE))
+    max_leverage = scoring.max_leverage(inputs, _DEFAULT_MAX_LEVERAGE)   # caps every tier (7 as shipped)
+    lev_scale = scoring.leverage_scale(inputs)                          # 1 = the v2 tiers as written
     tiers = inputs.get("leverageTiers", scoring.DEFAULT_LEVERAGE_TIERS)
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_TTL))
 
@@ -366,7 +368,7 @@ def scan(inputs, ctx):
             # v2 emitted exactly the single best (highest score).
             scored.sort(key=lambda x: x["score"], reverse=True)
             best = scored[0]
-            leverage = scoring.get_leverage_for_score(best["score"], tiers, max_leverage)
+            leverage = scoring.get_leverage_for_score(best["score"], tiers, max_leverage, lev_scale)
             margin_pct = round(base_margin_pct, 4)
 
             recent[best["token"]] = now
@@ -383,7 +385,7 @@ def scan(inputs, ctx):
                 "asset": best["asset"],                # "xyz:TOKEN" (HIP-3 DEX prefix)
                 "direction": best["direction"],        # FADE direction (opposite SM)
                 "marginPct": margin_pct,               # PERCENT of withdrawable — runtime sizes the dollars
-                "leverage": leverage,                  # conviction-tiered (5/7); runtime applies + clamps
+                "leverage": leverage,                  # conviction-tiered (5/7 as shipped); runtime applies + clamps
                 "data": {
                     "score": float(best["score"]),
                     "leverage": float(leverage),
