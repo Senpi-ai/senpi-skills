@@ -292,7 +292,7 @@ class StartDeploy(unittest.TestCase):
         self.assertEqual(did, "dpl-a1b2c3d4")
         argv = fake.calls[0]
         self.assertEqual(argv[:4], ["senpi", "call", "senpi.deploy.start", "--json"])
-        self.assertEqual(argv[argv.index("--timeout") + 1], "30000")
+        self.assertEqual(argv[argv.index("--timeout") + 1], str(deploy.DEPLOY_START_RPC_MS))
         self.assertEqual(len(fake.calls), 1)                 # answered: no openclaw fallback
         # JSON numbers, never strings: the handler's `readNumber` drops a string and silently runs
         # its default budget. `--max-wait` is the JOB's wallet-ACTIVE budget as well as this
@@ -300,7 +300,7 @@ class StartDeploy(unittest.TestCase):
         self.assertEqual(fake.gateway("senpi.deploy.start"), [("senpi.deploy.start", {
             "packageDir": "/pkg/spider", "budget": 500.0, "decisionModel": "samurai-light",
             "tickWaitSec": 0, "maxWaitSec": 60})])
-        self.assertEqual(fake.timeouts, [40])                # 30 s RPC / 40 s wall
+        self.assertEqual(fake.timeouts, [deploy.DEPLOY_START_WALL_S])
 
     def test_the_budget_is_rounded_to_cents_and_stays_a_number(self):
         _, fake, _ = self._start([_ok({"deployId": "dpl-1"})], budget=298.504)
@@ -392,7 +392,7 @@ class StartDeploy(unittest.TestCase):
         self.assertEqual(fake.calls, [])
         line = out.getvalue().strip()
         self.assertTrue(line.startswith("planned: senpi call senpi.deploy.start --json "
-                                        "--timeout 30000 --params "), line)
+                                        f"--timeout {deploy.DEPLOY_START_RPC_MS} --params "), line)
         argv = shlex.split(line[len("planned: "):])
         self.assertEqual(_gw_params(argv), {"packageDir": "/pkg/spider", "budget": 500.0,
                                             "maxWaitSec": 60})
@@ -704,6 +704,51 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertEqual(out, "dpl-first")
         self.assertIn(f"request id {rid}", err)
 
+    def test_a_refusal_that_came_after_the_start_timed_out_is_read_back_by_its_request_id(self):
+        # CoS 2137: the approval gate refused 41 s after send, the client had given up at 30 s, and a
+        # refusal makes no job, so the agent told the trader "unknown". The runtime keeps it by id.
+        self.addCleanup(setattr, deploy, "_START_OUTCOME_BY_ID", False)
+        msg = ("[E_UPLOADED_PACKAGE_NOT_LIVE] spider is code an outside agent uploaded. Nothing was deployed. "
+               "Ask the trader to approve it: call the senpi_approve_live_code tool with packageDir \"/x\".")
+        health = _ok({"statuses": [], "deploy": {"capabilities": {"deployStartRequestId": True,
+                                                                   "deployStartOutcomeById": True}}})
+        refused = {"requestId": None, "start": {"outcome": "refused", "simulation": False,
+                                                "code": "E_UPLOADED_PACKAGE_NOT_LIVE", "message": msg,
+                                                "at": "2026-12-18T04:03:37.960Z"}}
+
+        class Late(FakeCli):
+            def __call__(inner, args, timeout=60):
+                if _gw_method(args) == "senpi.deploy.status":
+                    rid = _gw_params(args)["requestId"]
+                    inner.responses.insert(0, _ok({**refused, "requestId": rid,
+                                                   "start": {**refused["start"], "requestId": rid}}))
+                return super().__call__(args, timeout)
+
+        fake = Late([health, TIMEOUT])
+        code, _out, err = self._main_create(fake)
+        rid = fake.gateway("senpi.deploy.start")[0][1]["requestId"]
+        self.assertEqual(code, deploy.EXIT_CODES["refused"])
+        self.assertEqual(fake.gateway("senpi.deploy.status")[0][1], {"requestId": rid})
+        self.assertIn(f"request id {rid}: it was REFUSED (E_UPLOADED_PACKAGE_NOT_LIVE)", err)
+        self.assertIn(msg, err)
+        self.assertIn("Nothing was started", err)
+        self.assertNotIn("MAY BE RUNNING", err)
+        self.assertIsNone(self._journal()["resolved"])          # the retry after approval reuses this id
+
+    def test_a_start_still_running_its_checks_is_waited_for_by_its_request_id(self):
+        self.addCleanup(setattr, deploy, "_START_OUTCOME_BY_ID", True)
+        deploy._START_OUTCOME_BY_ID = True
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        pending = _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "pending", "simulation": False,
+                                                   "startedAt": "2026-12-18T04:31:17.000Z"}})
+        job = _status({"meta": {"deployId": "dpl-late", "packageId": "spider", "requestId": rid},
+                       "state": {"status": "running", "phase": "create"}})
+        fake = FakeCli([TIMEOUT] + [pending] * 5 + [job])
+        out, _err = self._start(fake)
+        self.assertEqual(out, "dpl-late")
+        self.assertEqual(len(fake.gateway("senpi.deploy.status")), 6)
+
     def test_with_ids_advertised_a_job_with_another_request_id_is_never_adopted(self):
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
@@ -812,7 +857,7 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
 
     # caps False: a runtime with no request ids can never show a job carrying this id, so the open
     # entry closes on what this command can read: a reply naming a job, or no job running.
-    def _old_budget_entry(self, rid="dpl-req-20261028T000000Z-deadbeef", age_s=60):
+    def _old_budget_entry(self, rid="dpl-req-20261028T000000Z-deadbeef", age_s=deploy.DEPLOY_START_WALL_S + 20):
         self._seed_journal(rid, age_s=age_s, params={"packageDir": str(self.pkg.dir), "budget": 50.0})
 
     def test_no_id_support_a_reply_naming_a_job_closes_the_open_entry(self):
