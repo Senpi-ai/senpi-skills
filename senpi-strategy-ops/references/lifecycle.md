@@ -42,7 +42,7 @@ taken by the gateway. `deploy.py` waits 2 s, then reads `senpi.deploy.status` up
 and follows the job that matches. On a runtime with `deploy.capabilities.deployStartOutcomeById` it asks
 for the START's own request id (`senpi.deploy.status {"requestId": …}`): a START still running its checks
 is read again until it answers, and a refused one exits `2` with the runtime's refusal (its code and next
-step, e.g. `[E_UPLOADED_PACKAGE_NOT_LIVE] … senpi_approve_live_code …`); the id stays open, so the
+step, e.g. code `E_UPLOADED_PACKAGE_NOT_LIVE` with its `senpi_approve_live_code` step); the id stays open, so the
 `create` re-run after the user acts sends it again and the runtime runs every check again. If none turns
 up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run `deploy.py status` until it shows that job's outcome (if status exits 9, out of
 memory, stop as that stop says; don't poll now). Never re-run `create`.
