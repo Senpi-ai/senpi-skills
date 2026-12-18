@@ -41,7 +41,8 @@ _DEFAULT_FALLBACK_BENCHMARK = "xyz:SP500"  # if the primary benchmark read fails
 _DEFAULT_MIN_VOL_USD = 5_000_000    # 24h notional-volume liquidity floor
 _DEFAULT_MIN_SCORE = 5
 _DEFAULT_MARGIN_PCT = 15            # PERCENT of withdrawable (0,100]
-_DEFAULT_LEVERAGE = 4              # clamped to [1,5] + venue max
+_DEFAULT_LEVERAGE = 4              # clamped to [1, maxLeverage] + venue max
+_MAX_LEVERAGE = 5                  # default of the `maxLeverage` input, the ceiling every signal is clamped to
 _DEFAULT_MAX_EMIT = 2              # emit the top 1-2 by score
 _DEFAULT_TTL = 240                # 4min race-window dedup
 _DEFAULT_EXCESS_BARS = 24          # ~24 * 4h = 4 days for the excess/benchmark window
@@ -281,6 +282,11 @@ def scan(inputs, ctx):
     min_score = float(inputs.get("minScore", _DEFAULT_MIN_SCORE))
     excess_bars = int(inputs.get("excessBars", _DEFAULT_EXCESS_BARS))
     lev_cfg = int(inputs.get("leverage", _DEFAULT_LEVERAGE))
+    # maxLeverage: the ceiling every signal's leverage is clamped to before the venue max. An INPUT
+    # whose default is the old fixed 5 (also used when it is missing, not a number or below 1), so a
+    # simulation variant can raise it together with the leverage.
+    max_lev = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+    max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
     max_emit = int(inputs.get("maxEmit", _DEFAULT_MAX_EMIT))
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_TTL))
     min_traders = int(inputs.get("minTraderCount", 10))
@@ -375,7 +381,7 @@ def scan(inputs, ctx):
 
     out, emitted_coins = [], []
     for th in to_emit:
-        leverage = scoring.clamp_leverage(lev_cfg, th.get("_venue_max"), lo=1, hi=5)
+        leverage = scoring.clamp_leverage(lev_cfg, th.get("_venue_max"), lo=1, hi=max_lev)
         if leverage <= 0:
             continue
         signaled[th["coin"].upper()] = now
@@ -384,7 +390,7 @@ def scan(inputs, ctx):
             "asset": th["coin"],
             "direction": th["direction"],
             "marginPct": margin_pct,           # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,              # venue-clamped to [1,5] + instrument max
+            "leverage": leverage,              # clamped to [1, maxLeverage] + instrument venue max
             "data": {
                 "score": th["score"],
                 "leverage": leverage,

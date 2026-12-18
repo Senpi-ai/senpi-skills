@@ -52,6 +52,8 @@ scanners:
       goodScore: 7.0
       apexScore: 8.5
       leverageTiers: { apex: 5, good: 4, base: 3 }
+      leverageScale: 1                     # multiplies every tier's leverage, rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 5                       # caps the scaled leverage before each asset's venue cap; default 5 = the top tier
       marginPctTiers: { apex: 16, good: 12, base: 8 }   # bigger positions than Chimp (concentrated)
       recentSignalTtlSeconds: 86400   # 24h anti-refire — slower book
       useCohorts: true

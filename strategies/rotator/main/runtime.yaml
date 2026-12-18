@@ -48,6 +48,8 @@ scanners:
       apexScore: 7.0
       marginPctTiers: { apex: 42, good: 32, base: 22 }   # PERCENT of withdrawable — aggressive, concentrated
       leverageTiers: { apex: 5, good: 5, base: 4 }
+      leverageScale: 1                     # multiplies every tier's leverage, rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 5                       # caps the scaled leverage; default 5 = the top tier
       recentSignalTtlSeconds: 10800
     signal_data_schema:
       score: { type: number }

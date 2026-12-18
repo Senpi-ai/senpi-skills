@@ -71,10 +71,11 @@ scanners:
                                       #   retune to be measured, not a typo to patch.
       # ── sizing ──
       marginPct: 25
-      maxLeverage: 10
-      leverageTierBase: 5             # score < 8
-      leverageTierMid: 7              # score ≥ 8
-      leverageTierHigh: 10            # score ≥ 10
+      maxLeverage: 10                 # caps every tier below (then each asset's venue cap); default 10.
+                                      #   To lever up, raise it together with the tiers
+      leverageTierBase: 5             # leverage at score < 8 (whole number ≥ 1; default 5)
+      leverageTierMid: 7              # leverage at score ≥ 8 (default 7)
+      leverageTierHigh: 10            # leverage at score ≥ 10 (default 10)
       # ── emission ──
       maxSlots: 4
       maxNewEntriesPerTick: 2

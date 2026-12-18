@@ -40,7 +40,8 @@ FIDELITY NOTES vs the v2 producer (lynx-producer.py v1.0.1):
   - v2 marginPct was a FRACTION (0.20) * account_value -> marginUsd. This port emits
     `marginPct` as a PERCENT (20); the runtime sizes (marginPct/100)*withdrawable.
     The "<1.0 means a pasted fraction, x100" guard normalizes a fraction default.
-  - v2 leverage default 3, clamped to MAX_LEVERAGE 5. Preserved (clamp [1,5]).
+  - v2 leverage default 3, clamped to MAX_LEVERAGE 5. Preserved: clamp [1, maxLeverage],
+    where the `maxLeverage` input defaults to 5 (_MAX_LEVERAGE) and a variant can raise it.
   - v2 score normalization for the wire (score/8.0) is dropped — the contract takes
     the raw score on data{}; the runtime owns any [0,1] normalization.
 """
@@ -72,7 +73,7 @@ def _sm_row_matches(row, token, target):
 # v2 defaults (lynx-producer.py / lynx-config.json)
 _WHITELIST_DEFAULT = ["BTC", "ETH", "SOL", "HYPE"]
 _DEFAULT_RECENT_TTL = 240            # v2 RECENT_SIGNAL_TTL_SEC — race-window dedup
-_MAX_LEVERAGE = 5                    # v2 MAX_LEVERAGE (hardcoded clamp)
+_MAX_LEVERAGE = 5                    # v2 MAX_LEVERAGE; the default of the `maxLeverage` input (the clamp)
 _DEFAULT_LEVERAGE = 3               # v2 DEFAULT_LEVERAGE
 _DEFAULT_INITIAL_MIN_SCORE = 4      # v2 DEFAULT_INITIAL_MIN_SCORE (permissive — feeds the auditor)
 _DEFAULT_MAX_MIN_SCORE = 7          # v2 DEFAULT_MAX_MIN_SCORE — hard ceiling
@@ -415,7 +416,11 @@ def scan(inputs, ctx):
         if margin_pct < 1.0:
             margin_pct *= 100.0
 
-        leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), _MAX_LEVERAGE)
+        # cap = the `maxLeverage` input, default _MAX_LEVERAGE (missing, not a number or below 1
+        # -> the default), so a simulation variant can raise it along with `leverage`.
+        max_lev = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+        max_lev = int(max_lev) if 1 <= max_lev < float("inf") else _MAX_LEVERAGE
+        leverage = min(int(inputs.get("leverage", _DEFAULT_LEVERAGE)), max_lev)
         leverage = max(leverage, 1)
 
         signaled[best["coin"].upper()] = now
@@ -431,7 +436,7 @@ def scan(inputs, ctx):
             "asset": best["coin"],
             "direction": best["direction"],
             "marginPct": margin_pct,          # PERCENT in (0,100] — runtime sizes the dollars
-            "leverage": leverage,             # 1..5; runtime applies it
+            "leverage": leverage,             # 1..maxLeverage (default 5); runtime applies it
             "data": {
                 "score": best["score"],
                 "leverage": leverage,

@@ -25,6 +25,7 @@ cleanly to the leaderboard board — the posture never depends on a user-scoped
 discovery token.
 """
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
+from decimal import ROUND_HALF_UP, Decimal
 
 LEAN_THRESHOLD = 0.40       # proven-cohort bias past this = a real directional lean
 MIN_MEMBERS = 5
@@ -93,6 +94,31 @@ def clamp_leverage(desired, venue_max):
     if venue <= 0:
         venue = desired
     return max(1, min(int(desired), venue))
+
+
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    try:
+        s = float((inputs or {}).get("leverageScale", 1))
+    except (TypeError, ValueError):
+        return 1.0
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs):
+    """The `maxLeverage` input: a whole number of at least 1x, else None (the top tier)."""
+    try:
+        m = float((inputs or {}).get("maxLeverage"))
+    except (TypeError, ValueError):
+        return None
+    return int(m) if 1 <= m < float("inf") else None
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
 
 
 def due(now, anchor_ts, every_seconds):
@@ -382,6 +408,13 @@ def band_for(score, inputs):
 
 
 def sizing_for(band, size_scale, inputs, venue_max=None):
-    lev = _f((inputs.get("leverageTiers") or {}).get(band), 3)
+    """(leverage, marginPct) for a band. The leverage is the band's `leverageTiers` value (3x when
+    it has none) times `leverageScale`, at most `maxLeverage` (default: the highest leverage the
+    tiers can give), then at most the venue max. At the shipped inputs it is the tier as written."""
+    tiers = inputs.get("leverageTiers") or {}
+    cap = max_leverage(inputs)
+    if cap is None:
+        cap = max([int(_f(v, 3)) for v in tiers.values()] + [3])
+    lev = scale_leverage(int(_f(tiers.get(band), 3)), leverage_scale(inputs), cap)
     mgn = _f((inputs.get("marginPctTiers") or {}).get(band), 10) * _f(size_scale, 1.0)
     return clamp_leverage(lev, venue_max if venue_max is not None else lev), max(round(mgn, 2), 3.0)

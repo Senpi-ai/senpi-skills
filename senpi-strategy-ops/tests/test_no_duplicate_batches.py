@@ -175,7 +175,7 @@ class BatchWaitRechecksInterruptedRows(_Box):
         self.assertEqual((code, doc["outcome"], doc["rows"][0]["jobRecordLost"]), (0, "started", True))
 
 
-VARIANTS = [{"label": "lev2", "settings": {"maxLeverage": 2}}, {"label": "lev3", "settings": {"maxLeverage": 3}}]
+VARIANTS = [{"label": "lev2", "settings": {"scanner.inputs.maxLeverage": 2}}, {"label": "lev3", "settings": {"scanner.inputs.maxLeverage": 3}}]
 
 
 class StartedBatchGuard(_Box):
@@ -212,7 +212,7 @@ class StartedBatchGuard(_Box):
         self._first()
         self.status_answer = _rows(_row("lev2", simulationId=SIM_A))
         self.open_rows = _open(SIM_A)
-        other = [{"label": "lev2", "settings": {"maxLeverage": 5}}, VARIANTS[1]]
+        other = [{"label": "lev2", "settings": {"scanner.inputs.maxLeverage": 5}}, VARIANTS[1]]
         code, _o, err = self._start("second-1", other)
         self.assertEqual(code, 0, err)
         self.assertEqual(len(self._starts()), 1)
@@ -321,7 +321,7 @@ class StartedBatchGuard(_Box):
         """A batch a plan started with the `as-designed` row it added itself (a plan of the user's own package,
         or one on record from before a catalog plan stopped adding it)."""
         rows = deploy._batch_rows(deploy._plan_batches(
-            [{"label": "lev2", "settings": {"maxLeverage": 2}}, {"label": "lev3", "settings": {"maxLeverage": 3}}],
+            [{"label": "lev2", "settings": {"scanner.inputs.maxLeverage": 2}}, {"label": "lev3", "settings": {"scanner.inputs.maxLeverage": 3}}],
             None, False, baseline=True), True)
         deploy._note_batch_started("hawk", {ids[0]: rows})
 
@@ -350,8 +350,8 @@ class StartedBatchGuard(_Box):
         self.assertNotIn("E_BATCH_ALREADY_STARTED", err)
 
     def test_start_plan_refuses_the_same_variants_while_one_runs(self):
-        deploy._write_plan_record("hawk", [1000.0], [{"label": "lev2", "settings": {"maxLeverage": 2}},
-                                                     {"label": "lev3", "settings": {"maxLeverage": 3}}], None)
+        deploy._write_plan_record("hawk", [1000.0], [{"label": "lev2", "settings": {"scanner.inputs.maxLeverage": 2}},
+                                                     {"label": "lev3", "settings": {"scanner.inputs.maxLeverage": 3}}], None)
         self._seed_plan_batch(("plan-hawk-old-1000-1",))
         self.status_answer = _rows(_row("as-designed", simulationId=SIM_B), _row("lev2", simulationId=SIM_A))
         self.open_rows = _open(SIM_A)
@@ -395,7 +395,7 @@ class AnyRunningVersionIsGuarded(StartedBatchGuard):
         self._first()
         self.status_answer = _rows(_row("lev2", simulationId=SIM_A), _row("lev3", simulationId=SIM_B))
         self.open_rows = _open(SIM_A, SIM_B)
-        code, _o, err = self._start("second-1", [{"label": "lev9", "settings": {"maxLeverage": 9}}])
+        code, _o, err = self._start("second-1", [{"label": "lev9", "settings": {"scanner.inputs.maxLeverage": 9}}])
         self.assertEqual(code, 0, err)
 
     def test_the_refusal_names_every_request_id_of_the_matching_batches(self):
@@ -432,7 +432,7 @@ class AnyRunningVersionIsGuarded(StartedBatchGuard):
         saved = deploy.PLAN_MAX_SIMULATIONS
         deploy.PLAN_MAX_SIMULATIONS = 2
         self.addCleanup(lambda: setattr(deploy, "PLAN_MAX_SIMULATIONS", saved))
-        variants = [{"label": f"v{n}", "settings": {"maxLeverage": n}} for n in (1, 2, 3)]
+        variants = [{"label": f"v{n}", "settings": {"scanner.inputs.maxLeverage": n}} for n in (1, 2, 3)]
         deploy._write_plan_record("hawk", [1000.0], variants, None)
         answers = [_gw(payload={"ok": True}), _gw("refused", message="[E_BOX_FULL] no room")]
         sent = []

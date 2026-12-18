@@ -261,24 +261,24 @@ class Plan(unittest.TestCase):
                                    "--variant", "lev2-low|maxLeverage=2;minScore=3|leverage 2, lower score",
                                    "--variant", "lev3-low|maxLeverage=3; minScore=3|leverage 3, lower score")
         self.assertEqual(code, 0, err)
-        self.assertIn("1. lev2-low: leverage 2, lower score (maxLeverage = 2, scanner.inputs.minScore = 3) · trades t ·", out)
-        self.assertIn("2. lev3-low: leverage 3, lower score (maxLeverage = 3, scanner.inputs.minScore = 3) · trades t ·", out)
+        self.assertIn("1. lev2-low: leverage 2, lower score (scanner.inputs.maxLeverage = 2, scanner.inputs.minScore = 3) · trades t ·", out)
+        self.assertIn("2. lev3-low: leverage 3, lower score (scanner.inputs.maxLeverage = 3, scanner.inputs.minScore = 3) · trades t ·", out)
         [quote] = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([v["settings"] for v in quote["variants"]],
-                         [{"maxLeverage": 2, "scanner.inputs.minScore": 3}, {"maxLeverage": 3, "scanner.inputs.minScore": 3}])
+                         [{"scanner.inputs.maxLeverage": 2, "scanner.inputs.minScore": 3}, {"scanner.inputs.maxLeverage": 3, "scanner.inputs.minScore": 3}])
 
     def test_one_simulation_with_two_settings_shows_both(self):
         code, out, err = self._run("hawk", "--variant", "lev2-low|maxLeverage=2;minScore=3|a calmer entry")
         self.assertEqual(code, 0, err)
         self.assertTrue(out.startswith("Simulation of hawk, on virtual money (nothing real moves): lev2-low: a calmer "
-                                       "entry (maxLeverage = 2, scanner.inputs.minScore = 3) · $1,000"), out)
+                                       "entry (scanner.inputs.maxLeverage = 2, scanner.inputs.minScore = 3) · $1,000"), out)
 
     def test_a_value_with_a_comma_stays_one_setting(self):
         code, out, err = self._run("hawk", "--variant", "majors|scanner.inputs.coins=BTC,ETH;maxLeverage=2|majors only")
         self.assertEqual(code, 0, err)
         [quote] = [p for m, p in self.calls if m == BATCH]
         self.assertEqual([v["settings"] for v in quote["variants"]],
-                         [{"scanner.inputs.coins": "BTC,ETH", "maxLeverage": 2}])
+                         [{"scanner.inputs.coins": "BTC,ETH", "scanner.inputs.maxLeverage": 2}])
 
     def test_settings_run_together_without_a_semicolon_are_refused_before_any_quote(self):
         for setting in ("scanner.inputs.minScore=7,leverage=3", "minScore=7 leverage=3", "minScore=3;minScore=4",
@@ -1383,12 +1383,12 @@ class ACatalogPlanStartsFromItsRecord(unittest.TestCase):
         self._plan("--variant", "lev2-low|maxLeverage=2;minScore=3|leverage 2, lower score",
                    "--variant", "lev4-low|maxLeverage=4;minScore=3|leverage 4, lower score")
         rec = json.loads(next((self.root / deploy.PLAN_RECORD_DIR).glob("*.json")).read_text())
-        self.assertEqual(rec["batches"], [[{"label": "lev2-low", "settings": {"maxLeverage": 2, "scanner.inputs.minScore": 3}},
-                                           {"label": "lev4-low", "settings": {"maxLeverage": 4, "scanner.inputs.minScore": 3}}]])
+        self.assertEqual(rec["batches"], [[{"label": "lev2-low", "settings": {"scanner.inputs.maxLeverage": 2, "scanner.inputs.minScore": 3}},
+                                           {"label": "lev4-low", "settings": {"scanner.inputs.maxLeverage": 4, "scanner.inputs.minScore": 3}}]])
         code, _out, err = self._main("start-plan", "hawk", "--user-said-yes")
         self.assertEqual(code, 0, err)
         self.assertEqual([v["settings"] for v in self._starts()[0]["variants"]],
-                         [{"maxLeverage": 2, "scanner.inputs.minScore": 3}, {"maxLeverage": 4, "scanner.inputs.minScore": 3}])
+                         [{"scanner.inputs.maxLeverage": 2, "scanner.inputs.minScore": 3}, {"scanner.inputs.maxLeverage": 4, "scanner.inputs.minScore": 3}])
 
     def test_one_named_setting_starts_alone(self):
         code, _out, err = self._main("plan", "hawk", "--variant", "lev3|leverage=3|half the leverage")

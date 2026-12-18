@@ -13,7 +13,7 @@ description: >
   Each tick ranks the universe by ~2.7d (16 x 4h) relative strength and longs
   the leader iff (a) the leader's own RS >= minLeaderRsPct (1.0%) AND (b) the
   leader beats the runner-up by >= leaderMarginPct (1.5pp) — no whipsaw on
-  tight races. Single-position, LONG-only, 20% margin, 3x (max 5x). The
+  tight races. Single-position, LONG-only, 20% margin, 3x (maxLeverage cap, default 5x). The
   producer never closes: when the held leader exits via the DSL trail, the next
   tick re-evaluates and enters the new leader (that's the "rotation"). DSL is
   balanced + a 96h hard_timeout so leadership can play out. Faithful port of the
@@ -23,7 +23,7 @@ strategy:
   wallet: "${SAILFISH_WALLET}"
   slots: 1                                # v2 slots 1 — single-position rotator
   margin_pct: 20                          # baseline %; scan emits marginPct per signal (= this value)
-  default_leverage: 3                     # fallback; scan emits 3x (clamped to 5x max) per signal
+  default_leverage: 3                     # fallback; scan emits 3x per signal (clamped to scanner.inputs.maxLeverage, default 5)
   trading_risk: moderate
   enabled: true
 
@@ -46,7 +46,8 @@ scanners:
       leaderMarginPct: 1.5                 # v2 DEFAULT_LEADER_MARGIN_PCT — beat runner-up by this (no whipsaw)
       minScore: 4                          # v2 DEFAULT_MIN_SCORE
       marginPct: 20                        # PERCENT of withdrawable (0,100]; v2 fraction 0.20 x100
-      leverage: 3                          # v2 DEFAULT_LEVERAGE; clamped to 5x (MAX_LEVERAGE) in scan.py
+      leverage: 3                          # v2 DEFAULT_LEVERAGE; clamped to maxLeverage in scan.py
+      maxLeverage: 5                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

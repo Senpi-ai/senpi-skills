@@ -49,7 +49,8 @@ scanners:
       volSpikePct: 50.0                      # v2 volSpikePct — 5m volume-spike bonus threshold
       minTraderCount: 10                     # 4h-board headcount floor — a side with fewer top traders never sets the lean
       marginPct: 15                          # PERCENT of withdrawable (0,100]; flat (v2 marginPct 0.15 -> 15)
-      leverage: 4                            # clamped to <= 5 in scan.py (MAX_LEVERAGE)
+      leverage: 4                            # clamped to <= maxLeverage in scan.py
+      maxLeverage: 5                         # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240            # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

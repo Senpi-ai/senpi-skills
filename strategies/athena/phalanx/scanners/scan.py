@@ -35,9 +35,9 @@ _DEFAULT_SUSTAIN_MIN_TICKS = 12   # consecutive one-sided ticks that qualify on 
                                   # (12 x 300s = 1h of unbroken cohort conviction)
 _DEFAULT_OVERCROWD = 85.0         # one_sidedness above which breakout is required
 _DEFAULT_MARGIN_PCT = 15.0        # baseline % of withdrawable
-_DEFAULT_LEVERAGE = 3             # clamped to [1,4]
+_DEFAULT_LEVERAGE = 3             # clamped to [1, maxLeverage]
 _MIN_LEVERAGE = 1
-_MAX_LEVERAGE = 4
+_MAX_LEVERAGE = 4                 # DEFAULT ceiling: the `maxLeverage` input overrides it
 _DEFAULT_MAX_LONG = 2
 _DEFAULT_MAX_SHORT = 2
 _DEFAULT_RECENT_TTL = 240         # signal-dedup TTL (s)
@@ -411,7 +411,11 @@ def scan(inputs, ctx):
     base_margin = scoring._f(inputs.get("marginPctBase"), _DEFAULT_MARGIN_PCT)
     margin_max = scoring._f(inputs.get("marginPctMax"), 0)
     leverage = int(scoring._f(inputs.get("leverageDefault"), _DEFAULT_LEVERAGE))
-    leverage = max(_MIN_LEVERAGE, min(_MAX_LEVERAGE, leverage))
+    # the ceiling is the `maxLeverage` input (_MAX_LEVERAGE when missing, not a number or below 1),
+    # so a simulation variant that raises the leverage can raise the ceiling with it
+    max_leverage = scoring._f(inputs.get("maxLeverage"), _MAX_LEVERAGE)
+    max_leverage = int(max_leverage) if 1 <= max_leverage < float("inf") else _MAX_LEVERAGE
+    leverage = max(_MIN_LEVERAGE, min(max_leverage, leverage))
     max_long = int(scoring._f(inputs.get("maxLong"), _DEFAULT_MAX_LONG))
     max_short = int(scoring._f(inputs.get("maxShort"), _DEFAULT_MAX_SHORT))
     ttl = scoring._f(inputs.get("recentSignalTtlSeconds"), _DEFAULT_RECENT_TTL)

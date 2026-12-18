@@ -14,7 +14,7 @@ description: >
 strategy:
   wallet: "${POLAR_WALLET}"
   slots: 1                                # single asset, single position
-  default_leverage: 5                     # fallback; scan emits per-signal 5/7/10 by score
+  default_leverage: 5                     # fallback; scan emits per-signal 5/7/10 by score (leverageScale / maxLeverage move it)
   trading_risk: aggressive
   enabled: true
 
@@ -44,6 +44,8 @@ scanners:
       rsiMaxLong: 74                        # v2 polar RSI band 26-74 (NOT kodiak 72/28)
       rsiMinShort: 26
       leverageTiers: [[17, 10], [15, 7], [14, 5]]
+      leverageScale: 1                     # multiplies every tier's leverage, rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 10                      # caps the scaled leverage; default 10 = the top tier
       quietHoursStartUtc: 0                # FP-001 low-liquidity window; start==end disables
       quietHoursEndUtc: 4
       quietHoursApexBypassScore: 17        # apex setups fire any hour

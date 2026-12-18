@@ -24,7 +24,7 @@ DEFAULT_IPOP_LEV_CAP = 5            # max_leverage <= 5 (pre-listing cap)
 DEFAULT_IPOP_MIN_VOL = 100000       # dayNtlVlm >= $100k liquidity floor
 DEFAULT_SM_TILT_MIN = 55           # smTiltMinPct
 DEFAULT_SM_STRONG = 70             # smStrongTiltPct
-MAX_LEVERAGE = 5                   # hardcoded venue ceiling for IPOPs
+MAX_LEVERAGE = 5                   # default of the `maxLeverage` input (v2's fixed IPOP ceiling); leverage_for clamps to it
 SCORE_NORM_DIVISOR = 9.0           # v2 push_signal normalized score = score/9 (informational)
 
 
@@ -202,7 +202,9 @@ def build_thesis(coin, candles_1h, candles_4h, sm, inputs):
     }
 
 
-def leverage_for(config_leverage, instrument_max_leverage):
-    """Auto-cap config leverage to the IPOP's own max_leverage and the venue
-    ceiling. Verbatim v2: min(config_leverage, max_leverage_cap, MAX_LEVERAGE)."""
-    return min(int(config_leverage), int(instrument_max_leverage), MAX_LEVERAGE)
+def leverage_for(config_leverage, instrument_max_leverage, max_leverage=MAX_LEVERAGE):
+    """Auto-cap config leverage to the IPOP's own max_leverage and the global
+    ceiling. v2: min(config_leverage, max_leverage_cap, MAX_LEVERAGE), its fixed
+    MAX_LEVERAGE now the default of `max_leverage` (scan.py passes the
+    `maxLeverage` input)."""
+    return min(int(config_leverage), int(instrument_max_leverage), int(max_leverage))

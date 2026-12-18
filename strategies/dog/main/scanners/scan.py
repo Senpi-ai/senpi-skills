@@ -14,9 +14,10 @@ Multi-asset BASKET scanner over the four liquid majors (BTC/ETH/SOL/HYPE). Per t
     slots + risk.guard_rails own the ceiling).
 
 Read-only + single-pass — emits a `marginPct` intent (PERCENT, flat) plus a conviction-
-tiered `leverage` (7x base, 10x at score >=10, clamped to the per-asset venue cap). The
-runtime sizes the dollars, owns cooldowns/risk gates, and trails the DSL exit. No daemon,
-no push_signal, no create_position.
+tiered `leverage` (7x base, 10x at score >=10 as shipped; the `leverageScale` and
+`maxLeverage` inputs move it; clamped to the per-asset venue cap last). The runtime sizes
+the dollars, owns cooldowns/risk gates, and trails the DSL exit. No daemon, no
+push_signal, no create_position.
 
 FIDELITY NOTES vs dog-producer.py v3.0.0 (thesis frozen at v2.5):
   - v2's wallet/held dedup, regime/funding enrichment, and CONTRARIAN FLIP scoring are
@@ -184,6 +185,8 @@ def scan(inputs, ctx):
     margin_pct = float(inputs.get("marginPct", _DEFAULT_MARGIN_PCT))   # PERCENT (0,100]
     leaderboard_limit = int(inputs.get("leaderboardLimit", _DEFAULT_LEADERBOARD_LIMIT))
     min_traders = int(inputs.get("minTraderCount", _MIN_TRADERS))
+    lev_scale = scoring.leverage_scale(inputs)      # 1 = the v2.5 tiers as written
+    max_lev = scoring.max_leverage(inputs)          # 10 = the top tier
 
     # Defensive: a value <1.0 is a pasted FRACTION (v2 stored 0.30) -> x100 (dire/koala
     # guard). Dog's v2 runtime stored 30 (a PERCENT) so this never fires in practice.
@@ -237,7 +240,7 @@ def scan(inputs, ctx):
         if not m:
             continue
         c = scoring.score_market(m, regime, fh_map.get(token),
-                                 funding_map.get(token, 0.0), utc_hour)
+                                 funding_map.get(token, 0.0), utc_hour, lev_scale, max_lev)
         if c is not None:
             candidates.append(c)
 
@@ -266,7 +269,7 @@ def scan(inputs, ctx):
             "asset": c["asset"],
             "direction": c["direction"],          # the FADE direction (post contrarian flip)
             "marginPct": margin_pct,              # FLAT PERCENT (0,100] — runtime sizes the dollars
-            "leverage": c["leverage"],            # conviction-tiered 7/10x; runtime applies + clamps
+            "leverage": c["leverage"],            # conviction-tiered (7/10x as shipped); runtime applies + clamps
             # `required: false` in signal_data_schema permits an ABSENT key, never a present-and-null:
             # the intake discards the WHOLE candidate on a null optional. Drop them here rather than
             # coercing to 0/"" — a coerced value would assert a measurement that was never taken.

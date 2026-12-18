@@ -61,10 +61,10 @@ class _MCP:
         return {}
 
 
-def _run(positions, books, fail=False):
+def _run(positions, books, fail=False, **inputs):
     st = _State({"signaled": {}, "cohort": {}, "books": books})
     ctx = types.SimpleNamespace(state=st, wallet="0xw", senpi_mcp=_MCP(positions, fail))
-    out = scan.scan({"whales": [W], "useWhaleQuality": False, "minScore": 0}, ctx)
+    out = scan.scan(dict({"whales": [W], "useWhaleQuality": False, "minScore": 0}, **inputs), ctx)
     return out, st.last()
 
 
@@ -88,3 +88,18 @@ def test_a_failed_read_keeps_the_book_it_had():
     out, rec = _run([_p()], books={W: {"HYPE|SHORT": 1000.0}}, fail=True)
     assert out == []
     assert rec["books"][W] == {"HYPE|SHORT": 1000.0}      # not wiped, so the next tick still diffs
+
+
+def test_the_10x_cap_is_the_maxLeverage_input_so_a_variant_can_raise_it():
+    """1.3.3: the 10x cap was a constant, so a simulation variant above 10x was refused outright. It is now
+    the `maxLeverage` input with that 10 as its default: unset, every signal is what it was."""
+    add, books = [_p(size=-1500.0)], {W: {"HYPE|SHORT": 1000.0}}
+
+    def lev(**inputs):
+        return [s["leverage"] for s in _run(add, books, **inputs)[0]]
+
+    assert scoring.MAX_LEVERAGE == 10
+    assert lev() == [scoring.DEFAULT_LEVERAGE] == [4]
+    assert lev(leverage=15) == [10]                                     # the default cap holds it
+    assert lev(leverage=15, maxLeverage=15) == [15]                     # raised with the leverage
+    assert lev(leverage=2, maxLeverage=15) == [2]

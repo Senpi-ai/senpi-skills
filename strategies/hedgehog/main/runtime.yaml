@@ -45,7 +45,8 @@ scanners:
       smStrongTiltPct: 70                  # v2 smStrongTiltPct (DEFAULT_SM_STRONG) — +1 strong-tilt bonus
       minTraderCount: 10                   # 4h-board headcount floor: a lean whose leading side has fewer traders is refused
       marginPct: 10                        # PERCENT of withdrawable (0,100]; flat per leg (v2 0.10 fraction x100)
-      leverage: 5                          # clamped to [1,5] in scan.py (MAX_LEVERAGE)
+      leverage: 5                          # clamped to [1, maxLeverage] in scan.py
+      maxLeverage: 5                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v1.0.1 RECENT_SIGNAL_TTL_SEC (race-window dedup)
     signal_data_schema:
       score: { type: number }

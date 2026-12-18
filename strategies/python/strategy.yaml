@@ -7,7 +7,7 @@
 schema_version: 1
 
 id: python
-version: "1.1.3"
+version: "1.1.4"
 
 catalog:
   name: "Python — The Patience Hunter"
@@ -24,7 +24,6 @@ catalog:
   risk_level: moderate
   tier: advanced
   leverage_max: 7
-  leverage_ceiling: 7  # LEVERAGE_TIERS in main/scanners/scoring.py holds every signal at 7x or less; a simulation variant above it is refused
   max_slots: 2
   assets: []
   tags: [momentum, trend-following, universe, multi-day-hold, patience, leader-momentum, long-biased, conviction-margin, let-winners-run]

@@ -7,6 +7,7 @@ conviction score per candidate, in the direction the leader moved. scan.py owns 
 reads/state; this module is the numbers, unit-testable in isolation."""
 
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 
 
 def _f(x, *keys, default=0.0):
@@ -174,9 +175,41 @@ def band_for(score, inputs):
     return "base"
 
 
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    try:
+        s = float((inputs or {}).get("leverageScale", 1))
+    except (TypeError, ValueError):
+        return 1.0
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs):
+    """The `maxLeverage` input: a whole number of at least 1x, else None (the top tier)."""
+    try:
+        m = float((inputs or {}).get("maxLeverage"))
+    except (TypeError, ValueError):
+        return None
+    return int(m) if 1 <= m < float("inf") else None
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
+
+
 def sizing_for(band, inputs):
     """Aggressive, conviction-banded sizing for a concentrated (<=2 slot) book.
-    Returns (leverage:int, marginPct:float) — marginPct a PERCENT of withdrawable."""
+    Returns (leverage:int, marginPct:float) — marginPct a PERCENT of withdrawable. The leverage is
+    the band's `leverageTiers` value (4x when it has none) times `leverageScale`, at most
+    `maxLeverage` (default: the highest leverage the tiers can give). At the shipped inputs it is
+    the tier as written."""
     mtiers = inputs.get("marginPctTiers") or {"apex": 42, "good": 32, "base": 22}
     ltiers = inputs.get("leverageTiers") or {"apex": 5, "good": 5, "base": 4}
-    return int(_f(ltiers, band, default=4)), round(_f(mtiers, band, default=22), 4)
+    cap = max_leverage(inputs)
+    if cap is None:
+        cap = max([int(_f(v, default=4)) for v in (ltiers.values() if isinstance(ltiers, dict) else [])] + [4])
+    lev = scale_leverage(int(_f(ltiers, band, default=4)), leverage_scale(inputs), cap)
+    return lev, round(_f(mtiers, band, default=22), 4)

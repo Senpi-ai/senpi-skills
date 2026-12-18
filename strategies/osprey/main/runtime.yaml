@@ -28,7 +28,7 @@ strategy:
   wallet: "${OSPREY_WALLET}"
   slots: 1                                # v2 emitted exactly one signal (best); single slot
   margin_pct: 15                          # baseline %; scan emits marginPct (PERCENT) per signal
-  default_leverage: 4                     # fallback; scan emits clamped <=10x per signal
+  default_leverage: 4                     # fallback; scan emits 4x per signal (clamped to scanner.inputs.maxLeverage, default 10)
   trading_risk: moderate
   enabled: true
 
@@ -66,7 +66,8 @@ scanners:
       smStrongTiltPct: 70                  # v2 smStrongTiltPct — SM strong bonus
       minScore: 4                          # v2 minScore floor
       marginPct: 15                        # PERCENT of withdrawable (0,100] (v2 fraction 0.15 -> 15%)
-      leverage: 4                          # v2 leverage; clamped to <=10 (MAX_LEVERAGE) in scan.py
+      leverage: 4                          # v2 leverage; clamped to <= maxLeverage in scan.py
+      maxLeverage: 10                      # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       recentSignalTtlSeconds: 240          # v2 RECENT_SIGNAL_TTL_SEC (race-window dedup)
       minTraderCount: 10                   # 4h leader board: a side with fewer traders than this never sets the lean
     signal_data_schema:

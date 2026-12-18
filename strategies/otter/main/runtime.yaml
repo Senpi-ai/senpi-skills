@@ -20,7 +20,7 @@ description: >
 strategy:
   wallet: "${OTTER_WALLET}"
   slots: 2                                 # max 2 concurrent positions (v2 strategy.slots)
-  default_leverage: 5                       # fallback; scan emits per-score 5/7/10 (auto-clamped to venue max)
+  default_leverage: 5                       # fallback; scan emits per-score 5/7/10 (leverageScale / maxLeverage move it; auto-clamped to venue max)
   trading_risk: moderate
   enabled: true
 
@@ -51,6 +51,8 @@ scanners:
       recentSignalTtlSeconds: 240           # per-tick race-window dedup
       # leverageTiers: per-score [min_score, leverage]; omit -> scoring defaults (5/7/10)
       leverageTiers: [[13, 10], [11, 7], [9, 5]]
+      leverageScale: 1                     # multiplies every tier's leverage, rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 10                      # caps the scaled leverage; default 10 = the top tier
     signal_data_schema:
       score: { type: number }
       leverage: { type: number }

@@ -15,7 +15,7 @@ description: >
 strategy:
   wallet: "${HUMMINGBIRD_WALLET}"
   slots: 1                                # single asset, single position
-  default_leverage: 5                     # v2 DEFAULT==MAX==5; scan emits the same flat 5x
+  default_leverage: 5                     # v2 DEFAULT==MAX==5; scan emits the same flat 5x (clamped to scanner.inputs.maxLeverage)
   trading_risk: moderate                  # v2 "balanced" (onboarding tier) → moderate (canonical; enum = conservative|moderate|aggressive)
   enabled: true
 
@@ -35,7 +35,8 @@ scanners:
       asset: "HYPE"
       minScore: 5                          # v2 MIN_SCORE_DEFAULT / config floor
       marginPct: 25                        # PERCENT of withdrawable (0,100] — runtime sizes (marginPct/100)*withdrawable; v2 default 0.25
-      leverage: 5                          # flat; v2 DEFAULT_LEVERAGE (capped at MAX_LEVERAGE 5)
+      leverage: 5                          # flat; v2 DEFAULT_LEVERAGE (capped at maxLeverage in scan.py)
+      maxLeverage: 5                       # clamps every signal's leverage (scan.py's fallback _MAX_LEVERAGE); a simulation variant raises it with the leverage
       smTiltMinPct: 60                      # v2 SM_TILT_MIN_PCT_DEFAULT — hard direction gate
       smStrongTiltPct: 70                   # v2 SM_STRONG_TILT_PCT_DEFAULT — +1 bonus
       minTraderCount: 10                    # 4h-board headcount floor: a lean whose leading side has fewer traders is refused

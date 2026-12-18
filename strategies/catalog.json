@@ -1,6 +1,6 @@
 {
   "_version": "2.1",
-  "_updated": "2026-12-16",
+  "_updated": "2026-12-17",
   "_generated": true,
   "_instructions": "GENERATED from each strategy package's strategy.yaml — do not hand-edit; run senpi-trading-runtime/scripts/gen_catalog.py. Agents read this via senpi-strategy-discover (scripts/discover.py). DECLARED fields (archetype, sub_style, asset_classes, asset_scope, risk_level, tier, belief_plain, direction) are author-set in strategy.yaml `catalog:`; DERIVED fields (assets, leverage_max, funding_split, instance_count, cadence_seconds, time_horizon, max_slots) are computed from instances/params. Labels/glosses come from senpi-strategy-discover/references/glossary.yaml. 'min_budget' is the machine-COMPUTED minimum total budget at which the design functions (min_budget.py) — the smallest budget where every wallet funds and its smallest slot clears the $12 bumped notional; 'wallet_count' + 'min_budget_binding_wallet' explain it. It is NOT authored — deleting an authored min_budget is a no-op; use min_budget_floor to RAISE it. Positions scale with budget above the min. A strategy is a deployable package; install via senpi-strategy-ops.",
   "skills": [
@@ -11,7 +11,7 @@
       "varies": null,
       "tagline": "An onboarding-grade breakout trader on the liquid majors (BTC/ETH/SOL): goes LONG when price breaks above its 7-day high AND the 4h leaders are net long, SHORT when it breaks below the 7-day low AND the 4h leaders are net short, then cuts failed breakouts fast (tight 8% Phase 1) while letting a real one run on a wide Phase 2 ratchet.",
       "belief_plain": "Watches BTC, ETH and SOL. When one of them breaks above its highest price of the last week and the traders winning the last four hours are also leaning long, it buys; when one breaks below its weekly low and those winners are leaning short, it sells short. A fake breakout gets cut quickly, but a real one is given lots of room to run.",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "thesis": "Most breakout strategies lose because they fight the trend, chase fake breakouts into stop-hunts, or hold failed breakouts too long. Hawk requires three things at once — a genuine break of the 7-day range, the 4h trend pointing the same way, and the 4h leaderboard's winners net in the breakout direction — so it only fires on confirmed breaks. Then the asymmetry does the work: an 8% Phase 1 floor cuts a breakout that fails immediately, while a wide Phase 2 ladder (first lock only at +10% ROE) keeps the rare breakout that runs, because that tail pays for the quiet weeks.",
       "tags": [
         "btc",
@@ -58,11 +58,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "b314634ec256cc409fbcb4f9da0645476acaa8da621c26236ee2e744e56f04e3"
+          "sha256": "95c2bd148335be405309e922c061ac30d39525137e0f07aa055373b1c1ce1334"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "9e66a495e41569c02f16b8b40d28b1536046047ae6e502f0badd84cd2bf2479b"
+          "sha256": "f415482d29ffcd92f3cd3efc3f1751af75e7c6a709218264b1bafd44d1e93559"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -70,7 +70,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "926b86d7cb87f8ce33e5a537f268ad1161308174d5851c5aa85e6821e2deb963"
+          "sha256": "b79f7246fe83c2a239dc6ce57248106b5728d991c9f760b306f1f6f92bed9898"
         }
       ]
     },
@@ -162,7 +162,7 @@
       "varies": null,
       "tagline": "A contrarian fader on the 6 deepest XYZ macro markets (oil, brent, gold, silver, SP500, XYZ100): when the 4h leaders (the traders winning the last four hours on the board) are piled into one side AND the 4h move is exhausting, it fades the 4h leaders' crowded side (takes the OPPOSITE side) and lets a wide DSL ride the mean-reversion for hours.",
       "belief_plain": "Trades only macro markets — oil, gold, silver, and the big stock indices — that run around the clock. When the traders who have been winning over the last four hours have all crowded into one direction and the move is already stretched, it bets on the snap-back the other way, sizes up when more signals agree, and trails a wide stop so a slow reversal has hours to play out.",
-      "version": "1.3.3",
+      "version": "1.3.4",
       "thesis": "Macro assets on Hyperliquid attract directional momentum traders who load up after a clean 1-3% intraday move. By the time the 4h leaders' concentration (their share of the board's 4h gains — a momentum read, not a proven cohort) crosses 10-20% on a 4h-extended move, the trade is usually exhausted — mean reversion is the positive-edge play. Bald Eagle scores 4h-leader crowding + contribution velocity + move exhaustion, hard-gates on tight book spread, fades the crowd, and gives commodities the wide exit they need to revert.",
       "tags": [
         "xyz",
@@ -215,19 +215,19 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "b0e74aeee299522985c3e165eab8682f871b83688d4dcaa34512d7508d36c5b2"
+          "sha256": "f4325c9a63db0072297598a17c79573a7d6800601b8a5ad8afffb7db7398bb7e"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "aa7711f471900926824e40ad03e031c8945e567848b443e8c78e396c85b444c8"
+          "sha256": "d859872a71cd3db3cff74507dacb9c700344cdaa51791a8d0a05ab6ff134cf07"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "8bb912da54c0629b908ea962c6ad8260b78b2f2343fae7187a8c8cc3258862d8"
+          "sha256": "3170ac0643ec531a57082a2c8fbf65f386789a85fd6c5d19b1bd67074afd0501"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "81c60442b6799d72446ead3a848dfbaa0aa8b29cd8ba89b08cc1ccdeb3f1bacd"
+          "sha256": "356a7e8577b079264cfc4d6148f4e8a34709cc46be700bf530b68f16dd035171"
         }
       ]
     },
@@ -238,7 +238,7 @@
       "varies": null,
       "tagline": "A patient contrarian on BTC/ETH/SOL/HYPE: waits for a major to move 3%+ in 4h while the 4h leaders (the traders winning the last four hours on the board) pile in heavily, then fades the 4h leaders' crowded, exhausted side — but only when the funding regime confirms the unwind and the move is still fresh. Conservative 7-10x leverage, wide DSL to let the reversal develop.",
       "belief_plain": "When a big coin runs hard and the traders winning the last four hours are all crowded onto the same side, the crowd is maximum exposed and the unwind is the trade. Dog bets against that exhausted consensus on BTC, ETH, SOL and HYPE — but only when the move has genuinely overextended, the crowding is still building, and market-wide funding shows the crowd really is one-sided. Most of the time it waits.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "Hyperliquid is dominated by leverage traders chasing momentum. When a major moves 3%+ in four hours and the 4h leaders' concentration (their share of the board's 4h gains — a momentum read, not a proven cohort) piles in 15%+, the late entrants are maximally exposed and funding pressure plus mean reversion force the unwind. Dog's edge is being on the unwind side before capitulation accelerates — so it scores the 4h leaders' side, hard-gates on exhaustion (>=3% 4h move), freshness (15m contribution still rising), trader depth (>=30), and a funding regime that confirms the crowd is one-sided, then emits the OPPOSITE direction at conservative leverage and lets a wide ratcheting stop ride the reversal rather than banking too early.",
       "tags": [
         "leader-momentum",
@@ -289,19 +289,19 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "c35c3f2a9ea346b451cbb0e1aca86b541da4d54fdee636f8915ca02420d586c0"
+          "sha256": "d69a8756b568118cd20d091bd06c86d8460aa932aae80be906f15ec95a175e13"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "ed08bd6d596f0144451a9373fc9316bd7372d8916e9219bb50a12eb97341b67c"
+          "sha256": "c69263434e113037d88bf017385357c985337cdb61011109ac5c936153a48fcb"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "7a90b72489669fc916b4205f44e2b7b97a975db53ea4dda0d3a533ed0188cd09"
+          "sha256": "6140dca40737f2041c21c2e11368f6909f2b252bf1578fb140cf46c05adb50ba"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "08d8e8a522ab2a61745107fabb62433b2421ae1609794a76de24009c6ca7307b"
+          "sha256": "02801ab9ef1db8c37ea0093bdf05585d8362be0dabeb19a5b38bcedc7094010f"
         }
       ]
     },
@@ -310,9 +310,9 @@
       "name": "Egret — Leader-Crowding Divergence Fader",
       "emoji": "🐦",
       "varies": null,
-      "tagline": "Fades an exhausted crowd: when 70%+ of the 4h leaders' gains sit on one side of BTC/ETH/SOL/HYPE but price refuses to follow (it stalls or rolls over against the crowd), the crowded side is out of fuel — Egret takes the other side, sized flat at 15% / <=5x, and banks the bounded snapback with a tight ratchet.",
+      "tagline": "Fades an exhausted crowd: when 70%+ of the 4h leaders' gains sit on one side of BTC/ETH/SOL/HYPE but price refuses to follow (it stalls or rolls over against the crowd), the crowded side is out of fuel — Egret takes the other side, sized flat at 15% / 4x, and banks the bounded snapback with a tight ratchet.",
       "belief_plain": "When the traders who won the last four hours are almost all leaning the same way on a coin but the price won't move with them, the trade is crowded and out of buyers (or sellers). Egret bets on the snap-back the other way, and because that bounce is small and quick, it locks in profit fast instead of holding for a big trend.",
-      "version": "1.3.3",
+      "version": "1.3.4",
       "thesis": "The 4h leaders piling onto one side is usually a confirmation signal — but at an extreme, with price refusing to confirm, it flips contrarian: a maximally-crowded side with no one left to push has only one way to resolve, the unwind. The edge is the bounded snapback, so the right design is the inverse of a momentum holder: maker-only non-urgent entry, a tight ratchet that banks the bounce, and time-cuts that exit a fade that didn't resolve quickly.",
       "tags": [
         "btc",
@@ -363,11 +363,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "e0c1c351d697983378c60067202fc79f4ae41c0d412837e6921e77c0160dbf0d"
+          "sha256": "9754e1e6b483b0c082467768007a7a0a34162cdb4ae0b22f97cb752586b7bef0"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "66eef0cd197eab3da789eb383b456ff50d6aca426c38318d55e41616c77133be"
+          "sha256": "492a8f0c261220eb98c9282e2dc8be876e583875063a6d55ac94deb2e5ad3058"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -375,7 +375,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "abc9c926741b520ac1f08e7dc40142213d749e9d863f825d96108160478d7d69"
+          "sha256": "cc629e7970b0811fbec6be00dd75ab9a09dae703bbcaeaec72fb07ed496fa5bd"
         }
       ]
     },
@@ -554,7 +554,7 @@
       "varies": null,
       "tagline": "Scans every liquid Hyperliquid crypto perp (OI > $3M) for one-sided crowding — extreme funding + the 4h leaders lopsided to one side (where the last four hours' winners sit) + concentrated OI — then waits for that crowding to persist 1h+ AND for exhaustion to fire (volume fading, price stalling, RSI divergence) before fading the crowd. A flat 8x with conviction sized in margin (21.9/25/31.2%), with a macro gate that stands down when BTC's 4h move is extreme.",
       "belief_plain": "The crowd is wrong at the extremes. When everyone piles onto one side of a coin — paying punishing funding, the last four hours' winners all leaning the same way, open interest stacking up — and the price then stops following through, the unwind is violent and predictable. Owl waits for both the crowded state AND the exhaustion trigger, then takes the other side. Most days it does nothing, because most days one or both is missing.",
-      "version": "1.3.4",
+      "version": "1.3.5",
       "thesis": "Crowded trades unwind violently. Owl's edge is timing the unwind: it never fades on crowding alone (which can persist and grind), it waits for crowding to PERSIST 1h+ and for distinct exhaustion signals (declining volume under extreme funding, price stalling against the crowd, capitulation wicks, 4h RSI divergence) to confirm the move is dying. Mean reversion fails in trending macro, so a hard gate blocks all fades when |BTC 4h| > 3%. XYZ banned — the funding/4h-leader scoring is calibrated on crypto data shape.",
       "tags": [
         "contrarian",
@@ -596,19 +596,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "f2cdbcc4a11e243b9fcfa5069f204f842d337b14bf3c074563f9a4768732df6d"
+          "sha256": "bde05b9ef903bb1c2c06f0033fa6a4a64b8e868ce6d3681f3221cbd523e7d5d6"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "032f6481843a745d59beb657f146b1248490cb184520d1aae4ae14b48a3dbf17"
+          "sha256": "d9ea2d88721cea0b7e7dd4f033393bbea407ce0fa6165e95dd02358358563e66"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "5bd37bd70bc2ed2e9b917058f12df89b8ebc5082a3e8c6156c2dc356db66b0ae"
+          "sha256": "fe65e2ebc3cea9c067077b2ad4a3160b945e60306c04fb1de208822c24533290"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "8ee39426bc252e499ef9d26a3924f1eef8c35fe2f687c8381853334e7c880ed8"
+          "sha256": "7b41b2a71db9b2a86ffbdb9a04b1bec734a12755427be84cf6b89ebfc0485323"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "f2eb90208d0ef8ccd511fc544c1d6a5369527581bb9588c1924c47043ba78518"
         }
       ]
     },
@@ -686,7 +690,7 @@
       "varies": null,
       "tagline": "Waits for a volatility storm in 81 liquid crypto and xyz markets, then fades a failed breakout: an hour that sweeps past the 24-hour low or high and closes back inside. A built-in switch keeps it out of the market whenever its own recent signals have not been paying, so it can sit idle for weeks.",
       "belief_plain": "When a market turns stormy, an hourly candle often stabs past the low (or high) of the last day, trips the stops resting there, and snaps back inside. Petrel watches 81 liquid markets (crypto, and xyz stocks, indices, commodities and the euro) and, only in a storm, takes the snap-back: long after a swept low that closes back above it, short after a swept high that closes back below it. It keeps a record of every such signal as if it had traded it with the same exit, and trades only while the ones that finished in the last six days averaged a gain. When they did not, it sits out. It trades in bursts: several times in a stormy week, then nothing for days or weeks. A new deployment starts with an empty record, so it usually waits several days before its first trade. Each trade risks about 1% of the free balance at its stop, with up to four open at once and at most three on one side.",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "thesis": "Stop-runs are a volatility phenomenon: when realised volatility jumps (the last 72 hours of hourly moves at least 1.3x their pace over the prior month), a sweep of an obvious level, the prior 24-hour low or high, is often a grab for the stops resting there rather than a breakout, and price returns inside the range. Petrel fades it with a stop just beyond the sweep's extreme (at least half a day's sigma away) and sizes every trade to the same 1% of risk by choosing the leverage, from 1x on a wild market to 20x on a quiet one. Whether the pattern pays comes and goes with the regime, so a switch reads the strategy's own recent signals, replayed as hypothetical trades with the live exit and costs, and stands aside while their average is under +0.1 of their risk. HONEST CAVEATS: the switch is the strategy, so Petrel spends long stretches flat, and a new deployment trades nothing until its record holds at least five closed signals. The stop is an exchange stop, so a market that jumps through it (an xyz stock at the cash open, a crypto liquidation cascade) can lose more than the planned 1%.",
       "tags": [
         "volatility",
@@ -821,11 +825,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "7b7c8e5d98b57a5cb7f91a534c50b0c123ae69c9c151cdbed282de3ca4813457"
+          "sha256": "50f1d5e843d3404abcaf8564dafade020f91046e2a107cdfab5ef6c403643efa"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "17af7ed713e07c9c8f178be9f08da0da57dcf32a8941b878440e59c1d7375421"
+          "sha256": "ad7cdec55cd87ad88e85545e543b9b1e4126fd77c9b0b2c8c46d42b5833487b4"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -833,11 +837,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "14ecb7a6028be460aa08e2c3b3452ebd3eab6094db3fb45297bdc9b6b52f223e"
+          "sha256": "514641c570207d71040394e47725cda17364bd9ec5f95ad7fb08389154e639c0"
         },
         {
           "path": "tests/test_petrel.py",
-          "sha256": "33a18bee9dcb5b89cf5d469286e19d91e319e0dbe2da70e9051356b926a52479"
+          "sha256": "30f5b929fc96275427d018e713d8494eca78d0f08abc7153c4e1d394914ffbdf"
         }
       ]
     },
@@ -1200,7 +1204,7 @@
       "varies": null,
       "tagline": "A clock, not a chart: holds one long position each in BTC, ETH and SOL, buying a name on its schedule whenever it is flat — on deploy, and again a full interval (24 hours by default) after its position has exited. Not DCA: it never adds to an open position. Predicts nothing; each holding sits behind a wide stop — 30% of margin, 15% of price at 2x — with a ratchet that only locks gains, and nothing is closed for being old.",
       "belief_plain": "Buys one position each in BTC, ETH and SOL (25% of the wallet apiece at 2x) and holds them. It does not time the market and it does not add to a position: if a holding is stopped out, it waits a full day and then buys that coin again on its schedule. The stop is wide — a 15% fall in price — so an ordinary dip is held through rather than sold, and a ratchet banks part of a big run. Nothing is closed just for being old.",
-      "version": "2.0.2",
+      "version": "2.0.3",
       "thesis": "The most accessible trade in crypto is to own the majors and not fiddle. Tortoise does that on a clock: it predicts nothing, buys whichever eligible name has been flat the longest, and leaves the exit to the DSL. It is not dollar-cost averaging: it never adds to an open position, so each coin is one position, re-bought only after it has exited and a full interval has passed. That re-buy clock is keyed to the exit, not the buy, so a stop-out is not bought straight back into the same move. The stop is 30% of margin, 15% of price at 2x: wide enough to hold the ordinary dips a buyer like this exists to hold through, which a tighter stop sold.",
       "tags": [
         "btc",
@@ -1250,11 +1254,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "87b20199bcb4189289b5e6e9368cc10a9f0ba0c8d2bd82807386bbeab0848528"
+          "sha256": "f60961df1dfa6b1f629a0fe147dc41de1b36e2c2b2be551611681b5d3841fc69"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "ba6eba7752496a8758eb229ec2ef20c07b437bb8d24c60b5498f370445b5a924"
+          "sha256": "4bee6d8b055ada4c5904559de27f5c9ff0181a5c54d2e1d6f26fecff80b870da"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -1262,11 +1266,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "6c7b6188810fd2cbba7536f9077a4a3547913bc841ef84fa319c26d46d59d137"
+          "sha256": "45b46077c79d19b40d805473375f5fd856c82042f381ae043cde252cf9663e75"
         },
         {
           "path": "tests/test_tortoise.py",
-          "sha256": "5f49c18a3b9771fe3e8e0fe8b1865d92fbcfd65915ecf34063d4d1d516be251c"
+          "sha256": "3918a2df8636b43ff491ca480ea1ed951218bb4efea57d557dbce4f39ae3cb6b"
         }
       ]
     },
@@ -1462,7 +1466,7 @@
       "varies": null,
       "tagline": "Only takes the breakout the order flow confirms: enters a prior-24h range break on BTC/ETH/SOL/HYPE only when open interest is RISING (new money committing) AND the 4h leaderboard's winners sit on the side of the break — then sizes 20% / 5x and lets a wide DSL ratchet ride the move for days.",
       "belief_plain": "Most price breakouts fail. The single best filter for whether a breakout will follow through is open interest: if price breaks its prior 24-hour high (or low) while open interest is rising, new money is committing and the move has conviction. If open interest is flat or falling, it's just stops and short-covering — a fakeout — and Badger skips it. It also checks which side the last four hours' winners sit on, and only commits when they lean the same way.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "Open interest is the fuel of a breakout. A price push beyond the recent range confirmed by rising OI = new positions opening in the breakout direction = real follow-through; a breakout on flat/declining OI is shorts covering or stops triggering, with no new money behind it. Gating breakouts on OI velocity (plus 4h-leader agreement) filters the fakeouts that kill a naive breakout buyer, and a wide let-winners-run exit ladder means the rare confirmed breakout that runs far pays for the ones that don't.",
       "tags": [
         "btc",
@@ -1510,11 +1514,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "26da8b4f01793bb2fc62eba803d31b940d69a22e5980e6ea2d4a997e7a53ff3b"
+          "sha256": "9055a32d6bf309507071ae3cadd0f5e58ad0e4cb878a6c92d427d60d56a5fa21"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "c38df82f7389f762aa330905c3cae89fabd72f040a0aa994a83c34b1d08b6373"
+          "sha256": "6056ca2f8d0baa91271ba67796af398560c75e106ab8e7673d62aa938840e7ab"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -1522,7 +1526,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "63ce16ce44d3673f1f1c2dcc51ae204ec9a26642a9923e2902ceb5d2fbe3d9b3"
+          "sha256": "4894c5413fbb9f5ec79c3c0482ed552589411b4804df91730ccb22aadbe2b6cb"
         }
       ]
     },
@@ -1533,7 +1537,7 @@
       "varies": null,
       "tagline": "An autonomous decoupler on Hyperliquid XYZ equity/commodity/index perps: it finds names quietly DECOUPLING from the broad market — outperforming the xyz index on persistent rising volume with shallow, bought dips (relentless accumulation, not a one-bar spike) — and rides the grind. No calendar, no event feed: the catalyst footprint is read straight from the tape. LONG up-accumulation, SHORT down-distribution; a wide DSL ratchet lets winners run.",
       "belief_plain": "Big catalysts — a stock getting added to an index, a buyout brewing, a sector run-up — all leave the same tell in the chart before anyone needs to know the news: the name starts beating the broad market on steady, rising volume, and every dip gets bought instead of selling off. That is accumulation, and Barnacle hunts for it automatically across the stocks, commodities and indices on Hyperliquid XYZ. It doesn't need you to feed it a calendar — it reads the footprint itself, goes long the quiet climbers (or short the quiet bleeders), and trails a stop so a real move can run for days.",
-      "version": "1.2.4",
+      "version": "1.2.5",
       "thesis": "You don't need to know WHY a name is being accumulated to trade the accumulation. Index inclusions, M&A targets, and catalyst run-ups share one observable signature: the name decouples from its benchmark (positive excess return vs the broad xyz market) on PERSISTENT rising volume, and the largest pullback within the move stays shallow because the dips are bought — a grind, not a volatile breakout. Barnacle measures exactly that footprint from market data: excess return vs xyz:XYZ100 sets direction and conviction, 4h volume persistence and a shallow-deepest-dip confirm it's accumulation not noise, 4h/1h trend structure confirms the path, and the 4h leaders' side — which side the last four hours' winners sit on — nudges the score by ±1. Because the edge is read from the tape rather than an event date, the agent needs no operator calendar and the DSL owns the exit — a wide let-winners-run ratchet rides the grind, with a 48h cap so equity/index perps don't camp through the weekend pricing gap.",
       "tags": [
         "accumulation",
@@ -1582,19 +1586,19 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "22b2de6d39ffef409d5841b9d469dc3f04a63b78d10a8d9913014d3ac0352c00"
+          "sha256": "afd5641d8151724cc6bd66aca3b8ffcc0cd9244f5468f601f21e3b21e892b6ef"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "d18c5e78265f12fe2c34f0b485a3961d86e02c318451faf14bf62591e9f95586"
+          "sha256": "795632da201d4feeb049f95a8deece229f16e1344fc40a599c479355726b5d6b"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "49e95ceb93defea8bbd28270f4771151ec76ba6dafe0846c6a3e50c77e8c8d09"
+          "sha256": "e8d80a7c26af89671e5cbdcdad60a1d9123a1f459358e07a39f86121a15df29a"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "54c4680cc3d86320d9aa63227205c2b9127ab8628d14d05c6b7a36705c23121e"
+          "sha256": "25877589f9ab6957e3e6a53ccc175f1abd1471d43545622163872a94a6316587"
         }
       ]
     },
@@ -1605,7 +1609,7 @@
       "varies": null,
       "tagline": "A patient multi-asset momentum holder on liquid majors (BTC/ETH/SOL): enters only when a 9-factor composite (4h/1h trend structure, 1h/4h momentum, 4h-leader lean, funding, volume, OI proxy, RSI) clears a high conviction floor, then sizes margin to conviction (25/31/37%) and lets a wide DSL ratchet ride the move for days.",
       "belief_plain": "Trades only the big, liquid coins (BTC, ETH, SOL). It waits until the 4-hour and 1-hour trend, momentum, the last four hours' winners, and funding all line up the same way before entering, bets bigger when more of them agree, and then trails a wide stop so a real move can run for days instead of getting chopped out early.",
-      "version": "1.3.1",
+      "version": "1.3.2",
       "thesis": "You want few, high-conviction trades on coins deep enough to size into, not a scattergun across thin small-caps. Restricting to BTC/ETH/SOL kills the small-cap-volume-spike failure mode (a thin coin spiking into the universe and consuming a slot), and a demanding multi-factor floor means the agent only acts when a real directional thesis exists — then it holds, because the edge is in the tail of the move, not the entry.",
       "tags": [
         "btc",
@@ -1651,11 +1655,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "0b7c9885a59ff317bc9225d6974ecdd43629bfd06f8e662619aa0b343877fa9a"
+          "sha256": "bfbc989153944c983ef34a97b006a6107cbf61541288633a85798fb2fed74829"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "43995aaf687b4ba01d454f7eff40b9329cdeecd5fb882aef4fa04bc41dec39fc"
+          "sha256": "1f3f6308bd3fff16656bed1bcd2d46c34e9d5321ba3103a0e8a4581cd5a5f1d0"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -1663,11 +1667,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "6631ec47aedaed770a8409951957fe9febdb5f8df6748c5dc3620a2f5ffa00e9"
+          "sha256": "a5ca8f0ca52f24aa0c36c4163e2f14af8b26216c12a8c44c17c42e35cb54bbc4"
         },
         {
           "path": "tests/test_leverage.py",
-          "sha256": "977d4e5488b4f40fcde43dd8a1afc3cfb4bfd2cb457a46156ab24881f7462b59"
+          "sha256": "d759e65856f66ae853c3ce06e7abbc3240f0ce5dc4a261ca84abbb3f736acd9b"
         }
       ]
     },
@@ -2044,7 +2048,7 @@
       "varies": null,
       "tagline": "Watches every Hyperliquid XYZ pre-IPO perpetual and fires the moment one converts to a normal equity perp — when the company IPOs, funding jumps ~100x, the leverage cap lifts and the price throttle comes off, opening a window of free price discovery. Falcon catches that flip and rides the post-conversion momentum with a wide let-winners-run stop (7d).",
       "belief_plain": "A pre-IPO name on Hyperliquid is deliberately pinned — its price can barely move. The instant the company goes public the brakes come off all at once and the name often trends hard for days. Falcon detects that exact handover from a tell in the funding rate, then takes a single position in the direction it's already running and trails a wide stop so a real move can run.",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "thesis": "The IPOP->equity conversion is a detectable regime change: funding normalizes ~100x, the max-leverage cap lifts, and the trade.xyz Discovery-Bounds price throttle is removed. The first hours-to-days after conversion are pure price discovery, which often trends in one direction. The edge is catching that flip from the instrument's funding/leverage signature, confirming directional momentum, and letting the discovery move run rather than fading it.",
       "tags": [
         "xyz",
@@ -2085,19 +2089,19 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "af7796034945ff244d0602cbedfbec68cf30a1f9b7cb0c1269b96a40020606c1"
+          "sha256": "df54258a605137d9b9c3beeca056eb172f43dcd485291594fa63657b7c459e76"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "e7a09e77489a3ce90b122ac46f0aa3f7be8fadc51e8aea355915e32b226fe628"
+          "sha256": "0aaa3115a0da648932027a598e7ca9d42e61d5e833d72fe7d2aa8f5b0bad432e"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "95cee2bc76b265e6a37d4c37477f918f380fd7c1e9a23c6d9ea0709e6007242f"
+          "sha256": "5a94a65c1a3f62acd8f7f8f26ecd5c50da310765033818452ed5bdafc1c70e11"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "23b489097a560f5db5c16a593704a7b5ac344474caf9a0f01ebfca1554b880ec"
+          "sha256": "f5f31305dd0688377a65f7ad19f7bbc3f2cb2d41b7358c8f6e31e67b727bee43"
         }
       ]
     },
@@ -2179,7 +2183,7 @@
       "varies": null,
       "tagline": "Equal-weight BTC + ETH + SOL, each leg independently directional: every asset gets its own 4h-trend signal confirmed by the 4h leaders' side (long OR short), so it can hold BTC long and ETH short at the same time — three slots, three independent positions, each with its own per-position stop.",
       "belief_plain": "Trades only the three biggest crypto majors (BTC, ETH, SOL), one position per coin. For each coin it waits until the 4-hour trend and the traders winning the last four hours agree on the same direction before entering — going long if they're bullish, short if they're bearish — and manages each position on its own, so one coin going wrong doesn't drag the others down.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "Most basket strategies force the same direction across every asset; Hedgehog doesn't. Each of BTC/ETH/SOL gets its own independent 4h-trend decision confirmed by the 4h leaders' side, so the diversification benefit is real — the per-asset directions are uncorrelated by construction. For a new user who wants 'exposure to crypto majors without picking one,' Hedgehog does the picking: it enters when the gates pass and lets a per-position DSL ratchet ride each leg on its own merits.",
       "tags": [
         "btc",
@@ -2226,11 +2230,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "400fc1a7c1437e10bcba022ee7b03104212846717ffd2b8cb58ccd3e2b00d006"
+          "sha256": "ecfa8ac5d3ea54278339145a0c7089b4a9ca2057898a77dad83b85e801acff26"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "9728ecf4ec1535a365ed43a06d11a9d0e9668cc0612def7bdc7f0e2c5fe11427"
+          "sha256": "c3b2f4eddcfb853cd33ccd0a6ef862571bd7df7d8be86aa915f2418ab1511edd"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -2238,7 +2242,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "2d6bb43d17619e7f32725ecb40bb4c3bc107b8dc14c4ed1bfd3035b9ce483519"
+          "sha256": "2895576bd50c139d30b2d867cd3ff4c8d0867a37188d8e54946b65d4c1afcb31"
         }
       ]
     },
@@ -2673,7 +2677,7 @@
       "varies": null,
       "tagline": "Trades pre-IPO companies as perpetuals on Hyperliquid XYZ — today just SpaceX (xyz:SPCX). Auto-discovers IPOPs via the trade.xyz funding signature (~100x smaller funding) plus a <=5x pre-listing leverage cap and a $100k liquidity floor, then goes long or short with the 4h trend structure. The 4h leaders' lean is consulted only when their board carries the name — it usually has no row for a pre-IPO perp: a present lean must agree and adds to the score; with no row, the 1h trend has to confirm the 4h. One position at a time, 40% of the wallet at 3x, a 12% ROE stop (4% of price) and a ratchet that locks gains from +20% ROE; no clock cuts, so multi-day theses ride.",
       "belief_plain": "Hyperliquid XYZ is one of the only places retail can trade private companies (like SpaceX) as perpetuals before they IPO. Lemur watches those pre-IPO names and follows the 4-hour trend. When the traders winning the last four hours hold the name, their side has to agree; most days they do not, and then the 4-hour and 1-hour trends have to point the same way. It takes a single directional position — 40% of the wallet at 3x — behind a stop 4% from entry (12% of margin); once the trade is up 20% on margin, a ratchet starts locking gains. When a company actually goes public it stops qualifying and Lemur drops it automatically.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "Pre-IPO perpetuals (IPOPs) are a structurally distinct product — a 0.005 funding multiplier (vs 0.5 for standard XYZ perps) and Discovery Bounds that throttle price velocity. That structural funding signature reliably identifies them with no hardcoded ticker list, so the universe future-proofs itself as trade.xyz lists new names and de-qualifies any that IPO. On those slow-moving names, a clean 4h trend — with the 4h leaders' side as a veto and a bonus on the days their board carries the name — is enough edge to hold a directional swing at 3x and let a wide DSL ratchet (a 12% ROE stop, gains locked from +20% ROE) capture the multi-day move.",
       "tags": [
         "pre-ipo",
@@ -2717,23 +2721,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "f6c990f8de11c66f875bafe9f612348bf2b1310bf5ce273e0341164ac7177973"
+          "sha256": "6373e4d1001d7ffbfa9003f595befece7616bf3f8db374d7ebb851e84b373da0"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "9b5fe624ecfdfc75292eca770a5196380bbb9f2806973511d4f1d00cf4b8084f"
+          "sha256": "1ac3203bd31d2db8d71e297d824bc01e76be95ef58d82ccbf1009c5a3a2391a2"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "65c93ff6aa7e6f8217b48e40a7d1310b6b105993a522b5eedcbed562452ac41e"
+          "sha256": "212accd75dca9dfbd8b3411b0f21017c63264b80c881e657084df461a5ed63f4"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "af300d36f809767242d6c441936f84133d5467c5d277b3998b577af8b7542093"
+          "sha256": "c31ba6c2dc4b514984238a107919ef69d64648813b45414e0d4adfb31c5c1660"
         },
         {
           "path": "tests/test_lemur.py",
-          "sha256": "0ae0960e71a3ecc7ffbe41f0a559c5b91ec77e52943a0ace8977673d699993ba"
+          "sha256": "ede051347a690696e665609c5d795e61694617622f9c117f086565f9bceee23f"
         }
       ]
     },
@@ -2744,7 +2748,7 @@
       "varies": null,
       "tagline": "A multi-asset momentum holder on liquid majors (BTC/ETH/SOL/HYPE) that learns its own conviction floor: every 6 hours it audits its own closed trades, buckets them by entry score, and ratchets its MIN_SCORE up above any score band that has been losing money — then enters only candidates that clear the learned floor and lets a wide DSL ride the move.",
       "belief_plain": "Trades the big, liquid coins (BTC, ETH, SOL, HYPE) on a simple momentum score. Every six hours it looks back at its own finished trades, figures out which score levels have actually been making money and which have been losing, and raises its own bar so it stops taking the kinds of trades that bled — it only ever raises the bar, never lowers it. When a coin clears the current bar it bets and trails a wide stop so a real move can run.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "A fixed entry threshold is a guess that goes stale: the market regime that made score-6 trades profitable last month may make them losers this month. Instead of an operator hand-tuning MIN_SCORE off a 30-trade table, Lynx bakes that loop into a scheduled audit — it reads its own closed-trade history, buckets by the entry score it logged, and raises the floor above any band whose realized ROE has turned negative with enough samples to trust. It ratchets up only (a floor that worked is never relaxed), caps at a hard ceiling, and otherwise runs a plain momentum scorer (4h/1h trend, 4h leader momentum — which side the last four hours' winners sit on — and rising volume) so the audit always has clean data to learn from.",
       "tags": [
         "btc",
@@ -2793,11 +2797,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "8434ce34d149233997e9024e69ea0831e47a15948a2046f1a54f16fea8d6a57e"
+          "sha256": "8393cd9844daeb33721ab3355f4c2caf625e36bd40c7a981ff4673c4bb13f362"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "e72d53914b5779ad31784d2f1fef306bbaf94829be41c820787e4cb3339a5a91"
+          "sha256": "bfd196703f686554ad0d889c42edc11f64764c3c8069a49ffe90c3146c8b97c2"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -2805,7 +2809,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "af1f49f65a01597cb5bbc85129aff8f8e2fb37cf143ed8c1f91458b6ee1f6333"
+          "sha256": "9d815c86c0aef2793695c306b6aa97aff16a1895afc33bcec579287a0b3b754f"
         }
       ]
     },
@@ -2816,7 +2820,7 @@
       "varies": null,
       "tagline": "Reads the L2 order book on BTC/ETH/SOL/HYPE — when resting depth is lopsided (bids far heavier than asks, or the reverse) that's directional pressure, but it only fires when 15m momentum and 4h leader momentum (which side the last four hours' winners sit on) agree, then hands the position to a wide DSL and lets the move run (it does not scalp).",
       "belief_plain": "Looks at how much resting buy vs sell interest is stacked in the order book of the big, liquid coins. A heavily one-sided book signals pressure in that direction — but a lopsided book alone is noise, so it only acts when short-term price momentum and the traders leading the last four hours are pointing the same way. Then it holds the trade with a wide trailing stop instead of flipping in and out.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "Order-book imbalance is a genuine microstructure edge, but trading it as a per-tick scalp just bleeds fees. Marlin uses the imbalance differently — as the entry-timing signal on a momentum thesis: the book says which side has pressure right now, momentum and the 4h leaders' side confirm the move is real, and then you hold it with a wide ratchet and let it work. Restricting the universe to four liquid majors keeps the imbalance reading reliable (thin books give garbage ratios), and a 24h hard timeout caps the short-horizon thesis without choking a real run.",
       "tags": [
         "btc",
@@ -2865,11 +2869,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "d1a99c8da7ac02bf8449a08a5e031913604fcd23ce92f99b4feba7386d66217e"
+          "sha256": "d115b3e90d6ffb5997b61b4654c42c7c9ab3853ed667d439755ae04dfafb34bf"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "0d4c35974d78372a8eefa2e45abaa1d31c37fb99711f4b72398d518bc145b9c3"
+          "sha256": "d0f22ea15ac60b7890fd1e6ec81dbae09308c665f3ff2cde3d4f083c4778ccff"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -2877,7 +2881,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "db37b2ad6a04dc435e1c93bf9d63bb15aa90402b7c85306028c38cd95872f829"
+          "sha256": "7e567e0868239846f7769116ff38756dfed54b96670976aa87b4a92588c177f9"
         }
       ]
     },
@@ -2888,7 +2892,7 @@
       "varies": null,
       "tagline": "A sentry that watches the momentum-event feed and snipes the freshest, highest-tier move the instant it fires: tier (the crossing's size) + freshness gate the entry, 4h leader momentum alignment and rising volume add conviction, then it takes ONE position in the momentum direction and lets a wide DSL ride the burst.",
       "belief_plain": "Watches the live feed of top traders crossing big profit thresholds — and the markets driving each crossing — and pounces only on the strongest, freshest ones, before the move is widely known. It sizes one bet in the direction of the move and trails a wide stop so a real burst can keep running, but cuts it loose after about a day and a half if it stalls.",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "thesis": "Fresh momentum is the earliest, cleanest edge, and it decays fast — an event that's already 30+ minutes old is half-known and somebody else's trade. So the whole job is speed plus selectivity: only the strongest tiers, only while they're fresh, one position at a time. The 4h leaders' lean and rising volume are confirmation bonuses, not gates, because the event fires faster than that data updates — waiting for confirmation forfeits the edge. A momentum burst pays out fast or it's stale, so a short hard timeout cuts a trade that hasn't moved.",
       "tags": [
         "momentum",
@@ -2930,11 +2934,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "bb0f33687e11d49393a8c23ad15083b3065d5c5a8104d42b0511195bd719522a"
+          "sha256": "6cf84614f7184943f7b78c0b9ee47c51b20759392f841765626a16d5705c674f"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "530230fbd0a54b291a975ed54ebe4622c6d5b5e656e47da817885e890da54678"
+          "sha256": "ae0d9e05a4e1822fe35e435542c12980a2722cc33f065b618ecda15f97978809"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -2942,11 +2946,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "5fa1f2d30d2a7c428084cc602c561f4833bc9d01b63e554e3a9b326048a312c3"
+          "sha256": "308d5df8c19a35329ffd9f10fbc7ebaa3eb0bb77f3d7f8db9e679a3b12c56bc6"
         },
         {
           "path": "tests/test_event_feed.py",
-          "sha256": "a11e07b0747c824aaf413cf1139dd0f309e77be7e4c3d83d7d3b241a28949d35"
+          "sha256": "46cc33f42f2c368b8c24f5ce909630e562cb1c87701a0b9e4739d84c15b45d78"
         }
       ]
     },
@@ -3118,7 +3122,7 @@
       "varies": null,
       "tagline": "Watches the rate of change of open interest across every liquid Hyperliquid crypto perp and fires at most a couple of positions — only when 1h OI jumps >=5% while price moves >=0.5% the same way (fresh leveraged money entering with conviction), 4h isn't unwinding, and the spread is tight. Sizes margin to conviction at 5/7/10x, then rides the flow 1-3h on a tight DSL.",
       "belief_plain": "Open interest only grows when new leveraged money enters a perp. When that money piles in fast (OI up 5%+ in an hour) AND price moves the same direction, that's real conviction — not just a wick. Otter rides that fresh flow for an hour or three, then trails a tight stop. It does nothing on the much more common days when no coin shows that burst, and it never trades unwinds.",
-      "version": "1.3.1",
+      "version": "1.3.2",
       "thesis": "OI velocity — the delta of open interest over time — is a perp-native conviction signal nobody else in the fleet trades (others read OI only as a static size filter). Fresh OI growth aligned with price (the top two quadrants of the OI/price matrix) is new leveraged positioning with direction; unwinds (the bottom two) are exhaustion and get skipped. Confluence scoring (OI tier, 4h confirmation, price magnitude, the 4h leaders' lean, spread, time-of-day) at a high floor keeps it a sniper, and a tight DSL locks profit early because the flow edge is in the first 1-3 hours.",
       "tags": [
         "open-interest",
@@ -3160,23 +3164,27 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "fa6c521fc01a0691158cde17bfa8230d0d8408e58546642d25e5c6f7011205c4"
+          "sha256": "afd8d5daeb89dd09ef92566511cc2a5da1974b9b22ce9e87061407ff9b5004ce"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "7297d8b5d86fdf0ea50af012a85e06e0e9b53631f5f53f4e4ff3cbfb3df631da"
+          "sha256": "46bc3a6914926e5f3b63b09b25c8ed13f7522463e60f62870c2c74a268b76364"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "3e8c77f15428e8a238caa252c37d6c2dfff30f3c17efa56fd667354fe77e3dd3"
+          "sha256": "8cd1aea3a6e580420fec1465aaa548bdd9704ff9a597bf8aa6fd8a716f71b616"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "d9656747acc317c5f75a0f56d1d9d7d240cdb12e7067c92bf617ad4d7f048cfb"
+          "sha256": "9dccf3d31a6a0f783465eba7b773076147574e8031acdba426145015c53e98fa"
         },
         {
           "path": "tests/test_book_and_tiers.py",
           "sha256": "04b5ed9d372ce85b14298bc6fcfce29519f7e1a4ea0e9370195a6c760330ffe0"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "114ccd43ff43bd3ab7e81845da3dc595a97f4ee13954a3633b0329e08510422d"
         }
       ]
     },
@@ -4003,7 +4011,7 @@
       "varies": null,
       "tagline": "Rides forced flow on crypto majors (BTC/ETH/SOL/HYPE): when open interest is unwinding fast (positions being force-closed) AND price is moving violently AND the 5-minute candle is still pushing the same way, it takes ONE position in the direction of the flow, sized 1-5x, and lets a wide DSL ratchet ride the squeeze with a 24h outer bound.",
       "belief_plain": "A liquidation cascade is the cleanest momentum in crypto — it's forced flow, not opinion. When lots of positions are being force-closed at once, price gets shoved hard in one direction and the move feeds on itself until the leverage is flushed. Piranha reads the order flow underneath price (open-interest velocity + order-book depth) to confirm the move is forced — 4h leader momentum (which side the last four hours' winners sit on) and a volume spike only add conviction — then rides it: OI down + price up = shorts squeezed, go long; OI down + price down = longs liquidated, go short.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "Most agents react to price; the edge is reading the forced flow beneath it. Open interest dropping fast means positions are closing under duress, and when that coincides with a violent move and a thinning book on the side price is running into, there is little resistance left and the cascade continues. That signature is short-horizon and self-resolving, so the right move is one conviction entry in the flow direction, a wide ratchet that lets a squeeze extend, and a 24h hard timeout because if the cascade hasn't paid in a day it's over.",
       "tags": [
         "btc",
@@ -4053,11 +4061,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "ae1efc02a622ba5db48aa8cd90b0010e066df6884cd549f9ffb4c652db2064fe"
+          "sha256": "47f5a36016a7d56c2a3b46573531c4510a1e346837337021c115e5b16f30bcb1"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "dba7223c36a312ffa1175d318ca96105ce6e2bb3fc5813791e52df41dae5129a"
+          "sha256": "2fb88b819dd2c4c59108d3bcdea67bc381ed9b7e11b9795a186d9c1726ce9e6b"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -4065,7 +4073,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "b36995b525af8c8a7c40a2ad7dc9afff7f0afb57d0e6cbd853207be0cae9bccb"
+          "sha256": "5788e74ce8ba3fa9d4035025a8f69ac97f8ea9dc5e5be61ce4146e507709fbe4"
         }
       ]
     },
@@ -4147,7 +4155,7 @@
       "varies": null,
       "tagline": "Scans the top 50 Hyperliquid crypto assets by volume and waits for one multi-day setup — 4h trend with macro direction, 1h agreeing, 15m confirming, the 4h leaders not opposing, RSI not extreme — then takes a single LONG-biased swing at 3-7x, sizes margin to conviction (25/30/40%), and holds for days behind a wide DSL (96h cap).",
       "belief_plain": "Watches every liquid coin on Hyperliquid and does nothing until one setup lines up across the 4-hour, 1-hour and 15-minute timeframes with the last four hours' winners on the same side. Then it takes one well-sized, mostly-long swing and holds it for days behind a wide trailing stop, because the money is in the rare multi-day winner — not in trading often.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "Every other agent strikes and rotates within hours; none hold for days, and that's the blind spot. The edge isn't a high win rate — it's NOT MISSING the one big multi-day move: a low win rate with a 3:1 win/loss ratio beats a high win rate with a thin one. So scan broadly, demand a real macro trend confirmed across three timeframes (never fighting a runaway counter-trend or the 4h leaders' crowded side), tilt LONG, size to conviction, and let a wide DSL ride the move for days instead of getting chopped out early.",
       "tags": [
         "momentum",
@@ -4189,19 +4197,19 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "dbf775a98595327704b667ee8bd83864e0dff43df5570072ffcd74b580d348e1"
+          "sha256": "df59b1f6c6a2c3c0c04fcd38e5d3640b8e02958bdd88c6e01e58945acee9e0bd"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "644737347c692dfd726b0451afa8acec3ed60244ef1d9c6ae55062b6a5a84c31"
+          "sha256": "7811e128c04f58d602969173feb4b17670c86a391ae04808990c5f31717e0fe2"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "1b1f2d312f58c851daf8bc1653781fd37facae36ca68e22ee0022ed005d4b618"
+          "sha256": "70495730596896e6708ecfce51a907c87700cdee4b9ecd84e98728e24fb7794c"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "1f19b16ddab6bf5e1fcf930a6b44b2dac05665111e1690070415806365adb2e0"
+          "sha256": "19a6f65c35831cb200e1fcf0d1cbe61c98f88fc14692e13cb2f4e870d1f5136e"
         }
       ]
     },
@@ -4350,7 +4358,7 @@
       "varies": null,
       "tagline": "Always hold the strongest major: ranks BTC/ETH/SOL/HYPE by ~2.7-day relative strength each tick and longs the leader, with a leader-RS floor and a margin-vs-runner-up gate to avoid whipsaw on tight races. Single-position; when the held leader exits via the DSL trail, the next tick re-evaluates and enters the new leader — that's the rotation.",
       "belief_plain": "Trades only the big, liquid coins (BTC, ETH, SOL, HYPE). Each cycle it measures which one has been strongest over the last few days and buys that one — but only if it is clearly ahead of the next-best, not in a photo finish. It never sells on its own; a trailing stop manages the exit, and when one leader is done, the next-strongest takes its place.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "Among the majors, leadership tends to persist — when one decisively outperforms the others it usually keeps doing so for days. Rotating into the strongest captures that persistence, while the margin-vs-runner-up gate keeps the agent out of tight, whipsaw-prone races where 'the leader' flips every tick. Rotation is realized through the DSL exit (not a mid-position close), so leadership changes only cost a fill when the old leader is genuinely finished — never on noise.",
       "tags": [
         "btc",
@@ -4398,11 +4406,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "fcf409217fb970a36627b6fe39fbf3b0ec846e55a73185da2058254be499ea19"
+          "sha256": "db99b6ad1e2e77db577b28d78652b47d1785c9c4df3c0624a2926631e8be8e6e"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "26d9e0d3fba96b44aa03157fc7dec0b34ac343d0316080721b3b903f26efe720"
+          "sha256": "88f16bf78f99691b4053db64a495fcf5f19f551997dd8b44f5cc6b374acb0cfe"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -4410,7 +4418,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "c0025a887dc0edb61254aff105a15d4190e02cdf764a2a084662dc520c921d10"
+          "sha256": "95eaba5dc68d5d49cba1624c049b1d314f6b48611a86cae989e9d177d82dcb5a"
         }
       ]
     },
@@ -4421,7 +4429,7 @@
       "varies": null,
       "tagline": "An onboarding-grade pullback trader on the liquid majors (BTC/ETH/SOL): buys a 3-7% dip inside an established bullish 4h trend (and shorts a 3-7% rally inside a bearish one) only when 4h leader momentum (which side the last four hours' winners sit on) agrees with the trend direction, then gives the entry room with a 12% ROE stop (2.4% of price at 5x) while a Phase 2 ratchet, first lock at +20% ROE, lets the resumed trend run. One position at a time, 40% of the wallet at 5x.",
       "belief_plain": "Watches BTC, ETH and SOL. When one is in a clear up-trend on the 4-hour chart and dips 3-7% on the 1-hour chart while the last four hours' winners are still leaning long, it buys the dip; in a down-trend it shorts a 3-7% bounce. It needs all three to line up — trend, dip-in-the-band, and the 4h leaders agreeing — then it gives the trade room to work: the stop sits 12% ROE away (2.4% of price at 5x), there is no clock, and once the trade is +20% ROE a ratchet locks in gains so the trend can keep running.",
-      "version": "1.3.1",
+      "version": "1.3.2",
       "thesis": "Pullbacks inside an established trend are one of the highest-edge setups: the trend has already proved itself, the counter-move offers a better entry, and a 4h-leader agreement filter screens out trend-break risk. The 3-7% band is the sweet spot — shallower is noise, deeper means the trend may be breaking, so you don't catch a falling knife. Because a resolved pullback resumes a trend that can run far, the exit is asymmetric: the stop is 12% ROE (2.4% of price at 5x) so the dip can finish forming — live, six closes in 60 days were all the exchange stop, because the earlier 1.2%-of-price stop never gave a 3-7% pullback room — and a Phase 2 ratchet (first lock at +20% ROE, keeping 40% of the high-water) keeps the continuation that pays for the quiet weeks. No clock cuts: the DSL decides every exit.",
       "tags": [
         "btc",
@@ -4469,11 +4477,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "04d4a98d02ed4ed7c917d319935f0656e88f48569e3bdc96dceec12d31cb895d"
+          "sha256": "46892151d37a3c42fc894c48af959bef71835f459dead16911a6867c6648919d"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "48cb23824d7c30df5082741a5804eec4d70cc338daeda37abab87ff29a4c1195"
+          "sha256": "906a9224feb2ecab799339d91fae381916a77718d383ea4dbce769bfd765d3b3"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -4481,11 +4489,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "4b879b87c2317672668fdba385fac070ac44a47bd2575f795b74f0cfbf63c441"
+          "sha256": "82de5a15e043f7bd639de0b83c5ea8f04fa8864791d39bf2d2bade6b80d5a036"
         },
         {
           "path": "tests/test_salamander.py",
-          "sha256": "367d89564cee2f406fe9bcdc37ff4857e664aa767d4fdcd36b4129b82a5a8357"
+          "sha256": "5d496993764f600d42521a5dd371e8671ad05b4b4b9e91ac291ba8ede6f90c8b"
         }
       ]
     },
@@ -4496,7 +4504,7 @@
       "varies": null,
       "tagline": "A long-only trend follower for beginners: buys a crypto major (BTC/ETH/SOL/HYPE) only when its fast EMA is above its slow EMA on all three timeframes (15m, 1h, 4h) at once, never shorts, and trails a balanced stop so a clean uptrend can run.",
       "belief_plain": "Only buys when a coin is clearly going up by any chart reader's standard — the fast moving average has to be above the slow one on the 15-minute, 1-hour, AND 4-hour chart simultaneously. It never shorts (so there's no 'what's a short?' to learn), bets a little bigger when the trend is wider and the 4h leaders (the last four hours' winners) agree, and then trails a stop so a real uptrend can keep running.",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "thesis": "Most trend agents pick a single timeframe; Sheep insists on agreement across three before firing. That is a stricter filter (fewer trades) but each entry is 'obviously up' to any chart reader, which is exactly the property a beginner needs to trust the agent. Long-only by design removes the cognitive load of shorting, making this the onboarding-grade entry point into the fleet.",
       "tags": [
         "btc",
@@ -4547,11 +4555,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "7d042eba47d022e7ddf21a2a6ff46c3fbc1bb6c47faa426b1ad34b342b239efd"
+          "sha256": "a8328329415d5c6ec3eb93e49f9285d2f3202c6f23fcd8940c48c40180d633c2"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "e317a5f3d42aba3c2aa424ced0b3d67d0dd5770ec6ff8812f7a19975fdb94901"
+          "sha256": "809133cde8bfb259c3bc45228c5ae99b25feb6f95cbb7ccda6ba6fd2643c01d5"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -4559,7 +4567,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "3e2367a7949af5b931148d1b8d4cbf4d88251b5aa9214dc212512b109b7d4194"
+          "sha256": "3ff59329cd904ec30166dd8ee00600f1ca3c0071248d76b065befa2aeda71662"
         }
       ]
     },
@@ -4700,7 +4708,7 @@
       "varies": null,
       "tagline": "A patient momentum sniper across the whole crypto market: it watches the 4h leaderboard tick-over-tick and trades jumps in it, pouncing only on a violent rank explosion — an asset rocketing from rank 20+ into the top 10 in one move while 15m leader flow is actively building and 4h price agrees — then sizes margin to conviction (35/50%) at a flat 10x and trails a DSL stop.",
       "belief_plain": "Most of the time it does nothing. It only acts when an asset suddenly leaps up the 4h leaderboard (the ranking of who is winning over the last four hours — a momentum read, not a proven cohort) — from far down into the top 10 in a single step — with fresh money still piling in and price moving the same way. One amazing trade per day, not a stream of mediocre ones.",
-      "version": "1.1.5",
+      "version": "1.1.6",
       "thesis": "The 4h leaders rotate violently. When a coin jumps from rank 20+ into the top 10 in one tick with 15m contribution still accelerating, that's the 4h leaders piling in fast — a rare, high-conviction setup worth a concentrated strike. Chasing every hot coin bleeds fees; waiting for the violent first jump is the edge.",
       "tags": [
         "momentum",
@@ -4739,23 +4747,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "f94025fa253ce13fd341a809d20b7bde988e55447d43a2d1dc5525cface93a54"
+          "sha256": "b1161a8027f509ebed22b00efebe79c086cf85b52d02705ed8bbe629fd2d5e0e"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "d125be4c27154209bf4ced48d4175c259e919ab6c49917ccbd923da60b9ccbf4"
+          "sha256": "55f0f5da8b7b5323cae4501a5d2e69283580b77ee5fc1da33a519835f30ce358"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "0d5f3c2adabe8775d663d05b53d0cc4907a8b95d4b74724a485690c3c627430f"
+          "sha256": "98ded0ad35e4a701b6d51e5860a7e2af4468b0f6c8fb38c8578f6c87e53de52d"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "65bc25ea0bd9579eb59779669acbfbde7c837d3935495a9390f25bd12e8f9aff"
+          "sha256": "9db426b56db9294299d88c918cbd85cd908f5de5218dd1e1c8df1953c03480a8"
         },
         {
           "path": "tests/test_rank_jump.py",
-          "sha256": "9b36f830b9f0cc21d12a4e4639beb45e645b02260013f1d6f6518c7929092bb3"
+          "sha256": "f674c899eca7ceb794f5f11154fabf1141689cbf2eafea7d1d1f06995b68827d"
         }
       ]
     },
@@ -5111,7 +5119,7 @@
       "varies": null,
       "tagline": "Reads the whole market once a day — the pulse (risk-on/off, dispersion, gold/dollar/VIX) plus where the proven wallets lean — sets a risk posture, and rotates a long/short book across crypto and tokenized stocks/commodities into that posture. It never sells: a regime change just changes what it buys next, and every position is protected by a ratchet stop that does all the exiting.",
       "belief_plain": "Once a day it looks at everything — are markets risk-on or risk-off, is it a rotation day, what's gold and the dollar doing, where's the smart money — and picks a stance. In risk-on it leans into the leaders; in risk-off it rotates into gold/oil and shorts the weak; on a choppy rotation day it plays winners-vs-losers at smaller size. It never manually closes; a trailing stop protects and exits every position, so old bets wind down on their own as the new stance takes over.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "Users already run the market-pulse skill and then hand-pick strategies to fit the read. Chimp automates that loop: it re-runs the pulse + smart-money read on a daily clock, re-derives its posture, and expresses the change only through new entries — never by force-closing, so turnover is set by the market (via DSL), not by a scanner re-deciding every minute. Daily recalibration + a moderate DSL make it the nimble regime-follower; Gorilla is the weekly, more-committed sibling.",
       "tags": [
         "regime",
@@ -5158,7 +5166,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "3b24b7a77c77269a6d89fa840b699544a5e4cd71ee5b46b715f6a9f30f83eebc"
+          "sha256": "5d2089131374a1f8aed3f2c45f229c2f53e393ab7c296e57649bc18371e9cc91"
         },
         {
           "path": "main/scanners/scan.py",
@@ -5166,15 +5174,19 @@
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "4aecf64eff9b4d13b8dbdde611b3199231ee65300ad7b0756e1cf11e52fc5b66"
+          "sha256": "bd03669de5ccdb2fb1905f8ba5f7e49db497c1bd0cefd4fdb56a84d381cc7be8"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "264c463e2d874891e0fac7e55f2a9ba4769d37eb0d0be3246675d5a082386ac1"
+          "sha256": "231b8017634c102f013a8a27db78c61a5928e47407434a4fbcd68289c248291e"
         },
         {
           "path": "tests/test_engine.py",
           "sha256": "7e066f5ae7958c1e6c15a819dce65c189c78a64bd784caef14760d4321e16428"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "e4fa7287e68b73a247405ec88d64fb6817b5fd0ff79df5edd8b008abc90f245a"
         },
         {
           "path": "tests/test_package_shape.py",
@@ -5189,7 +5201,7 @@
       "varies": null,
       "tagline": "Reads the whole market once a day, ranks the sectors — semis, software, crypto, indices, commodities — by how they're moving, and rides the rotation: it buys the leaders of the winning sectors and shorts the laggards of the losing ones, biggest when the market is a clean rotation (index calm while sectors split) and smaller when everything moves together. It never sells manually; a trailing stop does all the exiting, so last rotation's winners wind down on their own as the new leaders take over.",
       "belief_plain": "Money constantly rotates between sectors — out of memory chips into AI logic, out of crypto proxies into software, and so on. Once a day Gibbon looks at which sectors are being bought and which are being sold, then buys the strongest names in the winning sectors and shorts the weakest in the losing ones. It leans in hardest on real rotation days and eases off when the whole market just moves together. It never manually closes — a ratchet stop protects and exits every position, so the book rotates as the market does.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "The market-pulse read repeatedly surfaces sector rotation — memory semis dumped while logic semis are bought, crypto proxies sold while software holds. Gibbon automates trading that structure: it re-ranks the sectors daily and expresses the winning-vs-losing rotation as new long/short entries, sized by how much dispersion there actually is. It never force-closes — turnover is set by the market via DSL. Orangutan is the weekly, more-committed sibling.",
       "tags": [
         "rotation",
@@ -5235,7 +5247,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "45e5ee4a24b5f2ef21259ed89c3e5b0e9fcd12b7ed470692f953120d6773f9ef"
+          "sha256": "b0750692b5f68bb8f92601818396c0054176ee9ee42f8113837674674182e6f3"
         },
         {
           "path": "main/scanners/scan.py",
@@ -5243,15 +5255,19 @@
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "99dc764a4eb4e6b92004e34ff0be437a27f80879645f794201d763d3b7944b2d"
+          "sha256": "770712565e7e99bd74302df68f223b3777ea366f43a1639856985d0877425720"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "9778174cf6eab6786292f6ab8cb3c8148980264acfefd96b7eaef6ede9c93e2c"
+          "sha256": "0a3b623eb0f0c3fb234932c0011b1d7c9114f8027c7849a577cbfa136cb24fb2"
         },
         {
           "path": "tests/test_engine.py",
           "sha256": "f6cf2fd2cee3455e567ccf4b275e3132a2db25c71e4d084f598c101c528fc3aa"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "e4fa7287e68b73a247405ec88d64fb6817b5fd0ff79df5edd8b008abc90f245a"
         },
         {
           "path": "tests/test_package_shape.py",
@@ -5266,7 +5282,7 @@
       "varies": null,
       "tagline": "The weekly, more-committed sibling of Chimp. Once a week it reads the whole market — the pulse (risk-on/off, dispersion, gold/dollar/VIX) plus where the proven wallets lean — sets a risk posture, and holds a concentrated long/short book across crypto and tokenized stocks/commodities. It never sells: a regime change just changes what it buys next, and a wide trailing stop does all the exiting, letting winners run for weeks.",
       "belief_plain": "Like Chimp, but slower and more committed. Once a week it decides the stance — risk-on lean into leaders, risk-off rotate into gold/oil and short the weak, rotation week play winners-vs-losers small — and holds fewer, bigger positions. It never manually closes; a wide ratchet stop protects each one and lets the winners run, so the book turns over on the market's schedule, not a scanner's.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "Same automated pulse-then-allocate loop as Chimp, on a weekly clock with a wider DSL and higher conviction gate — for users who want a deliberate regime-follower that commits to a view and rides it, rather than re-tilting daily. Never force-closes; turnover is set by the market via DSL. Pair with Chimp for a fast + slow allocator sleeve.",
       "tags": [
         "regime",
@@ -5313,7 +5329,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "1e4e1cc579a90c8f76f7a021d664d0c914e6dd194ee8bccc2ab034d768ad86f8"
+          "sha256": "9c232867de70a992fb203d46ef66004a1ad9265cf994e0ffdb1f8e1b432e69ec"
         },
         {
           "path": "main/scanners/scan.py",
@@ -5321,15 +5337,19 @@
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "4aecf64eff9b4d13b8dbdde611b3199231ee65300ad7b0756e1cf11e52fc5b66"
+          "sha256": "bd03669de5ccdb2fb1905f8ba5f7e49db497c1bd0cefd4fdb56a84d381cc7be8"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "2751b9d4df926b5df0be73999975fc924543712433a3a2f153ecaeba95eee110"
+          "sha256": "fa1b342305c88e957276e608a333fdaf059b3f7655cb88795f76874b6671a652"
         },
         {
           "path": "tests/test_engine.py",
           "sha256": "7e066f5ae7958c1e6c15a819dce65c189c78a64bd784caef14760d4321e16428"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "e4fa7287e68b73a247405ec88d64fb6817b5fd0ff79df5edd8b008abc90f245a"
         },
         {
           "path": "tests/test_package_shape.py",
@@ -5488,7 +5508,7 @@
       "varies": null,
       "tagline": "The weekly, more-committed sibling of Gibbon. Once a week it ranks the sectors — semis, software, crypto, indices, commodities — and commits to the rotation: long the leaders of the winning sectors, short the laggards of the losing ones, biggest when the rotation is decisive. It never sells manually; a wide trailing stop does all the exiting and lets winners run for weeks, so the book turns over on the market's schedule.",
       "belief_plain": "Like Gibbon, but slower and more committed. Once a week it decides which sectors are winning and which are losing, then holds fewer, bigger positions — long the strongest names, short the weakest — and only commits when the rotation is decisive. It never manually closes; a wide ratchet stop protects each position and lets the winners run, so the book rotates on the market's schedule, not a scanner's.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "Same automated rank-the-sectors-and-ride loop as Gibbon, on a weekly clock with a wider DSL and a higher rotation threshold — for users who want a deliberate rotation-follower that commits to a theme and rides it, rather than re-ranking daily. Never force-closes; turnover is set by the market via DSL. Pair with Gibbon for a fast + slow rotation sleeve.",
       "tags": [
         "rotation",
@@ -5534,7 +5554,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "60404a3173549b551c58e5ef7aa3c7fff28e53f8b672a88e22d6591d4f7253f0"
+          "sha256": "98c178d17ea08dfd3c3fdeb429ba5f321f5e2e709941084ccd3c0c7252768ba1"
         },
         {
           "path": "main/scanners/scan.py",
@@ -5542,15 +5562,19 @@
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "99dc764a4eb4e6b92004e34ff0be437a27f80879645f794201d763d3b7944b2d"
+          "sha256": "770712565e7e99bd74302df68f223b3777ea366f43a1639856985d0877425720"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "c164ad84afd9e13b9882ab69c029c5fb2c3e9a4053e67f3ec10e8e8fe2da692d"
+          "sha256": "a88661182dfcf4cf8497bbc8d715ef2e286a0c661710d7dffe5372eed892ddcd"
         },
         {
           "path": "tests/test_engine.py",
           "sha256": "f6cf2fd2cee3455e567ccf4b275e3132a2db25c71e4d084f598c101c528fc3aa"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "e4fa7287e68b73a247405ec88d64fb6817b5fd0ff79df5edd8b008abc90f245a"
         },
         {
           "path": "tests/test_package_shape.py",
@@ -5880,7 +5904,7 @@
       "varies": null,
       "tagline": "Ranks every liquid name on Senpi's stock, commodity and index board by how much it is beating or lagging the rest, then buys the leaders and sells the laggards — with the S&P's own trend deciding which side it is allowed to take. Four positions, leverage scaled to conviction up to 10x, closed only by a profit ratchet or a stop. Fast and aggressive.",
       "belief_plain": "On any given day some names run and others lag, and that spread is tradeable on its own — you do not need a view on the market's direction, only on who is winning relative to everyone else. Relativity XYZ measures that spread across stocks, commodities and indices every five minutes and takes the other side of it: long the strongest, short the weakest. What keeps it out of trouble is the index gate — when the S&P's last four-hour bar is falling it will only short, when it is rising it will only go long, and it only takes both sides when the index is quiet. The risk is real and worth saying plainly: this runs up to 10x leverage on four positions at once, its stop is tight (a 1.5–3% move against a position closes it), and it is built to trade often rather than to wait. It is an aggressive strategy, not a core holding. One number to know before funding it: trading this often at this leverage costs roughly 0.14% of the account per day in exchange fees at 5x, and up to about 0.27% at 10x, if it uses its full daily allowance — so the positions have to beat that before anything is left over.",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "thesis": "Promoted from a live fork rather than a backtest, and the window is short: four days on one wallet (15–19 October 2026), +17.3% on $800 funded, with roughly half of that arriving on the final day and most of it still open at the time of measurement. That is encouraging and it is not evidence of an edge — four days cannot distinguish a working rule from a good tape, and in that window the book was four correlated technology longs rather than the balanced long/short spread the design describes. Treat it as a strategy worth forward-testing at small size. The mechanism is sound and simple: dispersion plus a regime filter, pure price action, no leaderboard and no smart-money proxy. There is no per-template performance record and there cannot be one — every deployment becomes the user's own fork, with their own universe, sizing and exit ladder.",
       "tags": [
         "xyz",
@@ -5938,23 +5962,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "b8904bd382013a23fea2bb97f7bb260dcf7c97ed4edbcab64e840f478dcd52da"
+          "sha256": "2ebc8f49def6954a2e81e5706d64b08724a8f51ce5234f0e29bb9ae3d2dbe6e9"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "f1266d387e71ce330b2c95fb98783db51abf939e82bc77b860ff98278eb8e29c"
+          "sha256": "0c9d7c3b0828c42f49065136a219dbfa6ae181ab9de0c578ca4395c26feacb94"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "1baf2f83efb74ee20b9919dedc9e7b2e68770c0f8cab61b81b3a09fe0f96e8c2"
+          "sha256": "d69f91ea6b1b0a098d02ba9a5fd1403d8eb0c78ddbece512a3f468c7c9d3292c"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "197e4b5a421f989c11ea31fbbf5b8b27b8a029da16e74883f29fdac894ba55f6"
+          "sha256": "1817ca48e3de9e3d14225cf36ac33a7dd838be409a39b0fd6ffae38bfd78562e"
         },
         {
           "path": "tests/test_engine.py",
-          "sha256": "7dae4b89bc5617da81cc27b7c4423cfe468e2850c5daa68294e3fa4cbc325659"
+          "sha256": "8d4a9a7ab904dabcc0f343216c151c21aa2d7b12635b40f7a892b5a20dfb9b29"
         }
       ]
     },
@@ -5965,7 +5989,7 @@
       "varies": null,
       "tagline": "On a fixed clock (default every 3 hours) it re-reads the market and rebalances a deliberately concentrated book — never more than two positions, long OR short — ranking candidates on a blended score of cross-asset flows, the funding regime, and live leaderboard momentum events.",
       "belief_plain": "Every few hours this strategy re-underwrites its whole book from scratch. It looks at which alts are lagging a big Bitcoin move and should catch up, whether the crowd is dangerously one-sided on funding (a contrarian warning), and which coins the best traders are piling into right now — then blends those into a single conviction score and holds only the one or two best long-or-short ideas. Weak positions retire on their stop and the next rebalance fills the freed slot.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "thesis": "Concentration plus a fixed re-underwrite clock beats a sprawling always-on book: a small number of high-conviction positions, re-scored every few hours against the freshest short-horizon data, keeps the book aligned with current conditions instead of yesterday's. The three inputs are deliberately short-horizon (4h flows, live funding, 4h momentum events) — not a long-lookback cohort — so the reads match the timescale of the trades. It rotates by attrition rather than force-closing, so it never fights its own DSL.",
       "tags": [
         "rebalance",
@@ -6008,7 +6032,7 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "fd9ad849e433068dc8396907632498890ca054ec753776d10384cd67e51448be"
+          "sha256": "96e8854d63ef824b2919425e55f7fc17788b012e6f706f9e05065e40293c97a6"
         },
         {
           "path": "main/scanners/scan.py",
@@ -6016,15 +6040,19 @@
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "a331c336ace579b9efa0b96a39bd3936df7be41a058f431c66d1a4d081c23a10"
+          "sha256": "8e242d06656e1f567f555b6addf44a0d652df32d871dfd04831980464743f83c"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "bf0b5262097a4f1d9039950bf2780a81d72180e9a7f20eda5f7c09c1d1ddbb5a"
+          "sha256": "38ac574fe34cdef6d7d2d7104a1f81db88a27db43893d679951f8cb9d92a12b4"
         },
         {
           "path": "tests/test_event_feed.py",
           "sha256": "d92b5b56fd45b8649f9b7943ce717f64dbc8a002e7e07860ebd9a6c136cb07bc"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "7528a3e75e118a8fb2c46fc47047b7635f103c8269b65c14dbb02dd0ee039086"
         }
       ]
     },
@@ -6107,7 +6135,7 @@
       "varies": null,
       "tagline": "Fades sharp one-hour stretches across 81 liquid crypto and stock perps, but only while the whole market is more volatile than usual: when a market's hourly close lands far from its four-hour average price, it bets on the snap back, short above it, long below it. Up to four positions at 2x, a stop 3% of price away, profit locks from +2.5%. It lost money in our replay, so treat it as an experiment.",
       "belief_plain": "The bet: when markets are nervous, a sudden one-hour spike gives part of it back. Snapback checks once an hour and acts only while volatility across its 81 markets runs above its own recent norm: then it can take several trades a week, and in calm stretches it goes days without one. When it acts, it takes the other side of any market that just stretched far from its recent average price, holds up to four trades at once and never more than three in one direction, and lets a fixed stop or a profit lock close each one. Nothing closes a trade on a clock, so a position in a quiet market can sit for days or weeks.",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "thesis": "You want to fade overreactions with rules, and only when the whole market is jumpy, which is when one-hour spikes are most often noise rather than news. Know its limits before you fund it: it lost money when replayed on June to December 2026 data, so it is offered as an experiment to simulate, not a proven edge. In a strong trend the stretch keeps stretching and the 3% stop takes the loss, sometimes on several markets at once. Each trade uses 16.67% of the free balance, so later trades are smaller while earlier ones are open. Some of its markets are thin stock and pre-IPO perps where fills can slip.",
       "tags": [
         "volatility",
@@ -6259,11 +6287,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "821b12c39383a68742a22eea6b074541c6d14745dd1557a41b06a2d0639b4110"
+          "sha256": "e41310bbfff3be16a0a80aad0f1a8eccfa41fe34e8ad14d938b97f35ee44e137"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "93da9fabc0c4c8171faeff62c442c221b3151e060cbf0ae5de92d477adf70b28"
+          "sha256": "ee4f76b23afdd9d8ad15e62b37269bd9e1b6bc9bcd18378d2cee40fa5cbc0449"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -6271,11 +6299,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "fb9472fd015ce4d899b1ea964520ef9275535f1e24a4e6bd28d923826d727de2"
+          "sha256": "c00610a01d41882031f35069cf1b54372b01191a56dbe372088521d7ca9851cd"
         },
         {
           "path": "tests/test_snapback.py",
-          "sha256": "eff3682bd62aa61c599ae29eca2c54a1475e95c530c153c3732e76f48717032a"
+          "sha256": "5c03eba8949437ab660f7cce3ca0c0b724b864c8026d09f5281c417b88bd0678"
         }
       ]
     },
@@ -6512,7 +6540,7 @@
       "varies": null,
       "tagline": "Waits for a market to go unusually quiet on the 4-hour chart, then trades the breakout that follows, long or short, across 61 of Hyperliquid's busiest markets: crypto, US stocks, commodities and indices. It decides once every four hours, holds up to four positions at 3x with a stop 5% of price away, and lets winners run behind profit locks that only ever tighten.",
       "belief_plain": "Quiet stretches in a market tend to end in a big move. Every four hours Volcano asks each of its 61 markets two questions: are its price swings near their narrowest of the past week, and is its typical 4-hour range well below its usual size over the last 25 days? While both are true, and for three 4-hour candles after they last were, it watches for a 4-hour close above the previous day's high (it buys) or below the previous day's low (it sells short). Every trade risks about 1% of the account at its stop. Across all its markets that has usually meant a few new trades a week. It does nothing when no market has gone quiet, when four positions are already open, when three are already on the same side, and on a market it already holds.",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "thesis": "Volatility comes in waves: a quiet spell is followed by a bigger move, and the first decisive close out of a tight range shows which way. Volcano measures the quiet against each market's own recent history with two separate tests (Bollinger band width within 5% of its 7-day low, and the 14-candle average true range at most 0.8 times its 25-day median), so a market that is merely drifting does not qualify, and it acts only on a breakout while the market is still quiet or within three 4-hour candles after it last was, so a quiet spell that lasts keeps the window open. It runs the same rule on crypto, xyz stocks, commodities and indices at 3x, and the DSL decides every exit: a stop 5% of price from entry (15% of margin) and a let-winners-run ladder that first locks a gain at +20% of margin. No clock closes anything, so a trade that goes nowhere keeps its slot until the stop or a lock ends it. Know the limits before funding it: the 5% stop and 3x leverage were chosen by comparing a few settings on 2026 data, so they fit that history and may not fit what comes next; many trades end at the stop, so the result rests on the winners that run; the market list is fixed to the busiest names on 4 Dec 2026; and a stock perp is skipped for 28 days after a split.",
       "tags": [
         "volatility",
@@ -6638,11 +6666,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "e7d52d384ed5904de68e2d632dcc5d9b468511fe5f1d3bb154d6deb9263e30b0"
+          "sha256": "0170355b73c0f562032dbf181161de04ea33033adba145e180e0727e172bc181"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "9b9b92a6523316345db58b56192db7b2c81c57fedf8f7820be49c45443d9d06c"
+          "sha256": "7d1621ed7491d1591b2681cfec5fe60f00180598eecb1375ea0a933bbc8680f0"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -6650,11 +6678,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "0e7fd07a3c1ec00eea1540596f4761726df4097a081f68c18461aecee36746dd"
+          "sha256": "2b3c6fb82f4a1944d6038f8b802316611db614578f6782a2537868a8626634f7"
         },
         {
           "path": "tests/test_volcano.py",
-          "sha256": "3f70d71db693ff2235e3a1307ae9c0f2fa0312d675dc515311736566371a8b9a"
+          "sha256": "7df801922078c1b6c1ffaa1e31c59d8784918fc8a83e03b46ff096e7b6e0bd4d"
         }
       ]
     },
@@ -8110,7 +8138,7 @@
       "varies": null,
       "tagline": "A diversified, long-only, NO-LEVERAGE basket across crypto blue chips, equity indices and blue-chip names, metals, and energy — sized to a hard per-position cap, gated by a fee hurdle so it only trades when the expected move beats the cost, and diversified with a per-class limit. Capital preservation first.",
       "belief_plain": "This is a conservative, institution-style portfolio, not a punt. It holds a diversified spread of blue-chip crypto and real-world assets (stock indices, big-cap names, gold, silver, oil), never uses leverage, and never puts more than a small capped slice into any one position. It only opens a position when the trend is genuinely there on both the 4-hour and daily view AND the expected move is large enough to be worth the trading cost — otherwise it does nothing. Doing nothing is a valid decision.",
-      "version": "1.3.1",
+      "version": "1.3.2",
       "thesis": "For capital preservation, what you DON'T do matters more than what you do. No leverage means a bad position can't wipe the book; hard per-position and per-class caps mean no single name or theme can sink it; a fee hurdle means small, cost-eroding edges are declined rather than churned. The result is a low-volatility diversified compounder across crypto and RWA that trades rarely and holds patiently, cutting a real breakdown early and locking gains before giving them back.",
       "tags": [
         "capital-preservation",
@@ -8170,11 +8198,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "ede5b8c2b4948526445ae60be2fc61d6df8391f7c2a8d9ed14c8eb911cffffce"
+          "sha256": "a7168a4bc360c360b7d77a52af49b551d8924baaeb48a467f94378da8b4f9fe8"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "7e8f9f89cec827ab49ece026780a4ce899b438b40675aab2a58d865582ad078e"
+          "sha256": "697940fbce1bdb547940ad67024fc77d75d04661303ca41c54d139799ef04bd5"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -8182,7 +8210,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "59e306ddeb68ea032e7360bd689354702664a3eac50ae53bba8fa91042b2edd7"
+          "sha256": "0595cf80e2345506fb8a98388d49b25b91debb154cec243b71a424ae87fe4cf2"
+        },
+        {
+          "path": "tests/test_scan.py",
+          "sha256": "e9f37e49541d0fcc954760a0d3ba357c07df4b8ee9cf0a4bc1a8ad8db5bc2f23"
         }
       ]
     },
@@ -8567,7 +8599,7 @@
       "varies": null,
       "tagline": "Hunts trend-following entries across a curated crypto + XYZ basket (BTC/ETH/majors, mid-caps, plus crude oil, Brent, gold and the S&P): enters only when the 4h leaders (the traders winning the last four hours on the board) are concentrated in a direction AND 4h price agrees, rides the 4h leaders' side, scores leader dominance + multi-timeframe momentum, and rides maker-optimized exits with a let-winners-run trailing ladder.",
       "belief_plain": "Trades a hand-picked set of coins and commodities/indices. It only acts when the traders winning the last four hours are crowded on one side and the 4-hour price is already moving that way, then trails a profit-locking stop and pays cheaper maker fees on the way out.",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "thesis": "The strongest, lowest-noise trends show up where the 4h leaders' concentration (a momentum read of the board, not a proven cohort) and 4h price direction agree — across BOTH crypto and the XYZ commodities/indices that most agents ignore. Score that agreement, gate hard on it, and let the DSL ride the winners while maker-preferred exits claw back the fee drag that kills high-turnover active traders.",
       "tags": [
         "momentum",
@@ -8632,11 +8664,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "503c439cfe183c288bd61dfdc20ce0b58ad6323609c740153f97701b9a9c8565"
+          "sha256": "41c0fa7f75a531ed70e2633cbea321a67841908b73336b9d83aaa4d914091cc4"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "83f8689ace982b7cbc610dc4966b081305cce4f5049ade8f8c95f2874230dde9"
+          "sha256": "c2bf25eb5405a4b6d2488dddbbd589f081328e2a5c548d58782128f09ae98483"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -8644,7 +8676,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "d03e188b5e9eec5864c4812f3bd79abcebe7b5c49043c670ec459d1f9906f5ba"
+          "sha256": "1fab46ccd6236cab2d990d8beaeca816a8227706fc6a71ebef4f184bf33b31a6"
         }
       ]
     },
@@ -9031,7 +9063,7 @@
       "varies": null,
       "tagline": "Reads the tape — funding crowding, haven flows, OI velocity — to dynamically hedge across risk-off and risk-on regimes. Opens nothing new in neutral. Built as Phalanx's companion — its signal is independent of Phalanx's cohort read.",
       "belief_plain": "A hedge that's always long is foolish — it bleeds in risk-off and misses the downside. Aegis reads market structure itself (funding regime, gold and yen haven trends, per-asset OI velocity) to compute a graduated regime score, then positions defensively: shorting risk assets and longing defensives when the tape says risk-off, going long risk when it says risk-on, and opening nothing new when it says neutral. The signal sources are independent of Phalanx's proven-cohort reads — Aegis reads the tape, Phalanx reads the crowd — so when the cohort hasn't rotated yet but the tape has, Aegis is hedging while Phalanx is still long.",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "thesis": "You want a dynamic hedge that adapts to regime, not a static long book. Aegis reads market-wide funding crowding, haven-asset trends (gold and the yen), and per-asset OI velocity to compute a graduated regime score from -2.0 (severe risk-off) to +2.0 (strong risk-on). In risk-off it shorts risk assets (BTC/ETH/SOL/HYPE/SP500/XYZ100) buys the yen (short USD/JPY) and longs defensives (GOLD/BRENTOIL/NATGAS). In risk-on it longs risk and fades defensives. In neutral it opens nothing new and the DSL manages whatever is already on. The DSL locks profit early (first lock at +12% ROE) because regime calls can reverse violently — a ceasefire dumps oil, a headline flips risk-on. Tighter stops (10% margin) than Phalanx (15%) because a hedge that gives back its move defeats its purpose. Paired with Phalanx at 70/30: Phalanx takes the directional side via cohort rotation, Aegis provides dynamic hedging via regime adaptation.",
       "tags": [
         "hedge",
@@ -9092,11 +9124,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "dbfdb567df094d7bdc464ad1ae09b1c321e6cf5a2b044df01279aa503c096262"
+          "sha256": "1a0af3f8b6a9f8bc24b6f9d622cc03f29d7cf3f80af86a1e25a88b70655a3629"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "111e209cd4121f3536792107f4900479860f4b11149995e229aa8ce2994dc9a1"
+          "sha256": "d31e2d1c58c1277aefb74594d96210d6a84d803152571084043b29abad9f256d"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -9104,11 +9136,11 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "e2293509331289867ac804350ddaffd3e3a96b2d92316ec52fc7282435fb9464"
+          "sha256": "1bff12e52e79e496d39a7c824d72e9b3840608934e5ef04d2769abad098d93c3"
         },
         {
           "path": "tests/test_scan.py",
-          "sha256": "ee6e1af3d78e4acfca9270b30c48de048ba2734f4c78022f6082e28b26566eeb"
+          "sha256": "b381c87437f9d244b0abe4ef4f37c1efc8eeb34698847e95cc2ea59fd9f62113"
         },
         {
           "path": "tests/test_scoring.py",
@@ -9123,7 +9155,7 @@
       "varies": null,
       "tagline": "A single-asset BTC bet driven by a macro-regime read: each tick it measures BTC's 7-day trend strength and annualized realized volatility (plus cross-asset dispersion for context) and classifies the market into TREND_UP, TREND_DOWN or CHOP — going long BTC in a calm uptrend, short BTC in a high-vol crash, and staying out otherwise, then letting a balanced DSL ride the regime.",
       "belief_plain": "Coyote first asks 'what kind of market are we in?' It looks at how far Bitcoin has moved over the last week and how violent that move has been. A steady 5%+ climb with calm volatility means uptrend — it goes long BTC. A sharp 5%+ drop with a volatility spike means a panic crash — it goes short BTC. Anything in between is chop, so it stays out. Real regimes last days, so it trades rarely and lets the trend run.",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "thesis": "Most agents re-implement their own 'should I be active right now?' check; Coyote makes the macro regime a first-class decision. BTC's 7-day move sets the direction and realized vol confirms the character — demanding HIGH vol for a short distinguishes a panic crash worth fading-with from an orderly grind-down that's really just chop. Because regimes are persistent, the right behavior is a slow cadence, a 6h cooldown and a max of 2 entries/day so it never churns on noise, then a wide DSL trail so a real regime move runs for days.",
       "tags": [
         "btc",
@@ -9167,11 +9199,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "5281161724c7037a12ba421f18c27b802c02fbc6a673a036db9c79100c5b3250"
+          "sha256": "c6ec15bfbc8d845ae9dc30e90357b2c4cf71afd2ad419a87df97981a8b28927f"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "2fa3250cbf65a5a169205e2ee5da45eeb2718f8e2101358a7aa8eb3999f40924"
+          "sha256": "6e14c52fd07485184d6b99a475c0e093e43c5037103b6460832f1e445f286643"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -9179,7 +9211,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "2861266e22672efe0938d450631b0800dd8cb2b5a6ea806ecb5e1e4e42da9f9a"
+          "sha256": "3a06b7b286b6f4c6549f3c7050b087c1f3ec16b8153ab096e42c1d0a2c40982e"
         }
       ]
     },
@@ -9268,7 +9300,7 @@
       "varies": null,
       "tagline": "An onboarding-tier BTC specialist: enters only when the 4h candle structure is trending AND the 4h leaderboard's winners sit on that side — then takes one flat-5x position and lets a wide DSL ladder ride the trend.",
       "belief_plain": "Trades only BTC. It asks two questions — is BTC trending on the 4-hour chart, and are the traders who won the last four hours leaning the same way? If both are yes it opens one position and trails a stop instead of guessing the exit. Built for first-time users.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "New users want one clean answer, not a scattergun across the market. BTC is the most liquid, most legible asset on Hyperliquid; 'is it trending and are the 4h leaders on the same side?' is the simplest honest edge — and a wide trailing stop lets a real trend run multi-day without micromanagement.",
       "tags": [
         "btc",
@@ -9310,11 +9342,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "c9204ace41812453a3a656c603534815b7541bbe243e47fb71bc511d5496b127"
+          "sha256": "5c8e0c6add9b6d9a503c5a690a249d7725d1af053b23d41dcd579802d4c05b1c"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "4147031236ae1402f82694165a073810bf06f904150065eba6b1faba6927032e"
+          "sha256": "a6ce8421616830bf6583f591d5152ac8eef3e311aca710f965776c689ab13a82"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -9322,7 +9354,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "b4b147895629df34e67cf0bd70507cbb519a48ec33f8741dbb96fc382a1713c1"
+          "sha256": "2088a8657881957967180cfb5a2d515daa91893b8c028020aee00b4a13703d3b"
         }
       ]
     },
@@ -9333,7 +9365,7 @@
       "varies": null,
       "tagline": "A big-tech equity-perp trend follower on Hyperliquid XYZ (NVDA/TSLA/AAPL/META/MSFT/GOOGL/AMZN/AMD/MU/INTC/TSM/ORCL): enters the single strongest name when its 4h trend is non-neutral AND the 4h leaders lean the same way (tilt >= 55%), sizes a flat 20% margin at 5x, and lets a wide DSL ratchet ride the move — with a 48h cap so positions don't camp through the weekend pricing gap.",
       "belief_plain": "Trades the big tech stocks you already know — NVDA, TSLA, AAPL and nine more — as perps on Hyperliquid XYZ, 23/5. It only enters when a stock's 4-hour trend and the traders winning the last four hours are pointing the same way, holds the single strongest setup, and trails a stop so a real move can run — but caps each hold at 48 hours so it never sits through the Friday-to-Sunday gap when these names have no external price.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "Big tech is the most-traded equity sector, and Hyperliquid XYZ surfaces these names as leveraged perps with 23/5 hours. A clean trend + 4h-leader confluence on the highest-liquidity XYZ equities catches directional moves without the small-cap noise of a broad scanner. The 48h hard_timeout is intentional: equity perps reconcile against an internal oracle over the weekend gap, where drift accumulates without external price discovery — so winners are let to run on the 4h timescale but never held through the full Fri-Sun window.",
       "tags": [
         "big-tech",
@@ -9390,11 +9422,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "a06dc1f8787b13e69d56482c722fa9adc9c3b401e26675557dbdab211b52a876"
+          "sha256": "2826d6f5df789520e49e98b0d63e7dfb14a6ce54e1eda68ac60a91294a0d78ca"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "9339bd622bf5c028eb72edb9bbbcd98120de73c389a07f0a5f9c04b3a252f5d5"
+          "sha256": "b82df6d7e5efb57f6f19f0ebe0a5b3c910b693d0c0bc0af95bd1161ee1187aef"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -9402,7 +9434,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "8dab03b5447f7ed48d2afb5377e3b4b0dc59c8d1f46184c4861802e93b2c863c"
+          "sha256": "176955466f290c1bd5ba486d04528f221afe01f9fed88c90cbe80c8c56915d38"
         }
       ]
     },
@@ -9749,7 +9781,7 @@
       "varies": null,
       "tagline": "An onboarding-tier single-asset HYPE specialist: enters only when the 4h trend structure is directional AND the 4h leaderboard's winners sit on that side (tilt >= 60%) — then holds one flat-5x position and lets a wide DSL ladder ride the trend.",
       "belief_plain": "Trades only HYPE. It asks two simple questions — is HYPE trending on the 4-hour chart, and are the traders who won the last four hours on that side? If both are yes, it opens one position and trails a wide stop instead of guessing the exit, so winning trends can run for days.",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "thesis": "New users want one clean decision, not a scattergun across the market. HYPE has the liquidity and the moves, and a one-asset, one-direction strategy with a 4h-leader confirmation gate is the simplest honest answer to 'I'm new to Senpi, where do I start?'",
       "tags": [
         "hype",
@@ -9790,11 +9822,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "eb235213039b624d3f4a19a5bcc01665695603dd8609ac213d1f1e6d50f4d4f3"
+          "sha256": "b0d260b81bd87eb61af2eea4bc3ca48ebcf29de312d2ef6f332eeae82243c162"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "6267f84d1b7e26bf753108a820bcd08323e70c0412826645ecdba2ef15ec34af"
+          "sha256": "0bcacf177218f02adeae1c91d17ead1a89866a89c63bfd73d869258a39d5db98"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -9802,7 +9834,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "8568fb9cb4e7206ea556fe190e5e1a56c5d65dd807f2c3e02439de450f96f6bd"
+          "sha256": "caea54a02d1793cc88668ca76d0c5695c8304b12ca3ce853ee539ad7a6cf4059"
         }
       ]
     },
@@ -10049,7 +10081,7 @@
       "varies": null,
       "tagline": "A single-asset SOL specialist: enters only when 4h and 1h trend structure agree, 15m momentum confirms, and the 4h leaders' lean, funding, and BTC all line up — then sizes leverage to conviction (5/6/7x) and lets the DSL ride the winner.",
       "belief_plain": "Trades only SOL. It waits for the 4-hour and 1-hour trend to agree, momentum to confirm, and the traders winning the last four hours to be leaning the same way — then goes in harder when more of those line up, and trails a stop instead of guessing the exit.",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "thesis": "You want one coin done really well, not a scattergun across the market. SOL has the liquidity and the moves, and an agent that watches only SOL can read its structure, the 4h leaders' lean, and funding far more tightly than a broad universe scanner ever could.",
       "tags": [
         "sol",
@@ -10090,19 +10122,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "6cd93eb874007bcd1d0e8153dcee863f0be6d24019c7339a57f5c71dcd536be1"
+          "sha256": "11939ae38ab1511c9c1846b7013985170ddea15672100cd8af7caca39e690562"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "bd305086e3af564bd2bda1a0f24a508151191b6e45748e909044678121ce5550"
+          "sha256": "fbf1e29548977a1b89c651f47303c8feef60d62b0fa76982b724768297d0677b"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "b0a0dfb64887de72df141d4fc30f24ae1d6aba8e8a897e35f8c10e491f1a6ed5"
+          "sha256": "9fdef2f9bdf65fb4f38c274a61cbbfd2d5c52e9f0b5754de0d0e032e9e845610"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "6e5ef043c1eb3d98bb7fc0bca52904dcfa9121935f30d16976a1997a1ddb459b"
+          "sha256": "e0a9da9608d6d62b71f2b233cd8181c2d468f1b515533a4839e5d424cfe5738e"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "87ba8bab34d39da8f153a8a39c7a2a5597032afba070f2de5bb445394126aad3"
         }
       ]
     },
@@ -10457,7 +10493,7 @@
       "varies": null,
       "tagline": "A single-asset ETH specialist: 4h leader momentum (how concentrated the last four hours' winners are on ETH) picks the side first, then 4h and 1h trend structure must agree, 15m momentum confirms, and funding, open interest, BTC and RSI all add conviction — then sizes leverage to score (5/7/10x) and lets the DSL ride the winner.",
       "belief_plain": "Trades only ETH. It first looks at which way the traders leading the last four hours are leaning hard, then only takes it if the 4-hour and 1-hour trend agree and momentum confirms — going in harder when more factors line up, and trailing a stop instead of guessing the exit.",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "thesis": "You want one coin done really well, not a scattergun across the market. ETH has the liquidity and leaderboard depth, and a hybrid agent that watches only ETH can read the 4h leaders' net lean, candle structure, funding and open interest far more tightly than a broad universe scanner ever could.",
       "tags": [
         "eth",
@@ -10499,19 +10535,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "4f74544470860d4b95cf6aeb6f4161b5daeb8789481e331f620ef2b4e5b80511"
+          "sha256": "d1b2f3a7e622fa6fb7ab67dc1d8d6014fde10fd288b13dd9d6982b8c5cdb9303"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "9b410cf5a4a6ef339e4f88a45eac3e563388923db42a3d6178559052696ca74a"
+          "sha256": "cf8d40b0f50d5945a6025eb225e4b0bffe3f14ae32a99398239d326a786bdbdf"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "c4abbe28e5e50f522050815141eae51724f26102fe0d5a50d76865998763500c"
+          "sha256": "76f3da166e29631a03dd4b5d204c0fc7c03dd355a75def62fab16d27a38e909d"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "53b96ad9855c404358f32e0918758db39c51afcf6ba259d025a76085a8b2f6af"
+          "sha256": "d3c58339b036cbecef8d699d279b631b54baf07a9321f7a50a44a90fbecca719"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "fd1dae8c95b6deeff53e755a7346e631f978bc0fd788eb74f9af3ac880243550"
         }
       ]
     },
@@ -10772,7 +10812,7 @@
       "varies": null,
       "tagline": "A single-asset HYPE specialist: six-gate trend entry (4h structure, 1h non-opposition, 15m momentum, base-tech floor, 4h magnitude) layered with a market-wide funding-regime + funding-persistence macro gate and a HARD BLOCK when 4h leader momentum (which side the last four hours' winners sit on) opposes — then sizes leverage to conviction (3/5x) and lets the DSL ride the winner.",
       "belief_plain": "Trades only HYPE. It waits for the 4-hour trend to be strong, the 1-hour to not be fighting it, and short-term momentum to confirm — then checks the broader funding 'crowding' regime and refuses to trade when the traders leading the last four hours are leaning the other way. It goes in harder when more factors line up, and trails a stop instead of guessing the exit.",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "thesis": "HYPE is one of the highest-volatility majors on Hyperliquid. A specialist that watches only HYPE can read its trend structure, the 4h leaders' flow, funding regime and persistence far more tightly than a broad scanner — and the macro funding-regime gate keeps it out of crowded, liquidation-prone setups that single-asset momentum alone would walk into.",
       "tags": [
         "hype",
@@ -10815,19 +10855,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "6ddd846f38eeac0041a90202cfb279319450d67a6015b403aa8ea70e19de6609"
+          "sha256": "a05e753274eee714659ee1782e423756e3ea93cf58cce75a4f8ed6768359bb2f"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "5ad328f92e62a7b4266c27b1d1b30cd44352ac4757c6187a717b6314a583c610"
+          "sha256": "9d1a214ade597adbb3be05ca9c245654752db567aa0c2c5df07a2e0b2a785df7"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "ae22707a283d3c2a990767358d924085d1c0cc9066ef792fb26f21804fad7019"
+          "sha256": "b34191c3ad17edeacfa2eb8bf838802a4fd66a645c1ffcf36c606b997722ff79"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "6d75ab68a29b7a0ea8285ec49580d69be7631f9bb8e3833bc4dba175d858e73c"
+          "sha256": "cc3039a879f02087af70c46c2567751ad248452930723462056284390563b2a1"
+        },
+        {
+          "path": "tests/test_leverage_scale.py",
+          "sha256": "a694d6967d4dbaf6fe2d2d47d9dab8b5676c021d49542858ad29851901ee3d4b"
         }
       ]
     },
@@ -10944,7 +10988,7 @@
       "varies": null,
       "tagline": "The smart-money hedge fund in one package: a Phalanx sleeve follows the proven cohort's rotation for alpha, an Aegis sleeve reads the tape to hedge the regime, and neither enters against a sharp move of the last two hours. 50/50 by default — you set the weighting.",
       "belief_plain": "One strategy is one bet. A fund is two that disagree on purpose. Athena runs Phalanx and Aegis side by side in two wallets. Phalanx follows where the proven cohort (traders with >=$1M lifetime realized PnL) is moving its headcount — the smart money — and opens no new longs while 65% or more of that cohort's positions are short. Aegis reads market structure itself (funding crowding, gold and yen haven flows, OI velocity) to short risk and buy defensives when the tape turns risk-off, go long risk when it turns risk-on, and open nothing new in between. Neither sleeve enters a trade that price moved more than 1% against over the last two hours. The two read different things, so when the cohort hasn't rotated yet but the tape has, the hedge is already on. You choose the weighting; 50/50 is the default.",
-      "version": "2.0.1",
+      "version": "2.0.2",
       "thesis": "A smart-money hedge fund needs an alpha engine and a hedge that doesn't share its blind spot. Phalanx is the alpha sleeve: it reads the proven cohort's positioning (headcount, not notional), requires conviction to be growing or to have held for an hour, raises conviction only when the cohort is actively shifting against the 4h crowd, and opens no long while 65% or more of the cohort's positions across all assets are short. It holds up to 2 positions at 4x, 35-42% of its wallet each, with a trailing floor 4.5% of price behind the best price until the first profit lock arms at +2%, and a 6% hard stop. Aegis is the hedge sleeve: a graduated regime score from funding regime, haven trends and OI velocity drives it short risk and long defensives in risk-off, long risk in risk-on, and nothing new in neutral. It holds up to 2 positions at 5x, 25-45% of its wallet each (more in a stronger regime), with a 3.33% stop and an early first lock at +2%, because regime calls reverse fast. Both sleeves skip any entry that price moved more than 1% against over the last two hourly bars. There is no daily limit on the number of entries; the brakes are a cooldown after three straight losses, a per-asset cooldown, and a drawdown halt at 28% (Phalanx) and 25% (Aegis) from the PnL peak, which stops new entries without closing what is open and stays on until you release it. The weighting is the user's lever: 50/50 by default, moved in the fork before funding.",
       "tags": [
         "smart-money",
@@ -10996,11 +11040,11 @@
       "files": [
         {
           "path": "aegis/runtime.yaml",
-          "sha256": "6b58331d1032693303c294485ab25a45520cf2b34fa00e55ed0d911be909e1fc"
+          "sha256": "58de1c0db96fae2cba31ae0c022ccc31a99265651552b7502f224ee055a53ac8"
         },
         {
           "path": "aegis/scanners/scan.py",
-          "sha256": "d4260316ba98688fb1a465d9be797630546acf86e79d1cc558eefa7ff5b5d857"
+          "sha256": "54a949dc6380f1cf2abe43cb1281042ecc08b15a3c60151345d817e73a0ed13f"
         },
         {
           "path": "aegis/scanners/scoring.py",
@@ -11008,11 +11052,11 @@
         },
         {
           "path": "phalanx/runtime.yaml",
-          "sha256": "55f4985ecacade7d62732cbecd3a83e16609590952890d6e04a96e37c5ceae82"
+          "sha256": "01e1f39208c5cac98d1dab3ac869224b3eadd55c7726fde3647d8d17b8ac6ea7"
         },
         {
           "path": "phalanx/scanners/scan.py",
-          "sha256": "6773d7a77afab011309743de0e8791b0630a1e0d0f38a511e7803821fd96982f"
+          "sha256": "230d6015125e3336259805822d7a13beb3214db098d8d796c6e79cdec6877d45"
         },
         {
           "path": "phalanx/scanners/scoring.py",
@@ -11020,15 +11064,15 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "dc5341a296810afa30c36431eaa57b4c58cb2bdc6683c5d37499343c87ebf815"
+          "sha256": "e188ddc1f18f46f90d2fc160cf762172a2597fe803453cd2caa072bb16aa418a"
         },
         {
           "path": "tests/test_arm_sizing.py",
-          "sha256": "a611e6f5a33754c5e332edcf7fada1567f5628a5feb85ff20f160ab9938828a3"
+          "sha256": "90418ced6665d9264b60359ea754ba4481f255ade9ac130caa45b8b263dcf4d5"
         },
         {
           "path": "tests/test_entry_gates.py",
-          "sha256": "aca793fbc1bbbdbe55f5c9a12fe4d0641c65fb8e1e4e10633329650f600abda2"
+          "sha256": "57415170ff734c1859b24435c6d5ec885d3994ee9d715e6a6badd3a96ac131e0"
         },
         {
           "path": "tests/test_hedge_exits.py",
@@ -11047,7 +11091,7 @@
       "varies": null,
       "tagline": "Auto-discovers the platform's top-performing strategies, then trades the asset + direction they agree on most — performance-weighted, so a stronger strategy gets more say (capped so one outlier can't dominate).",
       "belief_plain": "Lets the best strategies on the platform do the work. Every few minutes it finds the top performers, looks at what they're holding right now, and copies whatever the most (and best) of them are piling into together — going long what they're long and short what they're short.",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "thesis": "Following one trader or one leaderboard is one layer; Cuckoo is a layer above it. The strategies it follows are themselves copy/algo/trader-following strategies, so it captures the consensus of the consensus. When the best strategies independently pile into the same asset+direction, that agreement is a strong, self-cleaning signal — underperformers fall out of the top-N automatically, so the pool refreshes toward whatever is working.",
       "tags": [
         "copy-trading",
@@ -11087,11 +11131,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "dc4eb9a099bad3a6b12292c8685a07065b9d57f5a3e6a00f65753d73c5a15e58"
+          "sha256": "5582401bffe3aa63f44d5e19aeb0fe18e1ed19925ccacb79434bbce283e0aacd"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "6395aa12c2dc5bebfd245e213643b0e5c2044a190bfeb3c898e6fca71e27e81c"
+          "sha256": "ddd11de5334d1313cb1fdc9b099e67b16426c23b0fd73e11273d49c1ec2ec5c8"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -11099,7 +11143,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "9286e8d760964513c293a159f5b4e855e0b3fa7608e567fd17d6c90888600bea"
+          "sha256": "30a38c61444eaa8335a3124aa9d68705d56bc6189e9db9f17a5a818244402d68"
         },
         {
           "path": "tests/test_asset_case.py",
@@ -11180,7 +11224,7 @@
       "varies": null,
       "tagline": "Follows the proven cohort's headcount flow — not the 4h leaderboard's state — with delta-gated entries, divergence boosting, and wide stops that let winners run.",
       "belief_plain": "The 4h gain leaderboard is a consequence of price moves, not a predictor — by the time 58% of the board is long ETH, ETH already moved. Phalanx instead tracks the proven cohort (traders with >=$1M lifetime realized PnL) and follows where their headcount is shifting: long the assets they're crowding into, short the ones they're fleeing — but only when conviction is growing (delta gate), and with a divergence booster when the cohort disagrees with the 4h crowd. Wide stops and reachable profit locks on 3x leverage let winners run through noise to pay back losers.",
-      "version": "1.6.1",
+      "version": "1.6.2",
       "thesis": "Smart money doesn't just pick coins, it rotates capital across the whole board. But the 4h gain leaderboard — which state-based followers read — is mechanically biased toward whatever side of the trade is currently winning, making it a lagging indicator. Phalanx reads the proven cohort's actual positioning (headcount, not notional) and requires conviction to be growing (delta >= +2 since last tick), not just already high. A divergence booster multiplies conviction when the cohort disagrees with the 4h crowd (the proven cohort has historically been right when they disagree), and an overcrowding gate requires a 12h price breakout before entering trades that are >85% one-sided. Per-class hit-rate tracking auto-tunes the tilt threshold so the strategy learns which crowd to trust. The exit philosophy: on 3x leverage, a 15% margin stop (3.75% price) is wide enough to survive normal noise, and a first profit lock at +20% ROE (6.67% price) only engages on real moves — letting winners run far enough to pay for multiple losers.",
       "tags": [
         "smart-money",
@@ -11226,11 +11270,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "1628ffd4f7fabb387d73dd729ebe7d48da630e16bb5184d75461ad76c99a889f"
+          "sha256": "67449319267d095dd9e9c2371089d83806c88294b01e66a2957c1500640cae38"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "17227f52fbca423990580515dfc7caa4fa36e4ce94221472cc75a9be2738b8f1"
+          "sha256": "87a59539f50fe112005a5f95c3672fb598103a311f70970dfb6e5fb326a7c483"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -11238,7 +11282,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "3f5c5fc39aaca84286e45374bbc207ffb22d6d2100dbbc937b6f69fc39100192"
+          "sha256": "d97584522b6e83c10b98e144bcce092307ef0c91434feed9020e0d470335d362"
         },
         {
           "path": "tests/test_baseline_and_offboard.py",
@@ -11274,7 +11318,7 @@
         },
         {
           "path": "tests/test_standing_consensus.py",
-          "sha256": "59be8639996bd4940df98a5d32739275a15dc61ea09501f05f346a493fd38608"
+          "sha256": "f9fe8451800298ffbda97a7d22a6b2a723c9b7170b77ea8ffd2086afff1fc00e"
         }
       ]
     },
@@ -11482,7 +11526,7 @@
       "varies": null,
       "tagline": "Autonomous smart-money whale mirror — auto-builds a top-trader cohort and mirrors their highest-conviction positions; optionally mirror specific whales you name via inputs.whales. Like a remora fish riding a shark, it leans hardest when several whales pile into the same trade (consensus) or when a whale is ELITE/RELIABLE tier.",
       "belief_plain": "Out of the box, Remora finds the most proven traders on Hyperliquid, watches their open positions, and copies the strongest bets — betting bigger when several of them are in the same trade and one has an elite track record. Prefer to ride specific traders you trust? Name them and Remora mirrors exactly those instead. Either way it trails a wide stop so the trade can run.",
-      "version": "1.3.2",
+      "version": "1.3.3",
       "thesis": "Riding the highest-conviction position of proven traders keeps your exposure tracking real smart money, and the consensus multiplier means it leans hardest exactly when those traders independently agree — one whale can be wrong, three agreeing is a much stronger signal. By default Remora is autonomous: it auto-builds a top-trader cohort (all-time realized PnL, refreshed daily) so it always has whales to mirror — no config required. Name your own whales to make it ride exactly the traders you choose. Whales hold winners, so the exit lets the mirror run and only caps staleness.",
       "tags": [
         "whale",
@@ -11524,23 +11568,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "853049aa495766909a1e9dd63a6b65553cf1a52be66313002845b95ad4c23ec9"
+          "sha256": "5d3afc45c00afbe7ee81c385c25d19739475708ded3b88494ba7f7c8187b7646"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "f77267249774f296803b8fd19dd23ceba81627a77e00ac33d4d924539e02a825"
+          "sha256": "6cf8f231dd64ac311ddccc75884f04409d0312a1d406f4cf5f7d5a7de6bf808d"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "108ae32a42f08b3e618c27cd5afa8d17e6a79f6e7ea71e8f40646e08fa903375"
+          "sha256": "146e4112c0451cf90392331121a7f307522f9c33b1852c75d676f9afac2bfaa7"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "ff207dc08e834cf6d89b4f01fa2054bc19cedc1bab7f62fb8ed5bfa318bbe782"
+          "sha256": "8bbc2456eff673b45a151cad11984461069872aaccd3240321fe8886b9aefd0b"
         },
         {
           "path": "tests/test_new_or_added.py",
-          "sha256": "efa43a2fb4fe13fcee33626d2edb27e3c4dcb041e4940bc2dc14e297bd73bf61"
+          "sha256": "ca2c04cac8320ae7c85b8930cf38ac144825f768ac4192255eb46ec5858996c9"
         },
         {
           "path": "tests/test_tier_read.py",
@@ -11821,7 +11865,7 @@
       "varies": null,
       "tagline": "When BTC moves hard, crypto-correlated equities on Hyperliquid XYZ (Coinbase, MicroStrategy) follow late: Osprey self-computes each proxy's catch-up gap (leader move x its beta minus the move it has actually made), and when a proxy still owes a gap in the leader's direction it enters the proxy that way and lets a wide DSL ride the catch-up.",
       "belief_plain": "When Bitcoin makes a big move, the crypto-flavored stocks on the XYZ exchange (Coinbase, MicroStrategy) usually move the same way — but a beat late, because they are priced on a different venue. Osprey works out how far behind each one is and bets it catches up, then trails a wide stop so the catch-up can run for a day or two.",
-      "version": "1.1.5",
+      "version": "1.1.6",
       "thesis": "A crypto-correlated equity has a known beta to BTC (COIN ~1.8x, MSTR ~2.5x), so a BTC move implies an expected proxy move. But XYZ pricing trails spot crypto around its reference windows, so the proxy's actual move lags — a measurable, tradeable gap. Trading the lag (not the leader) means entering in the leader's confirmed direction only when the proxy still owes catch-up, which sidesteps the chase-the-leader failure mode and lets the structural pricing lag, not a directional guess, be the edge. The 4h leaders' side on the proxy (which side the last four hours' winners sit on) is a small score bonus, never a gate.",
       "tags": [
         "xyz",
@@ -11866,11 +11910,11 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "9f496bee9a60acb1b4c134f7329e8e0c887ef7aa2710d208964d2d5e336a0720"
+          "sha256": "63fa8ed7d418122ffdd00bd88620a4412ec2fdb7a0938501d77c369b6d336f45"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "749406a8a8ce993d7ed780639faf7c14fe2cdbb1912ada7123c19dcc62740971"
+          "sha256": "1a09d78fc02224f0f43d9df367dd34b3012817d1cc35ccd1e9cac8bda3c26a37"
         },
         {
           "path": "main/scanners/scoring.py",
@@ -11878,7 +11922,7 @@
         },
         {
           "path": "strategy.yaml",
-          "sha256": "8ffa8ba12e401aa4762535705b140c12ac356cedc2921682b52b8108ab48d49f"
+          "sha256": "93165b88d13df0d593efbd66c60fc6e5e31ebdcaaa6517b7204023a38e70c1c5"
         },
         {
           "path": "tests/test_beta_calibration.py",
@@ -11893,7 +11937,7 @@
       "varies": null,
       "tagline": "Trades only the weekend, only on tokenized stocks & commodities (XYZ): while the underlying markets are closed and XYZ runs on an internal oracle, Raccoon positions in the direction sentiment has been pushing the price — and captures the snap-back when real external pricing resumes Monday open. Sizes 15% / 3x and rides a tight DSL with a 48h Monday-exit cap.",
       "belief_plain": "From Friday evening to Sunday evening the real stock and commodity markets are closed, so tokenized versions on XYZ drift on an internal estimate instead of a live price. When trading resumes Monday, that estimate snaps to the true market price. Raccoon bets in the direction the weekend drift (plus the 4h leaders, the traders winning the last four hours on the board) is leaning, and exits into that Monday snap — and only ever runs on the weekend.",
-      "version": "1.2.4",
+      "version": "1.2.5",
       "thesis": "Fri 17:00 ET -> Sun 18:00 ET, trade.xyz has no external price feed for equities/commodities and runs a 30-min EWMA internal oracle that drifts on impact-price activity. Accumulated weekend sentiment (>= 2% move + volume + 4h-leader agreement — a momentum read of the board, not a proven cohort) shows up as directional oracle drift; when external pricing resumes Sunday evening the implied price reconciles to the real value. Positioning into that gap and exiting at the Monday-open snap is the edge — and confining all activity to the weekend window avoids weekday false signals and Lemur's 24/7 IPOP territory.",
       "tags": [
         "xyz",
@@ -11937,23 +11981,23 @@
       "files": [
         {
           "path": "main/runtime.yaml",
-          "sha256": "7cc9167132c58d54ee0f30cb328b9810b4d3ba18a099b7a8b4e5790e3ff4db64"
+          "sha256": "e3fedf8c3a6c167cc41d9cf7b43df1dbb012b595c33acfeeb9d3b8d8173a0488"
         },
         {
           "path": "main/scanners/scan.py",
-          "sha256": "4b78eb6e3b073c8db0945975dfa4a894de30cb2ae74a2e4f4a6482a269434962"
+          "sha256": "8a8f2b8b37ef9fee3db7dc50665ab5f824a44f3def9cd2bab97b79304cbfed10"
         },
         {
           "path": "main/scanners/scoring.py",
-          "sha256": "fcd62283f30074db2b463f8a7589ba3037488c3a7546729d374b05b525dabea5"
+          "sha256": "d8f5114dddea3f39e187dc01e11a8f479c5ddca7dc2d60a5067c0e285a5a3349"
         },
         {
           "path": "strategy.yaml",
-          "sha256": "84f69fa8cfc3b2e7a565085405f6673525c93b6a49c62aa7571d4abde1d2d6d9"
+          "sha256": "d611ca6af490dbecd3f7431f3f760f990a00743488f1e0b4237ea495481b26ca"
         },
         {
           "path": "tests/test_xyz_key.py",
-          "sha256": "f11b159a82d91ed675c971addd09e05c147618aaebb0a54f7b2da7efddd001b9"
+          "sha256": "a935ca477c337ff553885116a5927ac0294f446550b13ef4c32e5e109c332163"
         }
       ]
     }

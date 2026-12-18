@@ -20,6 +20,14 @@ _DEFAULT_CLASSES = {
     "metals":  ["xyz:GOLD", "xyz:SILVER"],
     "energy":  ["xyz:BRENTOIL"],
 }
+_DEFAULT_LEVERAGE = 1             # NO leverage — the mandate's defining constraint; default of the `leverage` input
+
+
+def _leverage(inputs):
+    """The leverage every signal carries: the `leverage` input as a whole number of at least 1x.
+    Missing, not a number, or below 1 -> 1x (no leverage, the mandate as designed)."""
+    lev = scoring._f(inputs.get("leverage"), default=_DEFAULT_LEVERAGE)
+    return int(lev) if 1 <= lev < float("inf") else _DEFAULT_LEVERAGE   # NaN fails both bounds
 
 
 def _read(ctx, tool, args, label):
@@ -68,9 +76,10 @@ def _asset_data(ctx, name):
 def scan(inputs, ctx):
     now = time.time()
     classes = inputs.get("classes") or _DEFAULT_CLASSES
-    max_slots = int(scoring._f(inputs.get("maxSlots"), 8))
-    max_per_class = int(scoring._f(inputs.get("maxPerClass"), 2))
-    ttl = scoring._f(inputs.get("recentSignalTtlSeconds"), 43200)
+    max_slots = int(scoring._f(inputs.get("maxSlots"), default=8))
+    max_per_class = int(scoring._f(inputs.get("maxPerClass"), default=2))
+    ttl = scoring._f(inputs.get("recentSignalTtlSeconds"), default=43200)
+    leverage = _leverage(inputs)
 
     st = (ctx.state.last() or {}) if ctx.state else {}
     recent = {k: v for k, v in (st.get("recent") or {}).items() if (now - v) < ttl}
@@ -113,7 +122,7 @@ def scan(inputs, ctx):
                 candles.get("4h", []), candles.get("1d", []), inputs)
             if not ok:
                 continue
-            edge = scoring.atr_pct(candles.get("4h", []), int(scoring._f(inputs.get("atrBars"), 14)))
+            edge = scoring.atr_pct(candles.get("4h", []), int(scoring._f(inputs.get("atrBars"), default=14)))
             if not scoring.passes_fee_hurdle(edge, inputs):
                 continue
             scored.append({"coin": coin, "cls": cls, "score": score, "edge": edge,
@@ -129,7 +138,7 @@ def scan(inputs, ctx):
         bare = str(s["coin"]).split(":", 1)[-1].upper()
         out.append({
             "asset": s["coin"], "direction": "LONG",
-            "marginPct": scoring.alloc_pct(s["score"], inputs), "leverage": 1,   # NO leverage
+            "marginPct": scoring.alloc_pct(s["score"], inputs), "leverage": leverage,   # 1x as shipped: NO leverage
             "data": {"score": s["score"], "direction": "LONG", "assetClass": s["cls"],
                      "edgePct": round(s["edge"], 3), "reasons": s["reasons"]},
         })
@@ -137,7 +146,7 @@ def scan(inputs, ctx):
         class_count[s["cls"]] = class_count.get(s["cls"], 0) + 1
         free -= 1
         print(f"[mandate.scan] ADD {s['coin']} ({s['cls']}) score={s['score']} "
-              f"alloc={out[-1]['marginPct']}% 1x", file=sys.stderr)
+              f"alloc={out[-1]['marginPct']}% {leverage}x", file=sys.stderr)
 
     if not out:
         print(f"[mandate.scan] no add: held={len(held)}/{max_slots} — being inactive is valid",

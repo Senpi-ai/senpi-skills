@@ -12,7 +12,7 @@ description: >
 strategy:
   wallet: "${KODIAK_WALLET}"
   slots: 1                                # single asset, single position
-  default_leverage: 5                     # fallback; scan emits per-signal 5/6/7 by score
+  default_leverage: 5                     # fallback; scan emits per-signal 5/6/7 by score (leverageScale / maxLeverage move it)
   trading_risk: aggressive
   enabled: true
 
@@ -40,6 +40,8 @@ scanners:
       rsiMinShort: 28
       minTraderCount: 10                   # 4h-board headcount floor: a lean whose leading side has fewer traders is refused
       leverageTiers: [[13, 7], [11, 6], [10, 5]]
+      leverageScale: 1                     # multiplies every tier's leverage, rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 7                       # caps the scaled leverage; default 7 = the top tier
       recentSignalTtlSeconds: 14400        # 240m — mirror the per-asset cooldown
     signal_data_schema:
       score: { type: number }

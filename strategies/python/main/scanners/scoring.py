@@ -17,6 +17,8 @@ None whenever any hard gate fails (insufficient candles, 4h trend NEUTRAL, 1h !=
 4h, MACRO_GATE counter-trend, 15m momentum doesn't confirm, SM opposes = HARD
 BLOCK, RSI extreme). MIN_SCORE is applied by the CALLER (scan.py)."""
 
+from decimal import ROUND_HALF_UP, Decimal
+
 
 # ═══════════════════════════════════════════════════════════════
 # CONSTANTS — preserved verbatim from v1.2 / v2.0.1 producer
@@ -32,8 +34,10 @@ STABLECOINS_BANNED = {"USDC", "USDT", "USDE", "FDUSD", "DAI"}  # v2 verbatim set
 MACRO_GATE_THRESHOLD_PCT = 10.0
 LONG_BIAS_BONUS = 1
 
-# Sizing tiers — leverage by score (verbatim v2 LEVERAGE_TIERS).
-MAX_LEVERAGE = 7
+# Sizing tiers — leverage by score (verbatim v2 LEVERAGE_TIERS). The scanner inputs
+# `leverageScale` (1 = these tiers as written) and `maxLeverage` (default MAX_LEVERAGE)
+# move them; see get_leverage_for_score.
+MAX_LEVERAGE = 7                     # default of the `maxLeverage` input (= the top tier)
 DEFAULT_LEVERAGE = 3
 LEVERAGE_TIERS = [
     {"min_score": 12, "leverage": 7},
@@ -58,6 +62,27 @@ def _f(v, d=0.0):
         return float(v)
     except (TypeError, ValueError):
         return d
+
+
+# ── leverage inputs (leverageScale x the tiers, capped at maxLeverage) ──
+
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    s = _f((inputs or {}).get("leverageScale", 1), 1.0)
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs, default=MAX_LEVERAGE):
+    """The `maxLeverage` input: a whole number of at least 1x, else `default`."""
+    m = _f((inputs or {}).get("maxLeverage", default), default)
+    return int(m) if 1 <= m < float("inf") else default
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
 
 
 # ── candle accessors (dual-shape: dict {close|c} OR list [t,o,h,l,c,v]) ──
@@ -158,12 +183,16 @@ def calc_rsi(closes, period=14):
 
 # ── sizing tiers (ported verbatim from v2 get_leverage_for_score / get_margin_pct) ──
 
-def get_leverage_for_score(score):
-    """Leverage by score tier. Verbatim from v2 get_leverage_for_score."""
+def get_leverage_for_score(score, lev_scale=1.0, max_lev=MAX_LEVERAGE):
+    """Leverage by score tier (v2 get_leverage_for_score: 7/5/3, else DEFAULT_LEVERAGE), times
+    `lev_scale` rounded half-up (at least 1x), capped at `max_lev`. At the defaults (1, 7) this
+    is v2 verbatim. The runtime clamps to each asset's venue max at execution."""
+    lev = DEFAULT_LEVERAGE
     for tier in LEVERAGE_TIERS:
         if score >= tier["min_score"]:
-            return tier["leverage"]
-    return DEFAULT_LEVERAGE
+            lev = tier["leverage"]
+            break
+    return scale_leverage(lev, lev_scale, max_lev)
 
 
 def get_margin_pct(score):

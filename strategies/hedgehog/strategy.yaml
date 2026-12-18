@@ -7,7 +7,7 @@
 schema_version: 1
 
 id: hedgehog
-version: "1.1.3"
+version: "1.1.4"
 catalog:
   name: "Hedgehog — Major Crypto Basket"
   emoji: "🦔"
@@ -23,7 +23,6 @@ catalog:
   risk_level: conservative
   tier: starter
   leverage_max: 5
-  leverage_ceiling: 5  # _MAX_LEVERAGE in main/scanners/scan.py holds every signal at 5x or less; a simulation variant above it is refused
   max_slots: 3
   assets: ["BTC", "ETH", "SOL"]
   tags: [btc, eth, sol, multi-asset, basket, momentum, leader-momentum, directional, onboarding, per-position-dsl]

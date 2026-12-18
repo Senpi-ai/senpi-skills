@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import yaml
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "main", "scanners"))
 import scoring  # noqa: E402
@@ -142,6 +143,28 @@ def test_held_market_is_skipped_and_the_xyz_name_keeps_the_venue_casing():
     out = scan.scan(dict(_INPUTS), ctx)
     assert len(out) == 1 and out[0]["asset"] == "xyz:NVDA" and out[0]["direction"] == "SHORT"
     assert out[0]["data"]["heldAssets"] == ["ETH"] and out[0]["leverage"] == 4
+
+
+def test_the_leverage_cap_is_the_max_leverage_input_and_a_variant_can_raise_it():
+    """The clamp is the `maxLeverage` input, default 10 (scan._MAX_LEVERAGE): as shipped, or with the
+    key absent, a signal caps at 10 exactly as before; a simulation variant that raises the input
+    gets the leverage it set."""
+    rt = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), "..", "main", "runtime.yaml"),
+                             encoding="utf-8"))
+    shipped = next(s for s in rt["scanners"] if s["name"] == "meerkat_main_signals")["inputs"]
+    assert shipped["maxLeverage"] == scan._MAX_LEVERAGE == 10
+
+    def lev(**edits):
+        out = scan.scan(dict(_INPUTS, **edits), _Ctx())
+        assert len(out) == 1
+        return out[0]["leverage"], out[0]["data"]["leverage"]
+
+    assert lev() == lev(maxLeverage=10) == (4, 4)                    # the default is unchanged
+    assert lev(leverage=15) == lev(leverage=15, maxLeverage=10) == (10, 10)   # still capped at 10
+    assert lev(leverage=15, maxLeverage=15) == (15, 15)              # the variant trades 15x
+    for junk in ("fifteen", None, 0, -3):                            # not a number / below 1 -> 10
+        assert lev(leverage=15, maxLeverage=junk) == (10, 10), junk
+    assert lev(leverage=2) == (2, 2)                                 # a lower leverage still lowers it
 
 
 if __name__ == "__main__":

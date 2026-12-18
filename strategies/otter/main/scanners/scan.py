@@ -14,7 +14,8 @@ Velocity Hunter" (otter-producer.py v2.0.0 / SKILL.md v2.0.1):
   5. Spread-gate the top eligible candidates (market_get_asset_data orderbook;
      REJECT > 5 bps, +1/+2 bonus inside), then emit ONE signal for the single
      highest-scoring survivor clearing MIN_SCORE — a marginPct sizing INTENT
-     plus a per-score leverage tier.
+     plus a per-score leverage tier (the `leverageScale` and `maxLeverage`
+     inputs move it).
 
 Read-only + single-pass. NO daemon, NO push_signal, NO create_position — the
 runtime sizes the dollars, owns the cooldowns/risk gates/slots, and trails the
@@ -418,7 +419,9 @@ def scan(inputs, ctx):
 
     # 8. Emit the single best survivor. Score-scaled leverage; marginPct intent.
     leverage = scoring.get_leverage_for_score(emitted["score"],
-                                              inputs.get("leverageTiers"))
+                                              inputs.get("leverageTiers"),
+                                              scoring.leverage_scale(inputs),   # 1 = every tier as written
+                                              scoring.max_leverage(inputs))     # None = the top tier
     au = emitted["asset"].upper()
     cooldowns[au] = now
     recent[au] = now
@@ -440,7 +443,7 @@ def scan(inputs, ctx):
         "asset": emitted["asset"],
         "direction": emitted["direction"],
         "marginPct": margin_pct,                  # SIZING INTENT — PERCENT (0,100]; runtime sizes USD
-        "leverage": leverage,                     # score-tiered (5/7/10); runtime clamps to venue max
+        "leverage": leverage,                     # score-tiered (5/7/10 as shipped); runtime clamps to venue max
         "data": {
             "score": emitted["score"],
             "leverage": leverage,
