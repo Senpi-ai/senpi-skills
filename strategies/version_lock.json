@@ -2,8 +2,8 @@
   "_instructions": "GENERATED \u2014 run senpi-trading-runtime/scripts/behaviour_hash.py --write. Maps each strategy package to its strategy.yaml version and a hash of the behaviour the runtime executes (parsed YAML + Python AST without docstrings; comments and prose are excluded). strategies/tests/test_version_tracks_behaviour.py recomputes these and fails when a package's behaviour changed while its version did not \u2014 because deploy.py refreshes a package on VERSION INEQUALITY only, so a behavioural fix shipped without a bump never reaches a box already holding that version.",
   "packages": {
     "aegis": {
-      "behaviour": "b8d527a58187e449",
-      "version": "1.5.0"
+      "behaviour": "f3a4ac76a576b107",
+      "version": "1.5.1"
     },
     "ant": {
       "behaviour": "7901ddebffaf50d0",
@@ -38,8 +38,8 @@
       "version": "1.3.2"
     },
     "barnacle": {
-      "behaviour": "21053f778453a700",
-      "version": "1.2.3"
+      "behaviour": "bff6c38a11c61df4",
+      "version": "1.2.4"
     },
     "beaver": {
       "behaviour": "aa99e61a04c37f2b",
@@ -50,8 +50,8 @@
       "version": "1.3.0"
     },
     "bloodhound": {
-      "behaviour": "2639dca7fb98d920",
-      "version": "1.2.0"
+      "behaviour": "ec4552d2f5d7d06d",
+      "version": "1.2.1"
     },
     "boar": {
       "behaviour": "6542a74289df52e5",
@@ -78,8 +78,8 @@
       "version": "1.2.0"
     },
     "chameleon": {
-      "behaviour": "1fee8e03c6118b2a",
-      "version": "1.3.2"
+      "behaviour": "85f03a6a43e7e3cb",
+      "version": "1.3.3"
     },
     "cheetah": {
       "behaviour": "310c650a5c1ef52c",
@@ -106,20 +106,20 @@
       "version": "1.3.0"
     },
     "coyote": {
-      "behaviour": "36b975d34acf8fac",
-      "version": "1.2.1"
+      "behaviour": "e1a7fcec8d453efc",
+      "version": "1.2.2"
     },
     "crane": {
-      "behaviour": "b0e2a1587f724c1a",
-      "version": "1.1.0"
+      "behaviour": "f4d850b1a927e9af",
+      "version": "1.1.1"
     },
     "cub": {
       "behaviour": "518253077b38f8da",
       "version": "1.3.1"
     },
     "cuckoo": {
-      "behaviour": "cee049bf072bb7f3",
-      "version": "1.2.1"
+      "behaviour": "c899929fcdb8341a",
+      "version": "1.2.2"
     },
     "dire": {
       "behaviour": "e10147be9709df58",
@@ -142,16 +142,16 @@
       "version": "1.2.1"
     },
     "egret": {
-      "behaviour": "de87674c4e107898",
-      "version": "1.3.2"
+      "behaviour": "4df794a73f170390",
+      "version": "1.3.3"
     },
     "elephant": {
       "behaviour": "6b1d2d61464d7c33",
       "version": "1.2.1"
     },
     "falcon": {
-      "behaviour": "84fd230055e731cb",
-      "version": "1.1.1"
+      "behaviour": "9807f2168cb0b45e",
+      "version": "1.1.2"
     },
     "gannet": {
       "behaviour": "297f2be993a0bec3",
@@ -194,16 +194,16 @@
       "version": "1.1.2"
     },
     "hen": {
-      "behaviour": "36c6f073a0f3157c",
-      "version": "1.2.0"
+      "behaviour": "e0b259f6ff494750",
+      "version": "1.2.1"
     },
     "heron": {
       "behaviour": "5be2c05cf74fbbfa",
       "version": "1.1.1"
     },
     "hornet": {
-      "behaviour": "008187d4f1fef704",
-      "version": "1.2.0"
+      "behaviour": "cf9db158fc8a0e00",
+      "version": "1.2.1"
     },
     "hornet-concentrated": {
       "behaviour": "e19cebd814645366",
@@ -218,8 +218,8 @@
       "version": "1.3.0"
     },
     "hyena": {
-      "behaviour": "5f401990f11c3d5c",
-      "version": "1.2.2"
+      "behaviour": "639d8ca9d3b3415c",
+      "version": "1.2.3"
     },
     "ibex": {
       "behaviour": "efbb926b4c8fa0a6",
@@ -234,8 +234,8 @@
       "version": "1.0.0"
     },
     "iguana": {
-      "behaviour": "7e4c1d22af27f75b",
-      "version": "1.2.1"
+      "behaviour": "de079ff6d394d85b",
+      "version": "1.2.2"
     },
     "jackal": {
       "behaviour": "3e9ff297f59d5a85",
@@ -262,8 +262,8 @@
       "version": "1.3.0"
     },
     "koala": {
-      "behaviour": "9f2465e00558c4d3",
-      "version": "2.0.0"
+      "behaviour": "ab908d237c43d6a4",
+      "version": "2.0.1"
     },
     "kodiak": {
       "behaviour": "d86969d2a4feceb9",
@@ -278,16 +278,16 @@
       "version": "1.2.3"
     },
     "lemur": {
-      "behaviour": "8a2e585dc7f9c995",
-      "version": "1.2.0"
+      "behaviour": "f0bd65a3ef52dac3",
+      "version": "1.2.1"
     },
     "lion": {
       "behaviour": "786141f2a7cb024e",
       "version": "1.3.0"
     },
     "lynx": {
-      "behaviour": "b9bb33a18e691966",
-      "version": "1.1.2"
+      "behaviour": "b886d4ec1accd3b5",
+      "version": "1.1.3"
     },
     "magpie": {
       "behaviour": "732388be1361e160",
@@ -302,20 +302,20 @@
       "version": "1.3.0"
     },
     "manta": {
-      "behaviour": "82152f45756b4757",
-      "version": "1.2.0"
+      "behaviour": "8f1d5aaf57814550",
+      "version": "1.2.1"
     },
     "mantis": {
       "behaviour": "a761789e12b3dfb8",
       "version": "1.1.2"
     },
     "marlin": {
-      "behaviour": "04f389a13bf888e0",
-      "version": "1.1.2"
+      "behaviour": "98f4792bbd0084e8",
+      "version": "1.1.3"
     },
     "meerkat": {
-      "behaviour": "45f57a38a83f6ea5",
-      "version": "1.1.3"
+      "behaviour": "dafb8097767c4a28",
+      "version": "1.1.4"
     },
     "mongoose": {
       "behaviour": "3c66702a4b2faf74",
@@ -358,8 +358,8 @@
       "version": "1.0.1"
     },
     "osprey": {
-      "behaviour": "fad59bd0e4e3f0ae",
-      "version": "1.1.4"
+      "behaviour": "6fe58dc040407ea5",
+      "version": "1.1.5"
     },
     "otter": {
       "behaviour": "921620c5f6c18ae6",
@@ -374,8 +374,8 @@
       "version": "1.1.0"
     },
     "oxpecker": {
-      "behaviour": "95238be1367aeffd",
-      "version": "1.1.1"
+      "behaviour": "6a0039de86b3e524",
+      "version": "1.1.2"
     },
     "pangolin": {
       "behaviour": "4b51be35ccbae40f",
@@ -430,16 +430,16 @@
       "version": "1.0.0"
     },
     "phalanx": {
-      "behaviour": "16339676f63f78f3",
-      "version": "1.6.0"
+      "behaviour": "458dfe25e415637b",
+      "version": "1.6.1"
     },
     "pilotfish": {
       "behaviour": "09c8632ef60eae86",
       "version": "1.1.2"
     },
     "piranha": {
-      "behaviour": "280e3216b0f9aab6",
-      "version": "1.1.2"
+      "behaviour": "8a6cb2e4f4bb7b4d",
+      "version": "1.1.3"
     },
     "polar": {
       "behaviour": "295b7388b9aea06c",
@@ -466,8 +466,8 @@
       "version": "1.1.2"
     },
     "raccoon": {
-      "behaviour": "04835a1247334b85",
-      "version": "1.2.3"
+      "behaviour": "cd97043ed1aae335",
+      "version": "1.2.4"
     },
     "ram": {
       "behaviour": "03c2c0189e0424a2",
@@ -486,8 +486,8 @@
       "version": "1.1.0"
     },
     "remora": {
-      "behaviour": "723bdc73ce59c8b2",
-      "version": "1.3.1"
+      "behaviour": "1a08365337a6b628",
+      "version": "1.3.2"
     },
     "rhino": {
       "behaviour": "aaf8b24f8fe2dfb1",
@@ -498,16 +498,16 @@
       "version": "1.1.2"
     },
     "rooster": {
-      "behaviour": "4035a95a8a75ab47",
-      "version": "1.2.0"
+      "behaviour": "eb154f5f26732423",
+      "version": "1.2.1"
     },
     "rotator": {
       "behaviour": "34bbdd006348fd11",
       "version": "1.2.1"
     },
     "sailfish": {
-      "behaviour": "d911b25130a41518",
-      "version": "1.2.0"
+      "behaviour": "4bf6c3ad6e9959b4",
+      "version": "1.2.1"
     },
     "salamander": {
       "behaviour": "89a504e817eaabc4",
@@ -526,8 +526,8 @@
       "version": "2.2.1"
     },
     "sheep": {
-      "behaviour": "6ef0f05ce9c21cb0",
-      "version": "1.2.2"
+      "behaviour": "e0975d08e14c0795",
+      "version": "1.2.3"
     },
     "signals-hunter": {
       "behaviour": "aeeea29548d7a15a",
@@ -550,8 +550,8 @@
       "version": "1.0.0"
     },
     "stag": {
-      "behaviour": "0adbfee0abc8a6bf",
-      "version": "1.1.1"
+      "behaviour": "efc5e1a918c2819c",
+      "version": "1.1.2"
     },
     "starling": {
       "behaviour": "678f4e0d67c8540b",
@@ -562,8 +562,8 @@
       "version": "1.0.1"
     },
     "terrapin": {
-      "behaviour": "1987f3717537605d",
-      "version": "1.2.2"
+      "behaviour": "2a83b4afdba1e365",
+      "version": "1.2.3"
     },
     "thesis-fund": {
       "behaviour": "c67c45a3bfa4b518",
@@ -578,8 +578,8 @@
       "version": "1.2.1"
     },
     "volcano": {
-      "behaviour": "1862937c05c41f0d",
-      "version": "1.0.0"
+      "behaviour": "ee77bd13b2574c49",
+      "version": "1.0.1"
     },
     "vulture": {
       "behaviour": "ec3c16505e565e72",
@@ -590,8 +590,8 @@
       "version": "1.1.0"
     },
     "whalehunter": {
-      "behaviour": "23b392bf14f483da",
-      "version": "1.3.2"
+      "behaviour": "7a52d860823c2727",
+      "version": "1.3.3"
     },
     "wild-cheetah": {
       "behaviour": "22e17eb065613552",

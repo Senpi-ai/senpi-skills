@@ -9,7 +9,7 @@
 schema_version: 1
 
 id: cuckoo
-version: "1.2.1"
+version: "1.2.2"
 
 catalog:
   name: "Cuckoo — Copy-the-Copiers"
@@ -27,6 +27,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 10
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 1
   min_budget_floor: 50       # 15% margin x 4x must clear the venue minimum; at $20 a live wallet logged 1,090 sub-$10 skips
   assets: []

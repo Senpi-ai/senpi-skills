@@ -7,7 +7,7 @@
 schema_version: 1
 
 id: falcon
-version: "1.1.1"
+version: "1.1.2"
 catalog:
   name: "Falcon — Conversion-Event Momentum"
   emoji: "🦅"
@@ -23,6 +23,7 @@ catalog:
   risk_level: aggressive
   tier: advanced
   leverage_max: 10
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 1
   assets: []
   tags: [xyz, pre-ipo, ipo-conversion, conversion-event, momentum, price-discovery, let-winners-run, universe-scanner]

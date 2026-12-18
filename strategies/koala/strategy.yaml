@@ -7,7 +7,7 @@
 schema_version: 1
 
 id: koala
-version: "2.0.0"
+version: "2.0.1"
 
 catalog:
   name: "Koala — Trail HODL"
@@ -24,6 +24,7 @@ catalog:
   risk_level: conservative
   tier: starter
   leverage_max: 3
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 1
   assets: ["BTC"]
   tags: [btc, single-asset, hodl, buy-and-hold, set-and-forget, wide-dsl, re-entry, entry-on-fill, onboarding, long-only, dsl-only]

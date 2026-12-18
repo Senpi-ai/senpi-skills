@@ -9,7 +9,7 @@
 schema_version: 1
 
 id: phalanx
-version: "1.6.0"
+version: "1.6.1"
 
 catalog:
   name: "Phalanx — Proven-Cohort Rotation"
@@ -27,6 +27,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 4
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 3
   assets: []
   tags: [smart-money, rotation, proven-cohort, headcount, delta-gated, divergence, cross-asset, long-short, let-winners-run, wide-stops]

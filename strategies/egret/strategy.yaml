@@ -7,7 +7,7 @@
 schema_version: 1
 
 id: egret
-version: "1.3.2"
+version: "1.3.3"
 catalog:
   name: "Egret — Leader-Crowding Divergence Fader"
   emoji: "🐦"
@@ -24,6 +24,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 1
   assets: ["BTC", "ETH", "SOL", "HYPE"]
   tags: [btc, eth, sol, hype, leader-momentum, contrarian, fade, mean-reversion, divergence, rsi, maker-only, tight-ratchet]
