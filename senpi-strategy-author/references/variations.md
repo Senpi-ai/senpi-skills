@@ -50,7 +50,11 @@ what they said yes to.
 - **Leverage is a setting to test, up or down.** A template's leverage (`leverage_max` in the catalog) is the
   choice that version made, not a limit on a test: the money is virtual, so 3x against 10x is what the user
   should learn. Say what moves with it: the same ROE stop sits closer in price (ROE ÷ leverage) and is hit more
-  often, a stop still costs the margin × `max_loss_pct`, and fees cost more ROE. Where the scanner caps
+  often, a stop still costs the margin × `max_loss_pct`, fees cost more ROE, and the liquidation price comes
+  closer (at 10x it can be under 10% from entry, and simulations liquidate as Hyperliquid does), so a wide stop
+  can sit past it. A lower leverage shrinks every order: the budget needs `min_budget` × `leverage_max` ÷ the
+  variant's leverage (hawk: $15 × 5 ÷ 3 = $25 at 3x), or that variant opens fewer positions than designed, or
+  none. Where the scanner caps
   leverage with an input, raise it in the same `--variant`
   (`strategy.default_leverage=10;scanner.inputs.maxLeverage=10`). The only limits: each coin's Hyperliquid
   maximum (the quote names a coin that caps a variant, and it trades at that maximum there), and a
