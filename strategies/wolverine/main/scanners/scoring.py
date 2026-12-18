@@ -13,6 +13,8 @@ and the six structural gates are ported as hard returns of `None`. scan.py fetch
 the regime / persistence / OI / BTC inputs and hands them in (the caller owns I/O).
 """
 
+from decimal import ROUND_HALF_UP, Decimal
+
 
 # ── safe accessors (dual-shape: dict {close|c} OR list [t,o,h,l,c,v]) ──
 # v2 read dicts only; the list branch is defensive and never fires on dict candles,
@@ -166,16 +168,45 @@ def trailing_mom_4h(candles_1h, candles_4h):
     return mom(candles_4h, 1)       # not enough 1h candles
 
 
-def get_leverage_tier(score, tiers):
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    try:
+        s = float((inputs or {}).get("leverageScale", 1))
+    except (TypeError, ValueError):
+        return 1.0
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs):
+    """The `maxLeverage` input: a whole number of at least 1x, else None (the top tier)."""
+    try:
+        m = float((inputs or {}).get("maxLeverage"))
+    except (TypeError, ValueError):
+        return None
+    return int(m) if 1 <= m < float("inf") else None
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
+
+
+def get_leverage_tier(score, tiers, lev_scale=1.0, max_lev=None):
     """Conviction-tiered leverage. tiers = [[min_score, leverage], ...] desc by score.
-    Returns (leverage, label)."""
+    Returns (leverage, label). The leverage is the tier's times `lev_scale` (the `leverageScale`
+    input), at most `max_lev` (the `maxLeverage` input; None = the highest leverage the tiers can
+    give). At (1, None) it is the tier as written; the label never moves."""
+    cap = max([int(t[1]) for t in tiers] or [3]) if max_lev is None else max_lev
     for t in tiers:
         if score >= t[0]:
             label = t[2] if len(t) > 2 else "tier"
-            return int(t[1]), label
+            return scale_leverage(int(t[1]), lev_scale, cap), label
     if tiers:
-        return int(tiers[-1][1]), (tiers[-1][2] if len(tiers[-1]) > 2 else "default")
-    return 3, "default"
+        return (scale_leverage(int(tiers[-1][1]), lev_scale, cap),
+                (tiers[-1][2] if len(tiers[-1]) > 2 else "default"))
+    return scale_leverage(3, lev_scale, cap), "default"
 
 
 # ═══════════════════════════════════════════════════════════════

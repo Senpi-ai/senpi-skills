@@ -16,7 +16,8 @@ Crowding-Unwind Hunter" (SKILL.md / producer v8.0.1, thesis frozen at v7.1):
      capitulation wick, 4h RSI divergence).
   6. Filter combined score (crowding + exhaustion) >= 12 + per-asset emit
      cooldown, then EMIT ONE signal for the single highest-scoring candidate —
-     a marginPct sizing INTENT plus a per-score leverage tier. The entry
+     a marginPct sizing INTENT plus a per-score leverage tier (the
+     `leverageScale` and `maxLeverage` inputs move it). The entry
      direction is the OPPOSITE of the crowd direction (Owl fades the crowd).
 
 Read-only + single-pass. NO daemon, NO push_signal, NO create_position — the
@@ -352,6 +353,8 @@ def scan(inputs, ctx):
     if margin_pct < 1.0:                                       # defensive: a pasted fraction -> percent
         margin_pct *= 100.0
     tiers = _coerce_tiers(inputs.get("leverageTiers"))
+    lev_scale = scoring.leverage_scale(inputs)                 # 1 = every tier as written
+    max_lev = scoring.max_leverage(inputs)                     # None = the top tier
 
     history, cooldowns = _load_state(ctx)
 
@@ -490,7 +493,7 @@ def scan(inputs, ctx):
 
     # conviction is sized through MARGIN now, not leverage — see get_sizing_for_score. A tier with
     # no marginPct yields None and falls back to the flat value, so an old config is unchanged.
-    leverage, tier_margin = scoring.get_sizing_for_score(best["combined_score"], tiers)
+    leverage, tier_margin = scoring.get_sizing_for_score(best["combined_score"], tiers, lev_scale, max_lev)
     if tier_margin:
         margin_pct = _scaled_margin(tier_margin, inputs)
     cooldowns[best["asset"]] = {"emittedTimestamp": now}    # v2 mark_asset_emitted
@@ -511,7 +514,7 @@ def scan(inputs, ctx):
         "asset": best["asset"],
         "direction": best["fade_direction"],            # OPPOSITE of the crowd — Owl is contrarian
         "marginPct": margin_pct,                         # SIZING INTENT — PERCENT (0,100]; runtime sizes USD
-        "leverage": leverage,                            # conviction-scaled 7/8/10 (10x cap); runtime clamps
+        "leverage": leverage,                            # the tier's (flat 8x as shipped) x leverageScale, cap maxLeverage; runtime clamps
         # `required: false` in signal_data_schema permits an ABSENT key, never a present-and-null:
         # the intake discards the WHOLE candidate on a null optional. Drop them here rather than
         # coercing to 0/"" — a coerced value would assert a measurement that was never taken.

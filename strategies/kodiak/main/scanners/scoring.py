@@ -9,6 +9,8 @@ fix them only as a separate, labelled change AFTER the port is validated.
 Single-asset, single-pass, unit-testable on plain candle lists. `tod_modifier`
 takes the hour as an argument (the caller owns the clock) so this stays pure."""
 
+from decimal import ROUND_HALF_UP, Decimal
+
 
 # ── candle accessors (dual-shape: dict {close|c} OR list [t,o,h,l,c,v]) ──
 # v2 read dicts only; the list branch is defensive and never fires on dict candles,
@@ -106,12 +108,41 @@ def tod_modifier(hour):
     return 0, None
 
 
-def get_leverage(score, tiers):
-    """Conviction-tiered leverage. tiers = [[min_score, leverage], ...] desc by score."""
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    try:
+        s = float((inputs or {}).get("leverageScale", 1))
+    except (TypeError, ValueError):
+        return 1.0
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs):
+    """The `maxLeverage` input: a whole number of at least 1x, else None (the top tier)."""
+    try:
+        m = float((inputs or {}).get("maxLeverage"))
+    except (TypeError, ValueError):
+        return None
+    return int(m) if 1 <= m < float("inf") else None
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
+
+
+def get_leverage(score, tiers, lev_scale=1.0, max_lev=None):
+    """Conviction-tiered leverage. tiers = [[min_score, leverage], ...] desc by score.
+    The tier's leverage times `lev_scale` (the `leverageScale` input), at most `max_lev` (the
+    `maxLeverage` input; None = the highest leverage the tiers can give). At (1, None) it is the
+    tier as written."""
+    cap = max([int(t[1]) for t in tiers] or [5]) if max_lev is None else max_lev
     for t in tiers:
         if score >= t[0]:
-            return int(t[1])
-    return int(tiers[-1][1]) if tiers else 5
+            return scale_leverage(int(t[1]), lev_scale, cap)
+    return scale_leverage(int(tiers[-1][1]) if tiers else 5, lev_scale, cap)
 
 
 # ── the thesis (gates + multi-factor score), ported verbatim from build_sol_thesis ──

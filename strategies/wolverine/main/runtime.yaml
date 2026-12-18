@@ -14,7 +14,7 @@ description: >
 strategy:
   wallet: "${WOLVERINE_WALLET}"
   slots: 1                                # single asset, single position
-  default_leverage: 3                     # fallback; scan emits per-signal 3/5 by score
+  default_leverage: 3                     # fallback; scan emits per-signal 3/5 by score (leverageScale / maxLeverage move it)
   trading_risk: aggressive
   enabled: true
 
@@ -44,6 +44,8 @@ scanners:
       fundingCrowded: 0.005
       minTraderCount: 10                   # 4h-board headcount floor — a side with fewer top traders never sets the lean
       leverageTiers: [[11, 5, "apex"], [9, 3, "standard"]]
+      leverageScale: 1                     # multiplies every tier's leverage, rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 5                       # caps the scaled leverage; default 5 = the top tier
       recentSignalTtlSeconds: 14400        # 240m — mirror the per-asset cooldown
       quietHours:                          # FP-001: skip non-apex emission 00-04 UTC
         startUtc: 0

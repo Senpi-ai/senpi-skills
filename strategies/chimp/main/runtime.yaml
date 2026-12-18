@@ -58,6 +58,8 @@ scanners:
       goodScore: 6.5
       apexScore: 8.0
       leverageTiers: { apex: 5, good: 4, base: 3 }    # diversified book -> modest leverage
+      leverageScale: 1                     # multiplies every tier's leverage, rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 5                       # caps the scaled leverage before each asset's venue cap; default 5 = the top tier
       marginPctTiers: { apex: 14, good: 10, base: 7 } # PERCENT of withdrawable (x size_scale)
       recentSignalTtlSeconds: 43200   # 12h anti-refire per name after a DSL close
       # ── smart-money enrichment (degrades to the board when discovery_* is empty) ──

@@ -7,7 +7,8 @@ smart-money lean (leaderboard_get_markets), and the MACRO/REGIME inputs the gate
   - BTC 15m+1h momentum          (market_get_asset_data BTC)
 Scores via the pure `scoring.build_thesis`; applies FP-001 quiet hours; and emits ONE
 conviction-tiered signal when the composite clears `minScore`. Read-only + single-pass —
-emits a `marginPct` intent plus a per-signal `leverage` (3/5 by score); the runtime sizes
+emits a `marginPct` intent plus a per-signal `leverage` (3/5 by score as shipped; the
+`leverageScale` and `maxLeverage` inputs move it); the runtime sizes
 the dollars, owns the cooldowns/risk gates, and trails the DSL exit. No daemon, no push_signal.
 
 EVERY ctx.senpi_mcp.call_tool is READ-GUARDED: the macro/regime calls (regime, persistence,
@@ -215,6 +216,8 @@ def scan(inputs, ctx):
     min_traders = int(inputs.get("minTraderCount", 10))   # 4h-board headcount floor
     margin_pct = float(inputs.get("marginPct", 25))   # PERCENT of withdrawable (0,100], not a fraction
     tiers = inputs.get("leverageTiers", _DEFAULT_TIERS)
+    lev_scale = scoring.leverage_scale(inputs)        # 1 = every tier as written
+    max_lev = scoring.max_leverage(inputs)            # None = the top tier
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_TTL))
     now = time.time()
     hour = datetime.now(timezone.utc).hour
@@ -273,7 +276,7 @@ def scan(inputs, ctx):
             print(f"[wolverine.scan] {asset} QUIET_HOURS hour={hour}_UTC score={th['score']}<apex_{apex_bypass}",
                   file=sys.stderr)
         else:
-            leverage, tier_label = scoring.get_leverage_tier(th["score"], tiers)
+            leverage, tier_label = scoring.get_leverage_tier(th["score"], tiers, lev_scale, max_lev)
             recent[au] = now
             result = {"ts": now, "asset": asset, "emitted": True, "gate": "pass", "score": th["score"],
                       "direction": th["direction"], "leverage": leverage, "tier": tier_label,
@@ -286,7 +289,7 @@ def scan(inputs, ctx):
                 "asset": asset,
                 "direction": th["direction"],
                 "marginPct": margin_pct,          # SIZING INTENT — runtime sizes the dollars
-                "leverage": leverage,             # conviction-tiered (3/5); runtime applies it
+                "leverage": leverage,             # conviction-tiered (3/5 as shipped); runtime applies it
                 # `required: false` in signal_data_schema permits an ABSENT key, never a present-and-null:
                 # the intake discards the WHOLE candidate on a null optional. Drop them here rather than
                 # coercing to 0/"" — a coerced value would assert a measurement that was never taken.

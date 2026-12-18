@@ -2,8 +2,8 @@
 
 An agent building a HyperSim test moves a template's leverage with scalar settings of keys its
 runtime.yaml already has (`strategy.default_leverage`, `scanner.inputs.<name>`). A template's
-`leverage_max` is the leverage that version was built at, not a limit on a test. Two package shapes
-blocked that, and both are guarded here:
+`leverage_max` is the leverage that version was built at, not a limit on a test. Three package shapes
+blocked that, and all three are guarded here:
 
   * `catalog.leverage_ceiling`. The runtime refuses any variant above it ("... the leverage ceiling
     this package's manifest declares"), and only a code change lifts it. 39 templates declared one
@@ -16,6 +16,13 @@ blocked that, and both are guarded here:
     template's own leverage, with nothing said (beaver, dog, mandate, petrel, python and scorpion did,
     before this guard). With a leverage-named input the runtime links the setting to it, or refuses
     it and names the inputs to vary.
+  * A scanner whose only leverage input is its `leverageTiers` list or map. A variant setting is a
+    scalar (senpi-trading-runtime `StrategySettingValue` is number | string | boolean), so no
+    setting can hold the tiers, and the runtime refuses `strategy.default_leverage` on a scanner
+    that sets leverage from tiers. chimp, gibbon, gorilla, kodiak, orangutan, otter, owl, polar,
+    rotator and wolverine had nothing else, so a simulation could not move their leverage at all.
+    They now read `leverageScale` (multiplies every tier, 1 = as written) and `maxLeverage` (caps
+    the result, the top tier by default), as dog and jaguar do.
 """
 import glob
 import os
@@ -65,4 +72,22 @@ def test_a_scanner_that_sets_each_signals_leverage_has_a_leverage_input():
         f"{silent}: the scanner puts its own leverage on every signal, and no scanner input names leverage, so a "
         "strategy.default_leverage variant runs the template's own leverage with nothing said. Read the leverage "
         'from an input (inputs.get("leverage", <the constant>), and leverage: <the constant> in runtime.yaml).'
+    )
+
+
+def test_a_scanner_with_leverage_tiers_has_a_scalar_leverage_input():
+    tiers_only = []
+    for path, recipe in _instances():
+        for scanner in recipe.get("scanners") or []:
+            inputs = scanner.get("inputs") or {}
+            if scanner.get("type") != "external_scanner" or not isinstance(inputs.get("leverageTiers"), (list, dict)):
+                continue
+            if not any(re.search("leverage", k, re.I) and isinstance(v, (int, float)) and not isinstance(v, bool)
+                       for k, v in inputs.items()):
+                tiers_only.append(f"{os.path.relpath(os.path.dirname(path), STRATEGIES)} ({scanner.get('name')})")
+    assert not tiers_only, (
+        f"{tiers_only}: the scanner's only leverage input is its leverageTiers list, and a simulation setting is a "
+        "scalar, so no variant can move this template's leverage. Add a number that moves the tiers: leverageScale "
+        "(multiplies every tier, rounded half-up, at least 1x; 1 = as written) and maxLeverage (caps the result; "
+        "the top tier by default), as dog and jaguar read them."
     )

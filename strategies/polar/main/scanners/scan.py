@@ -5,7 +5,8 @@ a macro driver (BTC 15m+1h momentum), and smart-money positioning
 (leaderboard_get_markets); scores via the pure `scoring.build_thesis`; and emits ONE
 conviction-tiered signal when the composite clears `minScore` AND it is outside the
 FP-001 quiet-hours window (apex-score bypass). Read-only + single-pass — emits a
-`marginPct` intent plus a per-signal `leverage` (5/7/10 by score); the runtime sizes
+`marginPct` intent plus a per-signal `leverage` (5/7/10 by score as shipped; the
+`leverageScale` and `maxLeverage` inputs move it); the runtime sizes
 the dollars, owns the cooldowns/risk gates, and trails the DSL exit. No daemon, no
 push_signal."""
 
@@ -169,6 +170,8 @@ def scan(inputs, ctx):
     min_score = float(inputs.get("minScore", 12))
     margin_pct = float(inputs.get("marginPct", 50))   # PERCENT of withdrawable (0,100], not a fraction
     tiers = inputs.get("leverageTiers", _DEFAULT_TIERS)
+    lev_scale = scoring.leverage_scale(inputs)        # 1 = every tier as written
+    max_lev = scoring.max_leverage(inputs)            # None = the top tier
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_TTL))
     qh_start = int(inputs.get("quietHoursStartUtc", 0))
     qh_end = int(inputs.get("quietHoursEndUtc", 4))
@@ -226,7 +229,7 @@ def scan(inputs, ctx):
         print(f"[polar.scan] {asset} HOLD (quiet_hours): hour={hour}_UTC score={th['score']} "
               f"< apex {qh_apex:.0f} {th['direction']}", file=sys.stderr)
     else:
-        leverage = scoring.get_leverage(th["score"], tiers)
+        leverage = scoring.get_leverage(th["score"], tiers, lev_scale, max_lev)
         tier_label = scoring.leverage_label(th["score"], tiers)
         recent[au] = now
         result = {"ts": now, "asset": asset, "emitted": True, "gate": "pass", "score": th["score"],
@@ -239,7 +242,7 @@ def scan(inputs, ctx):
             "asset": asset,
             "direction": th["direction"],
             "marginPct": margin_pct,          # SIZING INTENT — runtime sizes the dollars
-            "leverage": leverage,             # conviction-tiered (5/7/10); runtime applies it
+            "leverage": leverage,             # conviction-tiered (5/7/10 as shipped); runtime applies it
             # Runtime schema validation REJECTS a null for a field declared `type: number|string`,
             # even when `required: false` — the whole candidate is dropped (`candidate_rejected`),
             # silently. An optional field that does not apply must be OMITTED, never set to None.

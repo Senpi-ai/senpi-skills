@@ -10,6 +10,8 @@ Multi-asset universe, single-pass, unit-testable on plain dicts/candle lists. Th
 caller (scan.py) owns the clock, the MCP reads, and the cross-tick persistence
 ledger; this module is pure functions over numbers."""
 
+from decimal import ROUND_HALF_UP, Decimal
+
 # ── numeric coercion (matches v2 safe_float) ──
 
 
@@ -44,15 +46,40 @@ LEVERAGE_TIERS = [
 ]
 
 
-def get_leverage_for_score(score, tiers=None):
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    try:
+        s = float((inputs or {}).get("leverageScale", 1))
+    except (TypeError, ValueError):
+        return 1.0
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs):
+    """The `maxLeverage` input: a whole number of at least 1x, else None (the top tier)."""
+    try:
+        m = float((inputs or {}).get("maxLeverage"))
+    except (TypeError, ValueError):
+        return None
+    return int(m) if 1 <= m < float("inf") else None
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
+
+
+def get_leverage_for_score(score, tiers=None, lev_scale=1.0, max_lev=None):
     """Returns the leverage for the score tier. Ported verbatim from v2
     get_leverage_for_score; the fallback (7) matches v2 DEFAULT_LEVERAGE.
 
     Kept for callers that only want the leverage; get_sizing_for_score is the one scan.py uses."""
-    return get_sizing_for_score(score, tiers)[0]
+    return get_sizing_for_score(score, tiers, lev_scale, max_lev)[0]
 
 
-def get_sizing_for_score(score, tiers=None):
+def get_sizing_for_score(score, tiers=None, lev_scale=1.0, max_lev=None):
     """Resolve (leverage, marginPct) for a score. A tier may carry an optional `marginPct`.
 
     WHY THAT KEY EXISTS. Every DSL threshold is ROE, and the engine converts ROE to a price floor
@@ -60,12 +87,19 @@ def get_sizing_for_score(score, tiers=None):
     ladder per trade, and backwards — the lowest-conviction tier gets the lowest leverage and so
     the WIDEST stop. Scaling through MARGIN leaves leverage, and the ladder's meaning in price,
     constant. A tier without `marginPct` returns None and the caller falls back to the flat value,
-    so an old-shape config behaves exactly as before."""
-    for tier in (tiers or LEVERAGE_TIERS):
+    so an old-shape config behaves exactly as before.
+
+    The leverage is the tier's times `lev_scale` (the `leverageScale` input), at most `max_lev`
+    (the `maxLeverage` input; None = the highest leverage the tiers can give). At (1, None) a
+    whole-number tier comes back as written; the margin never moves."""
+    rows = tiers or LEVERAGE_TIERS
+    if max_lev is None:
+        max_lev = max([t["leverage"] for t in rows] + [DEFAULT_LEVERAGE])
+    for tier in rows:
         if score >= tier["min_score"]:
             m = tier.get("marginPct")
-            return tier["leverage"], (float(m) if m is not None else None)
-    return DEFAULT_LEVERAGE, None
+            return scale_leverage(tier["leverage"], lev_scale, max_lev), (float(m) if m is not None else None)
+    return scale_leverage(DEFAULT_LEVERAGE, lev_scale, max_lev), None
 
 
 def funding_annualized_pct(funding):

@@ -17,7 +17,7 @@ description: >
 strategy:
   wallet: "${OWL_WALLET}"
   slots: 2                                 # v2 strategy.slots: 2
-  default_leverage: 8                      # fallback; scan emits a FLAT 8x (venue-clamped in scan.py)
+  default_leverage: 8                      # fallback; scan emits a FLAT 8x (leverageScale / maxLeverage move it; the runtime clamps to the venue max)
   trading_risk: moderate                   # v2 trading_risk: moderate
   enabled: true
 
@@ -75,6 +75,8 @@ scanners:
       # lowest-conviction tier got the lowest leverage and therefore the WIDEST stop.
       # Was [[16, 10], [14, 8], [12, 7]].
       leverageTiers: [[16, 8, 31.2], [14, 8, 25.0], [12, 8, 21.9]]
+      leverageScale: 1                     # multiplies every tier's leverage, rounded half-up, at least 1x; default 1 = as written
+      maxLeverage: 8                       # caps the scaled leverage; default 8 = the top tier
     signal_data_schema:
       score: { type: number }
       leverage: { type: number }

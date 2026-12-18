@@ -15,6 +15,8 @@ the scoring weights differ from kodiak — do NOT reuse kodiak's scoring.py here
 Single-asset, single-pass, unit-testable on plain candle lists. The clock-owned
 quiet-hours decision lives in scan.py; this module stays pure."""
 
+from decimal import ROUND_HALF_UP, Decimal
+
 
 # ── candle accessors (dual-shape: dict {close|c} OR list [t,o,h,l,c,v]) ──
 # v2 read dicts only; the list branch is defensive and never fires on dict candles,
@@ -109,16 +111,46 @@ def rsi(closes, period=14):
     return 100.0 - (100.0 / (1.0 + avg_g / avg_l))
 
 
-def get_leverage(score, tiers):
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    try:
+        s = float((inputs or {}).get("leverageScale", 1))
+    except (TypeError, ValueError):
+        return 1.0
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs):
+    """The `maxLeverage` input: a whole number of at least 1x, else None (the top tier)."""
+    try:
+        m = float((inputs or {}).get("maxLeverage"))
+    except (TypeError, ValueError):
+        return None
+    return int(m) if 1 <= m < float("inf") else None
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
+
+
+def get_leverage(score, tiers, lev_scale=1.0, max_lev=None):
     """Conviction-tiered leverage. tiers = [[min_score, leverage], ...] desc by score.
 
     v2 LEVERAGE_TIERS: [[17,10],[15,7],[14,5]], DEFAULT_LEVERAGE 5. Note the v2
     fall-through default (5) when score < 14 — but the runtime never reaches here
-    below minScore (12), and below 14 the fall-through still yields 5x."""
+    below minScore (12), and below 14 the fall-through still yields 5x.
+
+    The tier's leverage times `lev_scale` (the `leverageScale` input), at most `max_lev` (the
+    `maxLeverage` input; None = the highest leverage the tiers can give). At (1, None) it is
+    the tier as written, which is what leverage_label reads."""
+    cap = max([int(t[1]) for t in tiers] + [5]) if max_lev is None else max_lev
     for t in tiers:
         if score >= t[0]:
-            return int(t[1])
-    return 5  # v2 DEFAULT_LEVERAGE
+            return scale_leverage(int(t[1]), lev_scale, cap)
+    return scale_leverage(5, lev_scale, cap)  # v2 DEFAULT_LEVERAGE
 
 
 def leverage_label(score, tiers):

@@ -4,7 +4,8 @@ Single-asset. Reads SOL candles (5m/15m/1h/4h) + funding/OI, a macro driver
 (BTC 1h momentum), and smart-money positioning (leaderboard_get_markets); scores
 via the pure `scoring.build_thesis`; and emits ONE conviction-tiered signal when
 the composite clears `minScore`. Read-only + single-pass — emits a `marginPct`
-intent plus a per-signal `leverage` (5/6/7 by score); the runtime sizes the dollars,
+intent plus a per-signal `leverage` (5/6/7 by score as shipped; the `leverageScale` and
+`maxLeverage` inputs move it); the runtime sizes the dollars,
 owns the cooldowns/risk gates, and trails the DSL exit. No daemon, no push_signal."""
 
 import sys
@@ -105,6 +106,8 @@ def scan(inputs, ctx):
     min_traders = int(inputs.get("minTraderCount", _DEFAULT_MIN_TRADER_COUNT))   # 4h-board headcount floor
     margin_pct = float(inputs.get("marginPct", 20))   # PERCENT of withdrawable (0,100], not a fraction
     tiers = inputs.get("leverageTiers", _DEFAULT_TIERS)
+    lev_scale = scoring.leverage_scale(inputs)        # 1 = every tier as written
+    max_lev = scoring.max_leverage(inputs)            # None = the top tier
     ttl = float(inputs.get("recentSignalTtlSeconds", _DEFAULT_TTL))
     now = time.time()
     hour = time.gmtime(now).tm_hour
@@ -157,7 +160,7 @@ def scan(inputs, ctx):
               f"4h={th['trend_4h']} {th['trend_strength_4h']:.0%} rsi={th['rsi']} | {th['reasons']}",
               file=sys.stderr)
     else:
-        leverage = scoring.get_leverage(th["score"], tiers)
+        leverage = scoring.get_leverage(th["score"], tiers, lev_scale, max_lev)
         recent[au] = now
         result = {"ts": now, "asset": asset, "emitted": True, "gate": "pass", "score": th["score"],
                   "direction": th["direction"], "leverage": leverage, "trend4h": th["trend_4h"],
@@ -169,7 +172,7 @@ def scan(inputs, ctx):
             "asset": asset,
             "direction": th["direction"],
             "marginPct": margin_pct,          # SIZING INTENT — runtime sizes the dollars
-            "leverage": leverage,             # conviction-tiered (5/6/7); runtime applies it
+            "leverage": leverage,             # conviction-tiered (5/6/7 as shipped); runtime applies it
             "data": {
                 "score": th["score"], "leverage": leverage, "direction": th["direction"],
                 "trend4h": th["trend_4h"], "trendStrength4h": th["trend_strength_4h"], "trend1h": th["trend_1h"],

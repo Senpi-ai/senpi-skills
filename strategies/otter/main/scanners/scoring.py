@@ -13,6 +13,8 @@ stays pure.
 
 Behaviour-preserving v2 quirks are kept and flagged `# v2-quirk`."""
 
+from decimal import ROUND_HALF_UP, Decimal
+
 # ── numeric coercion (matches v2 safe_float) ──
 
 
@@ -49,17 +51,50 @@ LEVERAGE_TIERS = [
 DEFAULT_LEVERAGE = 5
 
 
-def get_leverage_for_score(score, tiers=None):
+def leverage_scale(inputs):
+    """The `leverageScale` input: a finite number above 0, else 1 (the tiers as written)."""
+    try:
+        s = float((inputs or {}).get("leverageScale", 1))
+    except (TypeError, ValueError):
+        return 1.0
+    return s if 0 < s < float("inf") else 1.0      # NaN fails both bounds
+
+
+def max_leverage(inputs):
+    """The `maxLeverage` input: a whole number of at least 1x, else None (the top tier)."""
+    try:
+        m = float((inputs or {}).get("maxLeverage"))
+    except (TypeError, ValueError):
+        return None
+    return int(m) if 1 <= m < float("inf") else None
+
+
+def scale_leverage(lev, scale, cap):
+    """`lev` x `scale`, rounded half-up to a whole number (not Python's round-half-even), at least
+    1x, then at most `cap`. At scale 1 a whole-number tier comes back unchanged."""
+    scaled = int((Decimal(str(lev)) * Decimal(str(scale))).to_integral_value(rounding=ROUND_HALF_UP))
+    return min(max(1, scaled), cap)
+
+
+def get_leverage_for_score(score, tiers=None, lev_scale=1.0, max_lev=None):
     """Returns leverage for the score tier. Ported verbatim from v2
-    get_leverage_for_score; the fallback (5x) matches v2 DEFAULT_LEVERAGE."""
-    for tier in (tiers or LEVERAGE_TIERS):
+    get_leverage_for_score; the fallback (5x) matches v2 DEFAULT_LEVERAGE.
+
+    The tier's leverage times `lev_scale` (the `leverageScale` input), at most `max_lev` (the
+    `maxLeverage` input; None = the highest leverage the tiers can give). At (1, None) a
+    whole-number tier comes back as written, v2's value."""
+    rows = tiers or LEVERAGE_TIERS
+    if max_lev is None:
+        max_lev = max([t[1] if isinstance(t, (list, tuple)) else t["leverage"] for t in rows]
+                      + [DEFAULT_LEVERAGE])
+    for tier in rows:
         if isinstance(tier, (list, tuple)):          # runtime.yaml writes [min_score, leverage]
             min_score, leverage = tier[0], tier[1]
         else:
             min_score, leverage = tier["min_score"], tier["leverage"]
         if score >= min_score:
-            return leverage
-    return DEFAULT_LEVERAGE
+            return scale_leverage(leverage, lev_scale, max_lev)
+    return scale_leverage(DEFAULT_LEVERAGE, lev_scale, max_lev)
 
 
 def time_of_day_modifier(hour):
