@@ -47,8 +47,8 @@ their candles (`market_get_asset_data`) when you fit.
      at its maximum, so the same `max_loss_pct` lands at or beyond each market's own invalidation. A
      scanner cannot read the `exit:` block: give it the same `max_loss_pct` as a scanner input and change
      the two together.
-   - **Set `catalog.leverage_max`** to the highest leverage the strategy can use. A leverage that differs
-     by market goes on the signal, not in a setting.
+   - **Set `catalog.leverage_max`** to the highest leverage this design uses: the catalog shows it, and a
+     simulation can test more or less. A leverage that differs by market goes on the signal, not in a setting.
 3. **Size so a stop costs what the user accepts.** With a percent margin (`marginPct` on a signal,
    `margin_pct` in `runtime.yaml`), the gross loss at the stop is about `marginPct × max_loss_pct ÷ 100`
    percent of the balance the runtime sizes from: the WITHDRAWABLE balance at that moment, not total

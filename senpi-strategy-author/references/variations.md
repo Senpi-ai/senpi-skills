@@ -25,10 +25,10 @@ count is theirs, and the plan itself offers to add the control.
 ## What to vary: one thing per variation
 
 Vary what the design left open: a choice you made for them in the interview, a default they did not pick, the
-number you were least sure of. When you pick them, one change per variation, so a result can be traced to its
+number you were least sure of. Leverage is always open, a template's too (below). When you pick them, one change per variation, so a result can be traced to its
 cause. When the user asks for a variation that changes several things ("leverage 3 with a lower minimum
 score"), it keeps every one: all its settings go in its one `--variant`, `;` between them
-(`maxLeverage=3;scanner.inputs.minScore=3`). Never drop a setting they asked for: the simulation would not be
+(`strategy.default_leverage=3;scanner.inputs.minScore=3`). Never drop a setting they asked for: the simulation would not be
 what they said yes to.
 
 | Area | Examples | What it tests |
@@ -36,6 +36,7 @@ what they said yes to.
 | Scoring | the entry score a signal needs | fewer, stronger entries against more, weaker ones |
 | Scanner thresholds | a lookback, the move or volume a signal needs, a trend filter on or off | what counts as a setup |
 | Entry management | cooldown, max entries a day, slots, size per position (margin %), adds to a held position (`risk.position_scaling`) | how hard it presses a setup |
+| Leverage | the leverage, up or down from the design's: 3x and 10x beside its 5x | what a move earns against how often the same ROE stop is hit |
 | Exit management | the stop, tighter or looser, inside the design's own preset: the leverage moves it, `max_loss_pct` and the margin stay ([`fitting-the-exit.md`](fitting-the-exit.md)); a clock's length, on a short-term design only | how much room a trade gets |
 
 - **Keys come from the package, never memory.** A setting is a value its `runtime.yaml` already has, keyed
@@ -45,8 +46,20 @@ what they said yes to.
   the variation sets, limits included**; a variation with a key the base lacks is refused. To compare with
   and without adds, build the base with `allow_add: true` and its four limits, and vary
   `risk.position_scaling.allow_add=false` or one limit.
-- **Far enough apart to show.** Leverage 2 against 2.1 tells nothing in a few weeks; 2 against 4 does. Stay
-  inside the strategy's own limits and each asset's maximum leverage.
+- **Far enough apart to show.** Leverage 2 against 2.1 tells nothing in a few weeks; 2 against 4 does.
+- **Leverage is a setting to test, up or down.** A template's leverage (`leverage_max` in the catalog) is the
+  choice that version made, not a limit on a test: the money is virtual, so 3x against 10x is what the user
+  should learn. Say what moves with it: the same ROE stop sits closer in price (ROE ÷ leverage) and is hit more
+  often, a stop still costs the margin × `max_loss_pct`, fees cost more ROE, and the liquidation price comes
+  closer (at 10x it can be under 10% from entry, and simulations liquidate as Hyperliquid does), so a wide stop
+  can sit past it. A lower leverage shrinks every order: the budget needs `min_budget` × `leverage_max` ÷ the
+  variant's leverage (hawk: $15 × 5 ÷ 3 = $25 at 3x), or that variant opens fewer positions than designed, or
+  none. Where the scanner caps
+  leverage with an input, raise it in the same `--variant`
+  (`strategy.default_leverage=10;scanner.inputs.maxLeverage=10`). The only limits: each coin's Hyperliquid
+  maximum (the quote names a coin that caps a variant, and it trades at that maximum there), and a
+  `leverage_ceiling` a package declares because its code holds leverage down. Lifting that is a code change:
+  a fork with the cap raised, its own plan and yes.
 - **An exit variation changes one thing in the design's exit, never the preset.** A preset bundles a stop, a
   profit-lock ladder and clocks (SKILL.md decision 7), so a swap changes several things and the result can't be
   traced. `balanced` for `let_winners_run` is not a tighter stop: the stop stays −8%, the first lock drops from
