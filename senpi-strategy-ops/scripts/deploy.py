@@ -1507,7 +1507,12 @@ def resolve_seen_request(snap, attempt=None):
         held = _journal.key_for_rid(meta["requestId"]) if named else None
         if held and held != key:
             entry = _journal.read(held) or {}
-            if _same_dir((entry.get("paramsKey") or {}).get("packageDir") or "", named):
+            # The dir of the attempt that created the job (a retry may come from another copy), else the
+            # first START's.
+            creator = next((x for x in entry.get("attempts") or []
+                            if isinstance(x, dict) and meta.get("attemptId") and x.get("attemptId") == meta["attemptId"]), None)
+            asked = (creator or {}).get("packageDir") or (entry.get("paramsKey") or {}).get("packageDir") or ""
+            if _same_dir(asked, named):
                 key = held
         _journal.resolve(key, meta["requestId"], meta.get("deployId") or "seen-by-status",
                          attempt or meta.get("attemptId"))
@@ -1530,8 +1535,12 @@ def _why_a_job_may_be_running(entry):
     rid = entry.get("requestId")
     newest = next((x for x in reversed(entry.get("attempts") or []) if isinstance(x, dict) and not x.get("unsent")), {})
     if rid and newest.get("byId"):
-        # A START still in its gates has no job yet; the runtime it was sent to reads STARTs by id.
-        r = _gw("senpi.deploy.status", {"requestId": rid}, STATUS_RPC_MS, STATUS_WALL_S)
+        # A START still in its gates has no job yet; the runtime it was sent to reads STARTs by id. The
+        # read names the newest attempt: a request-only read is job-first, and an older terminal job under
+        # the id would hide a newer START still in its checks.
+        r = _gw("senpi.deploy.status",
+                {"requestId": rid, **({"attemptId": newest["attemptId"]} if newest.get("attemptId") else {})},
+                STATUS_RPC_MS, STATUS_WALL_S)
         if _cli.is_sigkill(r["rc"]):
             return _cli.Cause(f"the read of the job record was {_cli.killed_note(r['rc'])}", r["rc"])
         start = r["payload"].get("start") if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
@@ -1623,10 +1632,11 @@ def _request_id_for_locked(pkg, params, log, caps, verb="create", simulation=Fal
     return rid, False, None, False
 
 
-def _journal_resolve(pkg, rid, outcome, simulation=False):
-    """Close the journal entry for `rid` (only if it is still the open one)."""
+def _journal_resolve(pkg, rid, outcome, simulation=False, attempt=None):
+    """Close the journal entry for `rid` (only if it is still the open one, and, with `attempt`, only
+    while that START's attempt is still the newest journaled under it)."""
     if rid:
-        _journal.resolve(_journal.key(pkg.id, simulation), rid, outcome)
+        _journal.resolve(_journal.key(pkg.id, simulation), rid, outcome, attempt)
 
 
 def _rid_tag(rid):
@@ -1972,7 +1982,7 @@ def start_deploy(pkg, a, log):
                         pass
                 if payload.get("next"):
                     print(f"  {payload['next']}", file=sys.stderr)
-            _journal_resolve(pkg, open_rid, deploy_id, simulation)
+            _journal_resolve(pkg, open_rid, deploy_id, simulation, attempt_id)
             return deploy_id
         print(f"{method} answered but named no deployId, so this script cannot follow the "
               "job.\n"
@@ -1991,7 +2001,7 @@ def start_deploy(pkg, a, log):
                   f"so a whole-package close may wait up to {DEPLOY_START_WALL_S}s for it.", file=sys.stderr)
     if kind == "budget_spent":
         if not reused:
-            _journal_resolve(pkg, rid, "not-sent", simulation)
+            _journal_resolve(pkg, rid, "not-sent", simulation, attempt_id)
         print(f"NOTHING WAS DISPATCHED: less than {START_MIN_WALL_S}s of this command's budget was "
               f"left for START, so it was not sent {_budget_note()}. No job started, no wallet "
               f"created, no funds moved. Re-running this command starts over with a fresh budget.",
@@ -1999,12 +2009,12 @@ def start_deploy(pkg, a, log):
         raise SystemExit(EXIT_INTERNAL)
     if kind == "refused":
         if not reused:
-            _journal_resolve(pkg, rid, "refused", simulation)
+            _journal_resolve(pkg, rid, "refused", simulation, attempt_id)
         print(r["message"], file=sys.stderr)
         raise SystemExit(EXIT_CODES["refused"])
     if kind in ("unknown_method", "cli_parse", "spawn_failed"):
         if not reused:
-            _journal_resolve(pkg, rid, "not-dispatched", simulation)
+            _journal_resolve(pkg, rid, "not-dispatched", simulation, attempt_id)
         # Nothing reached a deploy handler: no such method, a command line the CLI rejected, or no
         # runtime CLI at all. Exit 1, never 2 — no gate said no; this box cannot run the call.
         print(r["message"] or kind, file=sys.stderr)
@@ -2064,7 +2074,7 @@ def start_deploy(pkg, a, log):
                   f"funded.", file=sys.stderr)
         if rid_by:
             _note_recovered_replay(a, adopted["job"], params, entry, changed, t0, reused, attempt_id)
-        _journal_resolve(pkg, open_rid, deploy_id, simulation)
+        _journal_resolve(pkg, open_rid, deploy_id, simulation, attempt_id)
         return deploy_id
     if not reads and _cli.is_sigkill(r.get("rc")):
         kills.append(r["rc"])
@@ -2650,10 +2660,12 @@ def run_deploy(pkg, a, log):
         # A direct `repeated` reply, judged on the job's own recorded terms (the journal's first START may
         # have been refused and a later START made the job), as recovery does.
         verdict = _job_terms(meta, changed["terms"])
-        if not (meta.get("attemptId") or meta.get("requestedPackageDir")):
-            changed = changed if changed.get("journalChanged") else None     # legacy: the journal decides
-        elif verdict in ("same", "unrecorded"):
+        authoritative = bool(meta.get("attemptId") or meta.get("requestedPackageDir"))
+        if verdict == "same" or (verdict == "unrecorded" and authoritative):
             changed = None
+        elif verdict in ("unrecorded", "unconfirmed") and not authoritative:
+            # Untagged metadata that records no budget (or another dir): the journal decides.
+            changed = changed if changed.get("journalChanged") else None
         else:
             job_budget = meta.get("budget")
             changed = {**changed, "sentAt": meta.get("startedAt", changed["sentAt"]),

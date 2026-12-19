@@ -87,8 +87,11 @@ another reason (no such method) is marked `unsent` and does not count (a mark th
 said: that close may wait up to 100 s); the earlier unanswered START still counts. Every
 read-update-write of an entry (mint, attempt, resolve) holds an exclusive lock on `<id>.json.lock`; a START's
 attempt is reserved in the same locked step as its request id, and every resolve is fenced by the newest
-attempt its caller saw, so a START that reserved after a check keeps the request open. A take-live of a
-variant (another package id) closes the entry it was named with (`requestedPackageDir`).
+attempt its caller saw (a START's own settlement by its own attempt), so a START that reserved after a
+check keeps the request open, and a close whose fence held reports the request pending, not closed. A
+take-live of a variant (another package id) closes the entry named with the dir of the attempt that created
+it (`requestedPackageDir`). The close guard reads the newest attempt by id, never the request alone (that
+read is job-first, and an older job would hide a newer START in its checks).
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
   returns the earlier job, nothing new starts, and the new parameters are judged NOT applied (never exit
   `0`, even when that job goes live). On a runtime that records the job's own terms, that verdict comes

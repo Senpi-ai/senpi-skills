@@ -943,8 +943,55 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.addCleanup(setattr, deploy, "_why_a_job_may_be_running", real_why)
         deploy._why_a_job_may_be_running = why_then_a_retry_reserves
         a = types.SimpleNamespace(dry_run=False, instance=None, simulation=False)
-        close._close_open_request(self.pkg, a)
+        pending = close._close_open_request(self.pkg, a)
         self.assertIsNone(self._journal()["resolved"])
+        # Review 6424279868: a fence conflict is reported as pending, never as a completed close.
+        self.assertIsNotNone(pending)
+        self.assertIn("reserved its attempt after", pending[1])
+
+    def test_a_pre_checked_close_whose_fence_was_overtaken_reports_pending(self):
+        import close
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, age_s=600)
+        deploy._journal.record_attempt("spider", rid, {"attemptId": "att-20261219T000000Z-0000bbbb", "sentAt": _iso(0)})
+        a = types.SimpleNamespace(dry_run=False, instance=None, simulation=False,
+                                  _journal_fence="att-20261201T000000Z-0000aaaa")
+        pending = close._close_open_request(self.pkg, a, checked=True)
+        self.assertIsNotNone(pending)
+        self.assertIsNone(self._journal()["resolved"])
+
+    def test_an_older_starts_reply_never_resolves_a_request_a_newer_start_reserved(self):
+        # Review 6424279868: this START's settlement is fenced by its own attempt.
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+
+        class NewerStartMeanwhile(AttemptCli):
+            def __call__(inner, args, timeout=60):
+                if _gw_method(args) == "senpi.deploy.start":
+                    deploy._journal.record_attempt("spider", rid, {"attemptId": "att-20261219T235959Z-0000ffff",
+                                                                   "sentAt": _iso(0)})
+                return super().__call__(args, timeout)
+
+        out, _err = self._start(NewerStartMeanwhile([_ok({"deployId": "dpl-0000beef", "state": "running", "phase": "create",
+                                                          "monitor": "…", "requestId": rid})]))
+        self.assertEqual(out, "dpl-0000beef")
+        self.assertIsNone(self._journal()["resolved"])
+
+    def test_the_close_guard_reads_the_newest_attempt_not_the_request_alone(self):
+        # Review 6424279868's question: a request-only read is job-first, so an older terminal job hid a
+        # newer START still in its checks after 100 s.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        newest = "att-20261201T000000Z-0000bbbb"
+        entry = {"packageId": "spider", "requestId": rid, "sentAt": "2026-12-01T00:00:00Z", "resolved": None,
+                 "attempts": [{"attemptId": "att-20261130T000000Z-0000aaaa", "sentAt": "2026-11-30T00:00:00.000Z", "byId": True},
+                              {"attemptId": newest, "sentAt": "2026-12-01T00:00:00.000Z", "byId": True}]}
+        fake = FakeCli([_ok({"requestId": rid, "start": {"requestId": rid, "outcome": "pending", "simulation": False,
+                                                         "startedAt": "2026-12-01T00:00:00.100Z", "attemptIds": [newest]}})])
+        _cli._spawn = fake
+        why = deploy._why_a_job_may_be_running(entry)
+        self.assertEqual(fake.gateway()[0], ("senpi.deploy.status", {"requestId": rid, "attemptId": newest}))
+        self.assertIn("still running its checks", str(why))
 
     def test_concurrent_journal_updates_of_one_entry_both_land(self):
         # Inline r4987347184: append, resolve and mint each read-update-write the whole entry.
@@ -1167,6 +1214,21 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         att = "att-20261219T000000Z-0000aaaa"
         steer = deploy._poll_steer("spider", "dpl-req-20261028T000000Z-deadbeef", "dpl-0000beef", attempt=att)
         self.assertIn(f"status --request-id dpl-req-20261028T000000Z-deadbeef --attempt {att} --deploy-id dpl-0000beef", steer)
+
+    def test_a_direct_replay_of_an_untagged_job_with_a_recorded_budget_is_held_to_it(self):
+        # Review 6424279868's question: a pre-attempt client left the journal open and an untagged job running.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, params={"packageDir": str(self.pkg.dir), "budget": 100.0})
+        health = _ok({"statuses": [], "deploy": {"capabilities": {"deployStartRequestId": True, "deployStartOutcomeById": True}}})
+        job = _status({"meta": {"deployId": "dpl-0000beef", "packageId": "spider", "requestId": rid, "budget": 50.0,
+                                "packageDir": str(self.pkg.dir), "startedAt": _iso(-60)},
+                       "state": {"status": "done", "overall": "live"}})
+        self.addCleanup(setattr, deploy, "_START_OUTCOME_BY_ID", False)
+        code, _out, err = self._main_create(FakeCli([health, _ok({"deployId": "dpl-0000beef", "state": "running", "phase": "create",
+                                                                  "monitor": "…", "requestId": rid, "repeated": True})] + [job] * 6),
+                                            "--budget", "100")
+        self.assertEqual(code, 1, err)
+        self.assertIn("$50.00", err)
 
     def test_a_direct_replay_of_a_job_at_this_commands_terms_is_not_called_not_applied(self):
         code, _out, err = self._direct_replay(30.0)
@@ -2404,6 +2466,33 @@ class StatusByRequestIdJournal(_JournalDir, unittest.TestCase):
         code, _out, _err, _fake = self._run([job], "--attempt", self.A)
         self.assertEqual(code, 0)
         self.assertIsNotNone(self._journal()["resolved"])
+
+    def _variant_entry(self, attempt_dirs):
+        d = self.root / ".deploy-requests"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "spider.json").write_text(json.dumps({
+            "packageId": "spider", "requestId": self.RID, "sentAt": "2026-12-18T04:02:57Z", "resolved": None,
+            "paramsKey": {"packageDir": "/pkg/spider", "budget": 30.0},
+            "attempts": [{"attemptId": a, "sentAt": "2026-12-18T04:02:57.000Z", "packageDir": d_} for a, d_ in attempt_dirs]}))
+
+    def _variant_job(self, attempt, requested):
+        return _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider-v2", "requestId": self.RID,
+                                 "startedAt": "2026-12-18T04:03:00.000Z", "attemptId": attempt,
+                                 "requestedPackageDir": requested},
+                        "state": {"status": "done", "overall": "live"}})
+
+    def test_a_variant_retry_from_another_dir_resolves_by_its_creating_attempts_dir(self):
+        # Inline r4988373378: the first START came from /pkg/spider, the creating retry from /pkg2/spider.
+        self._variant_entry([(self.A, "/pkg/spider"), (self.B, "/pkg2/spider")])
+        code, _out, _err, _fake = self._run([self._variant_job(self.B, "/pkg2/spider")], "--attempt", self.B)
+        self.assertEqual(code, 0)
+        self.assertIsNotNone(self._journal()["resolved"])
+
+    def test_a_variant_job_named_with_another_dir_than_its_creating_attempt_stays_open(self):
+        self._variant_entry([(self.A, "/pkg/spider"), (self.B, "/pkg2/spider")])
+        code, _out, _err, _fake = self._run([self._variant_job(self.B, "/pkg3/spider")], "--attempt", self.B)
+        self.assertEqual(code, 0)
+        self.assertIsNone(self._journal()["resolved"])
 
     def test_a_fallback_job_under_another_request_id_is_not_reported(self):
         self._entry([self.A])
