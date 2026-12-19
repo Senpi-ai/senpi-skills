@@ -774,6 +774,7 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         self.sim_rows = []
         self.live_reads = 0
         self.on_live_read = None     # called with the count of each live-status inventory read
+        self.rows_by_skill = {}      # rows of other package ids (a take-live variant's)
         self.unreadable = False
         # What `senpi.deploy.status` answers. Default: no deploy ever ran on this agent.
         self.job_status = _gw("refused", message="[NOT_FOUND] No deploy has been started on this agent.")
@@ -809,7 +810,7 @@ class MainPackagePollReportsClosed(unittest.TestCase):
                 outer.live_reads += 1
                 if outer.on_live_read is not None:
                     outer.on_live_read(outer.live_reads)
-            rows = list(outer.rows)
+            rows = list(outer.rows_by_skill.get(skill_name, outer.rows))
             if statuses is not None:
                 want = {str(s).upper() for s in statuses}
                 rows = [s for s in rows if str(_cli.strategy_status(s) or "").upper() in want]
@@ -1246,6 +1247,42 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         out, code = self._run("omega")
         self.assertEqual(code, 2)
         self.assertNotIn("nothing to close", out)
+
+    def test_a_start_acknowledged_during_the_runtime_sweep_keeps_the_close_from_claiming_teardown(self):
+        # Inline r4989855088: a historical closed strategy, nothing live; a newer START is recorded with
+        # its job while the sweep reads the runtime inventory.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-1")
+        self.jobs = {"dpl-1": self._job("dpl-1", "omega", "done"), "dpl-2": self._job("dpl-2", "omega", "running")}
+        self.rows = [self._CLOSED_ROW]
+
+        def sweep_inventory(*_a, **_k):
+            _journal.write("omega", {"packageId": "omega", "requestId": "dpl-req-20261219T000000Z-0000beef",
+                                     "sentAt": "2026-12-19T00:00:00Z", "resolved": "dpl-2"})
+            return []
+        _cli.list_runtimes_or_none = sweep_inventory
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertNotIn("closed —", out)
+
+    def test_a_finished_take_live_variant_job_with_its_strategy_live_names_the_variant(self):
+        # Inline r4989855096: the job is done; only the variant's strategy is live.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "done")}
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.assertEqual(self.closed, [])
+
+    def test_a_running_take_live_variant_job_names_the_variant_in_its_hold(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "running")}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
 
     def test_a_running_deploy_of_another_package_does_not_hold_this_close(self):
         _root, rid = self._seed_open_request()

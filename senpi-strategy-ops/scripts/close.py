@@ -576,13 +576,15 @@ def _close_open_request(pkg, a, checked=False):
     return None
 
 
-def _hold_next(entry, rerun):
+def _hold_next(entry, rerun, sfx=""):
     """The follow-up for a held teardown, re-running this exact command (`rerun`, shell-quoted, so a
     `--dry-run` preview stays a preview): a hold on one deploy job repeats this same scoped check (bare
     `deploy.py status` may show another package's job); an open START request is followed by status."""
     if entry.get("jobOnly"):
+        variant = (f" Its strategy will run under the variant {entry['variant']}: once the job finishes, close that "
+                   f"with: python3 close.py {entry['variant']}{sfx}") if entry.get("variant") else ""
         return (f"  Next: wait a minute, then re-run: {rerun} (it reads the same deploy job again). Do not run "
-                f"`deploy.py create` meanwhile.")
+                f"`deploy.py create` meanwhile.{variant}")
     return (f"  Next: python3 deploy.py status   — wait until it shows no job running (or that job finished), "
             f"then re-run: {rerun}. Do not run `deploy.py create` meanwhile.")
 
@@ -625,7 +627,7 @@ def _unanswered_start_may_be_running(pkg, simulation=False, checkpoint=True):
     deploy_id = acked if acked is not None and acked.startswith("dpl-") else None
     which = f"deploy job {deploy_id}" if deploy_id else "the agent's last deploy job"
     job = {"requestId": entry.get("requestId") or "(none)", "sentAt": entry.get("sentAt"), "jobOnly": True}
-    payload, words, no_job = deploy.read_status(deploy_id)
+    payload, words, no_job = _read_job(deploy_id)
     if payload is None:
         if no_job:
             return None
@@ -641,8 +643,44 @@ def _unanswered_start_may_be_running(pkg, simulation=False, checkpoint=True):
     if ((snap or {}).get("state") or {}).get("status") != "running" or not ours \
             or (meta.get("simulation") is True) != bool(simulation):
         return None
-    return (job, f"deploy job {meta.get('deployId') or deploy_id or '?'} for {pkg.id} (request id {job['requestId']}) "
-                 f"is still running and may yet create its strategy")
+    variant = meta.get("packageId") if deploy_id is not None and meta.get("packageId") not in (None, str(pkg.id)) else None
+    if variant:
+        job["variant"] = str(variant)
+    return (job, f"deploy job {meta.get('deployId') or deploy_id or '?'} for {pkg.id} (request id {job['requestId']}"
+                 f"{f', taking variant {variant} live' if variant else ''}) is still running and may yet create its strategy")
+
+
+def _variant_live_after_its_job(mcp, pkg, simulation, why):
+    """`(variant, job id)` when the package's acknowledged job took a take-live variant live and finished,
+    and that variant has an open strategy (or its strategies cannot be read): its strategy runs under the
+    variant's package id, which this close's inventory does not read. Else None."""
+    import deploy  # lazy: only this branch needs the job-record reader
+    acked = _acknowledged_job(pkg, simulation)
+    if acked is None or not acked.startswith("dpl-"):
+        return None
+    payload, _words, _no_job = _read_job(acked)
+    meta = ((deploy._job_snapshot(payload) if payload is not None else None) or {}).get("meta") or {}
+    variant = meta.get("packageId")
+    if variant in (None, str(pkg.id)) or (meta.get("simulation") is True) != bool(simulation):
+        return None
+    rows = _cli.strategies_for_or_none(mcp, skill_name=str(variant), statuses=LIVE_STATUSES, why=why, simulation=simulation)
+    if rows is not None and not any(_cli.strategy_open(r) for r in rows):
+        return None
+    return str(variant), acked
+
+
+_JOB_READS = {}
+
+
+def _read_job(deploy_id):
+    """`deploy.read_status(deploy_id)`, one answered read per job id per close run (`_JOB_READS`, reset by `main`)."""
+    import deploy  # lazy: only the job checks need the job-record reader
+    if deploy_id is not None and deploy_id in _JOB_READS:
+        return _JOB_READS[deploy_id]
+    got = deploy.read_status(deploy_id)
+    if deploy_id is not None and got[0] is not None:
+        _JOB_READS[deploy_id] = got
+    return got
 
 
 def _journal_state(pkg, simulation=False):
@@ -660,6 +698,7 @@ def _acknowledged_job(pkg, simulation=False):
 
 
 def main(argv):
+    _JOB_READS.clear()
     ap = argparse.ArgumentParser(description="Close strategies: stop runtime(s) → trigger strategy_close (no wait).")
     ap.add_argument("package", nargs="?", help="Strategy id (e.g. spider). Omit with --all.")
     ap.add_argument("--all", action="store_true",
@@ -812,6 +851,7 @@ def main(argv):
         strategy_label = pkg.id
 
     sweep = unchecked = refound = False
+    journal_seen = None
     if not targets:
         # A LIVE-filtered read that came back empty has TWO causes and they are not the same answer:
         # the close we are being polled for has completed, or this package was never deployed here.
@@ -832,7 +872,7 @@ def main(argv):
                 a.simulation)
             # The resolve that may follow is fenced by the newest attempt seen before this check.
             a._journal_fence = _journal.newest_attempt(_journal.read(_journal.key(pkg.id, a.simulation)))
-            seen = _journal_state(pkg, a.simulation)
+            journal_seen = _journal_state(pkg, a.simulation)
             pending = None if a.instance else _unanswered_start_may_be_running(pkg, a.simulation, checkpoint=not a.dry_run)
             if pending and _cli.sigkilled(pending[1]):
                 entry, why_open = pending
@@ -851,7 +891,7 @@ def main(argv):
                 print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but "
                       f"{held}. A deploy MAY BE RUNNING and may still "
                       f"create and fund a wallet; close.py cannot stop a deploy job. Nothing was "
-                      f"closed{request}.\n" + _hold_next(entry, rerun))
+                      f"closed{request}.\n" + _hold_next(entry, rerun, sfx))
                 sys.exit(2)
             if not a.instance:
                 # Whatever the job check found (a finished job, a lost reply's job, none), a deploy of this
@@ -861,13 +901,20 @@ def main(argv):
                                                                     why=why, simulation=a.simulation),
                                         why, pkg.id, a.simulation)
                 targets = [(f"{pkg.id}[{i + 1}]", s) for i, s in enumerate(x for x in again if _cli.strategy_open(x))]
-                if not targets and _journal_state(pkg, a.simulation) != seen:
+                if not targets and _journal_state(pkg, a.simulation) != journal_seen:
                     # A START was reserved or acknowledged after the job check above: its job was not read.
                     print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but a deploy START "
                           f"for {pkg.id} was recorded while this close ran (request id "
                           f"{(_journal.read(_journal.key(pkg.id, a.simulation)) or {}).get('requestId', '?')}), so its "
                           f"job was not checked. Nothing was closed.\n"
                           f"  Next: wait a minute, then re-run: {rerun}. Do not run `deploy.py create` meanwhile.")
+                    sys.exit(2)
+                held_variant = None if targets else _variant_live_after_its_job(mcp, pkg, a.simulation, why)
+                if held_variant:
+                    variant, job_id = held_variant
+                    print(f"{hdr}: NOT torn down. Deploy job {job_id} took the variant {variant} live, and its "
+                          f"strategy runs under {variant}, not {pkg.id}. Nothing was closed.\n"
+                          f"  Next: python3 close.py {variant}{sfx}")
                     sys.exit(2)
                 if targets:
                     if _live_only_if_no_simulation(mcp, pkg, targets, None, a):
@@ -900,13 +947,24 @@ def main(argv):
             # open START request is accounted for here too, not only after a triggered close (P2-03).
             # Settled first: a START that reserved its attempt after the check keeps it open (pending).
             # (Not when the runtime inventory went unchecked: that exit 2 leaves the request open, as before.)
-            late = None if (ever and unchecked) else _close_open_request(pkg, a, checked=True)
+            # Compared and settled under the journal lock: a START recorded or acknowledged at any point since
+            # the job check (also during the runtime sweep) holds the teardown; its job was not read.
+            with _journal.locked(_journal.key(pkg.id, a.simulation)):
+                moved = journal_seen is not None and _journal_state(pkg, a.simulation) != journal_seen
+                late = None if moved or (ever and unchecked) else _close_open_request(pkg, a, checked=True)
+            if moved:
+                print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but a deploy START "
+                      f"for {pkg.id} was recorded while this close ran (request id "
+                      f"{(_journal.read(_journal.key(pkg.id, a.simulation)) or {}).get('requestId', '?')}), so its "
+                      f"job was not checked. Nothing was closed.\n"
+                      f"  Next: wait a minute, then re-run: {rerun}. Do not run `deploy.py create` meanwhile.")
+                sys.exit(2)
             if late:
                 entry, why_open = late
                 request = _hold_words(entry, why_open)[1]
                 print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but {why_open}. "
                       f"A deploy MAY BE RUNNING and may still create and fund a wallet. Nothing was closed"
-                      f"{request}.\n" + _hold_next(entry, rerun))
+                      f"{request}.\n" + _hold_next(entry, rerun, sfx))
                 sys.exit(2)
             if ever:
                 # Rows exist but none is LIVE, so every one is terminal. Name the statuses rather
@@ -1010,7 +1068,7 @@ def main(argv):
             held, request = _hold_words(entry, why_open)
             print(f"\nNOT torn down yet: {held}. A deploy MAY BE "
                   f"RUNNING and may still create and fund a wallet; close.py cannot stop a deploy job"
-                  f"{'; the request stays open' if request else ''}.\n" + _hold_next(entry, rerun))
+                  f"{'; the request stays open' if request else ''}.\n" + _hold_next(entry, rerun, sfx))
 
     # state is ephemeral: once a package is torn down, clear its deploy state so the next deploy is clean
     if pkg and not a.dry_run:
