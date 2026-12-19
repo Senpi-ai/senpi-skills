@@ -736,9 +736,11 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
                                                                    "deployStartOutcomeById": True}}})
         fake = AttemptCli([health, TIMEOUT, lambda rid, att: self._refusal(rid, att, msg=msg)])
         code, _out, err = self._main_create(fake)
-        rid = fake.gateway("senpi.deploy.start")[0][1]["requestId"]
+        start = fake.gateway("senpi.deploy.start")[0][1]
+        rid = start["requestId"]
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
-        self.assertEqual(fake.gateway("senpi.deploy.status")[0][1], {"requestId": rid})
+        # Review r4987438685: the read names this START's attempt, so another START's job cannot hide it.
+        self.assertEqual(fake.gateway("senpi.deploy.status")[0][1], {"requestId": rid, "attemptId": start["attemptId"]})
         self.assertIn(f"request id {rid}: it was REFUSED (E_UPLOADED_PACKAGE_NOT_LIVE)", err)
         self.assertIn(msg, err)
         self.assertIn("Nothing was started", err)
@@ -2145,7 +2147,7 @@ class StatusByRequestId(unittest.TestCase):
     def test_a_refusal_carrying_the_attempt_is_read_back_and_exits_2(self):
         code, _out, err, fake = self._run([self._refused(self.A)], "--attempt", self.A)
         self.assertEqual(code, 2)
-        self.assertEqual(fake.gateway(), [("senpi.deploy.status", {"requestId": self.RID})])
+        self.assertEqual(fake.gateway(), [("senpi.deploy.status", {"requestId": self.RID, "attemptId": self.A})])
         self.assertIn("[E_UPLOADED_PACKAGE_NOT_LIVE] approve it.", err)
         self.assertIn("Nothing was started", err)
 
@@ -2157,7 +2159,8 @@ class StatusByRequestId(unittest.TestCase):
             self.assertNotIn("Nothing was started", err)
 
     def test_a_refusal_without_the_attempt_is_not_a_verdict(self):
-        code, _out, err, _fake = self._run([self._refused(self.A)])
+        code, _out, err, fake = self._run([self._refused(self.A)])
+        self.assertEqual(fake.gateway(), [("senpi.deploy.status", {"requestId": self.RID})])   # job-first read
         self.assertEqual(code, 1)
         self.assertIn("[E_UPLOADED_PACKAGE_NOT_LIVE] approve it.", err)
         self.assertNotIn("Nothing was started", err)

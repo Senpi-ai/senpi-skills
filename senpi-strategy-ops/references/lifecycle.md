@@ -53,8 +53,10 @@ its exact follow-up is printed to stderr, so a command an outer exec deadline ki
 journal that cannot record it is said, and the follow-up does not need it.
 If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the follow-up
 line until it shows that START's outcome: `deploy.py status --request-id <id> --attempt <A>` on a
-runtime with `deployStartOutcomeById` (read-only; the job carrying A, else `6` still running its checks,
-else `2` refused with the runtime's words). Another START's refusal, pending checks or job is printed as
+runtime with `deployStartOutcomeById` (read-only; it reads `senpi.deploy.status {requestId, attemptId}`, so
+the runtime answers for that START even when another START's job holds the id: the job carrying A, else
+`6` still running its checks, else `2` refused with the runtime's words). Recovery's reads name the
+attempt the same way. Another START's refusal, pending checks or job is printed as
 history and the outcome stays unknown, `1`. Without `--attempt`, a refusal, one under a named package (a
 record names none), no record or an unreadable one, the outcome stays unknown, `1`. Else `deploy.py
 status` (the agent's last job). If status exits 9, out of memory, stop as that stop says; don't poll now.

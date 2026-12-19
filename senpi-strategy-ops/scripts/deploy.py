@@ -1782,7 +1782,10 @@ def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, re
         if _budget_spent():
             break
         log(f"  reading the job record for a job the lost START may have started ({i + 1}/{RECOVER_READS})…")
-        r = _gw("senpi.deploy.status", {"requestId": rid} if by_id else {}, STATUS_RPC_MS, STATUS_WALL_S)
+        # Naming this START's attempt: its own job or record, even when another START's job holds the id.
+        r = _gw("senpi.deploy.status",
+                ({"requestId": rid, **({"attemptId": attempt_id} if attempt_id else {})} if by_id else {}),
+                STATUS_RPC_MS, STATUS_WALL_S)
         if reads is not None:
             reads.append(r["rc"])
         if _cli.is_sigkill(r["rc"]):
@@ -2037,7 +2040,8 @@ def status_by_request_id(rid, package, as_json, attempt=None):
     never "nothing started". The journal entry stays open on a refusal, as after recovery.
 
     `attempt` (the START's own `attemptId`, from its follow-up line) holds the answer to that one
-    START; no journal is read. A refusal carrying A is its answer (exit 2); a pending record listing A
+    START and goes on the read, so the runtime answers for it even when another START's job holds the
+    id; no journal is read. A refusal carrying A is its answer (exit 2); a pending record listing A
     is still running its checks (EXIT_PENDING); the job carrying A is reported as `status` reports a
     job. Another START's refusal, pending checks or job is printed as history and the outcome stays
     unknown. Without A, a refusal is never a verdict, a pending record still says a START with the id
@@ -2055,7 +2059,8 @@ def status_by_request_id(rid, package, as_json, attempt=None):
         print(f"error: {attempt!r} is not an attempt id this script sends (att-<UTC stamp>-<8 hex>, as "
               f"its follow-up line prints it). Nothing was read.", file=sys.stderr)
         return EXIT_INTERNAL
-    r = _gw("senpi.deploy.status", {"requestId": rid}, STATUS_RPC_MS, STATUS_WALL_S)
+    r = _gw("senpi.deploy.status", {"requestId": rid, **({"attemptId": attempt} if attempt else {})},
+            STATUS_RPC_MS, STATUS_WALL_S)
     if _cli.is_sigkill(r["rc"]):
         return _cli.emit_oom("  " + _cli.oom_stop(
             f"The START sent with request id {rid} was not read here: a job may still be running, so do "
