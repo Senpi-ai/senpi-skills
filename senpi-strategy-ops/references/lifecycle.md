@@ -44,13 +44,15 @@ for the START's own request id (`senpi.deploy.status {"requestId": …}`): a STA
 is read again until it answers, and a refused one exits `2` with the runtime's refusal (its code and next
 step, e.g. code `E_UPLOADED_PACKAGE_NOT_LIVE` with its `senpi_approve_live_code` step); the id stays open, so the
 `create` re-run after the user acts sends it again and the runtime runs every check again. A record
-counts only when it is THIS START's: one that began before this START was sent (its `startedAt`; a record
-without one never counts) belongs to an earlier START with the reused id, and the outcome stays unknown.
+counts only when it is THIS START's: one that began before this START was sent (its `startedAt`, to the
+ms; a record without one never counts) belongs to an earlier START with the reused id, and the outcome
+stays unknown.
 If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the `Next:`
-line until it shows that START's outcome: `deploy.py status --request-id <id>` on a runtime with
-`deployStartOutcomeById` (read-only; the START's job, else `6` still running its checks, else `2` refused
-with the runtime's words; no record or an unreadable one stays unknown, `1`), else `deploy.py status`
-(the agent's last job). If status exits 9, out of memory, stop as that stop says; don't poll now. Never
+line until it shows that START's outcome: `deploy.py status --request-id <id> --sent-after <T>` on a
+runtime with `deployStartOutcomeById` (read-only; the START's job, else `6` still running its checks, else
+`2` refused with the runtime's words). A refusal counts only with `--sent-after` and a `startedAt` at or
+after it; without it, one older, one under a named package (a record names none), no record or an
+unreadable one, the outcome stays unknown, `1`. Else `deploy.py status` (the agent's last job). If status exits 9, out of memory, stop as that stop says; don't poll now. Never
 re-run `create`.
 A START the gateway never received (`unknown method`, a command line openclaw rejected, no `openclaw` on
 the host) exits `1` with NOTHING WAS DISPATCHED.
@@ -78,9 +80,11 @@ triggered, or every strategy already closed.
   sends no id.
 - Lost-reply recovery matches `meta.requestId` exactly when advertised; otherwise it is this package
   plus a start no earlier than 5 s before the call. A job matched by id keeps the replay checks of a
-  `repeated` reply: one that began over 5 s before this START and is `done`/`interrupted` is the earlier
-  START's outcome, and one whose own budget or package is not this command's (or an earlier one, when
-  the parameters changed) says they were NOT applied; neither exits `0`. A fresh job at this command's
+  `repeated` reply: one that began before this START was sent and is `done`/`interrupted` is the earlier
+  START's outcome, and one whose own budget, package or source simulation (`fromSimulationId`) is not
+  this command's (or an earlier one, when the parameters changed) says they were NOT applied; neither
+  exits `0`. A take-live is held to its source simulation: when that matches, the runtime deploys the
+  simulation's own package, so a different `packageDir` is not a change. A fresh job at this command's
   parameters exits as usual. Every timeout / MAY BE RUNNING line names the request
   id (or the START time) to look for in `deploy.py status`, whose summary line shows `request id …`.
 
