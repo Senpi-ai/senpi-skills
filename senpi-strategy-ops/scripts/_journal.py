@@ -114,6 +114,8 @@ def write(pkg_id, entry):
 
 # How many START attempts an entry keeps (`attempts`, oldest first).
 ATTEMPTS_KEEP = 20
+# How many distinct package dirs an entry remembers having asked under its id (`packageDirs`).
+PACKAGE_DIRS_KEEP = 50
 
 
 def record_attempt(pkg_id, rid, attempt):
@@ -126,6 +128,14 @@ def record_attempt(pkg_id, rid, attempt):
             return False
         attempts = [a for a in entry.get("attempts") or [] if isinstance(a, dict)]
         entry["attempts"] = (attempts + [attempt])[-ATTEMPTS_KEEP:]
+        # Every dir that asked under this id, kept past the attempt list's bound: a job whose creating
+        # attempt fell out of `attempts` is still matched to the dir it was named with.
+        first = (entry.get("paramsKey") or {}).get("packageDir")
+        dirs = [d for d in (entry.get("packageDirs") if "packageDirs" in entry else [first] if first else [])
+                if isinstance(d, str)]
+        if attempt.get("packageDir") and attempt["packageDir"] not in dirs:
+            dirs = dirs + [attempt["packageDir"]]
+        entry["packageDirs"] = dirs[-PACKAGE_DIRS_KEEP:]
         return write(pkg_id, entry)
 
 
@@ -184,20 +194,25 @@ def find_by_rid(rid):
 
 
 def resolve(pkg_id, rid, outcome, attempt=None):
+    """`resolve_detail(...) == "resolved"`."""
+    return resolve_detail(pkg_id, rid, outcome, attempt) == "resolved"
+
+
+def resolve_detail(pkg_id, rid, outcome, attempt=None):
     """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id. With
     `attempt`, only if that is still the newest sent attempt journaled under it ("" = the caller saw
-    none): a newer START that reserved its own attempt keeps the request open. Returns True when an
-    entry was closed."""
+    none): a newer START that reserved its own attempt keeps the request open. Returns "resolved",
+    "not-open" (no entry, or already closed), "other-id", "fenced" (a newer attempt) or "write-failed"."""
     with locked(pkg_id):
         entry = read(pkg_id)
         if not entry or entry.get("resolved") is not None:
-            return False
+            return "not-open"
         if rid is not None and entry.get("requestId") != rid:
-            return False
+            return "other-id"
         sent = [a for a in entry.get("attempts") or [] if isinstance(a, dict) and not a.get("unsent")]
         # The fence: `attempt` is the newest attempt the caller saw ("" for none); a START that reserved
         # its attempt since keeps the request open.
         if attempt is not None and sent and sent[-1].get("attemptId") != attempt:
-            return False
+            return "fenced"
         entry.update(resolved=outcome, resolvedAt=utc_stamp(time.time()))
-        return write(pkg_id, entry)
+        return "resolved" if write(pkg_id, entry) else "write-failed"

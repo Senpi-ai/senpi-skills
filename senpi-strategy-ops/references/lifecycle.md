@@ -88,10 +88,13 @@ said: that close may wait up to 100 s); the earlier unanswered START still count
 read-update-write of an entry (mint, attempt, resolve) holds an exclusive lock on `<id>.json.lock`; a START's
 attempt is reserved in the same locked step as its request id, and every resolve is fenced by the newest
 attempt its caller saw (a START's own settlement by its own attempt), so a START that reserved after a
-check keeps the request open, and a close whose fence held reports the request pending, not closed. A
-take-live of a variant (another package id) closes the entry named with the dir of the attempt that created
-it (`requestedPackageDir`). The close guard reads the newest attempt by id, never the request alone (that
-read is job-first, and an older job would hide a newer START in its checks).
+check keeps the request open, and a close whose fence held, or whose journal write failed (said as such),
+reports the package teardown pending, not closed (the instances keep their own closed results). An untagged
+job (a runtime before attempts) settles only an entry with no attempts. A take-live of a variant (another
+package id) closes the entry named with the dir of the attempt that created it (`requestedPackageDir`), or,
+when that attempt fell out of the journal, any dir that asked under the id (`packageDirs`). The close guard
+reads every sent attempt by its own id, newest first, never the request alone (that read is job-first), and
+holds while any one is still in its checks or cannot be read.
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
   returns the earlier job, nothing new starts, and the new parameters are judged NOT applied (never exit
   `0`, even when that job goes live). On a runtime that records the job's own terms, that verdict comes

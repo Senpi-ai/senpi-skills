@@ -528,6 +528,11 @@ def close_one(label, strat, runtimes, dry_run, log, rerun=None, sweep=False):
     return rec
 
 
+def _package_status(overall, pending):
+    """The package's status: `pending` when every instance is closed but its START request stays open."""
+    return "pending" if pending and overall == "closed" else overall
+
+
 def _close_open_request(pkg, a, checked=False):
     """Close the package's open START request (deploy journal) once this command ends with nothing of
     the package live: a close triggered now, or every strategy already terminal. A close that leaves
@@ -551,12 +556,14 @@ def _close_open_request(pkg, a, checked=False):
         pending = _unanswered_start_may_be_running(pkg, a.simulation)
         if pending:
             return pending
-    if not _journal.resolve(key, None, "closed-by-close.py", fence):
-        entry = _journal.read(key) or {}
-        if entry.get("resolved") is None and entry.get("requestId"):
-            # The fence held: a START with this id reserved its attempt after the check above.
-            return (entry, f"a START with request id {entry['requestId']} reserved its attempt after this close "
-                           f"checked (attempt {_journal.newest_attempt(entry) or 'unknown'}), so it may be in its checks")
+    outcome = _journal.resolve_detail(key, None, "closed-by-close.py", fence)
+    entry = _journal.read(key) or {}
+    if outcome == "fenced":
+        return (entry, f"a START with request id {entry.get('requestId', '?')} reserved its attempt after this close "
+                       f"checked (attempt {_journal.newest_attempt(entry) or 'unknown'}), so it may be in its checks")
+    if outcome == "write-failed":
+        return (entry, f"the deploy request journal ({_journal.path_for(key)}) could not be written, so the open "
+                       f"request {entry.get('requestId', '?')} could not be closed; it stays open until a close can write it")
     return None
 
 
@@ -866,6 +873,9 @@ def main(argv):
     # accounted for, so close the entry and let the next deploy mint a new id. Not while its job may
     # still be running, though: it can go on to create and fund a wallet the close did not see.
     pending = _close_open_request(pkg, a) if overall in ("closing", "closed") else None
+    # The instances may be closed; the package's teardown is not done while its START request is open.
+    overall = _package_status(overall, pending)
+    out["status"] = overall
     if pending:
         entry, why_open = pending
         out["openDeployRequest"] = {"requestId": entry["requestId"], "sentAt": entry.get("sentAt"),

@@ -1511,11 +1511,16 @@ def resolve_seen_request(snap, attempt=None):
             # first START's.
             creator = next((x for x in entry.get("attempts") or []
                             if isinstance(x, dict) and meta.get("attemptId") and x.get("attemptId") == meta["attemptId"]), None)
-            asked = (creator or {}).get("packageDir") or (entry.get("paramsKey") or {}).get("packageDir") or ""
-            if _same_dir(asked, named):
+            if creator is not None and creator.get("packageDir"):
+                asked = [creator["packageDir"]]
+            else:   # the creator fell out of `attempts` (or kept no dir): any dir that asked under this id
+                asked = [d for d in (entry.get("packageDirs") or []) if isinstance(d, str)] + \
+                        [(entry.get("paramsKey") or {}).get("packageDir") or ""]
+            if any(d and _same_dir(d, named) for d in asked):
                 key = held
+        # An untagged job (a runtime before attempts) owns no attempt: it settles only an entry with none.
         _journal.resolve(key, meta["requestId"], meta.get("deployId") or "seen-by-status",
-                         attempt or meta.get("attemptId"))
+                         attempt or meta.get("attemptId") or "")
 
 
 def _why_a_job_may_be_running(entry):
@@ -1533,14 +1538,14 @@ def _why_a_job_may_be_running(entry):
     if sent is None or time.time() - sent < DEPLOY_START_WALL_S:
         return f"that START was sent under {DEPLOY_START_WALL_S}s ago, so its job may not show yet"
     rid = entry.get("requestId")
-    newest = next((x for x in reversed(entry.get("attempts") or []) if isinstance(x, dict) and not x.get("unsent")), {})
-    if rid and newest.get("byId"):
-        # A START still in its gates has no job yet; the runtime it was sent to reads STARTs by id. The
-        # read names the newest attempt: a request-only read is job-first, and an older terminal job under
-        # the id would hide a newer START still in its checks.
-        r = _gw("senpi.deploy.status",
-                {"requestId": rid, **({"attemptId": newest["attemptId"]} if newest.get("attemptId") else {})},
-                STATUS_RPC_MS, STATUS_WALL_S)
+    by_id = [x for x in reversed(entry.get("attempts") or [])
+             if isinstance(x, dict) and not x.get("unsent") and x.get("byId") and x.get("attemptId")]
+    # A START still in its gates has no job yet; the runtime it was sent to reads STARTs by id. Every
+    # sent attempt is read by its own id, newest first: a request-only read is job-first (an older job
+    # would hide a newer START in its checks), and a refused newest attempt says nothing of an older
+    # one still checking. Any pending one, or any read that fails, keeps the request open.
+    for att in by_id if rid else []:
+        r = _gw("senpi.deploy.status", {"requestId": rid, "attemptId": att["attemptId"]}, STATUS_RPC_MS, STATUS_WALL_S)
         if _cli.is_sigkill(r["rc"]):
             return _cli.Cause(f"the read of the job record was {_cli.killed_note(r['rc'])}", r["rc"])
         start = r["payload"].get("start") if r["kind"] == "ok" and isinstance(r["payload"], dict) else None

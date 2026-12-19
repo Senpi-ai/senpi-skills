@@ -960,6 +960,54 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertIsNotNone(pending)
         self.assertIsNone(self._journal()["resolved"])
 
+    def test_a_close_guard_holds_for_an_older_start_still_in_its_checks_behind_a_refused_newer_one(self):
+        # Inline r4988504952: the newest attempt was refused; an older one with the same id still checks.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        older, newest = "att-20261130T000000Z-0000aaaa", "att-20261201T000000Z-0000bbbb"
+        entry = {"packageId": "spider", "requestId": rid, "sentAt": "2026-11-30T00:00:00Z", "resolved": None,
+                 "attempts": [{"attemptId": older, "sentAt": "2026-11-30T00:00:00.000Z", "byId": True},
+                              {"attemptId": newest, "sentAt": "2026-12-01T00:00:00.000Z", "byId": True}]}
+        fake = FakeCli([
+            _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "refused", "attemptId": newest,
+                                             "code": "E_X", "message": "[E_X] no", "startedAt": "2026-12-01T00:00:00.100Z"}}),
+            _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "pending", "simulation": False,
+                                             "startedAt": "2026-11-30T00:00:00.100Z", "attemptIds": [older]}})])
+        _cli._spawn = fake
+        why = deploy._why_a_job_may_be_running(entry)
+        self.assertEqual([p for _m, p in fake.gateway()], [{"requestId": rid, "attemptId": newest},
+                                                           {"requestId": rid, "attemptId": older}])
+        self.assertIn("still running its checks", str(why))
+
+    def test_a_close_whose_journal_write_fails_says_so_and_stays_pending(self):
+        # Inline r4988504954: a failed write is not a newer reservation.
+        import close
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, age_s=600)
+        self.addCleanup(setattr, deploy._journal, "write", deploy._journal.write)
+        deploy._journal.write = lambda *a, **k: False
+        a = types.SimpleNamespace(dry_run=False, instance=None, simulation=False, _journal_fence="")
+        pending = close._close_open_request(self.pkg, a, checked=True)
+        self.assertIsNotNone(pending)
+        self.assertIn("could not be written", pending[1])
+        self.assertNotIn("reserved its attempt", pending[1])
+
+    def test_a_package_whose_request_stays_open_is_pending_not_closed(self):
+        # Inline r4988504956: instances may be closed; the package teardown is not done.
+        import close
+        self.assertEqual(close._package_status("closed", ("entry", "why")), "pending")
+        self.assertEqual(close._package_status("closed", None), "closed")
+        self.assertEqual(close._package_status("closing", ("entry", "why")), "closing")
+
+    def test_plain_status_of_an_untagged_job_never_settles_a_request_a_tagged_retry_reserved(self):
+        # Review 6424429705's question: across an upgrade, the retained job predates attempts.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        deploy._journal.record_attempt("spider", rid, {"attemptId": "att-20261219T000000Z-0000bbbb",
+                                                       "sentAt": _iso(0), "byId": True})
+        self._status_cmd({"meta": {"deployId": "dpl-old", "packageId": "spider", "requestId": rid},
+                          "state": {"status": "done", "overall": "live"}})
+        self.assertIsNone(self._journal()["resolved"])
+
     def test_an_older_starts_reply_never_resolves_a_request_a_newer_start_reserved(self):
         # Review 6424279868: this START's settlement is fenced by its own attempt.
         self._by_id()
@@ -2487,6 +2535,37 @@ class StatusByRequestIdJournal(_JournalDir, unittest.TestCase):
         code, _out, _err, _fake = self._run([self._variant_job(self.B, "/pkg2/spider")], "--attempt", self.B)
         self.assertEqual(code, 0)
         self.assertIsNotNone(self._journal()["resolved"])
+
+    def test_a_variant_whose_creating_attempt_fell_out_of_the_journal_still_resolves(self):
+        # Review 6424429705: the attempt list keeps 20; the dirs that asked under the id are kept apart.
+        d = self.root / ".deploy-requests"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "spider.json").write_text(json.dumps({
+            "packageId": "spider", "requestId": self.RID, "sentAt": "2026-12-18T04:02:57Z", "resolved": None,
+            "paramsKey": {"packageDir": "/pkg/spider", "budget": 30.0},
+            "packageDirs": ["/pkg/spider", "/pkg2/spider"],
+            "attempts": [{"attemptId": self.A, "sentAt": "2026-12-18T04:02:57.000Z", "packageDir": "/pkg/spider"}]}))
+        code, _out, _err, _fake = self._run([self._variant_job("att-20261218T040000Z-0000cccc", "/pkg2/spider")])
+        self.assertEqual(code, 0)
+        self.assertIsNone(self._journal()["resolved"])        # fenced: the creator is not the newest attempt
+        self._variant_entry([(self.B, "/pkg2/spider")])
+        entry = self._journal()
+        entry["attempts"] = []                                  # the creator fell out
+        entry["packageDirs"] = ["/pkg/spider", "/pkg2/spider"]
+        (d / "spider.json").write_text(json.dumps(entry))
+        code, _out, _err, _fake = self._run([self._variant_job(self.B, "/pkg2/spider")], "--attempt", self.B)
+        self.assertEqual(code, 0)
+        self.assertIsNotNone(self._journal()["resolved"])
+
+    def test_reserving_an_attempt_keeps_the_dirs_that_asked_under_the_id(self):
+        d = self.root / ".deploy-requests"
+        self._variant_entry([])
+        for i in range(25):
+            deploy._journal.record_attempt("spider", self.RID, {"attemptId": f"att-{i}", "sentAt": "x",
+                                                                "packageDir": f"/pkg{i % 3}/spider"})
+        entry = self._journal()
+        self.assertEqual(len(entry["attempts"]), deploy._journal.ATTEMPTS_KEEP)
+        self.assertEqual(sorted(entry["packageDirs"]), ["/pkg/spider", "/pkg0/spider", "/pkg1/spider", "/pkg2/spider"])
 
     def test_a_variant_job_named_with_another_dir_than_its_creating_attempt_stays_open(self):
         self._variant_entry([(self.A, "/pkg/spider"), (self.B, "/pkg2/spider")])
