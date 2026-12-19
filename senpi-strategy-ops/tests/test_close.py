@@ -1339,3 +1339,29 @@ class CloseAllNeedsExpect(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class CloseOutputSurvivesTheExecDeadline(unittest.TestCase):
+    """Review 6425138826's question: OpenClaw reads exec output through a pipe and, at its deadline,
+    returns what it read plus "Command timed out". A line close.py printed before the kill must be in it."""
+
+    def test_a_progress_line_printed_before_a_kill_reaches_the_pipe(self):
+        import signal
+        import subprocess
+        scripts = Path(close.__file__).resolve().parent
+        child = (
+            "import os, runpy, signal, sys, time\n"
+            f"sys.path.insert(0, {str(scripts)!r})\n"
+            "import _pkg\n"
+            "def load(_p):\n"
+            "    print('  [main] strategy_close(s1) — triggered, not waiting')\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    time.sleep(5)\n"
+            "_pkg.load = load\n"
+            "sys.argv = ['close.py', 'omega']\n"
+            f"runpy.run_path({str(scripts / 'close.py')!r}, run_name='__main__')\n"
+        )
+        r = subprocess.run([sys.executable, "-c", child], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=30, env={**os.environ, "PYTHONUNBUFFERED": ""})
+        self.assertEqual(r.returncode, -signal.SIGTERM)
+        self.assertIn("strategy_close(s1) — triggered", r.stdout.decode())

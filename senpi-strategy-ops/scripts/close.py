@@ -935,4 +935,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # OpenClaw reads exec output through a pipe; flushed lines survive an exec killed at its limit.
+    sys.stdout.reconfigure(line_buffering=True)
     main(sys.argv)
