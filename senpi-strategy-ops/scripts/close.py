@@ -517,13 +517,14 @@ def close_one(label, strat, runtimes, dry_run, log, rerun=None, sweep=False):
     # 2. TRIGGER close (no wait). Only submit while still ACTIVE — once triggered it leaves ACTIVE, so a
     #    re-run won't re-submit. Own MCP client → safe to run instances concurrently.
     if status0 == "ACTIVE" or not status0:
-        log(f"  [{label}] strategy_close({sid}) — triggered, not waiting")
+        log(f"  [{label}] strategy_close({sid}) — submitting…")
         try:
             MCPClient().mcp_call("strategy_close", timeout=SUBMIT_TIMEOUT, strategyId=sid)
         except MCPError as e:
             rec["status"] = "failed"
             rec["error"] = f"strategy_close submit: {e}"
             return rec
+        log(f"  [{label}] strategy_close({sid}) — submitted, not waiting")
     rec["status"] = "closing"   # handed off — agent polls (re-run close.py, or strategy_list) until closed
     return rec
 
@@ -566,7 +567,15 @@ def _close_open_request(pkg, a, checked=False):
     return None
 
 
-def _unanswered_start_may_be_running(pkg, simulation=False):
+def _hold_words(entry, why):
+    """`(what holds the teardown, the request clause)` for a `_unanswered_start_may_be_running` result."""
+    if entry.get("jobOnly"):
+        return why, ""
+    return (f"the deploy START {entry['requestId']} (sent at {entry.get('sentAt', '?')}) never got an answer, "
+            f"and {why}", " and the request stays open")
+
+
+def _unanswered_start_may_be_running(pkg, simulation=False, checkpoint=True):
     """`(open entry, why)` when the package has an open START request whose job may still be running,
     else None.
 
@@ -576,14 +585,25 @@ def _unanswered_start_may_be_running(pkg, simulation=False):
     goes on to fund a wallet (RT566-08's second funding). So the entry closes only on the rule
     `deploy.py` uses for it: the job record answers, the START's wall clock has passed, and no job is
     running (the gateway's `[NOT_FOUND]`, or a finished job; one deploy slot per agent). A running
-    job or an unreadable record keeps it open."""
-    entry = _journal.read(_journal.key(pkg.id, simulation)) or {}
-    if entry.get("packageId") != str(pkg.id) or entry.get("resolved") is not None \
-            or not entry.get("requestId"):
-        return None
+    job or an unreadable record keeps it open.
+
+    With no open request (its START was answered, or status saw its job), a deploy job of this package
+    can still be running before it creates its strategy: one read of the last job returns that job as
+    `({"requestId", "sentAt", "jobOnly": True}, why)`. An unreadable record there holds nothing."""
     import deploy  # lazy: only this branch needs the job-record reader
-    why = deploy._why_a_job_may_be_running(entry)
-    return (entry, why) if why else None
+    entry = _journal.read(_journal.key(pkg.id, simulation)) or {}
+    if entry.get("packageId") == str(pkg.id) and entry.get("resolved") is None and entry.get("requestId"):
+        why = deploy._why_a_job_may_be_running(entry, checkpoint=checkpoint)
+        return (entry, why) if why else None
+    payload, _words, _no_job = deploy.read_status(None)
+    snap = deploy._job_snapshot(payload) if payload is not None else None
+    meta = (snap or {}).get("meta") or {}
+    if ((snap or {}).get("state") or {}).get("status") != "running" or meta.get("packageId") != str(pkg.id) \
+            or (meta.get("simulation") is True) != bool(simulation):
+        return None
+    job = {"requestId": meta.get("requestId") or "(none)", "sentAt": meta.get("startedAt"), "jobOnly": True}
+    return (job, f"deploy job {meta.get('deployId', '?')} for {pkg.id} (request id {job['requestId']}) is still "
+                 f"running and may yet create its strategy")
 
 
 def main(argv):
@@ -761,7 +781,7 @@ def main(argv):
                 a.simulation)
             # The resolve that may follow is fenced by the newest attempt seen before this check.
             a._journal_fence = _journal.newest_attempt(_journal.read(_journal.key(pkg.id, a.simulation)))
-            pending = None if a.instance else _unanswered_start_may_be_running(pkg, a.simulation)
+            pending = None if a.instance else _unanswered_start_may_be_running(pkg, a.simulation, checkpoint=not a.dry_run)
             if pending and _cli.sigkilled(pending[1]):
                 entry, why_open = pending
                 sys.exit(_cli.emit_oom(
@@ -775,11 +795,11 @@ def main(argv):
                                                    "sentAt": entry.get("sentAt"), "why": why_open}}))
             if pending:
                 entry, why_open = pending
+                held, request = _hold_words(entry, why_open)
                 print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but "
-                      f"the deploy START {entry['requestId']} (sent at {entry.get('sentAt', '?')}) "
-                      f"never got an answer, and {why_open}. A deploy MAY BE RUNNING and may still "
+                      f"{held}. A deploy MAY BE RUNNING and may still "
                       f"create and fund a wallet; close.py cannot stop a deploy job. Nothing was "
-                      f"closed and the request stays open.\n"
+                      f"closed{request}.\n"
                       f"  Next: python3 deploy.py status   — wait until it shows no job running (or "
                       f"that job finished), then re-run: close.py {pkg.id}{sfx}. Do not run "
                       f"`deploy.py create` meanwhile.")
@@ -812,9 +832,10 @@ def main(argv):
             late = None if (ever and unchecked) else _close_open_request(pkg, a, checked=True)
             if late:
                 entry, why_open = late
+                request = _hold_words(entry, why_open)[1]
                 print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but {why_open}. "
-                      f"A deploy MAY BE RUNNING and may still create and fund a wallet. Nothing was closed and the "
-                      f"request stays open.\n"
+                      f"A deploy MAY BE RUNNING and may still create and fund a wallet. Nothing was closed"
+                      f"{request}.\n"
                       f"  Next: python3 deploy.py status   — wait until it shows no job running (or that job "
                       f"finished), then re-run: close.py {pkg.id}{sfx}. Do not run `deploy.py create` meanwhile.")
                 sys.exit(2)
@@ -917,10 +938,10 @@ def main(argv):
             print(f"\nClose triggered for what is live (runtimes stopped); positions flatten on-chain.\n"
                   + job_stop, file=sys.stderr)
         elif pending:
-            print(f"\nNOT torn down yet: the deploy START {entry['requestId']} (sent at "
-                  f"{entry.get('sentAt', '?')}) never got an answer, and {why_open}. A deploy MAY BE "
-                  f"RUNNING and may still create and fund a wallet; close.py cannot stop a deploy job. "
-                  f"The request stays open.\n"
+            held, request = _hold_words(entry, why_open)
+            print(f"\nNOT torn down yet: {held}. A deploy MAY BE "
+                  f"RUNNING and may still create and fund a wallet; close.py cannot stop a deploy job"
+                  f"{'; the request stays open' if request else ''}.\n"
                   f"  Next: python3 deploy.py status   — wait until it shows no job running (or that "
                   f"job finished), then re-run: close.py {pkg.id}{sfx}. Do not run `deploy.py create` "
                   f"meanwhile.")

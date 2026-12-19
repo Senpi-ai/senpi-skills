@@ -53,9 +53,9 @@ its exact follow-up is printed to stderr, so a command an outer exec deadline ki
 the journal cannot record the attempt, START is not sent (`NOTHING WAS DISPATCHED`, exit `1`): a close
 could not see it. A close reads every sent attempt under one 40 s deadline; past it the request stays
 open (`pending`). An attempt a read found refused or finished is marked `settled` in the journal and
-not read again, so the next close gets past it. A job with no attempt id (a runtime without
-`deployStartOutcomeById`) settles the request only when it can be the newest sent attempt's: no
-START was sent tagged, and the job started no earlier than that attempt (or it is the only one).
+not read again, so the next close gets past it (a refusal, a finished job, or a replay of a job whose
+report is gone; a dry run reads but marks nothing). A job with no attempt id settles the request only
+under the untagged rule below.
 If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the follow-up
 line until it shows that START's outcome: `deploy.py status --request-id <id> --attempt <A>` on a
 runtime with `deployStartOutcomeById` (read-only; it reads `senpi.deploy.status {requestId, attemptId}`, so
@@ -95,11 +95,17 @@ attempt is reserved in the same locked step as its request id, and every resolve
 attempt its caller saw (a START's own settlement by its own attempt), so a START that reserved after a
 check keeps the request open, and a close whose fence held, or whose journal write failed (said as such),
 reports the package teardown pending, not closed (the instances keep their own closed results). An untagged
-job (a runtime before attempts) settles only an entry with no attempts. A take-live of a variant (another
+job (a runtime without `deployStartOutcomeById`) settles the request only when it can be the newest sent
+attempt's: no attempt was sent tagged (`byId`), and the job's `startedAt` is no earlier than that attempt's
+`sentAt`. A job with no `startedAt` settles only an entry with one sent attempt; with two or more it is
+fenced. An entry with no sent attempts settles. A take-live of a variant (another
 package id) closes the entry named with the dir of the attempt that created it (`requestedPackageDir`), or,
 when that attempt fell out of the journal, any dir that asked under the id (`packageDirs`). The close guard
 reads every sent attempt by its own id, newest first, never the request alone (that read is job-first), and
-holds while any one is still in its checks or cannot be read.
+holds while any one is still in its checks or cannot be read. With no open request (its START was
+answered, or status saw its job), a close that finds nothing live still reads the last job once: a job of
+this package that is still running holds the teardown (`NOT torn down`, exit `2`), since it may yet create
+its strategy.
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
   returns the earlier job, nothing new starts, and the new parameters are judged NOT applied (never exit
   `0`, even when that job goes live). On a runtime that records the job's own terms, that verdict comes

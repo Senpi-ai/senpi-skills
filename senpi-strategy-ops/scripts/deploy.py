@@ -1528,7 +1528,7 @@ def resolve_seen_request(snap, attempt=None):
                          job_untagged=not fence, job_started=_iso_ts(meta.get("startedAt")))
 
 
-def _why_a_job_may_be_running(entry):
+def _why_a_job_may_be_running(entry, checkpoint=True):
     """Why an open entry cannot be closed yet on a runtime without request ids, or None when the job
     record says no job is running. Fail-closed: only a readable record (a finished job, or the
     gateway's own "no deploy ever") clears it, and only once the START's wall clock has passed, since
@@ -1570,11 +1570,12 @@ def _why_a_job_may_be_running(entry):
             # The last job could be another deployment while this START still checks: stay open.
             return _cli.Cause(f"the record of request id {rid} could not be read ({r['kind']})", r.get("rc"))
         job_status = ((_job_snapshot(r["payload"]) if r["kind"] == "ok" else None) or {}).get("state", {}).get("status")
-        if isinstance(start, dict) and start.get("outcome") == "refused":
-            finished = "refused"
+        if isinstance(start, dict) and start.get("outcome") in ("refused", "repeated"):
+            # A replay accounts for its START; the job it names is checked by the last-job read below.
+            finished = "refused" if start["outcome"] == "refused" else "replayed"
         else:
             finished = job_status if job_status in ("done", "interrupted") else None
-        if finished:
+        if finished and checkpoint:     # a dry run reads, never writes
             _journal.mark_attempt(jkey, rid, att["attemptId"], settled=finished)
     left = end - time.monotonic()
     if left < 1:

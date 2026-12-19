@@ -940,7 +940,7 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
                                                        "sentAt": "2026-12-01T00:00:00.000Z"})
         real_why = deploy._why_a_job_may_be_running
 
-        def why_then_a_retry_reserves(entry):
+        def why_then_a_retry_reserves(entry, **_kw):
             deploy._journal.record_attempt("spider", rid, {"attemptId": "att-20261219T000000Z-0000bbbb", "sentAt": _iso(0)})
             return None                         # the closer's check found nothing running
 
@@ -1049,6 +1049,35 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         _cli._spawn = second
         self.assertIsNone(deploy._why_a_job_may_be_running(self._journal()))
         self.assertEqual([p.get("attemptId") for _m, p in second.gateway()], [atts[0], None])
+
+    def test_a_close_retry_skips_replays_whose_job_report_was_pruned(self):
+        # Inline r4989267976: the runtime answers a replay with no job snapshot once the job is pruned.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, age_s=600)
+        atts = [f"att-20261201T00000{i}Z-0000aaaa" for i in range(3)]
+        for x in atts:
+            deploy._journal.record_attempt("spider", rid, {"attemptId": x, "sentAt": "2026-12-01T00:00:00.000Z", "byId": True})
+        clock = Clock(self)
+
+        class SlowCli(FakeCli):
+            def __call__(self, args, timeout=60):
+                if timeout < 15:
+                    self.calls.append(list(args))
+                    clock.advance(timeout)
+                    return TIMEOUT
+                r = super().__call__(args, timeout)
+                clock.advance(15)
+                return r
+
+        replay = lambda x: _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "repeated", "attemptId": x,
+                                                            "deployId": "dpl-gone", "simulation": False}})
+        _cli._spawn = SlowCli([replay(atts[2]), replay(atts[1])])
+        self.assertIsNotNone(deploy._why_a_job_may_be_running(self._journal()))
+        second = SlowCli([replay(atts[0]), _refused("[NOT_FOUND] No deploy job has run on this agent.")])
+        _cli._spawn = second
+        self.assertIsNone(deploy._why_a_job_may_be_running(self._journal()))
+        self.assertEqual([p.get("attemptId") for _m, p in second.gateway()], [atts[0], None])
+        self.assertEqual([x.get("settled") for x in self._journal()["attempts"]], ["replayed"] * 3)
 
     def test_plain_status_of_an_older_untagged_job_never_settles_a_newer_untagged_start(self):
         # Inline r4989014861: an id-only runtime; A's reply was lost, B reserved under the same id.
