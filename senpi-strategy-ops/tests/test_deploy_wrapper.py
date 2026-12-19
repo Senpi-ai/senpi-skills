@@ -1051,6 +1051,38 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
                          {**params, "budget": None}, status="running", attempt_id="att-mine")
         self.assertIsNotNone(a.repeated_changed)
 
+    def test_the_not_applied_message_reports_the_tagged_jobs_own_terms(self):
+        # Inline r4987767072: the first START asked $100 and was refused; a budgetless resume made the job.
+        a = _args()
+        a.repeated_changed = a.repeated_terminal = a.repeated_unconfirmed = None
+        snap = {"meta": {"deployId": "dpl-0000beef", "packageId": "spider", "startedAt": "2026-12-19T08:00:05.000Z",
+                         "packageDir": str(self.pkg.dir), "attemptId": "att-20261219T080005Z-0000bbbb"},
+                "state": {"status": "running"}}
+        entry = {"sentAt": "2026-12-19T07:59:00Z", "paramsKey": {"packageDir": str(self.pkg.dir), "budget": 100.0}}
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            deploy._note_recovered_replay(a, snap, {"packageDir": str(self.pkg.dir), "budget": 30.0}, entry, True,
+                                          time.time(), True, "att-mine")
+        self.assertIsNone(a.repeated_changed["oldBudget"])
+        self.assertEqual(a.repeated_changed["sentAt"], "2026-12-19T08:00:05.000Z")
+        self.assertIn("no budget", err.getvalue())
+        self.assertNotIn("$100.00", err.getvalue())
+        self.assertIn("att-20261219T080005Z-0000bbbb", err.getvalue())
+
+    def test_recovery_reports_a_replay_whose_job_record_is_gone_as_that_replay(self):
+        # Review 6423452856: explicit status showed it, automatic recovery said unknown.
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        bare = lambda r, att: _ok({"requestId": r, "start": {"requestId": r, "outcome": "repeated", "simulation": False,
+                                                             "deployId": "dpl-0000beef", "attemptId": att,
+                                                             "startedAt": _iso(0), "at": _iso(0)}})
+        out, err = self._start(AttemptCli([TIMEOUT, bare]))
+        self.assertEqual(out, ("exit", 1))
+        self.assertIn("was answered with job dpl-0000beef", err)
+        self.assertIn("final report is no longer kept", err)
+        self.assertNotIn("the reads of the job record found no job", err)
+
     def test_a_simulation_job_at_the_default_budget_is_a_budgetless_retrys(self):
         params = {"packageDir": str(self.pkg.dir), "budget": None}
         a = self._replay({"startedAt": _iso(-2), "budget": 1000.0, "packageDir": str(self.pkg.dir), "attemptId": "att-other",
@@ -2330,6 +2362,19 @@ class StatusByRequestId(unittest.TestCase):
         self.assertIn(f"attempt {self.A} was answered with job dpl-a1b2c3d4", err)
         self.assertIn("its final report is no longer kept", err)
         self.assertNotIn("cannot read a START by its request id", err)
+
+    def test_a_pruned_replay_under_a_named_package_says_the_package_is_unverified(self):
+        # Inline r4987767075: the bare record names no package; the follow-up is that world's inventory.
+        for sim, flag in ((False, ""), (True, " --simulation")):
+            code, _out, err, _fake = self._run([self._start(outcome="repeated", deployId="dpl-a1b2c3d4", attemptId=self.A,
+                                                            simulation=sim, startedAt="2026-12-18T04:02:57.100Z",
+                                                            at="2026-12-18T04:02:58.000Z")],
+                                               "spider", "--attempt", self.A)
+            self.assertEqual(code, 1)
+            self.assertIn(f"attempt {self.A} was answered with job dpl-a1b2c3d4", err)
+            self.assertIn("The package spider is not verified", err)
+            self.assertIn(f"status.py spider{flag}   ", err)
+            self.assertIn("Current inventory in the", err)
 
     def test_an_attempt_without_a_request_id_is_refused_before_any_read(self):
         # Review r4987538924: it would read the agent's last job and could resolve an unrelated entry.

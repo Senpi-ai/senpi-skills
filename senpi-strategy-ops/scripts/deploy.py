@@ -1735,12 +1735,24 @@ def _note_recovered_replay(a, snap, params, entry, changed, t0, reused, attempt_
     if verdict == "unrecorded":
         verdict = "differs" if before_us and changed else "same"
     if verdict == "differs":
+        # The job's own terms when its runtime records them in full (a missing budget is "no budget");
+        # the journal's first START only for legacy metadata whose terms are unknown.
         job_budget = meta.get("budget")
-        old_budget = job_budget if isinstance(job_budget, (int, float)) else ((entry or {}).get("paramsKey") or {}).get("budget")
-        print(f"  Job {deploy_id} runs the parameters of the earlier START sent at {sent} (budget "
-              f"{_usd(old_budget)}, package {meta.get('packageDir', '?')}). This command's parameters "
-              f"(budget {_usd(new_budget)}, package {params.get('packageDir')}) were NOT applied.",
-              file=sys.stderr)
+        authoritative = bool(meta.get("attemptId") or meta.get("requestedPackageDir"))
+        if isinstance(job_budget, (int, float)) and not isinstance(job_budget, bool):
+            old_budget = job_budget
+        elif authoritative:
+            old_budget = None
+        else:
+            old_budget = ((entry or {}).get("paramsKey") or {}).get("budget")
+        if authoritative:
+            sent = meta.get("startedAt", "?")
+            who = f"the START that made it (attempt {meta.get('attemptId') or 'not recorded'}, started {sent})"
+        else:
+            who = f"the earlier START sent at {sent}"
+        print(f"  Job {deploy_id} runs the parameters of {who} (budget {_usd(old_budget)}, package "
+              f"{meta.get('packageDir', '?')}). This command's parameters (budget {_usd(new_budget)}, package "
+              f"{params.get('packageDir')}) were NOT applied.", file=sys.stderr)
         _set(a, "repeated_changed", {"deployId": deploy_id, "sentAt": sent, "oldBudget": old_budget,
                                      "newBudget": new_budget})
     elif verdict == "unconfirmed":
@@ -1807,6 +1819,8 @@ def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, re
             if earlier is not None and not earlier:
                 earlier.append(start)
         elif isinstance(start, dict) and start.get("requestId") == rid:
+            if start.get("outcome") == "repeated":
+                return {"replayed": start}      # answered with a job whose own record is gone
             if start.get("outcome") == "refused":
                 return {"refused": start}
             if start.get("outcome") == "pending" and waits < RECOVER_PENDING_WAITS:
@@ -1987,6 +2001,12 @@ def start_deploy(pkg, a, log):
     kills, reads, earlier = [], [], []
     adopted = _recover_lost_start(pkg, t0, log, rid_by, simulation=simulation, kills=kills, reads=reads,
                                   earlier=earlier, attempt_id=attempt_id)
+    if adopted and "replayed" in adopted:
+        start = adopted["replayed"]
+        print("note: the START reply was lost, but the runtime kept its answer: " + _replay_gone(start, rid_by, pkg.id),
+              file=sys.stderr)
+        _journal_resolve(pkg, open_rid, start.get("deployId") or "replayed", simulation)
+        raise SystemExit(EXIT_INTERNAL)
     if adopted and "refused" in adopted:
         # The id stays open: a START sent again reuses it, and the runtime runs every gate again.
         refusal = adopted["refused"]
@@ -2056,6 +2076,21 @@ def read_status(deploy_id):
     return None, _cli.Cause(f"senpi.deploy.status: {r['kind']}: {words}", r["rc"]), False
 
 
+def _replay_gone(start, rid, package=None):
+    """The words for a START the runtime answered with an existing job (`outcome: "repeated"`) whose own
+    record is gone: the known replay, the unavailable report, and the inventory to read instead, scoped
+    to `package` (unverified: the record names none) and to the record's world."""
+    status_py = Path(__file__).with_name("status.py").name
+    world = "simulation" if start.get("simulation") is True else "live"
+    target = " ".join(x for x in (str(package) if package else "", "--simulation" if world == "simulation" else "") if x)
+    scope = (f" The package {package} is not verified: the replay record names no package." if package else "")
+    return (f"attempt {start.get('attemptId', '?')} was answered with job {start.get('deployId', '?')} (request id "
+            f"{rid}, at {start.get('at', '?')}): that START started nothing new, and the job's own record is gone, "
+            f"so its final report is no longer kept here.{scope}\n"
+            f"  Current inventory in the {world} world, not that job's report: python3 {status_py}"
+            f"{(' ' + target) if target else ''}   ")
+
+
 def status_by_request_id(rid, package, as_json, attempt=None):
     """`deploy.py status --request-id R [--attempt A]`: the START sent with R, read by its id
     (`senpi.deploy.status {requestId}`). Read-only. Anything it cannot attribute (no record, an
@@ -2103,11 +2138,7 @@ def status_by_request_id(rid, package, as_json, attempt=None):
             and attempt is not None and start.get("attemptId") == attempt):
         if as_json:
             print(json.dumps(start))
-        print(f"attempt {attempt} was answered with job {start.get('deployId', '?')} (request id {rid}, at "
-              f"{start.get('at', '?')}): that START started nothing new, and the job's own record is gone, so "
-              f"its final report is no longer kept here.", file=sys.stderr)
-        print(f"  Read what that job left: python3 {Path(__file__).with_name('status.py').name}   "
-              f"— the strategies live on this agent.", file=sys.stderr)
+        print(_replay_gone(start, rid, package), file=sys.stderr)
         return EXIT_INTERNAL
     if isinstance(start, dict) and start.get("requestId") == rid and start.get("outcome") in ("refused", "pending"):
         if as_json:

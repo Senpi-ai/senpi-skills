@@ -57,7 +57,9 @@ runtime with `deployStartOutcomeById` (read-only; it reads `senpi.deploy.status 
 the runtime answers for that START even when another START's job holds the id: the job carrying A, else
 `6` still running its checks, else `2` refused with the runtime's words; a START answered `repeated`
 reads back the job it was answered with, marked `replay`; if that job's record is gone, the job id is
-named, its report is said to be no longer kept, and it exits `1`). Recovery's reads name the attempt the same
+named, its report is said to be no longer kept, a named package is said to be unverified, the follow-up
+is that world's current inventory (`status.py [<id>] [--simulation]`), and it exits `1`; recovery says the
+same). Recovery's reads name the attempt the same
 way. `--attempt` needs `--request-id`; alone it is refused before any read. Another START's refusal, pending checks or job is printed as
 history and the outcome stays unknown, `1`. Without `--attempt`, a refusal, one under a named package (a
 record names none), no record or an unreadable one, the outcome stays unknown, `1`. Else `deploy.py
@@ -97,7 +99,7 @@ read-update-write of an entry (mint, attempt, resolve) holds an exclusive lock o
   `repeated` reply, judged on the job's own recorded terms (the journal decides only when the job keeps
   no budget); a job carrying this START's attempt id is this START's own and none applies. One whose
   budget, package or source simulation (`fromSimulationId`) is not this command's says they were NOT
-  applied (on a runtime that tags attempts, a budget on one side only differs too, except a simulation START
+  applied, naming the job's own terms and creator when its runtime records them (on a runtime that tags attempts, a budget on one side only differs too, except a simulation START
 sent without one, which gets the runtime's default); the package compared is the one the job was named with (`meta.requestedPackageDir` when the
   runtime took the simulation's own package). On a runtime that records neither, one for the same
   simulation from another package dir is unconfirmed. One that began before this START and ended before it was sent (`endedAt`, or when no end is
