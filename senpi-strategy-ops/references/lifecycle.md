@@ -102,12 +102,14 @@ fenced. An entry with no sent attempts settles. A take-live of a variant (anothe
 package id) closes the entry named with the dir of the attempt that created it (`requestedPackageDir`), or,
 when that attempt fell out of the journal, any dir that asked under the id (`packageDirs`). The close guard
 reads every sent attempt by its own id, newest first, never the request alone (that read is job-first), and
-holds while any one is still in its checks or cannot be read. With no open request whose START was
-answered with a job (the journal's `resolved` deploy id), a close that finds nothing live reads that job by
-its id (the agent's last job, only if it is this package's in this world, when no id was kept). A job still
-running, or a read that fails, holds the teardown (`NOT torn down`, exit `2`; a killed read is the exit `9`
-stop). A finished one sends close back to `strategy_list` once: a strategy the job created after the first
-read is closed, not reported as "nothing to close". A request that named no job reads nothing.
+holds while any one is still in its checks or cannot be read. With no open request, a close that finds nothing live reads the job its START was answered with,
+by its id (the journal's `resolved` deploy id). With no journal entry at all, or no id kept, it reads the
+agent's last job, and only a job of this package in this world counts. A running job, or a read that
+fails, holds the teardown (`NOT torn down`, exit `2`; a killed read is the exit `9` stop), and the
+follow-up is to re-run the same close. A request that named no job (refused, never sent) reads nothing.
+Then close reads `strategy_list` once more before it calls the package torn down: a strategy a deploy
+created after the first read (a finished job, or a lost reply's job) goes through the same live or
+simulation check and is closed, not reported as "nothing to close".
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
   returns the earlier job, nothing new starts, and the new parameters are judged NOT applied (never exit
   `0`, even when that job goes live). On a runtime that records the job's own terms, that verdict comes

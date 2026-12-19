@@ -577,6 +577,10 @@ class MainUploadedNameEndsInATemplateId(unittest.TestCase):
                             else os.environ.pop(k, None))
         self.closed, self.rows, self.sims, self.fetched = [], [], [], []
         outer = self
+        # The box's job record: no deploy has run here (a close with no journal receipt reads it).
+        self.addCleanup(setattr, _cli, "gateway_call", _cli.gateway_call)
+        _cli.gateway_call = lambda method, params=None, **kw: _gw(
+            "refused", message="[NOT_FOUND] No deploy has been started on this agent.")
 
         class _FakeMCP:
             def mcp_call(self, name, timeout=None, **kw):
@@ -767,6 +771,7 @@ class MainPackagePollReportsClosed(unittest.TestCase):
                       _cli.list_runtimes_or_none, _cli.run_cli, close._pkg.load, _cli.gateway_call)
         self.closed = []
         self.rows = []
+        self.sim_rows = []
         self.unreadable = False
         # What `senpi.deploy.status` answers. Default: no deploy ever ran on this agent.
         self.job_status = _gw("refused", message="[NOT_FOUND] No deploy has been started on this agent.")
@@ -794,7 +799,7 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         def _fake_strategies_for(mcp, skill_name=None, strategy_id=None, wallet=None, timeout=15,
                                  statuses=None, why=None, simulation=False):
             if simulation:
-                return []                        # this package has no simulations
+                return list(outer.sim_rows)      # none unless a test opens one
             # The point of the test: HONOUR `statuses`, the way the real server-side filter does.
             if statuses is None and outer.unreadable:
                 return None                      # unreadable second read -> must fail closed
@@ -1131,6 +1136,76 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         _out, code = self._run("omega")
         self.assertEqual(code, 0)
         self.assertEqual(self.status_reads, 0)
+
+    def _no_journal(self):
+        self._seed_open_request()
+        _journal.path_for("omega").unlink()
+
+    def _live_appears_when(self, deploy_id, status="done"):
+        def answer():
+            self.rows = [self._ACTIVE_ROW]
+            return self._job(deploy_id, "omega", status)
+        return answer
+
+    def test_a_strategy_found_on_the_reread_passes_the_world_check(self):
+        # Inline r4989510149: an open simulation of the package refuses the plain close.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-done")
+        self.jobs = {"dpl-done": self._live_appears_when("dpl-done")}
+        self.sim_rows = [{"strategyId": "sim1", "strategyWalletAddress": "0xsim", "status": "ACTIVE"}]
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "omega"])
+        self.assertIn("both live strategies and simulations", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+
+    def test_an_explicit_live_close_takes_the_strategy_found_on_the_reread(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-done")
+        self.jobs = {"dpl-done": self._live_appears_when("dpl-done")}
+        self.sim_rows = [{"strategyId": "sim1", "strategyWalletAddress": "0xsim", "status": "ACTIVE"}]
+        self._run("omega", "--live")
+        self.assertEqual(self.closed, ["s1"])
+
+    def test_with_no_journal_a_running_deploy_of_the_package_still_holds_the_teardown(self):
+        # Inline r4989510153: no local receipt, the runtime still runs this package's deploy.
+        self._no_journal()
+        self.job_status = self._job("dpl-x", "omega", "running")
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("dpl-x", out)
+
+    def test_with_no_journal_an_unreadable_job_record_is_not_a_confirmed_no_job(self):
+        self._no_journal()
+        self.job_status = _gw("transport", message="gateway timeout after 30000ms")
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertNotIn("nothing to close", out)
+
+    def test_with_no_journal_another_packages_running_job_does_not_hold(self):
+        self._no_journal()
+        self.job_status = self._job("dpl-x", "other", "running")
+        _out, code = self._run("omega")
+        self.assertEqual(code, 0)
+
+    def test_a_lost_reply_whose_job_finished_after_the_inventory_read_has_its_strategy_closed(self):
+        # Review 6425793734: the START reply was lost (request open, no deploy id); its job finishes and
+        # creates the strategy between the inventory reads and the job check.
+        self._seed_open_request()
+        self.job_status = self._live_appears_when("dpl-lost")
+        out, _code = self._run("omega")
+        self.assertEqual(self.closed, ["s1"])
+        self.assertNotIn("nothing to close", out)
+
+    def test_a_held_close_points_at_repeating_the_same_check(self):
+        # Inline r4989510155: bare `deploy.py status` can show another package's job.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-mine")
+        self.job_status = self._job("dpl-other", "other", "done")
+        self.jobs = {"dpl-mine": self._job("dpl-mine", "omega", "running")}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("re-run: close.py omega", out)
+        self.assertNotIn("deploy.py status ", out)
 
     def test_a_running_deploy_of_another_package_does_not_hold_this_close(self):
         _root, rid = self._seed_open_request()

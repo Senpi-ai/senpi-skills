@@ -86,6 +86,15 @@ def _read_or_refuse(rows, why, what, simulation=False):
         f"open first (read-only):  python3 status.py")
 
 
+def _live_only_if_no_simulation(mcp, pkg, targets, instance, a):
+    """The world check for a plain package close (no `--live`/`--simulation`): refuses when the package
+    also has a simulation, or its simulations cannot be read; True when the close is known to be live."""
+    if a.simulation or a.live:
+        return False
+    return _refuse_if_simulations_exist(pkg.id, targets, instance, lambda w: _cli.strategies_for_or_none(
+        mcp, skill_name=pkg.id, statuses=LIVE_STATUSES, why=w, simulation=True))
+
+
 def _refuse_if_simulations_exist(name, targets, instance, read_sims):
     """A plain package close must not take the live strategy when the same package also has a
     simulation: an agent that meant the simulation and dropped `--simulation` would close real money.
@@ -567,6 +576,16 @@ def _close_open_request(pkg, a, checked=False):
     return None
 
 
+def _hold_next(entry, pkg_id, sfx):
+    """The follow-up for a held teardown: a hold on one deploy job repeats this same scoped check (bare
+    `deploy.py status` may show another package's job); an open START request is followed by status."""
+    if entry.get("jobOnly"):
+        return (f"  Next: wait a minute, then re-run: close.py {pkg_id}{sfx} (it reads the same deploy job "
+                f"again). Do not run `deploy.py create` meanwhile.")
+    return (f"  Next: python3 deploy.py status   — wait until it shows no job running (or that job finished), "
+            f"then re-run: close.py {pkg_id}{sfx}. Do not run `deploy.py create` meanwhile.")
+
+
 def _hold_words(entry, why):
     """`(what holds the teardown, the request clause)` for a `_unanswered_start_may_be_running` result."""
     if entry.get("jobOnly"):
@@ -598,19 +617,21 @@ def _unanswered_start_may_be_running(pkg, simulation=False, checkpoint=True):
         why = deploy._why_a_job_may_be_running(entry, checkpoint=checkpoint)
         return (entry, why) if why else None
     acked = _acknowledged_job(pkg, simulation)
-    if acked is None:
+    # No entry here at all (a START sent without a local receipt) is missing evidence, not "no job".
+    no_receipt = entry.get("packageId") != str(pkg.id)
+    if acked is None and not no_receipt:
         return None
-    deploy_id = acked if acked.startswith("dpl-") else None
+    deploy_id = acked if acked is not None and acked.startswith("dpl-") else None
+    which = f"deploy job {deploy_id}" if deploy_id else "the agent's last deploy job"
     job = {"requestId": entry.get("requestId") or "(none)", "sentAt": entry.get("sentAt"), "jobOnly": True}
     payload, words, no_job = deploy.read_status(deploy_id)
     if payload is None:
         if no_job:
             return None
         if _cli.sigkilled(words):
-            return (job, _cli.Cause(f"the read of deploy job {deploy_id or '(the last one)'} for {pkg.id} was "
-                                    f"{_cli.killed_note(words.rc)}", words.rc))
-        return (job, f"the record of deploy job {deploy_id or '(the last one)'} for {pkg.id} could not be read "
-                     f"({words}), so whether it is still running is unknown")
+            return (job, _cli.Cause(f"the read of {which} (for {pkg.id}) was {_cli.killed_note(words.rc)}", words.rc))
+        return (job, f"the record of {which} (for {pkg.id}) could not be read ({words}), so whether a deploy of "
+                     f"{pkg.id} is still running is unknown")
     snap = deploy._job_snapshot(payload)
     meta = (snap or {}).get("meta") or {}
     if ((snap or {}).get("state") or {}).get("status") != "running" or meta.get("packageId") != str(pkg.id) \
@@ -774,9 +795,7 @@ def main(argv):
                                  f"runtime ({rid}). Omit --instance to close all of {pkg.id}{sfx}.")
         else:
             targets = [(f"{pkg.id}[{i + 1}]", s) for i, s in enumerate(opens)]
-        if targets and not a.simulation and not a.live and _refuse_if_simulations_exist(
-                pkg.id, targets, a.instance, lambda w: _cli.strategies_for_or_none(
-                    mcp, skill_name=pkg.id, statuses=LIVE_STATUSES, why=w, simulation=True)):
+        if targets and _live_only_if_no_simulation(mcp, pkg, targets, a.instance, a):
             # The gate proved the world, so the poll names it: a simulation outage then cannot
             # refuse the poll of a close that is flattening live positions.
             poll_sfx = " --live"
@@ -822,19 +841,19 @@ def main(argv):
                 print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but "
                       f"{held}. A deploy MAY BE RUNNING and may still "
                       f"create and fund a wallet; close.py cannot stop a deploy job. Nothing was "
-                      f"closed{request}.\n"
-                      f"  Next: python3 deploy.py status   — wait until it shows no job running (or "
-                      f"that job finished), then re-run: close.py {pkg.id}{sfx}. Do not run "
-                      f"`deploy.py create` meanwhile.")
+                      f"closed{request}.\n" + _hold_next(entry, pkg.id, sfx))
                 sys.exit(2)
-            if not a.instance and _acknowledged_job(pkg, a.simulation):
-                # A deploy acknowledged for this package may have finished, and created its strategy,
-                # after the reads above: read again before calling the package torn down.
+            if not a.instance:
+                # Whatever the job check found (a finished job, a lost reply's job, none), a deploy of this
+                # package may have created its strategy after the reads above: read again before calling
+                # the package torn down, and pass what appears through the same world check.
                 again = _read_or_refuse(_cli.strategies_for_or_none(mcp, skill_name=pkg.id, statuses=LIVE_STATUSES,
                                                                     why=why, simulation=a.simulation),
                                         why, pkg.id, a.simulation)
                 targets = [(f"{pkg.id}[{i + 1}]", s) for i, s in enumerate(x for x in again if _cli.strategy_open(x))]
                 if targets:
+                    if _live_only_if_no_simulation(mcp, pkg, targets, None, a):
+                        poll_sfx = " --live"
                     log(f"{hdr}: a deploy of this package created {len(targets)} strategy(ies) after the first read; "
                         f"closing them.")
                     refound = True
@@ -869,9 +888,7 @@ def main(argv):
                 request = _hold_words(entry, why_open)[1]
                 print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but {why_open}. "
                       f"A deploy MAY BE RUNNING and may still create and fund a wallet. Nothing was closed"
-                      f"{request}.\n"
-                      f"  Next: python3 deploy.py status   — wait until it shows no job running (or that job "
-                      f"finished), then re-run: close.py {pkg.id}{sfx}. Do not run `deploy.py create` meanwhile.")
+                      f"{request}.\n" + _hold_next(entry, pkg.id, sfx))
                 sys.exit(2)
             if ever:
                 # Rows exist but none is LIVE, so every one is terminal. Name the statuses rather
@@ -975,10 +992,7 @@ def main(argv):
             held, request = _hold_words(entry, why_open)
             print(f"\nNOT torn down yet: {held}. A deploy MAY BE "
                   f"RUNNING and may still create and fund a wallet; close.py cannot stop a deploy job"
-                  f"{'; the request stays open' if request else ''}.\n"
-                  f"  Next: python3 deploy.py status   — wait until it shows no job running (or that "
-                  f"job finished), then re-run: close.py {pkg.id}{sfx}. Do not run `deploy.py create` "
-                  f"meanwhile.")
+                  f"{'; the request stays open' if request else ''}.\n" + _hold_next(entry, pkg.id, sfx))
 
     # state is ephemeral: once a package is torn down, clear its deploy state so the next deploy is clean
     if pkg and not a.dry_run:
