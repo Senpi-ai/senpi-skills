@@ -1625,6 +1625,8 @@ def _poll_steer(pkg_id, rid, deploy_id=None, since=None, oom=False, attempt=None
     the user hears the outcome is unknown now instead of a loop of killed polls."""
     me = Path(__file__).name
     by_id = bool(rid) and not deploy_id and _START_OUTCOME_BY_ID
+    # A job already named (recovered or started): read it by this START's own request and attempt.
+    exact = bool(rid) and bool(attempt) and bool(deploy_id) and _START_OUTCOME_BY_ID
     if deploy_id:
         want = (f"until job {deploy_id}" + (f" (request id {rid})" if rid else "")
                 + " shows a final outcome, and report THAT outcome.")
@@ -1636,7 +1638,7 @@ def _poll_steer(pkg_id, rid, deploy_id=None, since=None, oom=False, attempt=None
                   f"a job for {pkg_id}" + (f" started after {since}" if since else ""))
         want = (f"until it shows {target} with a final outcome, and report THAT outcome. If no such "
                 f"job ever shows, report that the deploy's outcome is unknown.")
-    cmd = (f"status --request-id {rid}" + (f" --attempt {attempt}" if attempt else "") if by_id else "status")
+    cmd = (f"status --request-id {rid}" + (f" --attempt {attempt}" if attempt else "") if by_id or exact else "status")
     lines = [f"  Next: python3 {me} {cmd}   — read it {want}",
              "  Do not re-run create: a second start can fund a second wallet."]
     if oom:
@@ -1885,6 +1887,7 @@ def start_deploy(pkg, a, log):
         pass
     t0 = time.time()
     attempt_id = _mint_attempt_id(t0) if rid else None
+    _set(a, "attempt_id", attempt_id if rid_by and _START_OUTCOME_BY_ID else None)
     if attempt_id and rid_by and _START_OUTCOME_BY_ID:
         params["attemptId"] = attempt_id
     log("  starting the deploy job…" + _rid_tag(rid))
@@ -1915,7 +1918,15 @@ def start_deploy(pkg, a, log):
                 sent = (entry or {}).get("sentAt", "?") if reused else "?"
                 print(f"note: request id {rid} already started job {deploy_id} (state {state}); "
                       f"nothing new was started or funded. Following that job.", file=sys.stderr)
-                if changed:
+                if changed and _START_OUTCOME_BY_ID:
+                    # This runtime records the job's own terms: judged against them when the job is read.
+                    print("  Whether this command's parameters were applied is checked against that job's own "
+                          "terms when it is read.", file=sys.stderr)
+                    _set(a, "repeated_changed", {"deployId": deploy_id, "sentAt": sent, "direct": True,
+                                                 "terms": _attempt_terms(params),
+                                                 "oldBudget": ((entry or {}).get("paramsKey") or {}).get("budget"),
+                                                 "newBudget": params.get("budget")})
+                elif changed:
                     old = (entry or {}).get("paramsKey") or {}
                     print(f"  That job belongs to the earlier START sent at {sent} (budget "
                           f"{_usd(old.get('budget'))}, package {old.get('packageDir', '?')}). This "
@@ -2005,7 +2016,8 @@ def start_deploy(pkg, a, log):
         start = adopted["replayed"]
         print("note: the START reply was lost, but the runtime kept its answer: " + _replay_gone(start, rid_by, pkg.id),
               file=sys.stderr)
-        _journal_resolve(pkg, open_rid, start.get("deployId") or "replayed", simulation)
+        # A replay record answers one attempt; a later START with this id may still be pending, so the
+        # request stays open and a whole-package close keeps its own checks.
         raise SystemExit(EXIT_INTERNAL)
     if adopted and "refused" in adopted:
         # The id stays open: a START sent again reuses it, and the runtime runs every gate again.
@@ -2082,8 +2094,9 @@ def _replay_gone(start, rid, package=None):
     to `package` (unverified: the record names none) and to the record's world."""
     status_py = Path(__file__).with_name("status.py").name
     world = "simulation" if start.get("simulation") is True else "live"
-    target = " ".join(x for x in (str(package) if package else "", "--simulation" if world == "simulation" else "") if x)
-    scope = (f" The package {package} is not verified: the replay record names no package." if package else "")
+    pkg_id = Path(str(package).rstrip("/")).name if package else ""     # status.py filters by package id
+    target = " ".join(x for x in (shlex.quote(pkg_id) if pkg_id else "", "--simulation" if world == "simulation" else "") if x)
+    scope = (f" The package {pkg_id} is not verified: the replay record names no package." if pkg_id else "")
     return (f"attempt {start.get('attemptId', '?')} was answered with job {start.get('deployId', '?')} (request id "
             f"{rid}, at {start.get('at', '?')}): that START started nothing new, and the job's own record is gone, "
             f"so its final report is no longer kept here.{scope}\n"
@@ -2490,16 +2503,16 @@ def _poll_deploy(pkg, a, log, why=None):
     return deploy_id, wait_for_terminal(deploy_id, poll_budget, log, why), poll_budget
 
 
-def _unreadable_job(pkg, deploy_id, rid=None, why=None, as_json=False):
+def _unreadable_job(pkg, deploy_id, rid=None, why=None, as_json=False, attempt=None):
     """The job was started but its status could not be read to an outcome. A SIGKILLed poll is the
     out-of-memory stop (never "poll now"); anything else is the ordinary poll steer."""
     if _cli.sigkilled(why or []):
         return _cli.emit_oom(f"A read of the deploy job's status was {_cli.killed_note(-9)}, and the job "
                              f"{deploy_id}{_rid_tag(rid)} may still be running.\n"
-                             + _poll_steer(pkg.id, rid, deploy_id, oom=True),
+                             + _poll_steer(pkg.id, rid, deploy_id, oom=True, attempt=attempt),
                              as_json, {"deployId": deploy_id, "requestId": rid})
     print(f"Could not read the deploy job's status, and the job {deploy_id}{_rid_tag(rid)} may still "
-          f"be running.\n" + _poll_steer(pkg.id, rid, deploy_id), file=sys.stderr)
+          f"be running.\n" + _poll_steer(pkg.id, rid, deploy_id, attempt=attempt), file=sys.stderr)
     return EXIT_INTERNAL
 
 
@@ -2528,7 +2541,7 @@ def run_deploy(pkg, a, log):
     deploy_id, snap, poll_budget = _poll_deploy(pkg, a, log, why)
     if snap is None or _cli.sigkilled(why):
         return _unreadable_job(pkg, deploy_id, getattr(a, "request_id", None), why,
-                               getattr(a, "json", False))
+                               as_json=getattr(a, "json", False), attempt=getattr(a, "attempt_id", None))
     dirs = stale_proof_dirs(snap, pkg)
     if dirs:
         # stderr, always: in `--json` mode stdout is the snapshot document and nothing else.
@@ -2545,7 +2558,7 @@ def run_deploy(pkg, a, log):
             deploy_id, fresh, poll_budget = _poll_deploy(pkg, a, log, why)
             if fresh is None or _cli.sigkilled(why):
                 return _unreadable_job(pkg, deploy_id, getattr(a, "request_id", None), why,
-                               getattr(a, "json", False))
+                               as_json=getattr(a, "json", False), attempt=getattr(a, "attempt_id", None))
             snap = fresh
         elif killed_rc is not None:
             # The same exit and stop as the same kill in `_fork_for_deploy`. Never the refusal's
@@ -2577,10 +2590,21 @@ def run_deploy(pkg, a, log):
         # steer is not dropped, it moves to stderr (where the human still reads it).
         rid = getattr(a, "request_id", None)
         print(f"\nStill running when this command stopped polling — job {deploy_id}{_rid_tag(rid)} "
-              f"continues in the background.\n" + _poll_steer(pkg.id, rid, deploy_id),
+              f"continues in the background.\n" + _poll_steer(pkg.id, rid, deploy_id, attempt=getattr(a, "attempt_id", None)),
               file=sys.stderr if a.json else sys.stdout)
     code = exit_code_for(snap)
     changed = getattr(a, "repeated_changed", None)
+    meta = snap.get("meta") or {}
+    if changed and changed.get("direct"):
+        # A direct `repeated` reply, judged on the job's own recorded terms (the journal's first START may
+        # have been refused and a later START made the job), as recovery does.
+        verdict = _job_terms(meta, changed["terms"])
+        if verdict in ("same", "unrecorded") and (meta.get("attemptId") or meta.get("requestedPackageDir")):
+            changed = None
+        elif meta.get("attemptId") or meta.get("requestedPackageDir"):
+            job_budget = meta.get("budget")
+            changed = {**changed, "sentAt": meta.get("startedAt", changed["sentAt"]),
+                       "oldBudget": job_budget if isinstance(job_budget, (int, float)) and not isinstance(job_budget, bool) else None}
     if changed and code == 0:
         # Live, but at the EARLIER START's parameters. 0 would let the caller report the new budget.
         print(f"\nExit 1: this command's parameters were NOT applied (budget "

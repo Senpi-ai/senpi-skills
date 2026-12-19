@@ -58,8 +58,8 @@ the runtime answers for that START even when another START's job holds the id: t
 `6` still running its checks, else `2` refused with the runtime's words; a START answered `repeated`
 reads back the job it was answered with, marked `replay`; if that job's record is gone, the job id is
 named, its report is said to be no longer kept, a named package is said to be unverified, the follow-up
-is that world's current inventory (`status.py [<id>] [--simulation]`), and it exits `1`; recovery says the
-same). Recovery's reads name the attempt the same
+is that world's current inventory (`status.py [<id>] [--simulation]`, the package id only), and it exits
+`1`; recovery says the same and leaves the request open). Recovery's reads name the attempt the same
 way. `--attempt` needs `--request-id`; alone it is refused before any read. Another START's refusal, pending checks or job is printed as
 history and the outcome stays unknown, `1`. Without `--attempt`, a refusal, one under a named package (a
 record names none), no record or an unreadable one, the outcome stays unknown, `1`. Else `deploy.py
@@ -83,8 +83,10 @@ another reason (no such method) is marked `unsent` and does not count (a mark th
 said: that close may wait up to 100 s); the earlier unanswered START still counts. Every
 read-update-write of an entry (mint, attempt, resolve) holds an exclusive lock on `<id>.json.lock`.
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
-  returns the earlier job, says the new parameters were NOT applied, nothing new starts, and it never
-  exits `0`, even when that job goes live. Capability
+  returns the earlier job, nothing new starts, and the new parameters are judged NOT applied (never exit
+  `0`, even when that job goes live). On a runtime that records the job's own terms, that verdict comes
+  from the job when it is read: a job a later START made at this command's terms exits as usual, one at
+  other terms names its own budget. Capability
   read failed: refused `[E_OPEN_DEPLOY_REQUEST]` (read `deploy.py status`; if it shows the job, report it;
   if not, re-run nothing and ask the user). Runtime without ids: the command reads the job record itself.
   No job running and the START over 100 s old closes the entry and the new parameters go out; otherwise

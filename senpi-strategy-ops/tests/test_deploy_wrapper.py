@@ -1082,6 +1082,45 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertIn("was answered with job dpl-0000beef", err)
         self.assertIn("final report is no longer kept", err)
         self.assertNotIn("the reads of the job record found no job", err)
+        # Inline r4987890763: a replay record is keyed by attempt; the request may still have a START pending.
+        self.assertIsNone(self._journal()["resolved"])
+
+    def test_the_steer_after_an_unreadable_poll_of_a_recovered_job_keeps_request_and_attempt(self):
+        # Inline r4987890767
+        self._by_id()
+        att = "att-20261219T000000Z-0000aaaa"
+        steer = deploy._poll_steer("spider", "dpl-req-20261028T000000Z-deadbeef", "dpl-0000beef", attempt=att)
+        self.assertIn(f"status --request-id dpl-req-20261028T000000Z-deadbeef --attempt {att}", steer)
+        self.assertIn("until job dpl-0000beef", steer)
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out):
+            deploy._unreadable_job(self.pkg, "dpl-0000beef", "dpl-req-20261028T000000Z-deadbeef", attempt=att)
+        self.assertIn(f"--attempt {att}", out.getvalue())
+
+    def _direct_replay(self, job_budget):
+        # Review 6423611671's question: first START $100 refused; a later START made the job at
+        # `job_budget`; this $30 retry gets the direct `repeated` reply.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, params={"packageDir": str(self.pkg.dir), "budget": 100.0})
+        health = _ok({"statuses": [], "deploy": {"capabilities": {"deployStartRequestId": True, "deployStartOutcomeById": True}}})
+        job = _status({"meta": {"deployId": "dpl-0000beef", "packageId": "spider", "requestId": rid, "budget": job_budget,
+                                "packageDir": str(self.pkg.dir), "startedAt": _iso(-60),
+                                "attemptId": "att-20261219T000000Z-0000bbbb"},
+                       "state": {"status": "done", "overall": "live"}})
+        self.addCleanup(setattr, deploy, "_START_OUTCOME_BY_ID", False)
+        return self._main_create(FakeCli([health, _ok({"deployId": "dpl-0000beef", "state": "running", "phase": "create",
+                                                       "monitor": "…", "requestId": rid, "repeated": True})] + [job] * 6))
+
+    def test_a_direct_replay_of_a_job_at_this_commands_terms_is_not_called_not_applied(self):
+        code, _out, err = self._direct_replay(30.0)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("NOT applied", err)
+
+    def test_a_direct_replay_of_a_job_at_other_terms_names_the_jobs_own_budget(self):
+        code, _out, err = self._direct_replay(50.0)
+        self.assertEqual(code, 1, err)
+        self.assertIn("$50.00", err)
+        self.assertNotIn("budget $100.00, and that is what deployed", err)
 
     def test_a_simulation_job_at_the_default_budget_is_a_budgetless_retrys(self):
         params = {"packageDir": str(self.pkg.dir), "budget": None}
@@ -2375,6 +2414,16 @@ class StatusByRequestId(unittest.TestCase):
             self.assertIn("The package spider is not verified", err)
             self.assertIn(f"status.py spider{flag}   ", err)
             self.assertIn("Current inventory in the", err)
+
+    def test_a_pruned_replay_follow_up_passes_a_package_dir_as_one_quoted_id(self):
+        # Inline r4987890764: status.py filters by package id.
+        code, _out, err, _fake = self._run([self._start(outcome="repeated", deployId="dpl-a1b2c3d4", attemptId=self.A,
+                                                        simulation=True, startedAt="2026-12-18T04:02:57.100Z",
+                                                        at="2026-12-18T04:02:58.000Z")],
+                                           "/data/workspace/strategies/my pkg", "--attempt", self.A)
+        self.assertEqual(code, 1)
+        self.assertIn("status.py 'my pkg' --simulation   ", err)
+        self.assertNotIn("/data/workspace/strategies", err.split("Current inventory")[-1])
 
     def test_an_attempt_without_a_request_id_is_refused_before_any_read(self):
         # Review r4987538924: it would read the agent's last job and could resolve an unrelated entry.
