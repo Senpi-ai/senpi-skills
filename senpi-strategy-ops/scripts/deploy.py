@@ -124,6 +124,9 @@ DEPLOY_START_RPC_MS, DEPLOY_START_WALL_S = 90000, 100
 # user never sees, and a retry is a second quote.
 QUOTE_RPC_MS, QUOTE_WALL_S = 120000, 130
 STATUS_RPC_MS, STATUS_WALL_S = 30000, 40
+# One deadline for every read `_why_a_job_may_be_running` makes (each attempt by id, then the last job):
+# a close runs it after its instance actions, under the caller's exec deadline.
+JOB_SCAN_WALL_S = 40
 STATUS_TIMEOUT = 30     # MCP `strategy_list` budget in verify
 # After a START whose reply was lost: how long to keep reading the job record for our job.
 RECOVER_READS, RECOVER_EVERY = 3, 3
@@ -1518,9 +1521,11 @@ def resolve_seen_request(snap, attempt=None):
                         [(entry.get("paramsKey") or {}).get("packageDir") or ""]
             if any(d and _same_dir(d, named) for d in asked):
                 key = held
-        # An untagged job (a runtime before attempts) owns no attempt: it settles only an entry with none.
-        _journal.resolve(key, meta["requestId"], meta.get("deployId") or "seen-by-status",
-                         attempt or meta.get("attemptId") or "")
+        # An untagged job (a runtime that does not read STARTs by attempt) can be any START sent untagged:
+        # it settles the entry unless a START was sent tagged, whose own job would carry its attempt.
+        fence = attempt or meta.get("attemptId") or ""
+        _journal.resolve(key, meta["requestId"], meta.get("deployId") or "seen-by-status", fence,
+                         job_untagged=not fence)
 
 
 def _why_a_job_may_be_running(entry):
@@ -1540,12 +1545,19 @@ def _why_a_job_may_be_running(entry):
     rid = entry.get("requestId")
     by_id = [x for x in reversed(entry.get("attempts") or [])
              if isinstance(x, dict) and not x.get("unsent") and x.get("byId") and x.get("attemptId")]
+    end = time.monotonic() + JOB_SCAN_WALL_S
+    out_of_time = (f"not every START with request id {rid} could be read within {JOB_SCAN_WALL_S}s, so one "
+                   f"may still be running its checks")
     # A START still in its gates has no job yet; the runtime it was sent to reads STARTs by id. Every
     # sent attempt is read by its own id, newest first: a request-only read is job-first (an older job
     # would hide a newer START in its checks), and a refused newest attempt says nothing of an older
-    # one still checking. Any pending one, or any read that fails, keeps the request open.
+    # one still checking. Any pending one, any read that fails, or a scan that runs out of its one
+    # deadline keeps the request open.
     for att in by_id if rid else []:
-        r = _gw("senpi.deploy.status", {"requestId": rid, "attemptId": att["attemptId"]}, STATUS_RPC_MS, STATUS_WALL_S)
+        left = end - time.monotonic()
+        if left < 1:
+            return out_of_time
+        r = _gw("senpi.deploy.status", {"requestId": rid, "attemptId": att["attemptId"]}, *_status_wall(left))
         if _cli.is_sigkill(r["rc"]):
             return _cli.Cause(f"the read of the job record was {_cli.killed_note(r['rc'])}", r["rc"])
         start = r["payload"].get("start") if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
@@ -1555,7 +1567,10 @@ def _why_a_job_may_be_running(entry):
         if r["kind"] != "ok" and not (r["kind"] == "refused" and _NO_DEPLOY_JOB.match(r["message"] or "")):
             # The last job could be another deployment while this START still checks: stay open.
             return _cli.Cause(f"the record of request id {rid} could not be read ({r['kind']})", r.get("rc"))
-    payload, message, no_job = read_status(None)
+    left = end - time.monotonic()
+    if left < 1:
+        return out_of_time
+    payload, message, no_job = read_status(None, left)
     if payload is None and not no_job and _cli.sigkilled(message):
         return _cli.Cause(f"the read of the job record was {_cli.killed_note(message.rc)}", message.rc)
     if no_job:
@@ -1935,10 +1950,14 @@ def start_deploy(pkg, a, log):
         params["attemptId"] = attempt_id
     log("  starting the deploy job…" + _rid_tag(rid))
     if rid and will_send and not reserved:
-        # Reserved with the id, before the wait (an outer exec deadline can kill this command later).
-        print(f"note: the request journal did not record this START (request id {rid}, attempt "
-              f"{attempt_id}); the follow-up below reads it from the runtime by its attempt id.",
-              file=sys.stderr)
+        # An unjournaled START is one a close cannot see: it could create a job after a close settled the
+        # request. So a START goes out only once its attempt is journaled.
+        if not reused:
+            _journal_resolve(pkg, rid, "not-sent", simulation, attempt_id)
+        print(f"NOTHING WAS DISPATCHED: the request journal ({_journal.path_for(_journal.key(pkg.id, simulation))}) "
+              f"could not record this START (request id {rid}), so it was not sent. No job started, no wallet "
+              f"created, no funds moved. Re-run this command once the journal can be written.", file=sys.stderr)
+        raise SystemExit(EXIT_INTERNAL)
     if rid_by and will_send:
         follow = (f"status --request-id {rid_by} --attempt {attempt_id}" if _START_OUTCOME_BY_ID else "status")
         print(f"  (if this command is cut off before it answers, read this START's outcome with: python3 "
@@ -2106,14 +2125,20 @@ def start_deploy(pkg, a, log):
     raise SystemExit(EXIT_INTERNAL)
 
 
-def read_status(deploy_id):
+def _status_wall(wall_s):
+    """`(rpc_ms, wall_s)` for one status read given `wall_s` at most, the RPC kept under the wall."""
+    wall = min(float(STATUS_WALL_S), float(wall_s))
+    return min(STATUS_RPC_MS, max(500, int((wall - 1) * 1000))), wall
+
+
+def read_status(deploy_id, wall_s=STATUS_WALL_S):
     """`senpi.deploy.status` → `(snapshot | None, the call's own words when there is no snapshot,
     no_job)`. `no_job` is True only when the gateway itself answered `[NOT_FOUND]` (no deploy has
     ever run on this agent). Every other non-snapshot answer — including `unknown_method`, a runtime
     without the deploy verb — is a read that did not answer the question, and `no_job` is False.
     The words are a `_cli.Cause`: its `rc` says whether the read was killed."""
     r = _gw("senpi.deploy.status", {"deployId": deploy_id} if deploy_id else {},
-            STATUS_RPC_MS, STATUS_WALL_S)
+            *_status_wall(wall_s))
     if r["kind"] == "ok" and isinstance(r["payload"], dict):
         return r["payload"], "", False
     msg = r["message"] or ""

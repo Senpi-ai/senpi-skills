@@ -827,17 +827,21 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertEqual(out, ("exit", 1))
         self.assertEqual(len(fake.gateway("senpi.deploy.status")), deploy.RECOVER_READS)
 
-    def test_a_journal_that_cannot_record_the_attempt_is_said_and_the_follow_up_still_works(self):
-        # Inline r4987347176: the follow-up reads by attempt id, which the runtime holds; no journal needed.
+    def test_a_start_whose_attempt_cannot_be_journaled_is_not_sent(self):
+        # Review 6424627441 (prior r4988504952): an unjournaled START could outlive a close that settled
+        # the request, so it never goes out.
         self._by_id()
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
         self.addCleanup(setattr, deploy._journal, "record_attempt", deploy._journal.record_attempt)
         deploy._journal.record_attempt = lambda *a, **k: False
-        out, err = self._start(AttemptCli([TIMEOUT] + [_transport("closed")] * 3))
+        fake = AttemptCli([TIMEOUT])
+        out, err = self._start(fake)
         self.assertEqual(out, ("exit", 1))
-        self.assertIn("the request journal did not record this START", err)
-        self.assertRegex(err, rf"status --request-id {rid} --attempt att-\S+")
+        self.assertEqual(fake.gateway("senpi.deploy.start"), [])
+        self.assertIn("NOTHING WAS DISPATCHED", err)
+        self.assertIn("could not record this START", err)
+        self.assertNotIn("if this command is cut off", err)
 
     def test_a_retry_whose_repeated_reply_was_lost_follows_the_job_it_was_answered_with(self):
         # Review r4987538921, paired with runtime#1240's replay record: A made J and lost its reply; this
@@ -1007,6 +1011,74 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self._status_cmd({"meta": {"deployId": "dpl-old", "packageId": "spider", "requestId": rid},
                           "state": {"status": "done", "overall": "live"}})
         self.assertIsNone(self._journal()["resolved"])
+
+    def test_plain_status_of_an_untagged_job_settles_a_request_whose_attempts_were_sent_untagged(self):
+        # Inline r4988612618: a runtime with request ids but no attempt outcomes; the attempt is journaled
+        # locally, never put on the wire, so the job it made carries no attempt id.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        deploy._journal.record_attempt("spider", rid, {"attemptId": "att-20261219T000000Z-0000aaaa", "sentAt": _iso(0)})
+        self._status_cmd({"meta": {"deployId": "dpl-old", "packageId": "spider", "requestId": rid},
+                          "state": {"status": "done", "overall": "live"}})
+        self.assertEqual(self._journal()["resolved"], "dpl-old")
+
+    def test_a_close_whose_settlement_fails_reports_the_request_it_settled_even_when_a_reread_finds_none(self):
+        # Inline r4988612629: the entry is gone by the time the result is rendered.
+        import close
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, age_s=600)
+        path = deploy._journal.path_for("spider")
+
+        def write_fails_and_the_entry_goes(*a, **k):
+            path.unlink()
+            return False
+
+        self.addCleanup(setattr, deploy._journal, "write", deploy._journal.write)
+        deploy._journal.write = write_fails_and_the_entry_goes
+        a = types.SimpleNamespace(dry_run=False, instance=None, simulation=False, _journal_fence="")
+        pending = close._close_open_request(self.pkg, a, checked=True)
+        self.assertEqual(pending[0]["requestId"], rid)
+        self.assertIn(rid, pending[1])
+
+    def test_a_journal_upgrade_keeps_the_dirs_of_its_retained_attempts(self):
+        # Inline r4988612635: B asked under the id before packageDirs existed; C's retries push it out of
+        # the 20-attempt window, and a replay of B's job must still find this entry.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        entry = self._journal()
+        entry["attempts"] = [{"attemptId": "att-b", "sentAt": "x", "packageDir": "/pkgs/B"}] + \
+                            [{"attemptId": f"att-c{i}", "sentAt": "x", "packageDir": "/pkgs/C"}
+                             for i in range(deploy._journal.ATTEMPTS_KEEP - 1)]
+        deploy._journal.write("spider", entry)
+        deploy._journal.record_attempt("spider", rid, {"attemptId": "att-c-new", "sentAt": "x", "packageDir": "/pkgs/C"})
+        after = self._journal()
+        self.assertNotIn("att-b", [x["attemptId"] for x in after["attempts"]])
+        self.assertEqual(after["packageDirs"], [str(self.pkg.dir), "/pkgs/B", "/pkgs/C"])
+
+    def test_the_close_scan_of_every_attempt_shares_one_deadline(self):
+        # Inline r4988612612: 20 retained attempts, each read answering slowly.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        atts = [f"att-20261201T0000{i:02d}Z-0000aaaa" for i in range(deploy._journal.ATTEMPTS_KEEP)]
+        entry = {"packageId": "spider", "requestId": rid, "sentAt": "2026-12-01T00:00:00Z", "resolved": None,
+                 "attempts": [{"attemptId": x, "sentAt": "2026-12-01T00:00:00.000Z", "byId": True} for x in atts]}
+        clock = Clock(self)
+
+        class SlowCli(FakeCli):
+            def __call__(self, args, timeout=60):
+                r = super().__call__(args, timeout)
+                clock.advance(min(timeout, 15))
+                return r
+
+        fake = SlowCli([_ok({"requestId": rid, "start": {"requestId": rid, "outcome": "refused", "attemptId": x,
+                                                         "code": "E_X", "message": "[E_X] no"}})
+                        for x in reversed(atts)])
+        _cli._spawn = fake
+        t0 = clock.now
+        why = deploy._why_a_job_may_be_running(entry)
+        self.assertLessEqual(clock.now - t0, deploy.JOB_SCAN_WALL_S)
+        self.assertLess(len(fake.calls), len(atts))
+        self.assertIn(f"{deploy.JOB_SCAN_WALL_S}s", str(why))
+        self.assertIn(f"request id {rid}", str(why))
 
     def test_an_older_starts_reply_never_resolves_a_request_a_newer_start_reserved(self):
         # Review 6424279868: this START's settlement is fenced by its own attempt.

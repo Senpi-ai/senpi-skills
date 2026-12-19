@@ -49,8 +49,11 @@ this): the runtime keeps it on that START's refusal, lists it on a pending recor
 the job it made (`meta.attemptId`). A record or job counts only when it carries THIS START's attempt id;
 another START's is history and the outcome stays unknown. Before START is sent, the attempt goes into
 the request journal (`attempts`: attempt id, send instant, budget, package dir, source simulation) and
-its exact follow-up is printed to stderr, so a command an outer exec deadline kills still leaves it; a
-journal that cannot record it is said, and the follow-up does not need it.
+its exact follow-up is printed to stderr, so a command an outer exec deadline kills still leaves it. If
+the journal cannot record the attempt, START is not sent (`NOTHING WAS DISPATCHED`, exit `1`): a close
+could not see it. A close reads every sent attempt under one 40 s deadline; past it the request stays
+open (`pending`). A job with no attempt id (a runtime without `deployStartOutcomeById`) settles the
+request unless a START was sent tagged with its attempt.
 If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the follow-up
 line until it shows that START's outcome: `deploy.py status --request-id <id> --attempt <A>` on a
 runtime with `deployStartOutcomeById` (read-only; it reads `senpi.deploy.status {requestId, attemptId}`, so

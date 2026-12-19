@@ -556,8 +556,7 @@ def _close_open_request(pkg, a, checked=False):
         pending = _unanswered_start_may_be_running(pkg, a.simulation)
         if pending:
             return pending
-    outcome = _journal.resolve_detail(key, None, "closed-by-close.py", fence)
-    entry = _journal.read(key) or {}
+    outcome, entry = _journal.settle(key, None, "closed-by-close.py", fence)
     if outcome == "fenced":
         return (entry, f"a START with request id {entry.get('requestId', '?')} reserved its attempt after this close "
                        f"checked (attempt {_journal.newest_attempt(entry) or 'unknown'}), so it may be in its checks")
