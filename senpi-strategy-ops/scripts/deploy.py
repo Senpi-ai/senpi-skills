@@ -131,6 +131,9 @@ RECOVER_READS, RECOVER_EVERY = 3, 3
 RECOVER_PENDING_WAITS = 40
 # A job counts as ours only if it started no earlier than this before our START was sent.
 RECOVER_SKEW_S = 5
+# A START record under a reused id is this START's only if that START began no earlier than this
+# before ours was sent. The gateway runs on this box, so its clock is ours; 1 s covers ms rounding.
+START_ATTEMPT_SKEW_S = 1
 # The JOB's wallet-ACTIVE budget, forwarded verbatim to the verb — so this default MIRRORS the verb's
 # own (`--max-wait <seconds>`, default 150). It is not just a wait: the verb sizes its wall-clock
 # watchdog from it (`(maxWait + tickWait) * instances + slack`), so raising it here would silently
@@ -1589,33 +1592,85 @@ def _poll_steer(pkg_id, rid, deploy_id=None, since=None, oom=False):
     `oom`: a call here was SIGKILLed, so the poll waits until the box can answer reads again, and
     the user hears the outcome is unknown now instead of a loop of killed polls."""
     me = Path(__file__).name
+    by_id = bool(rid) and not deploy_id and _START_OUTCOME_BY_ID
     if deploy_id:
         want = (f"until job {deploy_id}" + (f" (request id {rid})" if rid else "")
                 + " shows a final outcome, and report THAT outcome.")
+    elif by_id:
+        want = ("until it shows that START's job with a final outcome, or its refusal, and report THAT. "
+                "If it keeps saying the outcome is unknown, report that.")
     else:
         target = (f"a job with request id {rid}" if rid else
                   f"a job for {pkg_id}" + (f" started after {since}" if since else ""))
         want = (f"until it shows {target} with a final outcome, and report THAT outcome. If no such "
                 f"job ever shows, report that the deploy's outcome is unknown.")
-    lines = [f"  Next: python3 {me} status   — read it {want}",
+    cmd = f"status --request-id {rid}" if by_id else "status"
+    lines = [f"  Next: python3 {me} {cmd}   — read it {want}",
              "  Do not re-run create: a second start can fund a second wallet."]
     if oom:
         lines[:1] = ["  " + _cli.oom_stop("The deploy's outcome is unknown: a job MAY BE RUNNING and a "
                                           "wallet may already be funded.",
                                           "the deploy's outcome is unknown and a wallet may already be "
                                           "funded"),
-                     f"  Then: python3 {me} status   — read it {want}"]
+                     f"  Then: python3 {me} {cmd}   — read it {want}"]
     note = _budget_note()
     if note:
         lines.append(f"  {note}")
     return "\n".join(lines)
 
 
-def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, reads=None):
+def _this_start(start, t0):
+    """Whether a START record read by request id is the START sent at `t0`: it began no earlier than
+    that (`startedAt`). A record with no start time is never attributable."""
+    began = _iso_ts(start.get("startedAt"))
+    return began is not None and began >= t0 - START_ATTEMPT_SKEW_S
+
+
+def _same_dir(a, b):
+    return os.path.realpath(str(a)) == os.path.realpath(str(b))
+
+
+def _note_recovered_replay(a, snap, params, entry, changed, t0, reused):
+    """The replay checks of a `repeated` reply, for a job recovered by request id. The job is an
+    earlier START's when it began before this START was sent; its own budget and package (the two
+    params its meta records) say whether this command's were applied, whoever started it. Sets
+    `a.repeated_changed` / `a.repeated_terminal`, which keep exit 0 from the caller."""
+    meta = snap.get("meta") or {}
+    deploy_id = meta.get("deployId")
+    status = (snap.get("state") or {}).get("status")
+    began = _iso_ts(meta.get("startedAt"))
+    before_us = began is not None and began < t0 - RECOVER_SKEW_S
+    sent = (entry or {}).get("sentAt", "?") if reused else meta.get("startedAt", "?")
+    job_budget, new_budget = meta.get("budget"), params.get("budget")
+    numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (job_budget, new_budget))
+    differs = ((numbers and round(job_budget, 2) != round(new_budget, 2))
+               or (bool(meta.get("packageDir")) and bool(params.get("packageDir"))
+                   and not _same_dir(meta["packageDir"], params["packageDir"])))
+    if differs or (before_us and changed):
+        old_budget = job_budget if numbers else ((entry or {}).get("paramsKey") or {}).get("budget")
+        print(f"  Job {deploy_id} runs the parameters of the earlier START sent at {sent} (budget "
+              f"{_usd(old_budget)}, package {meta.get('packageDir', '?')}). This command's parameters "
+              f"(budget {_usd(new_budget)}, package {params.get('packageDir')}) were NOT applied.",
+              file=sys.stderr)
+        try:
+            a.repeated_changed = {"deployId": deploy_id, "sentAt": sent, "oldBudget": old_budget,
+                                  "newBudget": new_budget}
+        except AttributeError:
+            pass
+    if before_us and status in ("done", "interrupted"):
+        print(f"  Job {deploy_id} had already ended ({status}) before this command ran: what follows "
+              f"is the outcome of the earlier START sent at {sent}, not a new deploy.", file=sys.stderr)
+        try:
+            a.repeated_terminal = {"deployId": deploy_id, "sentAt": sent}
+        except AttributeError:
+            pass
+
+
+def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, reads=None, earlier=None):
     """A START whose reply never came back may still have been taken: killing our client does not
     take back a request the gateway already read. Read the job record (`senpi.deploy.status {}`) up
-    to RECOVER_READS times. Returns the adopted deployId, or None. Never starts anything, and None
-    never means "nothing started".
+    to RECOVER_READS times. Returns `{"job": <snapshot>}` for the adopted job, or None. Never starts
+    anything, and None never means "nothing started".
 
     With `rid` (a request id the runtime advertised it honours) the match is exact: the job whose
     `meta.requestId` is ours, whenever it started (a retry's job was started by the first attempt).
@@ -1631,7 +1686,9 @@ def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, re
 
     With `rid` on a runtime that advertises `deployStartOutcomeById`, each read asks for that id: a
     refusal comes back as `{"refused": <the runtime's start record>}`, and a START still running its
-    gates is read again until it answers or the budget runs out, without spending a read."""
+    gates is read again until it answers or the budget runs out, without spending a read. Only THIS
+    START's record counts (`_this_start`): a reused id can carry an earlier START's refusal or
+    pending checks, which go to `earlier` (a list) and leave the outcome unknown."""
     by_id = bool(rid) and _START_OUTCOME_BY_ID
     _sleep(2)
     i = waits = 0
@@ -1647,7 +1704,10 @@ def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, re
                 kills.append(r["rc"])
             break
         start = r["payload"].get("start") if by_id and r["kind"] == "ok" and isinstance(r["payload"], dict) else None
-        if isinstance(start, dict) and start.get("requestId") == rid:
+        if isinstance(start, dict) and start.get("requestId") == rid and not _this_start(start, t0):
+            if earlier is not None and not earlier:
+                earlier.append(start)
+        elif isinstance(start, dict) and start.get("requestId") == rid:
             if start.get("outcome") == "refused":
                 return {"refused": start}
             if start.get("outcome") == "pending" and waits < RECOVER_PENDING_WAITS:
@@ -1659,13 +1719,13 @@ def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, re
         meta = (snap or {}).get("meta") or {}
         if rid:
             if meta.get("requestId") == rid and meta.get("deployId"):
-                return meta["deployId"]
+                return {"job": snap}
         else:
             started = _iso_ts(meta.get("startedAt"))
             if (str(meta.get("packageId") or "") == str(pkg.id) and started is not None
                     and (meta.get("simulation") is True) == bool(simulation)
                     and started >= t0 - RECOVER_SKEW_S and meta.get("deployId")):
-                return meta["deployId"]
+                return {"job": snap}
         i += 1
         if i < RECOVER_READS:
             _sleep(RECOVER_EVERY)
@@ -1805,9 +1865,10 @@ def start_deploy(pkg, a, log):
     # recovery read that is killed as well says so. Reads that answer say the box can read, so poll.
     # A SIGKILLed START that no read followed (the budget left room for none) is the kill and nothing
     # else known: the stop too, never "poll now".
-    kills, reads = [], []
-    adopted = _recover_lost_start(pkg, t0, log, rid_by, simulation=simulation, kills=kills, reads=reads)
-    if isinstance(adopted, dict):
+    kills, reads, earlier = [], [], []
+    adopted = _recover_lost_start(pkg, t0, log, rid_by, simulation=simulation, kills=kills, reads=reads,
+                                  earlier=earlier)
+    if adopted and "refused" in adopted:
         # The id stays open: a START sent again reuses it, and the runtime runs every gate again.
         refusal = adopted["refused"]
         print(f"note: the START reply was lost, but the runtime kept its answer for request id {rid_by}: "
@@ -1817,11 +1878,14 @@ def start_deploy(pkg, a, log):
         print(refusal.get("message") or f"[{refusal.get('code', '?')}]", file=sys.stderr)
         raise SystemExit(EXIT_CODES["refused"])
     if adopted:
-        how = (f"the job record shows request id {rid_by} on job {adopted}" if rid_by else
-               f"the gateway took job {adopted} for {pkg.id} after this command sent it")
+        deploy_id = adopted["job"]["meta"]["deployId"]
+        how = (f"the job record shows request id {rid_by} on job {deploy_id}" if rid_by else
+               f"the gateway took job {deploy_id} for {pkg.id} after this command sent it")
         print(f"note: the START reply was lost, but {how}; following that job.", file=sys.stderr)
-        _journal_resolve(pkg, open_rid, adopted, simulation)
-        return adopted
+        if rid_by:
+            _note_recovered_replay(a, adopted["job"], params, entry, changed, t0, reused)
+        _journal_resolve(pkg, open_rid, deploy_id, simulation)
+        return deploy_id
     if not reads and _cli.is_sigkill(r.get("rc")):
         kills.append(r["rc"])
     if not reads:
@@ -1831,6 +1895,11 @@ def start_deploy(pkg, a, log):
         found = "a read of the job record was killed too"
     else:
         found = f"the reads of the job record found no job for {pkg.id} started by it"
+    if earlier:
+        prior = earlier[0]
+        found += (f"; the runtime's record under request id {rid_by} is an earlier START with this id "
+                  f"(began {prior.get('startedAt', '?')}, {prior.get('outcome', '?')}"
+                  + (f" {prior.get('code')}" if prior.get("code") else "") + "), not this START's answer")
     text = (f"  No answer came back for the START call{_rid_tag(rid)}, and {found}. That is not a "
             f"verdict: the gateway may have taken the deploy, so a job MAY BE RUNNING (a wallet may "
             f"already be funded). The START was sent at {_utc_stamp(t0)}.\n"
@@ -1861,6 +1930,63 @@ def read_status(deploy_id):
     if len(words) > 400:   # the clip never cuts the kill: it is the one sure fact
         words = (words[:max(0, 400 - len(kill) - 3)] + " … " + kill) if kill else words[:400]
     return None, _cli.Cause(f"senpi.deploy.status: {r['kind']}: {words}", r["rc"]), False
+
+
+def status_by_request_id(rid, package, as_json):
+    """`deploy.py status --request-id R`: the START sent with R, read by its id
+    (`senpi.deploy.status {requestId}`). Its job is reported as `status` reports a job; a START that
+    made none is still running its checks (EXIT_PENDING) or was refused (exit 2, the runtime's words).
+    Read-only. Anything else (no record, an unreadable one, a runtime that answers with another job)
+    leaves the outcome unknown (exit 1), never "nothing started". The journal entry stays open on a
+    refusal, as after recovery: the next START with that id runs every check again."""
+    me = Path(__file__).name
+    unknown = (f"  Whether the START sent with request id {rid} started a deploy is unknown: a job MAY BE "
+               f"RUNNING and a wallet may already be funded. Do not re-run create; read "
+               f"`python3 {me} status` for the agent's last job.")
+    if not _REQUEST_ID_SHAPE.match(rid):
+        print(f"error: {rid!r} is not a request id this script sends (dpl-req-<UTC stamp>-<8 hex>, as "
+              f"its START lines print). Nothing was read.", file=sys.stderr)
+        return EXIT_INTERNAL
+    r = _gw("senpi.deploy.status", {"requestId": rid}, STATUS_RPC_MS, STATUS_WALL_S)
+    if _cli.is_sigkill(r["rc"]):
+        return _cli.emit_oom("  " + _cli.oom_stop(
+            f"The START sent with request id {rid} was not read here: a job may still be running, so do "
+            f"not run create meanwhile.", "the box is out of memory and the deploy's state is unknown"),
+            as_json, {"requestId": rid})
+    payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
+    if payload is None:
+        print(r["message"] or f"senpi.deploy.status: {r['kind']}", file=sys.stderr)
+        if r["kind"] == "refused" and _NO_DEPLOY_JOB.match(r["message"] or ""):
+            print(f"  The runtime holds no record under request id {rid}: no job carries it and no START "
+                  f"with it is running or kept a refusal (one answered before the runtime kept them, or "
+                  f"over 50 refusals ago, leaves none).", file=sys.stderr)
+        print(unknown, file=sys.stderr)
+        return EXIT_INTERNAL
+    start = payload.get("start")
+    if isinstance(start, dict) and start.get("requestId") == rid and start.get("outcome") in ("refused", "pending"):
+        if as_json:
+            print(json.dumps(start))
+        began = start.get("startedAt", "?")
+        if start["outcome"] == "pending":
+            print(f"The START sent with request id {rid} (began {began}) is still running its checks: no "
+                  f"job yet. Re-run this command for its answer.", file=sys.stderr)
+            return EXIT_PENDING
+        print(f"The START with request id {rid} that began {began} was REFUSED "
+              f"({start.get('code', '?')}) at {start.get('at', '?')}. Nothing was started for it, no wallet "
+              f"created, no funds moved. The refusal, as the runtime gave it:", file=sys.stderr)
+        print(start.get("message") or f"[{start.get('code', '?')}]", file=sys.stderr)
+        return EXIT_CODES["refused"]
+    snap = _job_snapshot(payload)
+    if snap is not None and (snap.get("meta") or {}).get("requestId") == rid:
+        check_status_package(package, snap)
+        resolve_seen_request(snap)
+        print_status(None, as_json, snap)
+        return exit_code_for(snap)
+    print(f"senpi.deploy.status answered, but not about request id {rid}: this box's runtime cannot read "
+          f"a START by its request id (it needs `deploy.capabilities.deployStartOutcomeById`).",
+          file=sys.stderr)
+    print(unknown, file=sys.stderr)
+    return EXIT_INTERNAL
 
 
 def status_snapshot(deploy_id, why=None):
@@ -5627,6 +5753,9 @@ def _main(argv):
     ps.add_argument("package", nargs="?", default=None,
                     help="Optional: the package you expect this job to be. A mismatch is refused.")
     ps.add_argument("--json", action="store_true")
+    ps.add_argument("--request-id", dest="by_request_id", default=None, metavar="R",
+                    help="Read the START sent with request id R (dpl-req-…) instead of the last job: its "
+                         "job, else whether it is still running its checks or was refused.")
     # Accepted but never advertised: `status` fetches nothing, so --ref selects nothing. Taking it here
     # buys the refusal below — argparse's own "unrecognized arguments" exits 2, which this wrapper's map
     # reads as "the deploy was refused, nothing created".
@@ -5802,6 +5931,8 @@ def _main(argv):
                   f"package, so --ref selects nothing. Nothing was read; re-run without it:\n"
                   f"  python3 {Path(__file__).name} status [<id>]", file=sys.stderr)
             sys.exit(EXIT_INTERNAL)
+        if a.by_request_id is not None:
+            sys.exit(status_by_request_id(a.by_request_id, a.package, a.json))
         snap, tail, no_job = read_status(None)
         if snap is None:
             # No snapshot came back at all. That is the verb's `[NOT_FOUND]` (no deploy has ever run

@@ -231,6 +231,12 @@ SENPI_NOT_INSTALLED = (1, "", "senpi: the runtime daemon is not installed on thi
                               "installed on a box running RUNTIME_MODE=daemon)\n")
 
 
+def _iso(offset_s=0.0):
+    """An ISO instant `offset_s` seconds from now, as the runtime writes one (ms, `Z`)."""
+    t = time.time() + offset_s
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t % 1 * 1000):03d}Z"
+
+
 def _ok(payload):
     """A gateway (or CLI) answer: rc 0, the handler's raw payload on stdout."""
     return (0, json.dumps(payload), "")
@@ -721,7 +727,8 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
                 if _gw_method(args) == "senpi.deploy.status":
                     rid = _gw_params(args)["requestId"]
                     inner.responses.insert(0, _ok({**refused, "requestId": rid,
-                                                   "start": {**refused["start"], "requestId": rid}}))
+                                                   "start": {**refused["start"], "requestId": rid,
+                                                             "startedAt": _iso(0)}}))
                 return super().__call__(args, timeout)
 
         fake = Late([health, TIMEOUT])
@@ -741,13 +748,106 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
         pending = _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "pending", "simulation": False,
-                                                   "startedAt": "2026-12-18T04:31:17.000Z"}})
+                                                   "startedAt": _iso(1)}})
         job = _status({"meta": {"deployId": "dpl-late", "packageId": "spider", "requestId": rid},
                        "state": {"status": "running", "phase": "create"}})
         fake = FakeCli([TIMEOUT] + [pending] * 5 + [job])
         out, _err = self._start(fake)
         self.assertEqual(out, "dpl-late")
         self.assertEqual(len(fake.gateway("senpi.deploy.status")), 6)
+
+    # ---- review r4986859466: a refusal counts only when it is THIS START's ----
+    def _by_id(self):
+        self.addCleanup(setattr, deploy, "_START_OUTCOME_BY_ID", False)
+        deploy._START_OUTCOME_BY_ID = True
+
+    @staticmethod
+    def _refusal(rid, started_s_ago):
+        return _ok({"requestId": rid, "start": {
+            "requestId": rid, "outcome": "refused", "simulation": False, "code": "E_UPLOADED_PACKAGE_NOT_LIVE",
+            "message": "[E_UPLOADED_PACKAGE_NOT_LIVE] approve it first.", "at": _iso(-started_s_ago + 1),
+            "startedAt": _iso(-started_s_ago)}})
+
+    def test_an_earlier_starts_refusal_under_a_reused_id_is_not_this_starts_answer(self):
+        # The retry reuses the id. Its reply is lost; the only record under the id is the refusal of
+        # the START before it, so this START's outcome stays unknown.
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        out, err = self._start(FakeCli([TIMEOUT] + [self._refusal(rid, 600)] * 3))
+        self.assertEqual(out, ("exit", 1))
+        self.assertIn("MAY BE RUNNING", err)
+        self.assertNotIn("REFUSED", err)
+        self.assertIn("an earlier START with this id", err)
+        self.assertIn(f"Next: python3 deploy.py status --request-id {rid}", err)   # a late refusal is read by id
+        self.assertIsNone(self._journal()["resolved"])
+
+    def test_a_refusal_of_this_start_under_a_reused_id_is_its_answer(self):
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        out, err = self._start(FakeCli([TIMEOUT, self._refusal(rid, -1)]))
+        self.assertEqual(out, ("exit", 2))
+        self.assertIn("it was REFUSED (E_UPLOADED_PACKAGE_NOT_LIVE)", err)
+
+    def test_a_refusal_with_no_start_time_is_not_attributable(self):
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        undated = _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "refused", "code": "E_X",
+                                                   "message": "[E_X] no", "at": _iso(0)}})
+        out, err = self._start(FakeCli([TIMEOUT] + [undated] * 3))
+        self.assertEqual(out, ("exit", 1))
+        self.assertNotIn("REFUSED", err)
+
+    def test_a_pending_start_that_began_before_this_one_is_not_waited_for(self):
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        pending = _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "pending", "simulation": False,
+                                                   "startedAt": _iso(-600)}})
+        fake = FakeCli([TIMEOUT] + [pending] * 10)
+        out, _err = self._start(fake)
+        self.assertEqual(out, ("exit", 1))
+        self.assertEqual(len(fake.gateway("senpi.deploy.status")), deploy.RECOVER_READS)
+
+    # ---- review r4986859468: a job recovered by id keeps the replay checks ----
+    def _job(self, rid, started_s_ago, budget, overall="live"):
+        return _status({"meta": {"deployId": "dpl-0000beef", "packageId": "spider", "requestId": rid,
+                                 "startedAt": _iso(-started_s_ago), "budget": budget,
+                                 "packageDir": str(self.pkg.dir)},
+                        "state": {"status": "done", "overall": overall}})
+
+    def test_a_changed_budget_retry_that_recovers_the_earlier_job_by_id_never_exits_0(self):
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, params={"packageDir": str(self.pkg.dir), "budget": 50.0})
+        code, _out, err = self._main_create(FakeCli([HEALTH_ADVERTISED, TIMEOUT] + [self._job(rid, 600, 50.0)] * 6))
+        self.assertEqual(code, 1, err)
+        self.assertIn("were NOT applied", err)
+
+    def test_a_job_an_earlier_start_made_and_ended_never_exits_0_when_recovered_by_id(self):
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        code, _out, err = self._main_create(FakeCli([HEALTH_ADVERTISED, TIMEOUT] + [self._job(rid, 600, 30.0)] * 6))
+        self.assertEqual(code, 1, err)
+        self.assertIn("this command started no deploy", err)
+
+    def test_a_fresh_job_on_a_reused_id_after_an_earlier_refusal_still_exits_0(self):
+        # The earlier START (budget 50) was refused and made no job; this one, at 30, made a fresh job.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, params={"packageDir": str(self.pkg.dir), "budget": 50.0})
+        code, _out, err = self._main_create(FakeCli([HEALTH_ADVERTISED, TIMEOUT] + [self._job(rid, -1, 30.0)] * 6))
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("NOT applied", err)
+
+    def test_a_job_started_after_this_start_at_other_parameters_never_exits_0(self):
+        # An earlier START still running its gates made the job after this one was sent: its own
+        # budget says whose it is.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, params={"packageDir": str(self.pkg.dir), "budget": 50.0})
+        code, _out, err = self._main_create(FakeCli([HEALTH_ADVERTISED, TIMEOUT] + [self._job(rid, -1, 50.0)] * 6))
+        self.assertEqual(code, 1, err)
+        self.assertIn("were NOT applied", err)
 
     def test_with_ids_advertised_a_job_with_another_request_id_is_never_adopted(self):
         rid = "dpl-req-20261028T000000Z-deadbeef"
@@ -1821,6 +1921,86 @@ class StatusSubcommand(unittest.TestCase):
             deploy.main(["deploy.py", "status", "--json"])
         self.assertEqual(fake.gateway(), [("senpi.deploy.status", {})])
         self.assertEqual(len(fake.calls), 1)
+
+
+class StatusByRequestId(unittest.TestCase):
+    """Review r4986859469: a refusal makes no job, so `status` (the latest job) can never show one
+    that came after the START's recovery reads. `status --request-id R` reads that START itself."""
+
+    RID = "dpl-req-20261218T040257Z-793668ca"
+
+    def setUp(self):
+        self._real = _cli._spawn
+
+    def tearDown(self):
+        _cli._spawn = self._real
+
+    def _run(self, responses, *extra):
+        fake = FakeCli(responses)
+        _cli._spawn = fake
+        err, out = io.StringIO(), io.StringIO()
+        with self.assertRaises(SystemExit) as ctx, \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            deploy.main(["deploy.py", "status", "--request-id", self.RID, *extra])
+        return ctx.exception.code, out.getvalue(), err.getvalue(), fake
+
+    def _start(self, **start):
+        return _ok({"requestId": self.RID, "start": {"requestId": self.RID, "simulation": False, **start},
+                    "capabilities": {"deployStartOutcomeById": True}})
+
+    def test_a_refused_start_is_read_back_and_exits_2(self):
+        code, _out, err, fake = self._run([self._start(
+            outcome="refused", code="E_UPLOADED_PACKAGE_NOT_LIVE", message="[E_UPLOADED_PACKAGE_NOT_LIVE] approve it.",
+            at="2026-12-18T04:03:37.960Z", startedAt="2026-12-18T04:02:57.100Z")])
+        self.assertEqual(code, 2)
+        self.assertEqual(fake.gateway(), [("senpi.deploy.status", {"requestId": self.RID})])
+        self.assertIn("[E_UPLOADED_PACKAGE_NOT_LIVE] approve it.", err)
+        self.assertIn("2026-12-18T04:02:57.100Z", err)       # which START: the one that began then
+        self.assertIn("Nothing was started", err)
+
+    def test_a_start_still_running_its_checks_is_pending(self):
+        code, _out, err, _fake = self._run([self._start(outcome="pending", startedAt="2026-12-18T04:02:57.100Z")])
+        self.assertEqual(code, deploy.EXIT_PENDING)
+        self.assertIn("still running its checks", err)
+
+    def test_a_job_that_carries_the_id_is_reported_like_status(self):
+        snap = {"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": self.RID},
+                "state": {"status": "done", "overall": "live"}}
+        code, out, _err, _fake = self._run([_status(snap)])
+        self.assertEqual(code, 0)
+        self.assertIn("dpl-a1b2c3d4", out)
+
+    def test_a_job_without_the_id_means_this_runtime_cannot_read_by_id(self):
+        # A runtime before `deployStartOutcomeById` ignores the param and answers with its latest job.
+        snap = {"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": "dpl-req-other"},
+                "state": {"status": "done", "overall": "live"}}
+        code, out, err, _fake = self._run([_status(snap)])
+        self.assertEqual(code, 1)
+        self.assertNotIn("live", out)
+        self.assertIn("unknown", err)
+
+    def test_no_record_under_the_id_is_unknown_never_nothing_started(self):
+        code, _out, err, _fake = self._run([_refused(
+            f"[NOT_FOUND] No START with request id {self.RID} is running on this agent, none was refused, "
+            "and no job carries it.")])
+        self.assertEqual(code, 1)
+        self.assertIn("No START with request id", err)
+        self.assertIn("unknown", err)
+
+    def test_an_unreadable_record_is_unknown(self):
+        code, _out, err, _fake = self._run([_transport("closed")])
+        self.assertEqual(code, 1)
+        self.assertIn("unknown", err)
+
+    def test_a_malformed_id_is_refused_before_any_read(self):
+        fake = FakeCli([])
+        _cli._spawn = fake
+        err = io.StringIO()
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()):
+            deploy.main(["deploy.py", "status", "--request-id", "not an id"])
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertEqual(fake.calls, [])
 
 
 class UniverseGateOwnership(unittest.TestCase):
