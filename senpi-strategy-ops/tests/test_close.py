@@ -866,6 +866,24 @@ class MainPackagePollReportsClosed(unittest.TestCase):
             self.assertEqual(deploy.start_deploy(pkg, args, lambda m: None), "dpl-new")
         return json.loads(sent[0][sent[0].index("--params") + 1])["requestId"]
 
+    def _seed_tagged_attempt_refused(self):
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True})
+        self.job_status = _gw("ok", payload={"requestId": rid, "start": {"requestId": rid, "outcome": "refused", "attemptId": "att-a",
+                                                                        "code": "E_X", "message": "[E_X] no"}})
+
+    def test_a_dry_run_reads_the_start_scan_but_writes_no_checkpoint(self):
+        # Inline r4989267967: a dry run must leave the journal as it found it.
+        self._seed_tagged_attempt_refused()
+        self._run("omega", "--dry-run")
+        self.assertGreaterEqual(self.status_reads, 1)
+        self.assertNotIn("settled", _journal.read("omega")["attempts"][0])
+
+    def test_a_real_close_checkpoints_what_the_same_scan_confirmed(self):
+        self._seed_tagged_attempt_refused()
+        self._run("omega")
+        self.assertEqual(_journal.read("omega")["attempts"][0].get("settled"), "refused")
+
     def test_a_triggered_close_closes_the_packages_open_deploy_request(self):
         # START lost → recovery missed → the user closes → redeploys: the reused id would hand the next
         # create the OLD (now closed) job as `repeated`, and nothing would run.
@@ -1026,13 +1044,39 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         self.assertIn("closed — 1 strategy, all CLOSED.", out)
         self.assertEqual(_journal.read("omega")["resolved"], "closed-by-close.py")
 
-    def test_no_open_request_reads_no_job_record(self):
+    def test_an_answered_start_with_no_running_job_closes_nothing_after_one_job_read(self):
         _root, rid = self._seed_open_request()
         _journal.resolve("omega", rid, "dpl-1")          # an answered START: nothing open
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-1", "packageId": "omega", "requestId": rid},
+                                             "state": {"status": "done", "overall": "live"}})
+        self.rows = []
+        out, code = self._run("omega")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing to close", out)
+        self.assertEqual(self.status_reads, 1)
+
+    def test_a_running_deploy_whose_start_status_already_settled_keeps_the_teardown_not_done(self):
+        # Review 6425525023's question: exact status saw the running job (settling the request); the
+        # close reads strategy_list before that job creates its strategy.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-run")
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-run", "packageId": "omega", "requestId": rid},
+                                             "state": {"status": "running", "phase": "create"}})
+        self.rows = []
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("NOT torn down", out)
+        self.assertIn("dpl-run", out)
+        self.assertNotIn("nothing to close", out)
+
+    def test_a_running_deploy_of_another_package_does_not_hold_this_close(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-1")
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-x", "packageId": "other", "requestId": "dpl-req-x"},
+                                             "state": {"status": "running", "phase": "create"}})
         self.rows = []
         _out, code = self._run("omega")
         self.assertEqual(code, 0)
-        self.assertEqual(self.status_reads, 0)
 
     def test_a_close_that_leaves_something_live_or_refuses_keeps_the_request_open(self):
         # strategy_close submit fails → the strategy stays live (exit 2, "failed").
@@ -1339,3 +1383,69 @@ class CloseAllNeedsExpect(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class CloseOutputSurvivesTheExecDeadline(unittest.TestCase):
+    """Review 6425138826's question: OpenClaw reads exec output through a pipe and, at its deadline,
+    returns what it read plus "Command timed out". A line close.py printed before the kill must be in it."""
+
+    def test_a_progress_line_printed_before_a_kill_reaches_the_pipe(self):
+        import signal
+        import subprocess
+        scripts = Path(close.__file__).resolve().parent
+        child = (
+            "import os, runpy, signal, sys, time\n"
+            f"sys.path.insert(0, {str(scripts)!r})\n"
+            "import _pkg\n"
+            "def load(_p):\n"
+            "    print('  [main] strategy_close(s1) — submitted, not waiting')\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    time.sleep(5)\n"
+            "_pkg.load = load\n"
+            "sys.argv = ['close.py', 'omega']\n"
+            f"runpy.run_path({str(scripts / 'close.py')!r}, run_name='__main__')\n"
+        )
+        r = subprocess.run([sys.executable, "-c", child], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=30, env={**os.environ, "PYTHONUNBUFFERED": ""})
+        self.assertEqual(r.returncode, -signal.SIGTERM)
+        self.assertIn("strategy_close(s1) — submitted", r.stdout.decode())
+
+
+class CloseSaysSubmittedOnlyAfterTheCallReturns(unittest.TestCase):
+    """Inline r4989267973: with line-buffered output, a kill between the log line and the MCP call must
+    not leave a close reported as submitted."""
+
+    def setUp(self):
+        self._orig = (close.MCPClient, _cli.list_runtimes_or_none)
+        self.addCleanup(lambda: (setattr(close, "MCPClient", self._orig[0]), setattr(_cli, "list_runtimes_or_none", self._orig[1])))
+        self.lines = []
+        outer = self
+
+        class _FakeMCP:
+            def mcp_call(self, name, timeout=None, **kw):
+                outer.lines.append(f"CALL {name}")
+                if outer.refuse:
+                    raise close.MCPError("strategy_close: upstream refused")
+                return {"success": True}
+        close.MCPClient = _FakeMCP
+        self.refuse = False
+
+    def _close(self):
+        row = {"strategyId": "s1", "strategyWalletAddress": "0xabc", "status": "ACTIVE"}
+        return close.close_one("main", row, [], False, self.lines.append)
+
+    def test_submitting_is_said_before_the_call_and_submitted_after_it(self):
+        rec = self._close()
+        self.assertEqual(rec["status"], "closing")
+        said = [i for i, l in enumerate(self.lines) if "strategy_close(s1)" in l]
+        call = self.lines.index("CALL strategy_close")
+        self.assertIn("submitting", self.lines[said[0]])
+        self.assertLess(said[0], call)
+        self.assertTrue(any(i > call and "submitted" in self.lines[i] for i in said))
+        self.assertFalse(any("triggered" in l for l in self.lines))
+
+    def test_a_failed_submit_never_says_submitted(self):
+        self.refuse = True
+        rec = self._close()
+        self.assertEqual(rec["status"], "failed")
+        self.assertFalse(any("submitted" in l for l in self.lines))
