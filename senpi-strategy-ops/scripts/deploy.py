@@ -1686,9 +1686,16 @@ def _job_terms(meta, terms):
     `requestedPackageDir`), or "unrecorded" (the job keeps no budget). The dir compared is the one the
     job was named with when the runtime took the simulation's own package."""
     job_budget, budget = meta.get("budget"), terms.get("budget")
-    numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (job_budget, budget))
+    is_num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+    numbers = is_num(job_budget) and is_num(budget)
+    # A runtime that tags attempts writes the job's terms in full: a budget on one side only differs
+    # (a simulation START without one gets the runtime's default, so that side is not known here).
+    authoritative = bool(meta.get("attemptId") or meta.get("requestedPackageDir"))
+    one_sided = (authoritative and is_num(job_budget) != is_num(budget)
+                 and not (meta.get("simulation") is True and budget is None))
     source = terms.get("fromSimulationId")
-    if (numbers and round(job_budget, 2) != round(budget, 2)) or (meta.get("fromSimulationId") or None) != (source or None):
+    if ((numbers and round(job_budget, 2) != round(budget, 2)) or one_sided
+            or (meta.get("fromSimulationId") or None) != (source or None)):
         return "differs"
     named = meta.get("requestedPackageDir") or meta.get("packageDir")
     if named and terms.get("packageDir") and not _same_dir(named, terms["packageDir"]):
@@ -1696,7 +1703,7 @@ def _job_terms(meta, terms):
         # (one that tags attempts records `requestedPackageDir` whenever it substitutes).
         old_runtime = not meta.get("requestedPackageDir") and not meta.get("attemptId")
         return "unconfirmed" if source and old_runtime else "differs"
-    return "same" if numbers else "unrecorded"
+    return "same" if numbers or authoritative else "unrecorded"
 
 
 def _set(a, name, value):
@@ -1867,7 +1874,10 @@ def start_deploy(pkg, a, log):
     if attempt_id and rid_by and _START_OUTCOME_BY_ID:
         params["attemptId"] = attempt_id
     log("  starting the deploy job…" + _rid_tag(rid))
-    if rid:
+    # A START the budget will not send is never journaled: no attempt to mark unsent, nothing to wait for.
+    left = _remaining()
+    will_send = left is None or min(float(DEPLOY_START_WALL_S), left - KILL_RESERVE_S) >= START_MIN_WALL_S
+    if rid and will_send:
         # Before the wait: an outer exec deadline can kill this command before it prints anything after.
         if not _journal.record_attempt(_journal.key(pkg.id, simulation), rid,
                                        {"attemptId": attempt_id, "sentAt": _utc_ms(t0), **_attempt_terms(params),
@@ -1875,7 +1885,7 @@ def start_deploy(pkg, a, log):
             print(f"note: the request journal did not record this START (request id {rid}, attempt "
                   f"{attempt_id}); the follow-up below reads it from the runtime by its attempt id.",
                   file=sys.stderr)
-    if rid_by:
+    if rid_by and will_send:
         follow = (f"status --request-id {rid_by} --attempt {attempt_id}" if _START_OUTCOME_BY_ID else "status")
         print(f"  (if this command is cut off before it answers, read this START's outcome with: python3 "
               f"{Path(__file__).name} {follow}   — never re-run create)", file=sys.stderr)
@@ -1925,9 +1935,11 @@ def start_deploy(pkg, a, log):
     # A START this run did not send (or that a gate refused) closes only an id this run MINTED. A
     # reused id belongs to an earlier START that may have been taken; it stays open until a reply
     # names a job.
-    if attempt_id and kind in ("budget_spent", "unknown_method", "cli_parse", "spawn_failed"):
+    if attempt_id and will_send and kind in ("budget_spent", "unknown_method", "cli_parse", "spawn_failed"):
         # Definitely never dispatched: out of the close wait, the earlier unanswered START still in it.
-        _journal.mark_attempt(_journal.key(pkg.id, simulation), rid, attempt_id, unsent=True)
+        if not _journal.mark_attempt(_journal.key(pkg.id, simulation), rid, attempt_id, unsent=True):
+            print(f"note: this START (attempt {attempt_id}) could not be marked unsent in the request journal, "
+                  f"so a whole-package close may wait up to {DEPLOY_START_WALL_S}s for it.", file=sys.stderr)
     if kind == "budget_spent":
         if not reused:
             _journal_resolve(pkg, rid, "not-sent", simulation)
@@ -2087,6 +2099,16 @@ def status_by_request_id(rid, package, as_json, attempt=None):
         print(unknown, file=sys.stderr)
         return EXIT_INTERNAL
     start = payload.get("start")
+    if (isinstance(start, dict) and start.get("requestId") == rid and start.get("outcome") == "repeated"
+            and attempt is not None and start.get("attemptId") == attempt):
+        if as_json:
+            print(json.dumps(start))
+        print(f"attempt {attempt} was answered with job {start.get('deployId', '?')} (request id {rid}, at "
+              f"{start.get('at', '?')}): that START started nothing new, and the job's own record is gone, so "
+              f"its final report is no longer kept here.", file=sys.stderr)
+        print(f"  Read what that job left: python3 {Path(__file__).with_name('status.py').name}   "
+              f"— the strategies live on this agent.", file=sys.stderr)
+        return EXIT_INTERNAL
     if isinstance(start, dict) and start.get("requestId") == rid and start.get("outcome") in ("refused", "pending"):
         if as_json:
             print(json.dumps(start))

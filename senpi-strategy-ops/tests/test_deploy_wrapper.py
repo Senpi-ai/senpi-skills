@@ -868,11 +868,38 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertEqual(out, ("exit", 1))
         self.assertIn("NOTHING WAS DISPATCHED", err)
         entry = self._journal()
-        self.assertTrue(entry["attempts"][-1]["unsent"])
+        # Review 6423318481: the budget is checked before the attempt is journaled, so no marker can fail.
+        self.assertEqual(entry.get("attempts") or [], [])
+        self.assertNotIn("if this command is cut off", err)
         self.assertIsNone(entry["resolved"])                     # the original unanswered START stays open
         deploy._BUDGET = None
         _cli._spawn = FakeCli([_refused("[NOT_FOUND] No deploy job has run on this agent.")] * 2)
         self.assertIsNone(deploy._why_a_job_may_be_running(entry))   # not held for the unsent retry
+
+    def test_a_start_never_dispatched_whose_unsent_mark_cannot_be_written_says_so(self):
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        self.addCleanup(setattr, deploy._journal, "mark_attempt", deploy._journal.mark_attempt)
+        deploy._journal.mark_attempt = lambda *a, **k: False
+        out, err = self._start(AttemptCli([_refused("unknown method: senpi.deploy.start")] * 2))
+        self.assertEqual(out, ("exit", 1))
+        self.assertIn("NOTHING WAS DISPATCHED", err)
+        self.assertIn("could not be marked unsent", err)
+
+    def test_a_close_holds_for_a_running_simulation_start_whatever_the_last_job_says(self):
+        # Review 6423318481's question: request-specific status shows a simulation START still checking,
+        # the agent's last job is a finished live deploy. The request stays open.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        entry = {"packageId": "spider", "requestId": rid, "sentAt": "2026-12-01T00:00:00Z", "resolved": None,
+                 "simulation": True,
+                 "attempts": [{"attemptId": "att-20261201T000000Z-0000aaaa", "sentAt": "2026-12-01T00:00:00.000Z", "byId": True}]}
+        _cli._spawn = FakeCli([
+            _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "pending", "simulation": True,
+                                             "startedAt": _iso(-30), "attemptIds": ["att-20261201T000000Z-0000aaaa"]}}),
+            _status({"meta": {"deployId": "dpl-live", "packageId": "other"}, "state": {"status": "done", "overall": "live"}})])
+        why = deploy._why_a_job_may_be_running(entry)
+        self.assertIn("still running its checks", str(why))
 
     def test_a_close_keeps_the_request_open_when_its_own_record_cannot_be_read(self):
         # Review 6423160577's question: a by-id read that times out never falls through to the last job.
@@ -1012,6 +1039,22 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         params = {"packageDir": str(self.pkg.dir), "budget": 200.0}
         a = self._replay({"startedAt": _iso(-2), "budget": 200.0, "packageDir": str(self.pkg.dir)}, params,
                          entry_params={**params, "budget": 100.0}, status="running")
+        self.assertIsNone(a.repeated_changed)
+
+    def test_a_budgetless_job_from_an_attempt_tagging_runtime_is_not_this_budgeted_commands(self):
+        # Inline r4987658914: a live START without a budget, then a same-id retry with $30.
+        params = {"packageDir": str(self.pkg.dir), "budget": 30.0}
+        a = self._replay({"startedAt": _iso(-2), "packageDir": str(self.pkg.dir), "attemptId": "att-other"},
+                         params, status="running", attempt_id="att-mine")
+        self.assertIsNotNone(a.repeated_changed)
+        a = self._replay({"startedAt": _iso(-2), "budget": 30.0, "packageDir": str(self.pkg.dir), "attemptId": "att-other"},
+                         {**params, "budget": None}, status="running", attempt_id="att-mine")
+        self.assertIsNotNone(a.repeated_changed)
+
+    def test_a_simulation_job_at_the_default_budget_is_a_budgetless_retrys(self):
+        params = {"packageDir": str(self.pkg.dir), "budget": None}
+        a = self._replay({"startedAt": _iso(-2), "budget": 1000.0, "packageDir": str(self.pkg.dir), "attemptId": "att-other",
+                          "simulation": True}, params, status="running", attempt_id="att-mine")
         self.assertIsNone(a.repeated_changed)
 
     def test_the_journal_decides_only_when_the_job_records_no_budget(self):
@@ -2277,6 +2320,16 @@ class StatusByRequestId(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("dpl-a1b2c3d4", out)
         self.assertIn(f"attempt {self.A} was answered with job dpl-a1b2c3d4", err)
+
+    def test_a_replay_whose_job_journal_is_gone_names_the_job_and_stays_unknown(self):
+        # Inline r4987658916: the runtime still holds the replay record, not the job's report.
+        code, _out, err, _fake = self._run([self._start(outcome="repeated", deployId="dpl-a1b2c3d4", attemptId=self.A,
+                                                        startedAt="2026-12-18T04:02:57.100Z", at="2026-12-18T04:02:58.000Z")],
+                                           "--attempt", self.A)
+        self.assertEqual(code, 1)
+        self.assertIn(f"attempt {self.A} was answered with job dpl-a1b2c3d4", err)
+        self.assertIn("its final report is no longer kept", err)
+        self.assertNotIn("cannot read a START by its request id", err)
 
     def test_an_attempt_without_a_request_id_is_refused_before_any_read(self):
         # Review r4987538924: it would read the agent's last job and could resolve an unrelated entry.
