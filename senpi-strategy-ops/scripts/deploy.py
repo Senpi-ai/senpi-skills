@@ -1521,11 +1521,11 @@ def resolve_seen_request(snap, attempt=None):
                         [(entry.get("paramsKey") or {}).get("packageDir") or ""]
             if any(d and _same_dir(d, named) for d in asked):
                 key = held
-        # An untagged job (a runtime that does not read STARTs by attempt) can be any START sent untagged:
-        # it settles the entry unless a START was sent tagged, whose own job would carry its attempt.
+        # An untagged job (a runtime that does not read STARTs by attempt) settles the entry only when it
+        # can be the newest sent attempt's (see `_journal.settle`).
         fence = attempt or meta.get("attemptId") or ""
         _journal.resolve(key, meta["requestId"], meta.get("deployId") or "seen-by-status", fence,
-                         job_untagged=not fence)
+                         job_untagged=not fence, job_started=_iso_ts(meta.get("startedAt")))
 
 
 def _why_a_job_may_be_running(entry):
@@ -1543,8 +1543,10 @@ def _why_a_job_may_be_running(entry):
     if sent is None or time.time() - sent < DEPLOY_START_WALL_S:
         return f"that START was sent under {DEPLOY_START_WALL_S}s ago, so its job may not show yet"
     rid = entry.get("requestId")
+    # An attempt an earlier scan confirmed finished (`settled`) is not read again, so a retry gets past it.
     by_id = [x for x in reversed(entry.get("attempts") or [])
-             if isinstance(x, dict) and not x.get("unsent") and x.get("byId") and x.get("attemptId")]
+             if isinstance(x, dict) and not x.get("unsent") and not x.get("settled") and x.get("byId") and x.get("attemptId")]
+    jkey = _journal.key(entry.get("packageId"), entry.get("simulation") is True)
     end = time.monotonic() + JOB_SCAN_WALL_S
     out_of_time = (f"not every START with request id {rid} could be read within {JOB_SCAN_WALL_S}s, so one "
                    f"may still be running its checks")
@@ -1567,6 +1569,13 @@ def _why_a_job_may_be_running(entry):
         if r["kind"] != "ok" and not (r["kind"] == "refused" and _NO_DEPLOY_JOB.match(r["message"] or "")):
             # The last job could be another deployment while this START still checks: stay open.
             return _cli.Cause(f"the record of request id {rid} could not be read ({r['kind']})", r.get("rc"))
+        job_status = ((_job_snapshot(r["payload"]) if r["kind"] == "ok" else None) or {}).get("state", {}).get("status")
+        if isinstance(start, dict) and start.get("outcome") == "refused":
+            finished = "refused"
+        else:
+            finished = job_status if job_status in ("done", "interrupted") else None
+        if finished:
+            _journal.mark_attempt(jkey, rid, att["attemptId"], settled=finished)
     left = end - time.monotonic()
     if left < 1:
         return out_of_time

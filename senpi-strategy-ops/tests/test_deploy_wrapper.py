@@ -1022,6 +1022,63 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
                           "state": {"status": "done", "overall": "live"}})
         self.assertEqual(self._journal()["resolved"], "dpl-old")
 
+    def test_a_close_retry_skips_the_attempts_an_earlier_scan_confirmed_terminal(self):
+        # Inline r4989014856: three slow terminal reads; the second close must get past them.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, age_s=600)
+        atts = [f"att-20261201T00000{i}Z-0000aaaa" for i in range(3)]
+        for x in atts:
+            deploy._journal.record_attempt("spider", rid, {"attemptId": x, "sentAt": "2026-12-01T00:00:00.000Z", "byId": True})
+        clock = Clock(self)
+
+        class SlowCli(FakeCli):
+            def __call__(self, args, timeout=60):
+                if timeout < 15:
+                    self.calls.append(list(args))
+                    clock.advance(timeout)
+                    return TIMEOUT
+                r = super().__call__(args, timeout)
+                clock.advance(15)
+                return r
+
+        refused = lambda x: _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "refused", "attemptId": x,
+                                                             "code": "E_X", "message": "[E_X] no"}})
+        _cli._spawn = SlowCli([refused(atts[2]), refused(atts[1])])
+        self.assertIsNotNone(deploy._why_a_job_may_be_running(self._journal()))
+        second = SlowCli([refused(atts[0]), _refused("[NOT_FOUND] No deploy job has run on this agent.")])
+        _cli._spawn = second
+        self.assertIsNone(deploy._why_a_job_may_be_running(self._journal()))
+        self.assertEqual([p.get("attemptId") for _m, p in second.gateway()], [atts[0], None])
+
+    def test_plain_status_of_an_older_untagged_job_never_settles_a_newer_untagged_start(self):
+        # Inline r4989014861: an id-only runtime; A's reply was lost, B reserved under the same id.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        deploy._journal.record_attempt("spider", rid, {"attemptId": "att-a", "sentAt": _iso(-120)})
+        deploy._journal.record_attempt("spider", rid, {"attemptId": "att-b", "sentAt": _iso(-10)})
+        self._status_cmd({"meta": {"deployId": "dpl-a", "packageId": "spider", "requestId": rid, "startedAt": _iso(-119)},
+                          "state": {"status": "done", "overall": "live"}})
+        self.assertIsNone(self._journal()["resolved"])
+        self._status_cmd({"meta": {"deployId": "dpl-b", "packageId": "spider", "requestId": rid, "startedAt": _iso(-9)},
+                          "state": {"status": "done", "overall": "live"}})
+        self.assertEqual(self._journal()["resolved"], "dpl-b")
+
+    def test_a_journal_write_failure_warns_about_storage_only_and_the_start_says_it_was_not_sent(self):
+        # Inline r4989014863: one dispatch outcome, said by the caller that decides it.
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        d = self.root / ".deploy-requests"
+        os.chmod(d, 0o500)
+        self.addCleanup(os.chmod, d, 0o700)
+        fake = AttemptCli([TIMEOUT])
+        out, err = self._start(fake)
+        self.assertEqual(out, ("exit", 1))
+        self.assertEqual(fake.gateway("senpi.deploy.start"), [])
+        self.assertIn("could not write the deploy request journal", err)
+        self.assertNotIn("still goes on this START", err)
+        self.assertIn("NOTHING WAS DISPATCHED", err)
+
     def test_a_close_whose_settlement_fails_reports_the_request_it_settled_even_when_a_reread_finds_none(self):
         # Inline r4988612629: the entry is gone by the time the result is rendered.
         import close

@@ -107,8 +107,7 @@ def write(pkg_id, entry):
         os.replace(tmp, path)
         return True
     except OSError as e:
-        print(f"warning: could not write the deploy request journal {path} ({e}). The request id "
-              f"still goes on this START, but a later create will not find it.", file=sys.stderr)
+        print(f"warning: could not write the deploy request journal {path} ({e}).", file=sys.stderr)
         return False
 
 
@@ -197,22 +196,31 @@ def find_by_rid(rid):
     return None
 
 
-def resolve(pkg_id, rid, outcome, attempt=None, job_untagged=False):
+def resolve(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None):
     """`resolve_detail(...) == "resolved"`."""
-    return resolve_detail(pkg_id, rid, outcome, attempt, job_untagged) == "resolved"
+    return resolve_detail(pkg_id, rid, outcome, attempt, job_untagged, job_started) == "resolved"
 
 
-def resolve_detail(pkg_id, rid, outcome, attempt=None, job_untagged=False):
+def resolve_detail(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None):
     """`settle(...)`'s outcome alone."""
-    return settle(pkg_id, rid, outcome, attempt, job_untagged)[0]
+    return settle(pkg_id, rid, outcome, attempt, job_untagged, job_started)[0]
 
 
-def settle(pkg_id, rid, outcome, attempt=None, job_untagged=False):
+def _epoch(iso):
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def settle(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None):
     """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id. With
     `attempt`, only if that is still the newest sent attempt journaled under it ("" = the caller saw
     none): a newer START that reserved its own attempt keeps the request open. `job_untagged` is a job
-    that carries no attempt id (a runtime that does not read STARTs by attempt): it can be any START
-    sent untagged, so only one sent tagged (`byId`) keeps the request open.
+    that carries no attempt id (a runtime that does not read STARTs by attempt). It settles the entry
+    only when it can be the newest sent attempt's: no attempt was sent tagged (`byId`, whose job would
+    carry its id), and the job started (`job_started`, epoch seconds) no earlier than that attempt was
+    reserved, or, with no start time, that attempt is the only one.
 
     Returns `(outcome, entry)`: "resolved", "not-open" (no entry, or already closed), "other-id",
     "fenced" (a newer attempt) or "write-failed", with the entry as read under the lock ({} if none)."""
@@ -225,6 +233,10 @@ def settle(pkg_id, rid, outcome, attempt=None, job_untagged=False):
         sent = [a for a in entry.get("attempts") or [] if isinstance(a, dict) and not a.get("unsent")]
         if job_untagged:
             if any(a.get("byId") for a in sent):
+                return "fenced", entry
+            reserved = _epoch(sent[-1].get("sentAt")) if sent else None
+            if sent and not (job_started is None and len(sent) == 1) and \
+                    (job_started is None or reserved is None or job_started < reserved):
                 return "fenced", entry
         # The fence: `attempt` is the newest attempt the caller saw ("" for none); a START that reserved
         # its attempt since keeps the request open.
