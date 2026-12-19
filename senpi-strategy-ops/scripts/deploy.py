@@ -2168,9 +2168,9 @@ def status_by_request_id(rid, package, as_json, attempt=None, deploy_id=None):
     if payload is None:
         print(r["message"] or f"senpi.deploy.status: {r['kind']}", file=sys.stderr)
         if attempt is None and r["kind"] == "refused" and _NO_DEPLOY_JOB.match(r["message"] or ""):
-            print(f"  The runtime holds no record under request id {rid}: no job carries it and no START "
-                  f"with it is running or kept a refusal (one answered before the runtime kept them, or "
-                  f"over 50 refusals ago, leaves none).", file=sys.stderr)
+            print(f"  No outcome is on record under request id {rid}: no kept job carries it and no START with "
+                  f"it is running or kept a record. That is missing evidence, not an answer: refusals and replays "
+                  f"share the newest 50 records and job journals are pruned.", file=sys.stderr)
         print(unknown, file=sys.stderr)
         return EXIT_INTERNAL
     start = payload.get("start")

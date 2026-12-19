@@ -2476,6 +2476,8 @@ class StatusByRequestId(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("No outcome is available", err)
         self.assertIn("unknown", err)
+        # runtime#1240 review r4988129530: refusals and replays share the retained records.
+        self.assertIn("refusals and replays share the newest 50 records", err)
 
     def test_an_unreadable_record_is_unknown(self):
         code, _out, err, _fake = self._run([_transport("closed")])
