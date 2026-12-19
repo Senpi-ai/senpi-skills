@@ -1111,6 +1111,29 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         return self._main_create(FakeCli([health, _ok({"deployId": "dpl-0000beef", "state": "running", "phase": "create",
                                                        "monitor": "…", "requestId": rid, "repeated": True})] + [job] * 6))
 
+    def test_a_direct_replay_matching_the_first_journal_entry_is_still_held_to_the_jobs_terms(self):
+        # Review 6423810017's question: a $100 retry (as the journal's first START) replays a $50 job.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, params={"packageDir": str(self.pkg.dir), "budget": 100.0})
+        health = _ok({"statuses": [], "deploy": {"capabilities": {"deployStartRequestId": True, "deployStartOutcomeById": True}}})
+        job = _status({"meta": {"deployId": "dpl-0000beef", "packageId": "spider", "requestId": rid, "budget": 50.0,
+                                "packageDir": str(self.pkg.dir), "startedAt": _iso(-60),
+                                "attemptId": "att-20261219T000000Z-0000bbbb"},
+                       "state": {"status": "done", "overall": "live"}})
+        self.addCleanup(setattr, deploy, "_START_OUTCOME_BY_ID", False)
+        code, _out, err = self._main_create(FakeCli([health, _ok({"deployId": "dpl-0000beef", "state": "running", "phase": "create",
+                                                                  "monitor": "…", "requestId": rid, "repeated": True})] + [job] * 6),
+                                            "--budget", "100")
+        self.assertEqual(code, 1, err)
+        self.assertIn("$50.00", err)
+
+    def test_the_steer_after_a_named_job_carries_its_deploy_id_for_a_fallback_read(self):
+        # Inline r4988004919
+        self._by_id()
+        att = "att-20261219T000000Z-0000aaaa"
+        steer = deploy._poll_steer("spider", "dpl-req-20261028T000000Z-deadbeef", "dpl-0000beef", attempt=att)
+        self.assertIn(f"status --request-id dpl-req-20261028T000000Z-deadbeef --attempt {att} --deploy-id dpl-0000beef", steer)
+
     def test_a_direct_replay_of_a_job_at_this_commands_terms_is_not_called_not_applied(self):
         code, _out, err = self._direct_replay(30.0)
         self.assertEqual(code, 0, err)
@@ -2260,6 +2283,83 @@ class StatusSubcommand(unittest.TestCase):
             deploy.main(["deploy.py", "status", "--json"])
         self.assertEqual(fake.gateway(), [("senpi.deploy.status", {})])
         self.assertEqual(len(fake.calls), 1)
+
+
+class StatusByRequestIdJournal(_JournalDir, unittest.TestCase):
+    """Review 6423810017: an exact status read resolves the shared request only for the newest attempt,
+    and falls back to the job id this START already knows."""
+
+    RID = "dpl-req-20261218T040257Z-793668ca"
+    A = "att-20261218T040257Z-0000aaaa"
+    B = "att-20261218T050000Z-0000bbbb"
+
+    def setUp(self):
+        self._real = _cli._spawn
+        self._use_temp_root()
+
+    def tearDown(self):
+        _cli._spawn = self._real
+
+    def _entry(self, attempts):
+        d = self.root / ".deploy-requests"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "spider.json").write_text(json.dumps({
+            "packageId": "spider", "requestId": self.RID, "sentAt": "2026-12-18T04:02:57Z", "resolved": None,
+            "paramsKey": {"packageDir": "/pkg/spider", "budget": 30.0},
+            "attempts": [{"attemptId": a, "sentAt": "2026-12-18T04:02:57.000Z"} for a in attempts]}))
+
+    def _journal(self):
+        return json.loads((self.root / ".deploy-requests" / "spider.json").read_text())
+
+    def _run(self, responses, *extra):
+        fake = FakeCli(responses)
+        _cli._spawn = fake
+        err, out = io.StringIO(), io.StringIO()
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            deploy.main(["deploy.py", "status", "--request-id", self.RID, *extra])
+        return ctx.exception.code, out.getvalue(), err.getvalue(), fake
+
+    def _replayed_job(self):
+        return _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": self.RID,
+                                 "startedAt": "2026-12-18T04:00:00.000Z", "budget": 30.0, "attemptId": "att-creator"},
+                        "state": {"status": "done", "overall": "live"}, "replay": {"requestId": self.RID, "attemptId": self.A}})
+
+    def test_an_older_attempts_report_never_resolves_a_request_a_newer_start_appended_to(self):
+        # Inline r4988004914
+        self._entry([self.A, self.B])
+        code, _out, _err, _fake = self._run([self._replayed_job()], "--attempt", self.A)
+        self.assertEqual(code, 0)
+        self.assertIsNone(self._journal()["resolved"])
+
+    def test_the_newest_attempts_report_resolves_the_request(self):
+        self._entry([self.A])
+        code, _out, _err, _fake = self._run([self._replayed_job()], "--attempt", self.A)
+        self.assertEqual(code, 0)
+        self.assertIsNotNone(self._journal()["resolved"])
+
+    def test_an_attempt_not_on_record_falls_back_to_the_known_job_id(self):
+        # Inline r4988004919: the runtime sent the repeated reply but could not keep the replay record.
+        self._entry([self.A])
+        job = _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": self.RID,
+                                "startedAt": "2026-12-18T04:00:00.000Z", "attemptId": "att-creator"},
+                       "state": {"status": "done", "overall": "live"}})
+        code, out, err, fake = self._run([_refused(f"[NOT_FOUND] No outcome is available for attempt {self.A} of request id {self.RID}."),
+                                          job], "--attempt", self.A, "--deploy-id", "dpl-a1b2c3d4")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(fake.gateway(), [("senpi.deploy.status", {"requestId": self.RID, "attemptId": self.A}),
+                                          ("senpi.deploy.status", {"deployId": "dpl-a1b2c3d4"})])
+        self.assertIn("dpl-a1b2c3d4", out)
+        self.assertIn("not on record", err)
+        self.assertIsNone(self._journal()["resolved"])              # read-only: it cannot be attributed
+
+    def test_a_fallback_job_under_another_request_id_is_not_reported(self):
+        self._entry([self.A])
+        job = _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": "dpl-req-other"},
+                       "state": {"status": "done", "overall": "live"}})
+        code, out, _err, _fake = self._run([_refused("[NOT_FOUND] No outcome is available for attempt x."), job],
+                                           "--attempt", self.A, "--deploy-id", "dpl-a1b2c3d4")
+        self.assertEqual(code, 1)
+        self.assertNotIn("live", out)
 
 
 class StatusByRequestId(unittest.TestCase):

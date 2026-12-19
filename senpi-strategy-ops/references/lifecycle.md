@@ -60,7 +60,9 @@ reads back the job it was answered with, marked `replay`; if that job's record i
 named, its report is said to be no longer kept, a named package is said to be unverified, the follow-up
 is that world's current inventory (`status.py [<id>] [--simulation]`, the package id only), and it exits
 `1`; recovery says the same and leaves the request open). Recovery's reads name the attempt the same
-way. `--attempt` needs `--request-id`; alone it is refused before any read. Another START's refusal, pending checks or job is printed as
+way. `--attempt` needs `--request-id`; alone it is refused before any read. After a job is named, the
+follow-up also carries `--deploy-id J`: if the runtime kept no record of the attempt, that job is read by
+its id (read-only, only when it carries the request id; nothing is resolved). Another START's refusal, pending checks or job is printed as
 history and the outcome stays unknown, `1`. Without `--attempt`, a refusal, one under a named package (a
 record names none), no record or an unreadable one, the outcome stays unknown, `1`. Else `deploy.py
 status` (the agent's last job). If status exits 9, out of memory, stop as that stop says; don't poll now.
@@ -74,7 +76,8 @@ on `senpi.deploy.start`, written first to `<strategies root>/.deploy-requests/<i
 package dir and budget. The runtime answers a repeated id with the job it already started
 (`repeated: true`) and funds nothing, so a retry after a lost reply funds once. An entry whose START
 never got an answer stays open with no age limit and is reused by the next `create`/`runtime` of that
-package. It closes when a reply names a job, when `deploy.py status` shows the job carrying that id, or
+package. It closes when a reply names a job, when `deploy.py status` shows the job carrying that id (and
+that job's START is still the newest attempt journaled under it), or
 when `close.py <id>` (whole package, not `--instance`) ends with nothing of the package live: a close it
 triggered, or every strategy already closed. A close keeps it open while the newest journaled START is
 under 100 s old or, sent to a runtime that reads STARTs by id, is still in its gates or its own record

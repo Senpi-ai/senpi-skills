@@ -160,14 +160,18 @@ def find_by_rid(rid):
     return None
 
 
-def resolve(pkg_id, rid, outcome):
-    """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id.
-    Returns True when an entry was closed."""
+def resolve(pkg_id, rid, outcome, attempt=None):
+    """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id. With
+    `attempt`, only if that is still the newest sent attempt journaled under it: a newer START that
+    appended its own attempt keeps the request open. Returns True when an entry was closed."""
     with locked(pkg_id):
         entry = read(pkg_id)
         if not entry or entry.get("resolved") is not None:
             return False
         if rid is not None and entry.get("requestId") != rid:
+            return False
+        sent = [a for a in entry.get("attempts") or [] if isinstance(a, dict) and not a.get("unsent")]
+        if attempt is not None and sent and sent[-1].get("attemptId") != attempt:
             return False
         entry.update(resolved=outcome, resolvedAt=utc_stamp(time.time()))
         return write(pkg_id, entry)
