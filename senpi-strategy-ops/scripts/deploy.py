@@ -1528,6 +1528,16 @@ def resolve_seen_request(snap, attempt=None):
                          job_untagged=not fence, job_started=_iso_ts(meta.get("startedAt")))
 
 
+# The deploy jobs `_why_a_job_may_be_running` saw for a request id in this process (`{rid: [deploy id]}`):
+# a close checks where such a job took its strategy, also when the journal kept no job id.
+SEEN_JOBS = {}
+
+
+def _note_seen_job(rid, deploy_id):
+    if rid and deploy_id and deploy_id not in SEEN_JOBS.setdefault(rid, []):
+        SEEN_JOBS[rid].append(deploy_id)
+
+
 def _why_a_job_may_be_running(entry, checkpoint=True):
     """Why an open entry cannot be closed yet on a runtime without request ids, or None when the job
     record says no job is running. Fail-closed: only a readable record (a finished job, or the
@@ -1569,7 +1579,15 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
         if r["kind"] != "ok" and not (r["kind"] == "refused" and _NO_DEPLOY_JOB.match(r["message"] or "")):
             # The last job could be another deployment while this START still checks: stay open.
             return _cli.Cause(f"the record of request id {rid} could not be read ({r['kind']})", r.get("rc"))
-        job_status = ((_job_snapshot(r["payload"]) if r["kind"] == "ok" else None) or {}).get("state", {}).get("status")
+        snap_att = _job_snapshot(r["payload"]) if r["kind"] == "ok" else None
+        meta_att = (snap_att or {}).get("meta") or {}
+        job_status = (snap_att or {}).get("state", {}).get("status")
+        if snap_att is not None and meta_att.get("requestId") == rid:
+            # This START's own job (or the one its replay names): it answers, whatever the last job is.
+            _note_seen_job(rid, meta_att.get("deployId"))
+            if job_status == "running":
+                return (f"deploy job {meta_att.get('deployId', '?')} of request id {rid} is running, so it may "
+                        f"still create its strategy")
         if isinstance(start, dict) and start.get("outcome") in ("refused", "repeated"):
             # A replay accounts for its START; the job it names is checked by the last-job read below.
             finished = "refused" if start["outcome"] == "refused" else "replayed"
@@ -1587,6 +1605,8 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
         return None
     snap = _job_snapshot(payload)
     status = (snap or {}).get("state", {}).get("status")
+    if ((snap or {}).get("meta") or {}).get("requestId") == rid:
+        _note_seen_job(rid, snap["meta"].get("deployId"))
     if status in ("done", "interrupted"):
         return None
     if status == "running":

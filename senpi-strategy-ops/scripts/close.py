@@ -576,13 +576,13 @@ def _close_open_request(pkg, a, checked=False):
     return None
 
 
-def _hold_next(entry, rerun, sfx=""):
+def _hold_next(entry, rerun, cmd_for):
     """The follow-up for a held teardown, re-running this exact command (`rerun`, shell-quoted, so a
     `--dry-run` preview stays a preview): a hold on one deploy job repeats this same scoped check (bare
     `deploy.py status` may show another package's job); an open START request is followed by status."""
     if entry.get("jobOnly"):
         variant = (f" Its strategy will run under the variant {entry['variant']}: once the job finishes, close that "
-                   f"with: python3 close.py {entry['variant']}{sfx}") if entry.get("variant") else ""
+                   f"with: {cmd_for(entry['variant'])}") if entry.get("variant") else ""
         return (f"  Next: wait a minute, then re-run: {rerun} (it reads the same deploy job again). Do not run "
                 f"`deploy.py create` meanwhile.{variant}")
     return (f"  Next: python3 deploy.py status   — wait until it shows no job running (or that job finished), "
@@ -655,18 +655,20 @@ def _variant_live_after_its_job(mcp, pkg, simulation, why):
     and that variant has an open strategy (or its strategies cannot be read): its strategy runs under the
     variant's package id, which this close's inventory does not read. Else None."""
     import deploy  # lazy: only this branch needs the job-record reader
+    entry = _journal.read(_journal.key(pkg.id, simulation)) or {}
     acked = _acknowledged_job(pkg, simulation)
-    if acked is None or not acked.startswith("dpl-"):
-        return None
-    payload, _words, _no_job = _read_job(acked)
-    meta = ((deploy._job_snapshot(payload) if payload is not None else None) or {}).get("meta") or {}
-    variant = meta.get("packageId")
-    if variant in (None, str(pkg.id)) or (meta.get("simulation") is True) != bool(simulation):
-        return None
-    rows = _cli.strategies_for_or_none(mcp, skill_name=str(variant), statuses=LIVE_STATUSES, why=why, simulation=simulation)
-    if rows is not None and not any(_cli.strategy_open(r) for r in rows):
-        return None
-    return str(variant), acked
+    # The job the journal kept, and any job this run's START scan saw for the request (a lost reply's).
+    ids = ([acked] if acked and acked.startswith("dpl-") else []) + deploy.SEEN_JOBS.get(entry.get("requestId"), [])
+    for job_id in dict.fromkeys(ids):
+        payload, _words, _no_job = _read_job(job_id)
+        meta = ((deploy._job_snapshot(payload) if payload is not None else None) or {}).get("meta") or {}
+        variant = meta.get("packageId")
+        if variant in (None, str(pkg.id)) or (meta.get("simulation") is True) != bool(simulation):
+            continue
+        rows = _cli.strategies_for_or_none(mcp, skill_name=str(variant), statuses=LIVE_STATUSES, why=why, simulation=simulation)
+        if rows is None or any(_cli.strategy_open(r) for r in rows):
+            return str(variant), job_id
+    return None
 
 
 _JOB_READS = {}
@@ -699,6 +701,8 @@ def _acknowledged_job(pkg, simulation=False):
 
 def main(argv):
     _JOB_READS.clear()
+    import deploy  # the START scan's record of the jobs it saw, per run
+    deploy.SEEN_JOBS.clear()
     ap = argparse.ArgumentParser(description="Close strategies: stop runtime(s) → trigger strategy_close (no wait).")
     ap.add_argument("package", nargs="?", help="Strategy id (e.g. spider). Omit with --all.")
     ap.add_argument("--all", action="store_true",
@@ -746,6 +750,11 @@ def main(argv):
     uploaded = None   # uploaded code closed by its name through attribution: it has no package here
     why = []
     rerun = shlex.join(["python3", str(Path(__file__).resolve())] + list(argv[1:]))
+
+    def cmd_for(name):
+        """This exact command (every flag, `--dry-run` included) with the package named `name` instead."""
+        return shlex.join(["python3", str(Path(__file__).resolve())]
+                          + [name if x == a.package else x for x in argv[1:]])
     runtimes = None   # the inventory, read once (`--instance` reads it before targeting)
 
     both = a.all and not a.simulation and not a.live
@@ -891,7 +900,7 @@ def main(argv):
                 print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but "
                       f"{held}. A deploy MAY BE RUNNING and may still "
                       f"create and fund a wallet; close.py cannot stop a deploy job. Nothing was "
-                      f"closed{request}.\n" + _hold_next(entry, rerun, sfx))
+                      f"closed{request}.\n" + _hold_next(entry, rerun, cmd_for))
                 sys.exit(2)
             if not a.instance:
                 # Whatever the job check found (a finished job, a lost reply's job, none), a deploy of this
@@ -914,7 +923,7 @@ def main(argv):
                     variant, job_id = held_variant
                     print(f"{hdr}: NOT torn down. Deploy job {job_id} took the variant {variant} live, and its "
                           f"strategy runs under {variant}, not {pkg.id}. Nothing was closed.\n"
-                          f"  Next: python3 close.py {variant}{sfx}")
+                          f"  Next: {cmd_for(variant)}")
                     sys.exit(2)
                 if targets:
                     if _live_only_if_no_simulation(mcp, pkg, targets, None, a):
@@ -964,7 +973,7 @@ def main(argv):
                 request = _hold_words(entry, why_open)[1]
                 print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but {why_open}. "
                       f"A deploy MAY BE RUNNING and may still create and fund a wallet. Nothing was closed"
-                      f"{request}.\n" + _hold_next(entry, rerun, sfx))
+                      f"{request}.\n" + _hold_next(entry, rerun, cmd_for))
                 sys.exit(2)
             if ever:
                 # Rows exist but none is LIVE, so every one is terminal. Name the statuses rather
@@ -1020,6 +1029,14 @@ def main(argv):
     # accounted for, so close the entry and let the next deploy mint a new id. Not while its job may
     # still be running, though: it can go on to create and fund a wallet the close did not see.
     pending = _close_open_request(pkg, a) if overall in ("closing", "closed") else None
+    if not pending and pkg is not None and journal_seen is not None and overall in ("closing", "closed"):
+        # A sweep-found target took this path: a START recorded or acknowledged since the job check was
+        # not read, so the teardown is not done.
+        with _journal.locked(_journal.key(pkg.id, a.simulation)):
+            now = _journal.read(_journal.key(pkg.id, a.simulation)) or {}
+            if _journal_state(pkg, a.simulation) != journal_seen:
+                pending = ({"requestId": now.get("requestId") or "(none)", "sentAt": now.get("sentAt"), "jobOnly": True},
+                           f"a deploy START for {pkg.id} was recorded while this close ran, so its job was not checked")
     # The instances may be closed; the package's teardown is not done while its START request is open.
     overall = _package_status(overall, pending)
     out["status"] = overall
@@ -1068,7 +1085,7 @@ def main(argv):
             held, request = _hold_words(entry, why_open)
             print(f"\nNOT torn down yet: {held}. A deploy MAY BE "
                   f"RUNNING and may still create and fund a wallet; close.py cannot stop a deploy job"
-                  f"{'; the request stays open' if request else ''}.\n" + _hold_next(entry, rerun, sfx))
+                  f"{'; the request stays open' if request else ''}.\n" + _hold_next(entry, rerun, cmd_for))
 
     # state is ephemeral: once a package is torn down, clear its deploy state so the next deploy is clean
     if pkg and not a.dry_run:

@@ -16,6 +16,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -1283,6 +1284,63 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         out, code = self._run("omega")
         self.assertEqual(code, 2)
         self.assertIn("close.py omega-variant-1", out)
+
+    def _variant_command(self, out, lead):
+        line = next(l for l in out.splitlines() if lead in l)
+        return shlex.split(line.split(lead, 1)[1].split(" (")[0].rstrip("."))
+
+    def test_a_previews_running_variant_hold_keeps_the_preview_in_the_variant_command(self):
+        # Inline r4989967953 (running job)
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "running")}
+        out, code = self._run("omega", "--dry-run")
+        self.assertEqual(code, 2)
+        argv = self._variant_command(out, "close that with: ")
+        self.assertIn("omega-variant-1", argv)
+        self.assertIn("--dry-run", argv)
+        self.assertNotIn("omega", argv)
+
+    def test_a_previews_finished_variant_hold_keeps_the_preview_in_the_variant_command(self):
+        # Inline r4989967953 (finished job)
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "done")}
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        out, code = self._run("omega", "--dry-run")
+        self.assertEqual(code, 2)
+        argv = self._variant_command(out, "Next: ")
+        self.assertIn("omega-variant-1", argv)
+        self.assertIn("--dry-run", argv)
+
+    def test_a_lost_reply_whose_job_took_a_variant_live_holds_with_the_variant(self):
+        # Review 6426389379: the request is still open (reply lost); the exact read finds the variant's job done.
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True})
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-v", "packageId": "omega-variant-1", "requestId": rid},
+                                             "state": {"status": "done", "overall": "live"}})
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.assertEqual(self.closed, [])
+
+    def test_a_start_acknowledged_during_a_sweep_that_closes_a_stranded_runtime_holds_the_teardown(self):
+        # Review 6426389379: the sweep finds a stranded runtime, so the close takes the dispatch path.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-1")
+        self.jobs = {"dpl-1": self._job("dpl-1", "omega", "done"), "dpl-2": self._job("dpl-2", "omega", "done")}
+        self.rows = [self._CLOSED_ROW]
+
+        def sweep(*_a, **_k):
+            _journal.write("omega", {"packageId": "omega", "requestId": "dpl-req-20261219T000000Z-0000beef",
+                                     "sentAt": "2026-12-19T00:00:00Z", "resolved": "dpl-2"})
+            return [("omega[1]", self._CLOSED_ROW)], []
+        self.addCleanup(setattr, close, "_sweep_targets", close._sweep_targets)
+        close._sweep_targets = sweep
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("pending", out)
 
     def test_a_running_deploy_of_another_package_does_not_hold_this_close(self):
         _root, rid = self._seed_open_request()

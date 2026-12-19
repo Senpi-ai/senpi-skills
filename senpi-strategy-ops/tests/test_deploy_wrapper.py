@@ -905,6 +905,20 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         why = deploy._why_a_job_may_be_running(entry)
         self.assertIn("still running its checks", str(why))
 
+    def test_a_simulation_close_holds_for_its_exact_starts_running_job_whatever_the_last_job_says(self):
+        # Review 6426389379's question: the exact read returns the START's job running; the last job is done.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        entry = {"packageId": "spider", "requestId": rid, "sentAt": "2026-12-01T00:00:00Z", "resolved": None,
+                 "simulation": True,
+                 "attempts": [{"attemptId": "att-20261201T000000Z-0000aaaa", "sentAt": "2026-12-01T00:00:00.000Z", "byId": True}]}
+        _cli._spawn = FakeCli([
+            _status({"meta": {"deployId": "dpl-sim", "packageId": "spider", "requestId": rid, "simulation": True},
+                     "state": {"status": "running", "phase": "create"}}),
+            _status({"meta": {"deployId": "dpl-live", "packageId": "other"}, "state": {"status": "done", "overall": "live"}})])
+        why = deploy._why_a_job_may_be_running(entry)
+        self.assertIsNotNone(why)
+        self.assertIn("dpl-sim", str(why))
+
     def test_a_close_keeps_the_request_open_when_its_own_record_cannot_be_read(self):
         # Review 6423160577's question: a by-id read that times out never falls through to the last job.
         rid = "dpl-req-20261028T000000Z-deadbeef"

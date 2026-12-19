@@ -111,7 +111,10 @@ counts as this package's also when it reports a take-live variant's package id. 
 acknowledged while the close ran (the request record changed since the job check, compared again under
 the journal lock at the final settlement, so also during the runtime sweep) also holds it. A variant's
 job names the variant in its hold, and once finished, a variant strategy still open holds the base
-package's close with the command for it (`close.py <variant>`). A request that named no job (refused, never sent) reads nothing.
+package's close with the command for it (this same command with the variant named, `--dry-run` kept). The
+variant is found from the job the journal kept or any job of the request the START scan read (a lost
+reply's). An exact by-attempt read that returns that START's job running holds the close whatever the
+last job is, and the request record is compared again after a sweep-found close too. A request that named no job (refused, never sent) reads nothing.
 Then close reads `strategy_list` once more before it calls the package torn down: a strategy a deploy
 created after the first read (a finished job, or a lost reply's job) goes through the same live or
 simulation check and is closed, not reported as "nothing to close".
