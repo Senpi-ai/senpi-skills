@@ -13,6 +13,7 @@ would make every wrapper-driven deploy exit within seconds of starting. Run:
 import contextlib
 import io
 import json
+import re
 import os
 import shlex
 import shutil
@@ -823,11 +824,12 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertNotIn("REFUSED", err)
 
     # ---- review 6422610572: replay classification of a job recovered by id ----
-    def _replay(self, meta, params, entry_params=None, t0=None, status="done"):
+    def _replay(self, meta, params, entry_params=None, t0=None, status="done", ended=None):
         t0 = time.time() if t0 is None else t0
         a = _args()
-        a.repeated_changed = a.repeated_terminal = None
-        snap = {"meta": {"deployId": "dpl-0000beef", "packageId": "spider", **meta}, "state": {"status": status}}
+        a.repeated_changed = a.repeated_terminal = a.repeated_unconfirmed = None
+        snap = {"meta": {"deployId": "dpl-0000beef", "packageId": "spider", **meta}, "state": {"status": status},
+                **({"endedAt": ended} if ended else {})}
         entry = {"sentAt": "2026-12-19T08:00:00Z", "paramsKey": entry_params or params}
         changed = entry_params is not None and entry_params != params
         with contextlib.redirect_stderr(io.StringIO()):
@@ -841,19 +843,65 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
                           "fromSimulationId": sim_a}, params, entry_params={**params, "fromSimulationId": sim_a})
         self.assertIsNotNone(a.repeated_changed)
 
-    def test_a_take_live_job_running_the_simulations_own_package_is_this_commands(self):
-        # The runtime deploys the simulation's package (the variant) when the caller names the template.
+    def test_a_take_live_job_at_another_dir_for_the_same_simulation_is_unconfirmed_never_not_applied(self):
+        # The runtime may have deployed the simulation's own package (a variant) or fallen back to the
+        # named dir of another START. It records neither, so the outcome is unconfirmed, not "NOT applied".
         sim = "simulation-" + "a" * 8 + "-0000-0000-0000-" + "0" * 12
         params = {"packageDir": "/data/workspace/strategies/spider", "budget": 30.0, "fromSimulationId": sim}
         a = self._replay({"startedAt": _iso(5), "budget": 30.0, "fromSimulationId": sim,
                           "packageDir": "/data/runtime/state/sim-packages/spider-v2"}, params)
         self.assertIsNone(a.repeated_changed)
+        self.assertIsNotNone(a.repeated_unconfirmed)
         self.assertIsNone(a.repeated_terminal)
 
-    def test_a_job_that_ended_and_began_two_seconds_before_this_start_is_the_earlier_starts(self):
+    def test_a_take_live_job_at_this_dir_for_the_same_simulation_is_this_commands(self):
+        sim = "simulation-" + "a" * 8 + "-0000-0000-0000-" + "0" * 12
+        params = {"packageDir": str(self.pkg.dir), "budget": 30.0, "fromSimulationId": sim}
+        a = self._replay({"startedAt": _iso(5), "budget": 30.0, "fromSimulationId": sim,
+                          "packageDir": str(self.pkg.dir)}, params)
+        self.assertIsNone(a.repeated_changed)
+        self.assertIsNone(a.repeated_unconfirmed)
+
+    def test_a_job_that_ended_before_this_start_was_sent_is_the_earlier_starts(self):
         params = {"packageDir": str(self.pkg.dir), "budget": 30.0}
-        a = self._replay({"startedAt": _iso(-2), "budget": 30.0, "packageDir": str(self.pkg.dir)}, params)
+        a = self._replay({"startedAt": _iso(-2), "budget": 30.0, "packageDir": str(self.pkg.dir)}, params,
+                         ended=_iso(-1))
         self.assertIsNotNone(a.repeated_terminal)
+
+    def test_a_job_that_began_before_this_start_and_ended_during_it_is_followed_not_called_earlier(self):
+        # Inline r4987160676: its end time, not its start time, says whether it ended before this command.
+        params = {"packageDir": str(self.pkg.dir), "budget": 30.0}
+        a = self._replay({"startedAt": _iso(-2), "budget": 30.0, "packageDir": str(self.pkg.dir)}, params,
+                         ended=_iso(1))
+        self.assertIsNone(a.repeated_terminal)
+        self.assertIsNone(a.repeated_changed)
+
+    def test_the_recovered_jobs_own_budget_wins_over_the_journals(self):
+        # Inline r4987160680: $100 first START (no job), $200 START made the job, a $200 retry recovers it.
+        params = {"packageDir": str(self.pkg.dir), "budget": 200.0}
+        a = self._replay({"startedAt": _iso(-2), "budget": 200.0, "packageDir": str(self.pkg.dir)}, params,
+                         entry_params={**params, "budget": 100.0}, status="running")
+        self.assertIsNone(a.repeated_changed)
+
+    def test_the_journal_decides_only_when_the_job_records_no_budget(self):
+        params = {"packageDir": str(self.pkg.dir), "budget": 200.0}
+        a = self._replay({"startedAt": _iso(-2), "packageDir": str(self.pkg.dir)}, params,
+                         entry_params={**params, "budget": 100.0}, status="running")
+        self.assertIsNotNone(a.repeated_changed)
+
+    def test_the_exact_follow_up_is_printed_and_journaled_before_start_is_sent(self):
+        # Inline r4987160677: an outer exec deadline can kill this command during the START wait.
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        out, err = self._start(FakeCli([TIMEOUT] + [_transport("closed")] * 3))
+        self.assertEqual(out, ("exit", 1))
+        m = re.search(rf"status --request-id {rid} --sent-after (\S+)", err)
+        self.assertIsNotNone(m, err)
+        self.assertLess(err.index(m.group(0)), err.index("senpi.deploy.start: timeout"))
+        attempt = self._journal()["attempts"][-1]
+        self.assertEqual(attempt["sentAt"], m.group(1))
+        self.assertEqual(attempt["budget"], 30.0)
 
     # ---- review r4986859468: a job recovered by id keeps the replay checks ----
     def _job(self, rid, started_s_ago, budget, overall="live"):
@@ -1967,17 +2015,28 @@ class StatusSubcommand(unittest.TestCase):
         self.assertEqual(len(fake.calls), 1)
 
 
-class StatusByRequestId(unittest.TestCase):
+class StatusByRequestId(_JournalDir, unittest.TestCase):
     """Review r4986859469: a refusal makes no job, so `status` (the latest job) can never show one
-    that came after the START's recovery reads. `status --request-id R` reads that START itself."""
+    that came after the START's recovery reads. `status --request-id R` reads that START itself.
+    With `--sent-after T` it is held to the START journaled at T (review 6422714381)."""
 
     RID = "dpl-req-20261218T040257Z-793668ca"
+    T = "2026-12-18T04:02:57.050Z"
 
     def setUp(self):
         self._real = _cli._spawn
+        self._use_temp_root()
+        self._attempts([{"sentAt": self.T, "budget": 30.0, "packageDir": "/pkg/spider"}])
 
     def tearDown(self):
         _cli._spawn = self._real
+
+    def _attempts(self, attempts):
+        d = self.root / ".deploy-requests"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "spider.json").write_text(json.dumps({
+            "packageId": "spider", "requestId": self.RID, "sentAt": "2026-12-18T04:02:57Z", "resolved": None,
+            "paramsKey": {"packageDir": "/pkg/spider", "budget": 30.0}, "attempts": attempts}))
 
     def _run(self, responses, *extra):
         fake = FakeCli(responses)
@@ -1996,7 +2055,7 @@ class StatusByRequestId(unittest.TestCase):
                    at="2026-12-18T04:03:37.960Z", startedAt="2026-12-18T04:02:57.100Z")
 
     def test_a_refused_start_is_read_back_and_exits_2(self):
-        code, _out, err, fake = self._run([self._start(**self.REFUSED)], "--sent-after", "2026-12-18T04:02:57.050Z")
+        code, _out, err, fake = self._run([self._start(**self.REFUSED)], "--sent-after", self.T)
         self.assertEqual(code, 2)
         self.assertEqual(fake.gateway(), [("senpi.deploy.status", {"requestId": self.RID})])
         self.assertIn("[E_UPLOADED_PACKAGE_NOT_LIVE] approve it.", err)
@@ -2012,12 +2071,14 @@ class StatusByRequestId(unittest.TestCase):
         self.assertNotIn("Nothing was started", err)
 
     def test_a_refusal_that_began_before_the_starts_send_time_is_not_its_answer(self):
+        self._attempts([{"sentAt": "2026-12-18T04:02:57.101Z", "budget": 30.0, "packageDir": "/pkg/spider"}])
         code, _out, err, _fake = self._run([self._start(**self.REFUSED)], "--sent-after", "2026-12-18T04:02:57.101Z")
         self.assertEqual(code, 1)
         self.assertIn("an earlier START with this id", err)
         self.assertNotIn("Nothing was started", err)
 
     def test_a_pending_start_older_than_the_send_time_is_not_this_start(self):
+        self._attempts([{"sentAt": "2026-12-18T04:03:00.000Z", "budget": 30.0, "packageDir": "/pkg/spider"}])
         code, _out, err, _fake = self._run([self._start(outcome="pending", startedAt="2026-12-18T04:02:57.100Z")],
                                            "--sent-after", "2026-12-18T04:03:00.000Z")
         self.assertEqual(code, 1)
@@ -2026,10 +2087,47 @@ class StatusByRequestId(unittest.TestCase):
     def test_a_named_package_cannot_be_held_to_a_record_with_no_job(self):
         # Inline r4987070233: a refusal or pending record names no package.
         for start in (self.REFUSED, dict(outcome="pending", startedAt="2026-12-18T04:02:57.100Z")):
-            code, _out, err, _fake = self._run([self._start(**start)], "spider", "--sent-after", "2026-12-18T04:02:57.000Z")
+            code, _out, err, _fake = self._run([self._start(**start)], "spider", "--sent-after", self.T)
             self.assertEqual(code, 1, start["outcome"])
             self.assertIn("names no package", err)
             self.assertNotIn("Nothing was started", err)
+
+    # ---- review 6422714381 ----
+    def test_a_refusal_that_began_after_a_later_start_was_sent_may_be_that_starts(self):
+        self._attempts([{"sentAt": self.T, "budget": 30.0, "packageDir": "/pkg/spider"},
+                        {"sentAt": "2026-12-18T04:02:57.090Z", "budget": 30.0, "packageDir": "/pkg/spider"}])
+        code, _out, err, _fake = self._run([self._start(**self.REFUSED)], "--sent-after", self.T)
+        self.assertEqual(code, 1)
+        self.assertIn("a later START with this id", err)
+        self.assertNotIn("Nothing was started", err)
+
+    def test_a_send_time_this_box_never_journaled_is_unknown(self):
+        code, _out, err, _fake = self._run([self._start(**self.REFUSED)], "--sent-after", "2026-12-18T04:02:57.060Z")
+        self.assertEqual(code, 1)
+        self.assertIn("no START sent at", err)
+
+    def _job(self, started, budget=30.0, overall="live"):
+        return _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": self.RID,
+                                 "startedAt": started, "budget": budget, "packageDir": "/pkg/spider"},
+                        "state": {"status": "done", "overall": overall}})
+
+    def test_a_job_that_began_before_the_send_time_is_history_and_the_start_unknown(self):
+        # Inline r4987160675: a $50 job done earlier, a $30 retry's follow-up must not exit 0 on it.
+        code, out, err, _fake = self._run([self._job("2026-12-18T04:00:00.000Z", budget=50.0)], "--sent-after", self.T)
+        self.assertEqual(code, 1)
+        self.assertIn("history", err.lower())
+        self.assertIn("dpl-a1b2c3d4", err)
+        self.assertNotIn("live", out)
+
+    def test_a_job_after_the_send_time_at_other_terms_is_history(self):
+        code, _out, err, _fake = self._run([self._job("2026-12-18T04:02:58.000Z", budget=50.0)], "--sent-after", self.T)
+        self.assertEqual(code, 1)
+        self.assertIn("history", err.lower())
+
+    def test_a_job_after_the_send_time_at_its_terms_is_this_starts(self):
+        code, out, _err, _fake = self._run([self._job("2026-12-18T04:02:58.000Z")], "--sent-after", self.T)
+        self.assertEqual(code, 0)
+        self.assertIn("dpl-a1b2c3d4", out)
 
     def test_a_malformed_send_time_is_refused_before_any_read(self):
         fake = FakeCli([])

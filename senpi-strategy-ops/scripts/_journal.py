@@ -71,6 +71,38 @@ def write(pkg_id, entry):
         return False
 
 
+# How many START attempts an entry keeps (`attempts`, oldest first).
+ATTEMPTS_KEEP = 20
+
+
+def record_attempt(pkg_id, rid, attempt):
+    """Append one START attempt (`{"sentAt": <ms ISO>, "budget", "packageDir", "fromSimulationId"?}`)
+    to `pkg_id`'s entry when it holds `rid`, before that START is sent: `deploy.py status --request-id`
+    holds a record to the attempt that can have produced it. Returns True when written."""
+    entry = read(pkg_id)
+    if not entry or entry.get("requestId") != rid:
+        return False
+    attempts = [a for a in entry.get("attempts") or [] if isinstance(a, dict)]
+    entry["attempts"] = (attempts + [attempt])[-ATTEMPTS_KEEP:]
+    return write(pkg_id, entry)
+
+
+def find_by_rid(rid):
+    """The entry (open or resolved) that holds request id `rid`, or None."""
+    try:
+        files = sorted((_pkg.strategies_root() / REQUEST_DIR).glob("*.json"))
+    except OSError:
+        return None
+    for path in files:
+        try:
+            entry = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(entry, dict) and entry.get("requestId") == rid:
+            return entry
+    return None
+
+
 def resolve(pkg_id, rid, outcome):
     """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id.
     Returns True when an entry was closed."""

@@ -43,17 +43,23 @@ and follows the job that matches. On a runtime with `deploy.capabilities.deployS
 for the START's own request id (`senpi.deploy.status {"requestId": …}`): a START still running its checks
 is read again until it answers, and a refused one exits `2` with the runtime's refusal (its code and next
 step, e.g. code `E_UPLOADED_PACKAGE_NOT_LIVE` with its `senpi_approve_live_code` step); the id stays open, so the
-`create` re-run after the user acts sends it again and the runtime runs every check again. A record
-counts only when it is THIS START's: one that began before this START was sent (its `startedAt`, to the
-ms; a record without one never counts) belongs to an earlier START with the reused id, and the outcome
-stays unknown.
-If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the `Next:`
+`create` re-run after the user acts sends it again and the runtime runs every check again. Before START
+is sent, each attempt goes into the request journal (`attempts`: its send instant to the ms, budget,
+package dir, source simulation) and its exact follow-up is printed to stderr, so a command an outer exec
+deadline kills still leaves it. A record counts only when it is THIS START's: it began at or after this
+START was sent (`startedAt`, to the ms), before the next START this box journaled under the id, and
+inside the START's wall clock; otherwise it is an earlier or later START's and the outcome stays unknown.
+That is a window, not proof: exact binding needs a per-attempt id on the runtime's record.
+If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the follow-up
 line until it shows that START's outcome: `deploy.py status --request-id <id> --sent-after <T>` on a
 runtime with `deployStartOutcomeById` (read-only; the START's job, else `6` still running its checks, else
-`2` refused with the runtime's words). A refusal counts only with `--sent-after` and a `startedAt` at or
-after it; without it, one older, one under a named package (a record names none), no record or an
-unreadable one, the outcome stays unknown, `1`. Else `deploy.py status` (the agent's last job). If status exits 9, out of memory, stop as that stop says; don't poll now. Never
-re-run `create`.
+`2` refused with the runtime's words). `--sent-after` holds the answer to the START journaled at T (none
+journaled there: unknown). A refusal counts only as above. A job counts only when it began at or after T,
+before a later journaled START, at that START's terms; another job is printed as history (an earlier
+START's, or at other terms) and the outcome stays unknown, `1`. Without `--sent-after`, a refusal, one
+under a named package (a record names none), no record or an unreadable one, the outcome stays unknown,
+`1`. Else `deploy.py status` (the agent's last job). If status exits 9, out of memory, stop as that stop
+says; don't poll now. Never re-run `create`.
 A START the gateway never received (`unknown method`, a command line openclaw rejected, no `openclaw` on
 the host) exits `1` with NOTHING WAS DISPATCHED.
 
@@ -80,11 +86,13 @@ triggered, or every strategy already closed.
   sends no id.
 - Lost-reply recovery matches `meta.requestId` exactly when advertised; otherwise it is this package
   plus a start no earlier than 5 s before the call. A job matched by id keeps the replay checks of a
-  `repeated` reply: one that began before this START was sent and is `done`/`interrupted` is the earlier
-  START's outcome, and one whose own budget, package or source simulation (`fromSimulationId`) is not
-  this command's (or an earlier one, when the parameters changed) says they were NOT applied; neither
-  exits `0`. A take-live is held to its source simulation: when that matches, the runtime deploys the
-  simulation's own package, so a different `packageDir` is not a change. A fresh job at this command's
+  `repeated` reply, judged on the job's own recorded terms (the journal decides only when the job keeps
+  no budget). One whose budget, package or source simulation (`fromSimulationId`) is not this command's
+  says they were NOT applied. One for the same simulation from another package dir is unconfirmed: the
+  runtime may have deployed the simulation's own package or another START's named dir and records
+  neither. One that began before this START and ended before it was sent (`endedAt`, or when no end is
+  recorded) is the earlier START's outcome; one that ended while this command waited is followed. None
+  of these exits `0`, except the last. A fresh job at this command's
   parameters exits as usual. Every timeout / MAY BE RUNNING line names the request
   id (or the START time) to look for in `deploy.py status`, whose summary line shows `request id …`.
 

@@ -1625,55 +1625,104 @@ def _poll_steer(pkg_id, rid, deploy_id=None, since=None, oom=False, sent=None):
     return "\n".join(lines)
 
 
-def _this_start(start, t0):
-    """Whether a START record read by request id is the START sent at `t0`: it began at or after that
-    (`startedAt`, to the ms). A record with no start time is never attributable."""
+def _attempt_terms(params):
+    """What one START asked for, as a job's meta records it: budget, package dir, source simulation."""
+    return {"budget": params.get("budget"), "packageDir": params.get("packageDir"),
+            **({"fromSimulationId": params["fromSimulationId"]} if params.get("fromSimulationId") else {})}
+
+
+def _later_attempt(rid, sent):
+    """The send instant (epoch s) of the first START this box journaled under `rid` after `sent`, or None."""
+    entry = _journal.find_by_rid(rid) or {}
+    later = [t for t in (_iso_ts(a.get("sentAt")) for a in entry.get("attempts") or [] if isinstance(a, dict))
+             if t is not None and t > sent]
+    return min(later) if later else None
+
+
+def _whose_start(start, rid, sent):
+    """Whether a START record read by request id is the START sent at `sent` (epoch s): None when it
+    is, else "earlier" or "later" (the START that can have produced it). It is when it began at or
+    after the send (`startedAt`, to the ms), before the next START this box journaled under the id,
+    and inside the START's wall clock. A record with no start time is never attributable ("earlier").
+    Exact binding needs a per-attempt id on the runtime's record; until then this stays a window."""
     began = _iso_ts(start.get("startedAt"))
-    return began is not None and began >= int(t0 * 1000) / 1000
+    lo = int(sent * 1000) / 1000
+    if began is None or began < lo:
+        return "earlier"
+    later = _later_attempt(rid, lo)
+    if (later is not None and began >= later) or began > lo + DEPLOY_START_WALL_S:
+        return "later"
+    return None
 
 
 def _same_dir(a, b):
     return os.path.realpath(str(a)) == os.path.realpath(str(b))
 
 
+def _job_terms(meta, terms):
+    """A job's recorded terms against one START's: "same", "differs", "unconfirmed" (same source
+    simulation at another package dir: the runtime may have deployed the simulation's own package, or
+    a named dir another START sent, and records neither), or "unrecorded" (the job keeps no budget)."""
+    job_budget, budget = meta.get("budget"), terms.get("budget")
+    numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (job_budget, budget))
+    source = terms.get("fromSimulationId")
+    if (numbers and round(job_budget, 2) != round(budget, 2)) or (meta.get("fromSimulationId") or None) != (source or None):
+        return "differs"
+    if meta.get("packageDir") and terms.get("packageDir") and not _same_dir(meta["packageDir"], terms["packageDir"]):
+        return "unconfirmed" if source else "differs"
+    return "same" if numbers else "unrecorded"
+
+
+def _set(a, name, value):
+    try:
+        setattr(a, name, value)
+    except AttributeError:
+        pass
+
+
 def _note_recovered_replay(a, snap, params, entry, changed, t0, reused):
-    """The replay checks of a `repeated` reply, for a job recovered by request id. The job is an
-    earlier START's when it began before this START was sent; its own budget and package (the two
-    params its meta records) say whether this command's were applied, whoever started it. Sets
-    `a.repeated_changed` / `a.repeated_terminal`, which keep exit 0 from the caller. A take-live is
-    held to its source simulation (`fromSimulationId`): when that matches, the runtime deploys the
-    simulation's own package, so a `packageDir` that names it is not a change."""
+    """The replay checks of a `repeated` reply, for a job recovered by request id. The job's own
+    recorded terms (`_job_terms`) say whether this command's were applied, whoever started it; the
+    journal's earlier parameters decide only when the job records no budget. Sets
+    `a.repeated_changed`, `a.repeated_unconfirmed` and `a.repeated_terminal`, which keep exit 0 from
+    the caller. A job that began before this START is the earlier START's; it ended before this
+    command only when its `endedAt` says so (a job ending during the wait is followed as it is)."""
     meta = snap.get("meta") or {}
     deploy_id = meta.get("deployId")
     status = (snap.get("state") or {}).get("status")
+    lo = int(t0 * 1000) / 1000
     began = _iso_ts(meta.get("startedAt"))
-    before_us = began is not None and began < int(t0 * 1000) / 1000
+    before_us = began is not None and began < lo
     sent = (entry or {}).get("sentAt", "?") if reused else meta.get("startedAt", "?")
-    job_budget, new_budget = meta.get("budget"), params.get("budget")
-    numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (job_budget, new_budget))
-    source = params.get("fromSimulationId")
-    other_source = (meta.get("fromSimulationId") or None) != (source or None)
-    differs = ((numbers and round(job_budget, 2) != round(new_budget, 2)) or other_source
-               or (not source and bool(meta.get("packageDir")) and bool(params.get("packageDir"))
-                   and not _same_dir(meta["packageDir"], params["packageDir"])))
-    if differs or (before_us and changed):
-        old_budget = job_budget if numbers else ((entry or {}).get("paramsKey") or {}).get("budget")
+    new_budget = params.get("budget")
+    verdict = _job_terms(meta, _attempt_terms(params))
+    if verdict == "unrecorded":
+        verdict = "differs" if before_us and changed else "same"
+    if verdict == "differs":
+        job_budget = meta.get("budget")
+        old_budget = job_budget if isinstance(job_budget, (int, float)) else ((entry or {}).get("paramsKey") or {}).get("budget")
         print(f"  Job {deploy_id} runs the parameters of the earlier START sent at {sent} (budget "
               f"{_usd(old_budget)}, package {meta.get('packageDir', '?')}). This command's parameters "
               f"(budget {_usd(new_budget)}, package {params.get('packageDir')}) were NOT applied.",
               file=sys.stderr)
-        try:
-            a.repeated_changed = {"deployId": deploy_id, "sentAt": sent, "oldBudget": old_budget,
-                                  "newBudget": new_budget}
-        except AttributeError:
-            pass
+        _set(a, "repeated_changed", {"deployId": deploy_id, "sentAt": sent, "oldBudget": old_budget,
+                                     "newBudget": new_budget})
+    elif verdict == "unconfirmed":
+        print(f"  Job {deploy_id} takes simulation {meta.get('fromSimulationId')} live from package "
+              f"{meta.get('packageDir', '?')}; this command named {params.get('packageDir')}. The runtime does not "
+              f"record whether it chose the simulation's own package, so whether this command's START made "
+              f"it is not confirmed.", file=sys.stderr)
+        _set(a, "repeated_unconfirmed", {"deployId": deploy_id, "packageDir": meta.get("packageDir")})
     if before_us and status in ("done", "interrupted"):
-        print(f"  Job {deploy_id} had already ended ({status}) before this command ran: what follows "
-              f"is the outcome of the earlier START sent at {sent}, not a new deploy.", file=sys.stderr)
-        try:
-            a.repeated_terminal = {"deployId": deploy_id, "sentAt": sent}
-        except AttributeError:
-            pass
+        ended = _iso_ts(snap.get("endedAt"))
+        if ended is not None and ended >= lo:
+            print(f"  Job {deploy_id}, started by the earlier START sent at {sent}, ended ({status}) while "
+                  f"this command waited: following its outcome.", file=sys.stderr)
+        else:
+            when = "before this command ran" if ended is not None else "(when is not recorded)"
+            print(f"  Job {deploy_id} had already ended ({status}) {when}: what follows is the outcome of "
+                  f"the earlier START sent at {sent}, not a new deploy.", file=sys.stderr)
+            _set(a, "repeated_terminal", {"deployId": deploy_id, "sentAt": sent, "endedBefore": ended is not None})
 
 
 def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, reads=None, earlier=None):
@@ -1697,7 +1746,7 @@ def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, re
     With `rid` on a runtime that advertises `deployStartOutcomeById`, each read asks for that id: a
     refusal comes back as `{"refused": <the runtime's start record>}`, and a START still running its
     gates is read again until it answers or the budget runs out, without spending a read. Only THIS
-    START's record counts (`_this_start`): a reused id can carry an earlier START's refusal or
+    START's record counts (`_whose_start`): a reused id can carry another START's refusal or
     pending checks, which go to `earlier` (a list) and leave the outcome unknown."""
     by_id = bool(rid) and _START_OUTCOME_BY_ID
     _sleep(2)
@@ -1714,9 +1763,10 @@ def _recover_lost_start(pkg, t0, log, rid=None, simulation=False, kills=None, re
                 kills.append(r["rc"])
             break
         start = r["payload"].get("start") if by_id and r["kind"] == "ok" and isinstance(r["payload"], dict) else None
-        if isinstance(start, dict) and start.get("requestId") == rid and not _this_start(start, t0):
+        whose = _whose_start(start, rid, t0) if isinstance(start, dict) and start.get("requestId") == rid else None
+        if whose is not None:
             if earlier is not None and not earlier:
-                earlier.append(start)
+                earlier.append({**start, "_whose": whose})
         elif isinstance(start, dict) and start.get("requestId") == rid:
             if start.get("outcome") == "refused":
                 return {"refused": start}
@@ -1770,11 +1820,8 @@ def start_deploy(pkg, a, log):
         verb = getattr(a, "cmd", None) if getattr(a, "cmd", None) in ("create", "runtime") else "create"
         rid, reused, entry, changed = _request_id_for(pkg, params, log, caps, verb, simulation=simulation,
                                                       as_json=getattr(a, "json", False))
-    try:
-        a.repeated_terminal = None
-        a.repeated_changed = None
-    except AttributeError:
-        pass
+    for name in ("repeated_terminal", "repeated_changed", "repeated_unconfirmed"):
+        _set(a, name, None)
     if rid:
         params["requestId"] = rid
     rid_by = rid if caps is True else None     # the id a job can be matched on
@@ -1785,6 +1832,13 @@ def start_deploy(pkg, a, log):
         pass
     log("  starting the deploy job…" + _rid_tag(rid))
     t0 = time.time()
+    if rid:
+        # Before the wait: an outer exec deadline can kill this command before it prints anything after.
+        _journal.record_attempt(_journal.key(pkg.id, simulation), rid, {"sentAt": _utc_ms(t0), **_attempt_terms(params)})
+    if rid_by:
+        follow = (f"status --request-id {rid_by} --sent-after {_utc_ms(t0)}" if _START_OUTCOME_BY_ID else "status")
+        print(f"  (if this command is cut off before it answers, read this START's outcome with: python3 "
+              f"{Path(__file__).name} {follow}   — never re-run create)", file=sys.stderr)
     r = _gw(method, params, DEPLOY_START_RPC_MS, DEPLOY_START_WALL_S, min_wall_s=START_MIN_WALL_S)
     log(f"  ({method}: {r['kind']} in {r['elapsed']}s)")
     kind = r["kind"]
@@ -1907,7 +1961,7 @@ def start_deploy(pkg, a, log):
         found = f"the reads of the job record found no job for {pkg.id} started by it"
     if earlier:
         prior = earlier[0]
-        found += (f"; the runtime's record under request id {rid_by} is an earlier START with this id "
+        found += (f"; the runtime's record under request id {rid_by} is {'a later' if prior.get('_whose') == 'later' else 'an earlier'} START with this id "
                   f"(began {prior.get('startedAt', '?')}, {prior.get('outcome', '?')}"
                   + (f" {prior.get('code')}" if prior.get("code") else "") + "), not this START's answer")
     text = (f"  No answer came back for the START call{_rid_tag(rid)}, and {found}. That is not a "
@@ -1942,6 +1996,27 @@ def read_status(deploy_id):
     return None, _cli.Cause(f"senpi.deploy.status: {r['kind']}: {words}", r["rc"]), False
 
 
+def _not_this_starts_job(meta, rid, sent, attempt):
+    """Why a job under `rid` is not the outcome of the START journaled at `sent` (`attempt`), or None."""
+    began = _iso_ts(meta.get("startedAt"))
+    lo = int(sent * 1000) / 1000
+    if began is None:
+        return "the job records no start time"
+    if began < lo:
+        return "it began before that START was sent, so an earlier START with this id made it"
+    later = _later_attempt(rid, lo)
+    if later is not None and began >= later:
+        return "it began after a later START with this id was sent"
+    verdict = _job_terms(meta, attempt)
+    if verdict == "differs":
+        return (f"its terms are not that START's (budget {_usd(attempt.get('budget'))}, package "
+                f"{attempt.get('packageDir', '?')})")
+    if verdict == "unconfirmed":
+        return ("it takes the same simulation live from another package dir, and the runtime does not record "
+                "whether it chose the simulation's own package")
+    return None
+
+
 def status_by_request_id(rid, package, as_json, sent_after=None):
     """`deploy.py status --request-id R`: the START sent with R, read by its id
     (`senpi.deploy.status {requestId}`). Its job is reported as `status` reports a job; a START that
@@ -1950,11 +2025,13 @@ def status_by_request_id(rid, package, as_json, sent_after=None):
     leaves the outcome unknown (exit 1), never "nothing started". The journal entry stays open on a
     refusal, as after recovery: the next START with that id runs every check again.
 
-    A refused or pending record is held to ONE START: `sent_after` (when it was sent, from its `Next:`
-    line), which the record's `startedAt` must not precede. A refusal without it, or any record that
-    does precede it, may be an earlier START's under the same id, so it is shown and the outcome stays
-    unknown. A pending record without it still says a START with the id is running (EXIT_PENDING).
-    Such a record names no package, so a named `package` cannot be held to it either: unknown."""
+    With `sent_after` (from the START's own follow-up line) the answer is held to the START this box
+    journaled at that instant (`attempts`): none journaled there is unknown. A refused or pending record
+    counts only when `_whose_start` gives it to that START; a job only when it began at or after the
+    send, before a later journaled START, at that START's terms (`_job_terms`). Anything else is
+    reported as history with the outcome unknown (exit 1). A refusal without `sent_after` is never a
+    verdict; a pending record without it still says a START with the id is running (EXIT_PENDING).
+    A refused or pending record names no package, so a named `package` cannot be held to it: unknown."""
     me = Path(__file__).name
     unknown = (f"  Whether the START sent with request id {rid} started a deploy is unknown: a job MAY BE "
                f"RUNNING and a wallet may already be funded. Do not re-run create; read "
@@ -1968,6 +2045,16 @@ def status_by_request_id(rid, package, as_json, sent_after=None):
         print(f"error: --sent-after {sent_after!r} is not an ISO instant (as the Next: line prints it, "
               f"e.g. 2026-12-19T08:00:00.123Z). Nothing was read.", file=sys.stderr)
         return EXIT_INTERNAL
+    attempt = None
+    if sent is not None:
+        entry = _journal.find_by_rid(rid) or {}
+        attempt = next((x for x in entry.get("attempts") or []
+                        if isinstance(x, dict) and _iso_ts(x.get("sentAt")) == sent), None)
+        if attempt is None:
+            print(f"This box's request journal has no START sent at {sent_after} under request id {rid}, so "
+                  f"no record can be held to it. Nothing was read.", file=sys.stderr)
+            print(unknown, file=sys.stderr)
+            return EXIT_INTERNAL
     r = _gw("senpi.deploy.status", {"requestId": rid}, STATUS_RPC_MS, STATUS_WALL_S)
     if _cli.is_sigkill(r["rc"]):
         return _cli.emit_oom("  " + _cli.oom_stop(
@@ -1992,9 +2079,10 @@ def status_by_request_id(rid, package, as_json, sent_after=None):
         if sent is None and start["outcome"] == "refused":
             why = (f"this command was not told when the START you are asking about was sent (--sent-after, "
                    f"from its Next: line), so the record may be an earlier START with this id")
-        elif sent is not None and not _this_start(start, sent):
-            why = (f"it began {began}, before the START sent at {sent_after}, so it is an earlier START "
-                   f"with this id")
+        elif sent is not None and (whose := _whose_start(start, rid, sent)) is not None:
+            why = (f"it began {began}, " + (f"before the START sent at {sent_after}, so it is an earlier START with this id"
+                                            if whose == "earlier" else
+                                            f"after a later START with this id was sent, so it may be that START's"))
         elif package is not None:
             why = (f"the record names no package, so it cannot be held to {package}")
         if why is not None:
@@ -2016,6 +2104,17 @@ def status_by_request_id(rid, package, as_json, sent_after=None):
         return EXIT_CODES["refused"]
     snap = _job_snapshot(payload)
     if snap is not None and (snap.get("meta") or {}).get("requestId") == rid:
+        meta = snap.get("meta") or {}
+        why = _not_this_starts_job(meta, rid, sent, attempt) if attempt is not None else None
+        if why is not None:
+            state = snap.get("state") or {}
+            print(f"History: job {meta.get('deployId', '?')} under request id {rid} ({state.get('status', '?')}"
+                  + (f", {state['overall']}" if state.get("overall") else "")
+                  + f", started {meta.get('startedAt', '?')}, budget {_usd(meta.get('budget'))}, package "
+                  f"{meta.get('packageDir', '?')}) is not the outcome of the START sent at {sent_after}: {why}.",
+                  file=sys.stderr)
+            print(unknown, file=sys.stderr)
+            return EXIT_INTERNAL
         check_status_package(package, snap)
         resolve_seen_request(snap)
         print_status(None, as_json, snap)
@@ -2419,12 +2518,23 @@ def run_deploy(pkg, a, log):
               f"  Next: python3 {Path(__file__).with_name('status.py').name} {pkg.id}{_simulation_sfx(a)}   — "
               f"read what is live now, and report that.", file=sys.stderr)
         return EXIT_INTERNAL
+    unsure = getattr(a, "repeated_unconfirmed", None)
+    if unsure and code == 0:
+        # Live, but whether THIS command's START made it is not recorded (same simulation, other dir).
+        print(f"\nExit 1: job {unsure['deployId']} is live from package {unsure['packageDir']}, but whether this "
+              f"command's START made it is not confirmed: the runtime does not record whether it chose the "
+              f"simulation's own package.\n"
+              f"  Next: python3 {Path(__file__).with_name('status.py').name} {pkg.id}{_simulation_sfx(a)}   — "
+              f"read what is live now, and report that.", file=sys.stderr)
+        return EXIT_INTERNAL
     earlier = getattr(a, "repeated_terminal", None)
     if earlier and code == 0:
-        # The job is the EARLIER START's, and it had ended before this command ran. 0 would read as
-        # "this deploy went live just now"; it did not deploy anything.
+        # The job is the EARLIER START's, and it had ended before this command ran (or when is not
+        # recorded). 0 would read as "this deploy went live just now"; it did not deploy anything.
+        ended = ("it ended before this command ran" if earlier.get("endedBefore", True) else
+                 "it had ended when this command read it (when is not recorded)")
         print(f"\nExit 1: this command started no deploy. Job {earlier['deployId']} is the outcome of "
-              f"the earlier START sent at {earlier['sentAt']}, and it ended before this command ran; "
+              f"the earlier START sent at {earlier['sentAt']}, and {ended}; "
               f"whether that strategy still trades is not checked here.\n"
               f"  Next: python3 {Path(__file__).with_name('status.py').name} {pkg.id}{_simulation_sfx(a)}   — "
               f"read what is live now, and report that.", file=sys.stderr)
