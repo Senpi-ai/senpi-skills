@@ -587,23 +587,46 @@ def _unanswered_start_may_be_running(pkg, simulation=False, checkpoint=True):
     running (the gateway's `[NOT_FOUND]`, or a finished job; one deploy slot per agent). A running
     job or an unreadable record keeps it open.
 
-    With no open request (its START was answered, or status saw its job), a deploy job of this package
-    can still be running before it creates its strategy: one read of the last job returns that job as
-    `({"requestId", "sentAt", "jobOnly": True}, why)`. An unreadable record there holds nothing."""
+    With no open request, the job its START was answered with (`_acknowledged_job`) can still be running
+    before it creates its strategy: it is read by its id (the agent's last job only when the journal
+    kept no id, then only if it is this package's, in this world), and a running one, or a read that
+    fails, holds the teardown as `({"requestId", "sentAt", "jobOnly": True}, why)`. A killed read's
+    `why` is a `_cli.Cause`, for the out-of-memory stop."""
     import deploy  # lazy: only this branch needs the job-record reader
     entry = _journal.read(_journal.key(pkg.id, simulation)) or {}
     if entry.get("packageId") == str(pkg.id) and entry.get("resolved") is None and entry.get("requestId"):
         why = deploy._why_a_job_may_be_running(entry, checkpoint=checkpoint)
         return (entry, why) if why else None
-    payload, _words, _no_job = deploy.read_status(None)
-    snap = deploy._job_snapshot(payload) if payload is not None else None
+    acked = _acknowledged_job(pkg, simulation)
+    if acked is None:
+        return None
+    deploy_id = acked if acked.startswith("dpl-") else None
+    job = {"requestId": entry.get("requestId") or "(none)", "sentAt": entry.get("sentAt"), "jobOnly": True}
+    payload, words, no_job = deploy.read_status(deploy_id)
+    if payload is None:
+        if no_job:
+            return None
+        if _cli.sigkilled(words):
+            return (job, _cli.Cause(f"the read of deploy job {deploy_id or '(the last one)'} for {pkg.id} was "
+                                    f"{_cli.killed_note(words.rc)}", words.rc))
+        return (job, f"the record of deploy job {deploy_id or '(the last one)'} for {pkg.id} could not be read "
+                     f"({words}), so whether it is still running is unknown")
+    snap = deploy._job_snapshot(payload)
     meta = (snap or {}).get("meta") or {}
     if ((snap or {}).get("state") or {}).get("status") != "running" or meta.get("packageId") != str(pkg.id) \
-            or (meta.get("simulation") is True) != bool(simulation):
+            or (meta.get("simulation") is True) != bool(simulation) \
+            or (deploy_id is not None and meta.get("deployId") not in (None, deploy_id)):
         return None
-    job = {"requestId": meta.get("requestId") or "(none)", "sentAt": meta.get("startedAt"), "jobOnly": True}
-    return (job, f"deploy job {meta.get('deployId', '?')} for {pkg.id} (request id {job['requestId']}) is still "
-                 f"running and may yet create its strategy")
+    return (job, f"deploy job {meta.get('deployId') or deploy_id or '?'} for {pkg.id} (request id {job['requestId']}) "
+                 f"is still running and may yet create its strategy")
+
+
+def _acknowledged_job(pkg, simulation=False):
+    """The job the package's settled START request was answered with: its deploy id, `seen-by-status`
+    (status saw it but kept no id), or None when the request named no job (refused, never sent, closed)."""
+    entry = _journal.read(_journal.key(pkg.id, simulation)) or {}
+    acked = entry.get("resolved") if entry.get("packageId") == str(pkg.id) else None
+    return acked if isinstance(acked, str) and (acked.startswith("dpl-") or acked == "seen-by-status") else None
 
 
 def main(argv):
@@ -760,7 +783,7 @@ def main(argv):
         hdr = f"{pkg.id} v{pkg.version}" + (" (simulation)" if a.simulation else "")
         strategy_label = pkg.id
 
-    sweep = unchecked = False
+    sweep = unchecked = refound = False
     if not targets:
         # A LIVE-filtered read that came back empty has TWO causes and they are not the same answer:
         # the close we are being polled for has completed, or this package was never deployed here.
@@ -784,11 +807,11 @@ def main(argv):
             pending = None if a.instance else _unanswered_start_may_be_running(pkg, a.simulation, checkpoint=not a.dry_run)
             if pending and _cli.sigkilled(pending[1]):
                 entry, why_open = pending
+                held, request = _hold_words(entry, why_open)
                 sys.exit(_cli.emit_oom(
-                    f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but the "
-                    f"deploy START {entry['requestId']} (sent at {entry.get('sentAt', '?')}) never got "
-                    f"an answer, and {why_open}, so whether a deploy is running is unknown: it may "
-                    f"still create and fund a wallet. Nothing was closed and the request stays open.\n  "
+                    f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but {held}, so "
+                    f"whether a deploy is running is unknown: it may still create and fund a wallet. Nothing "
+                    f"was closed{request}.\n  "
                     + _deploy_job_unknown_stop(rerun),
                     a.json, {"strategy": strategy_label, "status": "failed", "instances": [],
                              "openDeployRequest": {"requestId": entry["requestId"],
@@ -804,7 +827,18 @@ def main(argv):
                       f"that job finished), then re-run: close.py {pkg.id}{sfx}. Do not run "
                       f"`deploy.py create` meanwhile.")
                 sys.exit(2)
-            if not a.instance and ever:   # never deployed here: no runtime of it to sweep
+            if not a.instance and _acknowledged_job(pkg, a.simulation):
+                # A deploy acknowledged for this package may have finished, and created its strategy,
+                # after the reads above: read again before calling the package torn down.
+                again = _read_or_refuse(_cli.strategies_for_or_none(mcp, skill_name=pkg.id, statuses=LIVE_STATUSES,
+                                                                    why=why, simulation=a.simulation),
+                                        why, pkg.id, a.simulation)
+                targets = [(f"{pkg.id}[{i + 1}]", s) for i, s in enumerate(x for x in again if _cli.strategy_open(x))]
+                if targets:
+                    log(f"{hdr}: a deploy of this package created {len(targets)} strategy(ies) after the first read; "
+                        f"closing them.")
+                    refound = True
+            if not refound and not a.instance and ever:   # never deployed here: no runtime of it to sweep
                 targets, runtimes = _sweep_targets(mcp, pkg, why, rerun, a.json, a.simulation)
                 unchecked = runtimes is None
         elif a.all:
@@ -812,7 +846,7 @@ def main(argv):
             if sims is not None and skipped is None and runtimes:
                 targets += _sweep_targets(mcp, None, why, rerun, a.json, True, runtimes)[0]
             unchecked = runtimes is None
-        sweep = bool(targets)
+        sweep = bool(targets) and not refound
     if not targets and not a.dry_run:
         # The strategy fact stays true off an unreadable inventory; only the runtimes are unknown.
         # Exit 2, not 0: the poll is not done until the sweep has read the inventory.

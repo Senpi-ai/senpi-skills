@@ -771,13 +771,16 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         # What `senpi.deploy.status` answers. Default: no deploy ever ran on this agent.
         self.job_status = _gw("refused", message="[NOT_FOUND] No deploy has been started on this agent.")
         self.status_reads = 0
+        # Answers by job id (`senpi.deploy.status {deployId}`); a callable answer runs at read time.
+        self.jobs = {}
         outer = self
 
         def _fake_gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             if method != "senpi.deploy.status":
                 raise AssertionError(f"unexpected gateway call {method!r}")
             outer.status_reads += 1
-            return outer.job_status
+            answer = outer.jobs.get((params or {}).get("deployId"), outer.job_status)
+            return answer() if callable(answer) else answer
         _cli.gateway_call = _fake_gateway
 
         class _FakeMCP:
@@ -1068,6 +1071,66 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         self.assertIn("NOT torn down", out)
         self.assertIn("dpl-run", out)
         self.assertNotIn("nothing to close", out)
+
+    @staticmethod
+    def _job(deploy_id, package, status, simulation=False):
+        return _gw("ok", payload={"meta": {"deployId": deploy_id, "packageId": package, "requestId": "dpl-req-x",
+                                           **({"simulation": True} if simulation else {})},
+                                  "state": {"status": status, **({"overall": "live"} if status == "done" else {})}})
+
+    def test_the_acknowledged_job_is_read_by_its_id_not_the_agents_last_job(self):
+        # Review 6425670591's question: the last job is another package's, while this package's own
+        # acknowledged deploy is still running.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-mine")
+        self.job_status = self._job("dpl-other", "other", "running")
+        self.jobs = {"dpl-mine": self._job("dpl-mine", "omega", "running")}
+        self.rows = []
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("dpl-mine", out)
+        self.assertIn("NOT torn down", out)
+
+    def test_a_deploy_that_finishes_after_the_inventory_read_has_its_strategy_closed(self):
+        # Inline r4989400138: the strategy appears between the inventory reads and the job read.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-done")
+
+        def done_and_now_live():
+            self.rows = [self._ACTIVE_ROW]
+            return self._job("dpl-done", "omega", "done")
+
+        self.jobs = {"dpl-done": done_and_now_live}
+        out, code = self._run("omega")
+        self.assertEqual(self.closed, ["s1"])
+        self.assertNotIn("nothing to close", out)
+
+    def test_an_unreadable_acknowledged_job_keeps_the_teardown_incomplete(self):
+        # Inline r4989400143: a timeout is not "no job".
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-run")
+        self.jobs = {"dpl-run": _gw("transport", message="gateway timeout after 30000ms")}
+        self.rows = []
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("dpl-run", out)
+        self.assertNotIn("nothing to close", out)
+
+    def test_a_killed_read_of_the_acknowledged_job_is_the_out_of_memory_stop(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-run")
+        self.jobs = {"dpl-run": {**_gw("transport", message="killed"), "rc": -9}}
+        self.rows = []
+        err = self._run_oom("omega")
+        self.assertIn("dpl-run", err)
+
+    def test_a_start_that_named_no_job_reads_no_job_record(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "refused")
+        self.rows = []
+        _out, code = self._run("omega")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.status_reads, 0)
 
     def test_a_running_deploy_of_another_package_does_not_hold_this_close(self):
         _root, rid = self._seed_open_request()
