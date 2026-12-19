@@ -43,23 +43,22 @@ and follows the job that matches. On a runtime with `deploy.capabilities.deployS
 for the START's own request id (`senpi.deploy.status {"requestId": …}`): a START still running its checks
 is read again until it answers, and a refused one exits `2` with the runtime's refusal (its code and next
 step, e.g. code `E_UPLOADED_PACKAGE_NOT_LIVE` with its `senpi_approve_live_code` step); the id stays open, so the
-`create` re-run after the user acts sends it again and the runtime runs every check again. Before START
-is sent, each attempt goes into the request journal (`attempts`: its send instant to the ms, budget,
-package dir, source simulation) and its exact follow-up is printed to stderr, so a command an outer exec
-deadline kills still leaves it. A record counts only when it is THIS START's: it began at or after this
-START was sent (`startedAt`, to the ms), before the next START this box journaled under the id, and
-inside the START's wall clock; otherwise it is an earlier or later START's and the outcome stays unknown.
-That is a window, not proof: exact binding needs a per-attempt id on the runtime's record.
+`create` re-run after the user acts sends it again and the runtime runs every check again. Each START
+also sends its own `attemptId` (`att-<UTC stamp>-<8 hex>`; same-id retries share the request id, never
+this): the runtime keeps it on that START's refusal, lists it on a pending record (`attemptIds`) and on
+the job it made (`meta.attemptId`). A record or job counts only when it carries THIS START's attempt id;
+another START's is history and the outcome stays unknown. Before START is sent, the attempt goes into
+the request journal (`attempts`: attempt id, send instant, budget, package dir, source simulation) and
+its exact follow-up is printed to stderr, so a command an outer exec deadline kills still leaves it; a
+journal that cannot record it is said, and the follow-up does not need it.
 If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the follow-up
-line until it shows that START's outcome: `deploy.py status --request-id <id> --sent-after <T>` on a
-runtime with `deployStartOutcomeById` (read-only; the START's job, else `6` still running its checks, else
-`2` refused with the runtime's words). `--sent-after` holds the answer to the START journaled at T (none
-journaled there: unknown). A refusal counts only as above. A job counts only when it began at or after T,
-before a later journaled START, at that START's terms; another job is printed as history (an earlier
-START's, or at other terms) and the outcome stays unknown, `1`. Without `--sent-after`, a refusal, one
-under a named package (a record names none), no record or an unreadable one, the outcome stays unknown,
-`1`. Else `deploy.py status` (the agent's last job). If status exits 9, out of memory, stop as that stop
-says; don't poll now. Never re-run `create`.
+line until it shows that START's outcome: `deploy.py status --request-id <id> --attempt <A>` on a
+runtime with `deployStartOutcomeById` (read-only; the job carrying A, else `6` still running its checks,
+else `2` refused with the runtime's words). Another START's refusal, pending checks or job is printed as
+history and the outcome stays unknown, `1`. Without `--attempt`, a refusal, one under a named package (a
+record names none), no record or an unreadable one, the outcome stays unknown, `1`. Else `deploy.py
+status` (the agent's last job). If status exits 9, out of memory, stop as that stop says; don't poll now.
+Never re-run `create`.
 A START the gateway never received (`unknown method`, a command line openclaw rejected, no `openclaw` on
 the host) exits `1` with NOTHING WAS DISPATCHED.
 
@@ -71,7 +70,9 @@ package dir and budget. The runtime answers a repeated id with the job it alread
 never got an answer stays open with no age limit and is reused by the next `create`/`runtime` of that
 package. It closes when a reply names a job, when `deploy.py status` shows the job carrying that id, or
 when `close.py <id>` (whole package, not `--instance`) ends with nothing of the package live: a close it
-triggered, or every strategy already closed.
+triggered, or every strategy already closed. A close keeps it open while the newest journaled START is
+under 100 s old or, sent to a runtime that reads STARTs by id, is still in its gates. Every
+read-update-write of an entry (mint, attempt, resolve) holds an exclusive lock on `<id>.json.lock`.
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
   returns the earlier job, says the new parameters were NOT applied, nothing new starts, and it never
   exits `0`, even when that job goes live. Capability
@@ -87,10 +88,11 @@ triggered, or every strategy already closed.
 - Lost-reply recovery matches `meta.requestId` exactly when advertised; otherwise it is this package
   plus a start no earlier than 5 s before the call. A job matched by id keeps the replay checks of a
   `repeated` reply, judged on the job's own recorded terms (the journal decides only when the job keeps
-  no budget). One whose budget, package or source simulation (`fromSimulationId`) is not this command's
-  says they were NOT applied. One for the same simulation from another package dir is unconfirmed: the
-  runtime may have deployed the simulation's own package or another START's named dir and records
-  neither. One that began before this START and ended before it was sent (`endedAt`, or when no end is
+  no budget); a job carrying this START's attempt id is this START's own and none applies. One whose
+  budget, package or source simulation (`fromSimulationId`) is not this command's says they were NOT
+  applied; the package compared is the one the job was named with (`meta.requestedPackageDir` when the
+  runtime took the simulation's own package). On a runtime that records neither, one for the same
+  simulation from another package dir is unconfirmed. One that began before this START and ended before it was sent (`endedAt`, or when no end is
   recorded) is the earlier START's outcome; one that ended while this command waited is followed. None
   of these exits `0`, except the last. A fresh job at this command's
   parameters exits as usual. Every timeout / MAY BE RUNNING line names the request

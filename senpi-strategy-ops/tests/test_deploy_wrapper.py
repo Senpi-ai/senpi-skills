@@ -212,6 +212,21 @@ class FakeCli:
                 if _gw_method(c) and (method is None or _gw_method(c) == method)]
 
 
+class AttemptCli(FakeCli):
+    """A FakeCli whose queued answer may be a callable `(request id, attempt id) -> answer`, given the
+    `requestId` and `attemptId` of the last `senpi.deploy.start` it saw (the runtime echoes them)."""
+
+    rid = att = None
+
+    def __call__(self, args, timeout=60):
+        if _gw_method(args) == "senpi.deploy.start":
+            p = _gw_params(args)
+            self.rid, self.att = p.get("requestId"), p.get("attemptId")
+        if self.responses and callable(self.responses[0]):
+            self.responses[0] = self.responses[0](self.rid, self.att)
+        return super().__call__(args, timeout)
+
+
 def _gw_method(argv):
     if list(argv[:2]) == ["senpi", "call"]:
         return argv[2]
@@ -719,20 +734,7 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
                "Ask the trader to approve it: call the senpi_approve_live_code tool with packageDir \"/x\".")
         health = _ok({"statuses": [], "deploy": {"capabilities": {"deployStartRequestId": True,
                                                                    "deployStartOutcomeById": True}}})
-        refused = {"requestId": None, "start": {"outcome": "refused", "simulation": False,
-                                                "code": "E_UPLOADED_PACKAGE_NOT_LIVE", "message": msg,
-                                                "at": "2026-12-18T04:03:37.960Z"}}
-
-        class Late(FakeCli):
-            def __call__(inner, args, timeout=60):
-                if _gw_method(args) == "senpi.deploy.status":
-                    rid = _gw_params(args)["requestId"]
-                    inner.responses.insert(0, _ok({**refused, "requestId": rid,
-                                                   "start": {**refused["start"], "requestId": rid,
-                                                             "startedAt": _iso(0)}}))
-                return super().__call__(args, timeout)
-
-        fake = Late([health, TIMEOUT])
+        fake = AttemptCli([health, TIMEOUT, lambda rid, att: self._refusal(rid, att, msg=msg)])
         code, _out, err = self._main_create(fake)
         rid = fake.gateway("senpi.deploy.start")[0][1]["requestId"]
         self.assertEqual(code, deploy.EXIT_CODES["refused"])
@@ -744,87 +746,139 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertIsNone(self._journal()["resolved"])          # the retry after approval reuses this id
 
     def test_a_start_still_running_its_checks_is_waited_for_by_its_request_id(self):
-        self.addCleanup(setattr, deploy, "_START_OUTCOME_BY_ID", True)
-        deploy._START_OUTCOME_BY_ID = True
+        self._by_id()
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
-        pending = _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "pending", "simulation": False,
-                                                   "startedAt": _iso(1)}})
+        pending = lambda r, att: self._pending(r, [att])
         job = _status({"meta": {"deployId": "dpl-late", "packageId": "spider", "requestId": rid},
                        "state": {"status": "running", "phase": "create"}})
-        fake = FakeCli([TIMEOUT] + [pending] * 5 + [job])
+        fake = AttemptCli([TIMEOUT] + [pending] * 5 + [job])
         out, _err = self._start(fake)
         self.assertEqual(out, "dpl-late")
         self.assertEqual(len(fake.gateway("senpi.deploy.status")), 6)
 
-    # ---- review r4986859466: a refusal counts only when it is THIS START's ----
+    # ---- reviews r4986859466 / 6422938737: a record counts only when it carries THIS START's attempt id ----
     def _by_id(self):
         self.addCleanup(setattr, deploy, "_START_OUTCOME_BY_ID", False)
         deploy._START_OUTCOME_BY_ID = True
 
     @staticmethod
-    def _refusal(rid, started_s_ago):
+    def _refusal(rid, attempt_id, msg="[E_UPLOADED_PACKAGE_NOT_LIVE] approve it first."):
         return _ok({"requestId": rid, "start": {
             "requestId": rid, "outcome": "refused", "simulation": False, "code": "E_UPLOADED_PACKAGE_NOT_LIVE",
-            "message": "[E_UPLOADED_PACKAGE_NOT_LIVE] approve it first.", "at": _iso(-started_s_ago + 1),
-            "startedAt": _iso(-started_s_ago)}})
+            "message": msg, "at": _iso(1), "startedAt": _iso(0),
+            **({"attemptId": attempt_id} if attempt_id else {})}})
 
-    def test_an_earlier_starts_refusal_under_a_reused_id_is_not_this_starts_answer(self):
-        # The retry reuses the id. Its reply is lost; the only record under the id is the refusal of
-        # the START before it, so this START's outcome stays unknown.
+    @staticmethod
+    def _pending(rid, attempt_ids):
+        return _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "pending", "simulation": False,
+                                                "startedAt": _iso(0), "attemptIds": attempt_ids}})
+
+    def test_each_start_sends_its_own_attempt_id(self):
         self._by_id()
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
-        out, err = self._start(FakeCli([TIMEOUT] + [self._refusal(rid, 600)] * 3))
+        fake = AttemptCli([TIMEOUT] + [_transport("closed")] * 3)
+        self._start(fake)
+        self._start(AttemptCli([TIMEOUT] + [_transport("closed")] * 3))
+        att = fake.gateway("senpi.deploy.start")[0][1]["attemptId"]
+        self.assertRegex(att, r"^att-\d{8}T\d{6}Z-[0-9a-f]{8}$")
+        attempts = [x["attemptId"] for x in self._journal()["attempts"]]
+        self.assertEqual(len(set(attempts)), 2)
+        self.assertEqual(attempts[0], att)
+
+    def test_another_starts_refusal_under_a_reused_id_is_not_this_starts_answer(self):
+        # Two STARTs share the id; the record carries the other one's attempt id, whatever its time.
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        out, err = self._start(AttemptCli([TIMEOUT] + [self._refusal(rid, "att-20261219T000000Z-0000aaaa")] * 3))
         self.assertEqual(out, ("exit", 1))
         self.assertIn("MAY BE RUNNING", err)
         self.assertNotIn("REFUSED", err)
-        self.assertIn("an earlier START with this id", err)
-        # A late refusal is read by id, held to THIS START by its send time.
-        self.assertRegex(err, rf"Next: python3 deploy\.py status --request-id {rid} --sent-after "
-                              r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")
+        self.assertIn("another START with this id", err)
+        self.assertRegex(err, rf"Next: python3 deploy\.py status --request-id {rid} --attempt att-\S+")
         self.assertIsNone(self._journal()["resolved"])
 
-    def test_a_refusal_of_this_start_under_a_reused_id_is_its_answer(self):
+    def test_a_refusal_carrying_this_starts_attempt_id_is_its_answer(self):
         self._by_id()
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
-        out, err = self._start(FakeCli([TIMEOUT, self._refusal(rid, -1)]))
+        out, err = self._start(AttemptCli([TIMEOUT, lambda r, att: self._refusal(r, att)]))
         self.assertEqual(out, ("exit", 2))
         self.assertIn("it was REFUSED (E_UPLOADED_PACKAGE_NOT_LIVE)", err)
 
-    def test_a_refusal_with_no_start_time_is_not_attributable(self):
+    def test_a_refusal_with_no_attempt_id_is_not_attributable(self):
         self._by_id()
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
-        undated = _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "refused", "code": "E_X",
-                                                   "message": "[E_X] no", "at": _iso(0)}})
-        out, err = self._start(FakeCli([TIMEOUT] + [undated] * 3))
+        out, err = self._start(AttemptCli([TIMEOUT] + [self._refusal(rid, None)] * 3))
         self.assertEqual(out, ("exit", 1))
         self.assertNotIn("REFUSED", err)
 
-    def test_a_pending_start_that_began_before_this_one_is_not_waited_for(self):
+    def test_a_pending_record_without_this_attempt_is_not_waited_for(self):
         self._by_id()
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
-        pending = _ok({"requestId": rid, "start": {"requestId": rid, "outcome": "pending", "simulation": False,
-                                                   "startedAt": _iso(-600)}})
-        fake = FakeCli([TIMEOUT] + [pending] * 10)
+        fake = AttemptCli([TIMEOUT] + [self._pending(rid, ["att-20261219T000000Z-0000aaaa"])] * 10)
         out, _err = self._start(fake)
         self.assertEqual(out, ("exit", 1))
         self.assertEqual(len(fake.gateway("senpi.deploy.status")), deploy.RECOVER_READS)
 
-    def test_a_refusal_that_began_half_a_second_before_this_start_is_not_its_answer(self):
-        # Review 6422610572: no lower-bound window; only a record that began after the send counts.
+    def test_a_journal_that_cannot_record_the_attempt_is_said_and_the_follow_up_still_works(self):
+        # Inline r4987347176: the follow-up reads by attempt id, which the runtime holds; no journal needed.
         self._by_id()
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
-        out, err = self._start(FakeCli([TIMEOUT] + [self._refusal(rid, 0.5)] * 3))
+        self.addCleanup(setattr, deploy._journal, "record_attempt", deploy._journal.record_attempt)
+        deploy._journal.record_attempt = lambda *a, **k: False
+        out, err = self._start(AttemptCli([TIMEOUT] + [_transport("closed")] * 3))
         self.assertEqual(out, ("exit", 1))
-        self.assertNotIn("REFUSED", err)
+        self.assertIn("the request journal did not record this START", err)
+        self.assertRegex(err, rf"status --request-id {rid} --attempt att-\S+")
+
+    def test_concurrent_journal_updates_of_one_entry_both_land(self):
+        # Inline r4987347184: append, resolve and mint each read-update-write the whole entry.
+        import threading
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        real_read = deploy._journal.read
+        gate = threading.Barrier(2, timeout=5)
+
+        def slow_read(key):
+            entry = real_read(key)
+            try:
+                gate.wait(0.5)          # both writers have read before either writes, unless serialized
+            except threading.BrokenBarrierError:
+                pass
+            return entry
+
+        self.addCleanup(setattr, deploy._journal, "read", real_read)
+        deploy._journal.read = slow_read
+        t1 = threading.Thread(target=deploy._journal.record_attempt,
+                              args=("spider", rid, {"attemptId": "att-20261219T000000Z-0000aaaa", "sentAt": _iso(0)}))
+        t2 = threading.Thread(target=deploy._journal.resolve, args=("spider", rid, "dpl-0000beef"))
+        t1.start(); t2.start(); t1.join(); t2.join()
+        entry = real_read("spider")
+        self.assertEqual(entry["resolved"], "dpl-0000beef")
+        self.assertEqual([x["attemptId"] for x in entry["attempts"]], ["att-20261219T000000Z-0000aaaa"])
+
+    def test_a_reused_start_still_in_its_gates_keeps_the_request_open_for_close(self):
+        # Review 6422938737's question: close.py asks `_why_a_job_may_be_running` before it resolves.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        entry = {"packageId": "spider", "requestId": rid, "sentAt": "2026-12-01T00:00:00Z", "resolved": None,
+                 "attempts": [{"attemptId": "att-20261201T000000Z-0000aaaa", "sentAt": "2026-12-01T00:00:00.000Z"},
+                              {"attemptId": "att-20261219T000000Z-0000bbbb", "sentAt": _iso(-5), "byId": True}]}
+        _cli._spawn = FakeCli([])
+        why = deploy._why_a_job_may_be_running(entry)
+        self.assertIn("under 100s ago", str(why))                # the newest attempt, not the first send
+        entry["attempts"][-1]["sentAt"] = _iso(-600)
+        _cli._spawn = FakeCli([self._pending(rid, ["att-20261219T000000Z-0000bbbb"])])
+        why = deploy._why_a_job_may_be_running(entry)
+        self.assertIn("still running its checks", str(why))
 
     # ---- review 6422610572: replay classification of a job recovered by id ----
-    def _replay(self, meta, params, entry_params=None, t0=None, status="done", ended=None):
+    def _replay(self, meta, params, entry_params=None, t0=None, status="done", ended=None, attempt_id=None):
         t0 = time.time() if t0 is None else t0
         a = _args()
         a.repeated_changed = a.repeated_terminal = a.repeated_unconfirmed = None
@@ -833,7 +887,7 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         entry = {"sentAt": "2026-12-19T08:00:00Z", "paramsKey": entry_params or params}
         changed = entry_params is not None and entry_params != params
         with contextlib.redirect_stderr(io.StringIO()):
-            deploy._note_recovered_replay(a, snap, params, entry, changed, t0, True)
+            deploy._note_recovered_replay(a, snap, params, entry, changed, t0, True, attempt_id)
         return a
 
     def test_a_recovered_job_from_another_source_simulation_is_not_this_commands(self):
@@ -853,6 +907,35 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertIsNone(a.repeated_changed)
         self.assertIsNotNone(a.repeated_unconfirmed)
         self.assertIsNone(a.repeated_terminal)
+
+    def test_a_job_carrying_this_starts_attempt_id_is_this_commands_whatever_dir_it_runs(self):
+        # Review 6422938737: the runtime substituted the simulation's own package for this very START.
+        sim = "simulation-" + "a" * 8 + "-0000-0000-0000-" + "0" * 12
+        params = {"packageDir": "/data/workspace/strategies/spider", "budget": 30.0, "fromSimulationId": sim}
+        a = self._replay({"startedAt": _iso(5), "budget": 30.0, "fromSimulationId": sim, "attemptId": "att-mine",
+                          "packageDir": "/data/runtime/state/sim-packages/spider-v2",
+                          "requestedPackageDir": "/data/workspace/strategies/spider"}, params, attempt_id="att-mine")
+        self.assertIsNone(a.repeated_changed)
+        self.assertIsNone(a.repeated_unconfirmed)
+        self.assertIsNone(a.repeated_terminal)
+
+    def test_another_starts_substituted_take_live_at_this_commands_named_dir_is_the_same_terms(self):
+        sim = "simulation-" + "a" * 8 + "-0000-0000-0000-" + "0" * 12
+        params = {"packageDir": "/data/workspace/strategies/spider", "budget": 30.0, "fromSimulationId": sim}
+        a = self._replay({"startedAt": _iso(-2), "budget": 30.0, "fromSimulationId": sim, "attemptId": "att-other",
+                          "packageDir": "/data/runtime/state/sim-packages/spider-v2",
+                          "requestedPackageDir": "/data/workspace/strategies/spider"}, params,
+                         attempt_id="att-mine", status="running")
+        self.assertIsNone(a.repeated_changed)
+        self.assertIsNone(a.repeated_unconfirmed)
+
+    def test_another_starts_job_at_another_named_dir_is_not_applied(self):
+        sim = "simulation-" + "a" * 8 + "-0000-0000-0000-" + "0" * 12
+        params = {"packageDir": "/data/workspace/strategies/spider", "budget": 30.0, "fromSimulationId": sim}
+        a = self._replay({"startedAt": _iso(-2), "budget": 30.0, "fromSimulationId": sim, "attemptId": "att-other",
+                          "packageDir": "/data/workspace/strategies/spider-copy"}, params,
+                         attempt_id="att-mine", status="running")
+        self.assertIsNotNone(a.repeated_changed)
 
     def test_a_take_live_job_at_this_dir_for_the_same_simulation_is_this_commands(self):
         sim = "simulation-" + "a" * 8 + "-0000-0000-0000-" + "0" * 12
@@ -894,13 +977,15 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self._by_id()
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
-        out, err = self._start(FakeCli([TIMEOUT] + [_transport("closed")] * 3))
+        fake = AttemptCli([TIMEOUT] + [_transport("closed")] * 3)
+        out, err = self._start(fake)
         self.assertEqual(out, ("exit", 1))
-        m = re.search(rf"status --request-id {rid} --sent-after (\S+)", err)
+        m = re.search(rf"status --request-id {rid} --attempt (\S+)", err)
         self.assertIsNotNone(m, err)
         self.assertLess(err.index(m.group(0)), err.index("senpi.deploy.start: timeout"))
+        self.assertEqual(fake.att, m.group(1))
         attempt = self._journal()["attempts"][-1]
-        self.assertEqual(attempt["sentAt"], m.group(1))
+        self.assertEqual(attempt["attemptId"], m.group(1))
         self.assertEqual(attempt["budget"], 30.0)
 
     # ---- review r4986859468: a job recovered by id keeps the replay checks ----
@@ -2015,28 +2100,20 @@ class StatusSubcommand(unittest.TestCase):
         self.assertEqual(len(fake.calls), 1)
 
 
-class StatusByRequestId(_JournalDir, unittest.TestCase):
+class StatusByRequestId(unittest.TestCase):
     """Review r4986859469: a refusal makes no job, so `status` (the latest job) can never show one
-    that came after the START's recovery reads. `status --request-id R` reads that START itself.
-    With `--sent-after T` it is held to the START journaled at T (review 6422714381)."""
+    that came after the START's recovery reads. `status --request-id R` reads that START itself, and
+    with `--attempt A` holds the answer to the one START that sent A (review 6422938737)."""
 
     RID = "dpl-req-20261218T040257Z-793668ca"
-    T = "2026-12-18T04:02:57.050Z"
+    A = "att-20261218T040257Z-0000aaaa"
+    OTHER = "att-20261218T040300Z-0000bbbb"
 
     def setUp(self):
         self._real = _cli._spawn
-        self._use_temp_root()
-        self._attempts([{"sentAt": self.T, "budget": 30.0, "packageDir": "/pkg/spider"}])
 
     def tearDown(self):
         _cli._spawn = self._real
-
-    def _attempts(self, attempts):
-        d = self.root / ".deploy-requests"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "spider.json").write_text(json.dumps({
-            "packageId": "spider", "requestId": self.RID, "sentAt": "2026-12-18T04:02:57Z", "resolved": None,
-            "paramsKey": {"packageDir": "/pkg/spider", "budget": 30.0}, "attempts": attempts}))
 
     def _run(self, responses, *extra):
         fake = FakeCli(responses)
@@ -2051,107 +2128,78 @@ class StatusByRequestId(_JournalDir, unittest.TestCase):
         return _ok({"requestId": self.RID, "start": {"requestId": self.RID, "simulation": False, **start},
                     "capabilities": {"deployStartOutcomeById": True}})
 
-    REFUSED = dict(outcome="refused", code="E_UPLOADED_PACKAGE_NOT_LIVE", message="[E_UPLOADED_PACKAGE_NOT_LIVE] approve it.",
-                   at="2026-12-18T04:03:37.960Z", startedAt="2026-12-18T04:02:57.100Z")
+    def _refused(self, attempt_id):
+        return self._start(outcome="refused", code="E_UPLOADED_PACKAGE_NOT_LIVE",
+                           message="[E_UPLOADED_PACKAGE_NOT_LIVE] approve it.", at="2026-12-18T04:03:37.960Z",
+                           startedAt="2026-12-18T04:02:57.100Z", **({"attemptId": attempt_id} if attempt_id else {}))
 
-    def test_a_refused_start_is_read_back_and_exits_2(self):
-        code, _out, err, fake = self._run([self._start(**self.REFUSED)], "--sent-after", self.T)
+    def _pending(self, attempt_ids):
+        return self._start(outcome="pending", startedAt="2026-12-18T04:02:57.100Z", attemptIds=attempt_ids)
+
+    def _job(self, attempt_id, overall="live"):
+        return _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": self.RID,
+                                 "startedAt": "2026-12-18T04:02:58.000Z", "budget": 30.0,
+                                 **({"attemptId": attempt_id} if attempt_id else {})},
+                        "state": {"status": "done", "overall": overall}})
+
+    def test_a_refusal_carrying_the_attempt_is_read_back_and_exits_2(self):
+        code, _out, err, fake = self._run([self._refused(self.A)], "--attempt", self.A)
         self.assertEqual(code, 2)
         self.assertEqual(fake.gateway(), [("senpi.deploy.status", {"requestId": self.RID})])
         self.assertIn("[E_UPLOADED_PACKAGE_NOT_LIVE] approve it.", err)
-        self.assertIn("2026-12-18T04:02:57.100Z", err)       # which START: the one that began then
         self.assertIn("Nothing was started", err)
 
-    def test_a_refusal_without_the_starts_send_time_is_not_a_verdict(self):
-        # Review 6422610572: the record may be an earlier START's under the same id.
-        code, _out, err, _fake = self._run([self._start(**self.REFUSED)])
+    def test_another_starts_refusal_is_not_this_starts_answer(self):
+        for att in (self.OTHER, None):
+            code, _out, err, _fake = self._run([self._refused(att)], "--attempt", self.A)
+            self.assertEqual(code, 1, att)
+            self.assertIn("another START with this id", err)
+            self.assertNotIn("Nothing was started", err)
+
+    def test_a_refusal_without_the_attempt_is_not_a_verdict(self):
+        code, _out, err, _fake = self._run([self._refused(self.A)])
         self.assertEqual(code, 1)
         self.assertIn("[E_UPLOADED_PACKAGE_NOT_LIVE] approve it.", err)
-        self.assertIn("an earlier START with this id", err)
         self.assertNotIn("Nothing was started", err)
 
-    def test_a_refusal_that_began_before_the_starts_send_time_is_not_its_answer(self):
-        self._attempts([{"sentAt": "2026-12-18T04:02:57.101Z", "budget": 30.0, "packageDir": "/pkg/spider"}])
-        code, _out, err, _fake = self._run([self._start(**self.REFUSED)], "--sent-after", "2026-12-18T04:02:57.101Z")
-        self.assertEqual(code, 1)
-        self.assertIn("an earlier START with this id", err)
-        self.assertNotIn("Nothing was started", err)
+    def test_a_start_still_running_its_checks_is_pending(self):
+        for extra in ((), ("--attempt", self.A)):
+            code, _out, err, _fake = self._run([self._pending([self.A])], *extra)
+            self.assertEqual(code, deploy.EXIT_PENDING, extra)
+            self.assertIn("still running its checks", err)
 
-    def test_a_pending_start_older_than_the_send_time_is_not_this_start(self):
-        self._attempts([{"sentAt": "2026-12-18T04:03:00.000Z", "budget": 30.0, "packageDir": "/pkg/spider"}])
-        code, _out, err, _fake = self._run([self._start(outcome="pending", startedAt="2026-12-18T04:02:57.100Z")],
-                                           "--sent-after", "2026-12-18T04:03:00.000Z")
+    def test_a_pending_record_without_the_attempt_is_not_this_start(self):
+        code, _out, err, _fake = self._run([self._pending([self.OTHER])], "--attempt", self.A)
         self.assertEqual(code, 1)
         self.assertIn("unknown", err)
 
     def test_a_named_package_cannot_be_held_to_a_record_with_no_job(self):
         # Inline r4987070233: a refusal or pending record names no package.
-        for start in (self.REFUSED, dict(outcome="pending", startedAt="2026-12-18T04:02:57.100Z")):
-            code, _out, err, _fake = self._run([self._start(**start)], "spider", "--sent-after", self.T)
-            self.assertEqual(code, 1, start["outcome"])
+        for answer in (self._refused(self.A), self._pending([self.A])):
+            code, _out, err, _fake = self._run([answer], "spider", "--attempt", self.A)
+            self.assertEqual(code, 1)
             self.assertIn("names no package", err)
             self.assertNotIn("Nothing was started", err)
 
-    # ---- review 6422714381 ----
-    def test_a_refusal_that_began_after_a_later_start_was_sent_may_be_that_starts(self):
-        self._attempts([{"sentAt": self.T, "budget": 30.0, "packageDir": "/pkg/spider"},
-                        {"sentAt": "2026-12-18T04:02:57.090Z", "budget": 30.0, "packageDir": "/pkg/spider"}])
-        code, _out, err, _fake = self._run([self._start(**self.REFUSED)], "--sent-after", self.T)
-        self.assertEqual(code, 1)
-        self.assertIn("a later START with this id", err)
-        self.assertNotIn("Nothing was started", err)
-
-    def test_a_send_time_this_box_never_journaled_is_unknown(self):
-        code, _out, err, _fake = self._run([self._start(**self.REFUSED)], "--sent-after", "2026-12-18T04:02:57.060Z")
-        self.assertEqual(code, 1)
-        self.assertIn("no START sent at", err)
-
-    def _job(self, started, budget=30.0, overall="live"):
-        return _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": self.RID,
-                                 "startedAt": started, "budget": budget, "packageDir": "/pkg/spider"},
-                        "state": {"status": "done", "overall": overall}})
-
-    def test_a_job_that_began_before_the_send_time_is_history_and_the_start_unknown(self):
-        # Inline r4987160675: a $50 job done earlier, a $30 retry's follow-up must not exit 0 on it.
-        code, out, err, _fake = self._run([self._job("2026-12-18T04:00:00.000Z", budget=50.0)], "--sent-after", self.T)
-        self.assertEqual(code, 1)
-        self.assertIn("history", err.lower())
-        self.assertIn("dpl-a1b2c3d4", err)
-        self.assertNotIn("live", out)
-
-    def test_a_job_after_the_send_time_at_other_terms_is_history(self):
-        code, _out, err, _fake = self._run([self._job("2026-12-18T04:02:58.000Z", budget=50.0)], "--sent-after", self.T)
-        self.assertEqual(code, 1)
-        self.assertIn("history", err.lower())
-
-    def test_a_job_after_the_send_time_at_its_terms_is_this_starts(self):
-        code, out, _err, _fake = self._run([self._job("2026-12-18T04:02:58.000Z")], "--sent-after", self.T)
+    def test_the_job_this_attempt_made_is_reported_like_status(self):
+        code, out, _err, _fake = self._run([self._job(self.A)], "--attempt", self.A)
         self.assertEqual(code, 0)
         self.assertIn("dpl-a1b2c3d4", out)
 
-    def test_a_malformed_send_time_is_refused_before_any_read(self):
-        fake = FakeCli([])
-        _cli._spawn = fake
-        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()), \
-                contextlib.redirect_stdout(io.StringIO()):
-            deploy.main(["deploy.py", "status", "--request-id", self.RID, "--sent-after", "yesterday"])
-        self.assertEqual(ctx.exception.code, 1)
-        self.assertEqual(fake.calls, [])
+    def test_a_job_another_start_made_is_history_and_this_start_unknown(self):
+        # Inline r4987160675: a $50 job an earlier START made must not answer a $30 retry.
+        for att in (self.OTHER, None):
+            code, out, err, _fake = self._run([self._job(att)], "--attempt", self.A)
+            self.assertEqual(code, 1, att)
+            self.assertIn("history", err.lower())
+            self.assertNotIn("live", out)
 
-    def test_a_start_still_running_its_checks_is_pending(self):
-        code, _out, err, _fake = self._run([self._start(outcome="pending", startedAt="2026-12-18T04:02:57.100Z")])
-        self.assertEqual(code, deploy.EXIT_PENDING)
-        self.assertIn("still running its checks", err)
-
-    def test_a_job_that_carries_the_id_is_reported_like_status(self):
-        snap = {"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": self.RID},
-                "state": {"status": "done", "overall": "live"}}
-        code, out, _err, _fake = self._run([_status(snap)])
+    def test_a_job_that_carries_the_id_is_reported_like_status_without_an_attempt(self):
+        code, out, _err, _fake = self._run([self._job(None)])
         self.assertEqual(code, 0)
         self.assertIn("dpl-a1b2c3d4", out)
 
     def test_a_job_without_the_id_means_this_runtime_cannot_read_by_id(self):
-        # A runtime before `deployStartOutcomeById` ignores the param and answers with its latest job.
         snap = {"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": "dpl-req-other"},
                 "state": {"status": "done", "overall": "live"}}
         code, out, err, _fake = self._run([_status(snap)])
@@ -2161,10 +2209,9 @@ class StatusByRequestId(_JournalDir, unittest.TestCase):
 
     def test_no_record_under_the_id_is_unknown_never_nothing_started(self):
         code, _out, err, _fake = self._run([_refused(
-            f"[NOT_FOUND] No START with request id {self.RID} is running on this agent, none was refused, "
-            "and no job carries it.")])
+            f"[NOT_FOUND] No outcome is available for request id {self.RID} on this agent.")])
         self.assertEqual(code, 1)
-        self.assertIn("No START with request id", err)
+        self.assertIn("No outcome is available", err)
         self.assertIn("unknown", err)
 
     def test_an_unreadable_record_is_unknown(self):
@@ -2172,16 +2219,15 @@ class StatusByRequestId(_JournalDir, unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("unknown", err)
 
-    def test_a_malformed_id_is_refused_before_any_read(self):
-        fake = FakeCli([])
-        _cli._spawn = fake
-        err = io.StringIO()
-        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(err), \
-                contextlib.redirect_stdout(io.StringIO()):
-            deploy.main(["deploy.py", "status", "--request-id", "not an id"])
-        self.assertEqual(ctx.exception.code, 1)
-        self.assertEqual(fake.calls, [])
-
+    def test_a_malformed_id_or_attempt_is_refused_before_any_read(self):
+        for argv in (["--request-id", "not an id"], ["--request-id", self.RID, "--attempt", "not an attempt"]):
+            fake = FakeCli([])
+            _cli._spawn = fake
+            with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                deploy.main(["deploy.py", "status", *argv])
+            self.assertEqual(ctx.exception.code, 1, argv)
+            self.assertEqual(fake.calls, [])
 
 class UniverseGateOwnership(unittest.TestCase):
     """The live-universe invariant belongs to the VERB now (`[E_UNIVERSE_NOT_LIVE]`, pre-money,

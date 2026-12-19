@@ -8,10 +8,13 @@ job); `close.py <id>` resolves it when it ends with nothing of the package live
 (a close it triggered, or every strategy already closed) and, when no strategy is live, only once
 the job record shows no deploy job running. Nothing deletes an entry."""
 # Copyright 2026 Senpi (https://senpi.ai) — Apache-2.0
+import contextlib
+import fcntl
 import json
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,6 +39,44 @@ def key(pkg_id, simulation):
 
 def path_for(pkg_id):
     return _pkg.strategies_root() / REQUEST_DIR / f"{pkg_id}.json"
+
+
+_held = threading.local()
+
+
+@contextlib.contextmanager
+def locked(pkg_id):
+    """Serialize every read-update-write of `pkg_id`'s entry (mint, attempt, resolve) across processes
+    and threads: an exclusive `flock` on `<entry>.lock`. Re-entrant within one thread. A lock file that
+    cannot be opened runs the update unlocked, as before, with a warning."""
+    depth = getattr(_held, "depth", None)
+    if depth is None:
+        depth = _held.depth = {}
+    if depth.get(pkg_id):
+        depth[pkg_id] += 1
+        try:
+            yield
+        finally:
+            depth[pkg_id] -= 1
+        return
+    path = path_for(pkg_id).with_name(f"{pkg_id}.json.lock")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        print(f"warning: could not lock the deploy request journal {path} ({e}); updating it unlocked.",
+              file=sys.stderr)
+        yield
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        depth[pkg_id] = 1
+        try:
+            yield
+        finally:
+            depth[pkg_id] = 0
+    finally:
+        os.close(fd)        # closing the descriptor releases the lock
 
 
 def read(pkg_id):
@@ -79,12 +120,13 @@ def record_attempt(pkg_id, rid, attempt):
     """Append one START attempt (`{"sentAt": <ms ISO>, "budget", "packageDir", "fromSimulationId"?}`)
     to `pkg_id`'s entry when it holds `rid`, before that START is sent: `deploy.py status --request-id`
     holds a record to the attempt that can have produced it. Returns True when written."""
-    entry = read(pkg_id)
-    if not entry or entry.get("requestId") != rid:
-        return False
-    attempts = [a for a in entry.get("attempts") or [] if isinstance(a, dict)]
-    entry["attempts"] = (attempts + [attempt])[-ATTEMPTS_KEEP:]
-    return write(pkg_id, entry)
+    with locked(pkg_id):
+        entry = read(pkg_id)
+        if not entry or entry.get("requestId") != rid:
+            return False
+        attempts = [a for a in entry.get("attempts") or [] if isinstance(a, dict)]
+        entry["attempts"] = (attempts + [attempt])[-ATTEMPTS_KEEP:]
+        return write(pkg_id, entry)
 
 
 def find_by_rid(rid):
@@ -106,10 +148,11 @@ def find_by_rid(rid):
 def resolve(pkg_id, rid, outcome):
     """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id.
     Returns True when an entry was closed."""
-    entry = read(pkg_id)
-    if not entry or entry.get("resolved") is not None:
-        return False
-    if rid is not None and entry.get("requestId") != rid:
-        return False
-    entry.update(resolved=outcome, resolvedAt=utc_stamp(time.time()))
-    return write(pkg_id, entry)
+    with locked(pkg_id):
+        entry = read(pkg_id)
+        if not entry or entry.get("resolved") is not None:
+            return False
+        if rid is not None and entry.get("requestId") != rid:
+            return False
+        entry.update(resolved=outcome, resolvedAt=utc_stamp(time.time()))
+        return write(pkg_id, entry)
