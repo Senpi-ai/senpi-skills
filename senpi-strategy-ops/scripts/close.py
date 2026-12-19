@@ -528,6 +528,11 @@ def close_one(label, strat, runtimes, dry_run, log, rerun=None, sweep=False):
     return rec
 
 
+def _package_status(overall, pending):
+    """The package's status: `pending` when every instance is closed but its START request stays open."""
+    return "pending" if pending and overall == "closed" else overall
+
+
 def _close_open_request(pkg, a, checked=False):
     """Close the package's open START request (deploy journal) once this command ends with nothing of
     the package live: a close triggered now, or every strategy already terminal. A close that leaves
@@ -541,11 +546,24 @@ def _close_open_request(pkg, a, checked=False):
     # `--instance` closes one instance; the package's other instances may still be live.
     if pkg is None or a.dry_run or a.instance:
         return None
+    key = _journal.key(pkg.id, a.simulation)
+    # The fence: the newest attempt seen before the check. A START that reserves its attempt after it
+    # keeps the request open (`_journal.resolve` compares under the journal lock).
+    fence = getattr(a, "_journal_fence", None)
+    if not checked or fence is None:
+        fence = _journal.newest_attempt(_journal.read(key))
     if not checked:
         pending = _unanswered_start_may_be_running(pkg, a.simulation)
         if pending:
             return pending
-    _journal.resolve(_journal.key(pkg.id, a.simulation), None, "closed-by-close.py")
+    outcome = _journal.resolve_detail(key, None, "closed-by-close.py", fence)
+    entry = _journal.read(key) or {}
+    if outcome == "fenced":
+        return (entry, f"a START with request id {entry.get('requestId', '?')} reserved its attempt after this close "
+                       f"checked (attempt {_journal.newest_attempt(entry) or 'unknown'}), so it may be in its checks")
+    if outcome == "write-failed":
+        return (entry, f"the deploy request journal ({_journal.path_for(key)}) could not be written, so the open "
+                       f"request {entry.get('requestId', '?')} could not be closed; it stays open until a close can write it")
     return None
 
 
@@ -742,6 +760,8 @@ def main(argv):
             ever = _read_or_refuse(
                 _cli.strategies_for_or_none(mcp, skill_name=pkg.id, why=why, simulation=a.simulation), why, pkg.id,
                 a.simulation)
+            # The resolve that may follow is fenced by the newest attempt seen before this check.
+            a._journal_fence = _journal.newest_attempt(_journal.read(_journal.key(pkg.id, a.simulation)))
             pending = None if a.instance else _unanswered_start_may_be_running(pkg, a.simulation)
             if pending and _cli.sigkilled(pending[1]):
                 entry, why_open = pending
@@ -786,6 +806,19 @@ def main(argv):
                   f"all {'/'.join(seen)}.")
             sys.exit(0)
         if pkg is not None:
+            # Nothing of this package is live, so this command ends with the package torn down: an
+            # open START request is accounted for here too, not only after a triggered close (P2-03).
+            # Settled first: a START that reserved its attempt after the check keeps it open (pending).
+            # (Not when the runtime inventory went unchecked: that exit 2 leaves the request open, as before.)
+            late = None if (ever and unchecked) else _close_open_request(pkg, a, checked=True)
+            if late:
+                entry, why_open = late
+                print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but {why_open}. "
+                      f"A deploy MAY BE RUNNING and may still create and fund a wallet. Nothing was closed and the "
+                      f"request stays open.\n"
+                      f"  Next: python3 deploy.py status   — wait until it shows no job running (or that job "
+                      f"finished), then re-run: close.py {pkg.id}{sfx}. Do not run `deploy.py create` meanwhile.")
+                sys.exit(2)
             if ever:
                 # Rows exist but none is LIVE, so every one is terminal. Name the statuses rather
                 # than printing a bare `closed.`: this branch also fires for a package whose only
@@ -797,9 +830,6 @@ def main(argv):
                     sys.exit(2)
             else:
                 print(f"{hdr}: no strategies for this package on this account — nothing to close.")
-            # Nothing of this package is live, so this command ends with the package torn down: an
-            # open START request is accounted for here too, not only after a triggered close (P2-03).
-            _close_open_request(pkg, a, checked=True)
             sys.exit(0)
         if skipped and a.json:
             print(json.dumps({"strategy": strategy_label, "status": "partial", "instances": [],
@@ -843,6 +873,9 @@ def main(argv):
     # accounted for, so close the entry and let the next deploy mint a new id. Not while its job may
     # still be running, though: it can go on to create and fund a wallet the close did not see.
     pending = _close_open_request(pkg, a) if overall in ("closing", "closed") else None
+    # The instances may be closed; the package's teardown is not done while its START request is open.
+    overall = _package_status(overall, pending)
+    out["status"] = overall
     if pending:
         entry, why_open = pending
         out["openDeployRequest"] = {"requestId": entry["requestId"], "sentAt": entry.get("sentAt"),
