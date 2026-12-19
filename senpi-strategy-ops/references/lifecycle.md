@@ -43,9 +43,31 @@ and follows the job that matches. On a runtime with `deploy.capabilities.deployS
 for the START's own request id (`senpi.deploy.status {"requestId": …}`): a START still running its checks
 is read again until it answers, and a refused one exits `2` with the runtime's refusal (its code and next
 step, e.g. code `E_UPLOADED_PACKAGE_NOT_LIVE` with its `senpi_approve_live_code` step); the id stays open, so the
-`create` re-run after the user acts sends it again and the runtime runs every check again. If none turns
-up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run `deploy.py status` until it shows that job's outcome (if status exits 9, out of
-memory, stop as that stop says; don't poll now). Never re-run `create`.
+`create` re-run after the user acts sends it again and the runtime runs every check again. Each START
+also sends its own `attemptId` (`att-<UTC stamp>-<8 hex>`; same-id retries share the request id, never
+this): the runtime keeps it on that START's refusal, lists it on a pending record (`attemptIds`) and on
+the job it made (`meta.attemptId`). A record or job counts only when it carries THIS START's attempt id;
+another START's is history and the outcome stays unknown. Before START is sent, the attempt goes into
+the request journal (`attempts`: attempt id, send instant, budget, package dir, source simulation) and
+its exact follow-up is printed to stderr, so a command an outer exec deadline kills still leaves it; a
+journal that cannot record it is said, and the follow-up does not need it.
+If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the follow-up
+line until it shows that START's outcome: `deploy.py status --request-id <id> --attempt <A>` on a
+runtime with `deployStartOutcomeById` (read-only; it reads `senpi.deploy.status {requestId, attemptId}`, so
+the runtime answers for that START even when another START's job holds the id: the job carrying A, else
+`6` still running its checks, else `2` refused with the runtime's words; a START answered `repeated`
+reads back the job it was answered with, marked `replay`; if that job's record is gone, the job id is
+named, its report is said to be no longer kept, a named package is said to be unverified, the follow-up
+is that world's current inventory (`status.py [<id>] [--simulation]`, the package id only), and it exits
+`1`; recovery says the same and leaves the request open). Recovery's reads name the attempt the same
+way. `--attempt` needs `--request-id`; alone it is refused before any read. After a job is named, the
+follow-up also carries `--deploy-id J`: if the runtime kept no record of the attempt, that job is read by
+its id (read-only, only when it carries the request id; nothing is resolved; a killed read is the
+out-of-memory stop). `--deploy-id` needs `--request-id` and `--attempt`. Another START's refusal, pending checks or job is printed as
+history and the outcome stays unknown, `1`. Without `--attempt`, a refusal, one under a named package (a
+record names none), no record or an unreadable one, the outcome stays unknown, `1`. Else `deploy.py
+status` (the agent's last job). If status exits 9, out of memory, stop as that stop says; don't poll now.
+Never re-run `create`.
 A START the gateway never received (`unknown method`, a command line openclaw rejected, no `openclaw` on
 the host) exits `1` with NOTHING WAS DISPATCHED.
 
@@ -55,12 +77,29 @@ on `senpi.deploy.start`, written first to `<strategies root>/.deploy-requests/<i
 package dir and budget. The runtime answers a repeated id with the job it already started
 (`repeated: true`) and funds nothing, so a retry after a lost reply funds once. An entry whose START
 never got an answer stays open with no age limit and is reused by the next `create`/`runtime` of that
-package. It closes when a reply names a job, when `deploy.py status` shows the job carrying that id, or
+package. It closes when a reply names a job, when `deploy.py status` shows the job carrying that id (and
+that job's START is still the newest attempt journaled under it), or
 when `close.py <id>` (whole package, not `--instance`) ends with nothing of the package live: a close it
-triggered, or every strategy already closed.
+triggered, or every strategy already closed. A close keeps it open while the newest journaled START is
+under 100 s old or, sent to a runtime that reads STARTs by id, is still in its gates or its own record
+cannot be read. A START the command budget will not send is never journaled; one never dispatched for
+another reason (no such method) is marked `unsent` and does not count (a mark that cannot be written is
+said: that close may wait up to 100 s); the earlier unanswered START still counts. Every
+read-update-write of an entry (mint, attempt, resolve) holds an exclusive lock on `<id>.json.lock`; a START's
+attempt is reserved in the same locked step as its request id, and every resolve is fenced by the newest
+attempt its caller saw (a START's own settlement by its own attempt), so a START that reserved after a
+check keeps the request open, and a close whose fence held, or whose journal write failed (said as such),
+reports the package teardown pending, not closed (the instances keep their own closed results). An untagged
+job (a runtime before attempts) settles only an entry with no attempts. A take-live of a variant (another
+package id) closes the entry named with the dir of the attempt that created it (`requestedPackageDir`), or,
+when that attempt fell out of the journal, any dir that asked under the id (`packageDirs`). The close guard
+reads every sent attempt by its own id, newest first, never the request alone (that read is job-first), and
+holds while any one is still in its checks or cannot be read.
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
-  returns the earlier job, says the new parameters were NOT applied, nothing new starts, and it never
-  exits `0`, even when that job goes live. Capability
+  returns the earlier job, nothing new starts, and the new parameters are judged NOT applied (never exit
+  `0`, even when that job goes live). On a runtime that records the job's own terms, that verdict comes
+  from the job when it is read: a job a later START made at this command's terms exits as usual, one at
+  other terms names its own budget. Capability
   read failed: refused `[E_OPEN_DEPLOY_REQUEST]` (read `deploy.py status`; if it shows the job, report it;
   if not, re-run nothing and ask the user). Runtime without ids: the command reads the job record itself.
   No job running and the START over 100 s old closes the entry and the new parameters go out; otherwise
@@ -71,7 +110,17 @@ triggered, or every strategy already closed.
   `repeated: true` is trusted, but nothing is matched by id. A definite reply without the capability
   sends no id.
 - Lost-reply recovery matches `meta.requestId` exactly when advertised; otherwise it is this package
-  plus a start no earlier than 5 s before the call. Every timeout / MAY BE RUNNING line names the request
+  plus a start no earlier than 5 s before the call. A job matched by id keeps the replay checks of a
+  `repeated` reply, judged on the job's own recorded terms (the journal decides only when the job keeps
+  no budget); a job carrying this START's attempt id is this START's own and none applies. One whose
+  budget, package or source simulation (`fromSimulationId`) is not this command's says they were NOT
+  applied, naming the job's own terms and creator when its runtime records them (on a runtime that tags attempts, a budget on one side only differs too, except a simulation START
+sent without one, which gets the runtime's default); the package compared is the one the job was named with (`meta.requestedPackageDir` when the
+  runtime took the simulation's own package). On a runtime that records neither, one for the same
+  simulation from another package dir is unconfirmed. One that began before this START and ended before it was sent (`endedAt`, or when no end is
+  recorded) is the earlier START's outcome; one that ended while this command waited is followed. None
+  of these exits `0`, except the last. A fresh job at this command's
+  parameters exits as usual. Every timeout / MAY BE RUNNING line names the request
   id (or the START time) to look for in `deploy.py status`, whose summary line shows `request id …`.
 
 **One budget per command.** `create`/`runtime` run inside one wall-clock budget: the poll budget plus
