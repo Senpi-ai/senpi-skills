@@ -55,8 +55,9 @@ If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be 
 line until it shows that START's outcome: `deploy.py status --request-id <id> --attempt <A>` on a
 runtime with `deployStartOutcomeById` (read-only; it reads `senpi.deploy.status {requestId, attemptId}`, so
 the runtime answers for that START even when another START's job holds the id: the job carrying A, else
-`6` still running its checks, else `2` refused with the runtime's words). Recovery's reads name the
-attempt the same way. Another START's refusal, pending checks or job is printed as
+`6` still running its checks, else `2` refused with the runtime's words; a START answered `repeated`
+reads back the job it was answered with, marked `replay`). Recovery's reads name the attempt the same
+way. `--attempt` needs `--request-id`; alone it is refused before any read. Another START's refusal, pending checks or job is printed as
 history and the outcome stays unknown, `1`. Without `--attempt`, a refusal, one under a named package (a
 record names none), no record or an unreadable one, the outcome stays unknown, `1`. Else `deploy.py
 status` (the agent's last job). If status exits 9, out of memory, stop as that stop says; don't poll now.
@@ -73,7 +74,9 @@ never got an answer stays open with no age limit and is reused by the next `crea
 package. It closes when a reply names a job, when `deploy.py status` shows the job carrying that id, or
 when `close.py <id>` (whole package, not `--instance`) ends with nothing of the package live: a close it
 triggered, or every strategy already closed. A close keeps it open while the newest journaled START is
-under 100 s old or, sent to a runtime that reads STARTs by id, is still in its gates. Every
+under 100 s old or, sent to a runtime that reads STARTs by id, is still in its gates or its own record
+cannot be read. A START that was definitely never dispatched (out of budget, no such method) is marked
+`unsent` and does not count; the earlier unanswered START still does. Every
 read-update-write of an entry (mint, attempt, resolve) holds an exclusive lock on `<id>.json.lock`.
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
   returns the earlier job, says the new parameters were NOT applied, nothing new starts, and it never

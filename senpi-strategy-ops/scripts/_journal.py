@@ -129,6 +129,21 @@ def record_attempt(pkg_id, rid, attempt):
         return write(pkg_id, entry)
 
 
+def mark_attempt(pkg_id, rid, attempt_id, **fields):
+    """Set `fields` on the attempt `attempt_id` of `pkg_id`'s entry holding `rid` (e.g. `unsent=True` for a
+    START that was definitely never dispatched). Returns True when written."""
+    with locked(pkg_id):
+        entry = read(pkg_id)
+        if not entry or entry.get("requestId") != rid:
+            return False
+        hit = False
+        for a in entry.get("attempts") or []:
+            if isinstance(a, dict) and a.get("attemptId") == attempt_id:
+                a.update(fields)
+                hit = True
+        return write(pkg_id, entry) if hit else False
+
+
 def find_by_rid(rid):
     """The entry (open or resolved) that holds request id `rid`, or None."""
     try:

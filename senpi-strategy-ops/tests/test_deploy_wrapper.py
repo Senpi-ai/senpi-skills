@@ -839,6 +839,52 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertIn("the request journal did not record this START", err)
         self.assertRegex(err, rf"status --request-id {rid} --attempt att-\S+")
 
+    def test_a_retry_whose_repeated_reply_was_lost_follows_the_job_it_was_answered_with(self):
+        # Review r4987538921, paired with runtime#1240's replay record: A made J and lost its reply; this
+        # retry reused the id, was answered `repeated` with J, and lost that reply too.
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        replay = lambda r, att: _status({"meta": {"deployId": "dpl-0000beef", "packageId": "spider", "requestId": r,
+                                                  "attemptId": "att-20261219T000000Z-0000aaaa", "startedAt": _iso(-600),
+                                                  "budget": 30.0, "packageDir": str(self.pkg.dir)},
+                                         "state": {"status": "running", "phase": "create"},
+                                         "replay": {"requestId": r, "attemptId": att}})
+        fake = AttemptCli([TIMEOUT, replay])
+        out, err = self._start(fake)
+        self.assertEqual(out, "dpl-0000beef")
+        self.assertEqual(fake.gateway("senpi.deploy.status")[0][1], {"requestId": rid, "attemptId": fake.att})
+        self.assertIn(f"attempt {fake.att} was answered with job dpl-0000beef", err)
+        self.assertIn("nothing new was started", err)
+
+    def test_a_start_the_budget_never_sent_is_left_out_of_the_close_wait(self):
+        # Review r4987538928: its attempt is journaled before the budget check; it is marked unsent.
+        self._by_id()
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, age_s=600)
+        self.addCleanup(setattr, deploy, "_BUDGET", None)
+        deploy._BUDGET = (time.monotonic(), 8)
+        out, err = self._start(AttemptCli([]))
+        self.assertEqual(out, ("exit", 1))
+        self.assertIn("NOTHING WAS DISPATCHED", err)
+        entry = self._journal()
+        self.assertTrue(entry["attempts"][-1]["unsent"])
+        self.assertIsNone(entry["resolved"])                     # the original unanswered START stays open
+        deploy._BUDGET = None
+        _cli._spawn = FakeCli([_refused("[NOT_FOUND] No deploy job has run on this agent.")] * 2)
+        self.assertIsNone(deploy._why_a_job_may_be_running(entry))   # not held for the unsent retry
+
+    def test_a_close_keeps_the_request_open_when_its_own_record_cannot_be_read(self):
+        # Review 6423160577's question: a by-id read that times out never falls through to the last job.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        entry = {"packageId": "spider", "requestId": rid, "sentAt": "2026-12-01T00:00:00Z", "resolved": None,
+                 "attempts": [{"attemptId": "att-20261201T000000Z-0000aaaa", "sentAt": "2026-12-01T00:00:00.000Z", "byId": True}]}
+        _cli._spawn = FakeCli([_transport("timeout"),
+                               _status({"meta": {"deployId": "dpl-other"}, "state": {"status": "done", "overall": "live"}})])
+        why = deploy._why_a_job_may_be_running(entry)
+        self.assertIsNotNone(why)
+        self.assertIn(f"request id {rid}", str(why))
+
     def test_concurrent_journal_updates_of_one_entry_both_land(self):
         # Inline r4987347184: append, resolve and mint each read-update-write the whole entry.
         import threading
@@ -2221,6 +2267,37 @@ class StatusByRequestId(unittest.TestCase):
         code, _out, err, _fake = self._run([_transport("closed")])
         self.assertEqual(code, 1)
         self.assertIn("unknown", err)
+
+    def test_a_retry_answered_with_the_existing_job_reads_it_back(self):
+        # Review r4987538921: the job keeps its creator's attempt; the replay names this one.
+        snap = {"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": self.RID,
+                         "startedAt": "2026-12-18T04:00:00.000Z", "budget": 30.0, "attemptId": self.OTHER},
+                "state": {"status": "done", "overall": "live"}, "replay": {"requestId": self.RID, "attemptId": self.A}}
+        code, out, err, _fake = self._run([_status(snap)], "--attempt", self.A)
+        self.assertEqual(code, 0)
+        self.assertIn("dpl-a1b2c3d4", out)
+        self.assertIn(f"attempt {self.A} was answered with job dpl-a1b2c3d4", err)
+
+    def test_an_attempt_without_a_request_id_is_refused_before_any_read(self):
+        # Review r4987538924: it would read the agent's last job and could resolve an unrelated entry.
+        fake = FakeCli([])
+        _cli._spawn = fake
+        err = io.StringIO()
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()):
+            deploy.main(["deploy.py", "status", "--attempt", self.A])
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertEqual(fake.calls, [])
+        self.assertIn("--request-id", err.getvalue())
+
+    def test_a_missing_attempt_keeps_the_runtimes_attempt_scoped_words(self):
+        # Review r4987538925: another START's job may still hold the id.
+        code, _out, err, _fake = self._run([_refused(
+            f"[NOT_FOUND] No outcome is available for attempt {self.A} of request id {self.RID} on this agent.")],
+            "--attempt", self.A)
+        self.assertEqual(code, 1)
+        self.assertIn(f"attempt {self.A} of request id", err)
+        self.assertNotIn("no job carries it", err)
 
     def test_a_malformed_id_or_attempt_is_refused_before_any_read(self):
         for argv in (["--request-id", "not an id"], ["--request-id", self.RID, "--attempt", "not an attempt"]):

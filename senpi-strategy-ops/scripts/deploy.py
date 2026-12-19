@@ -1512,12 +1512,12 @@ def _why_a_job_may_be_running(entry):
     SIGKILLed read (`_cli.sigkilled(why)`) and gives the out-of-memory stop, never "poll status"."""
     # The newest START under the id counts: a reused id's latest attempt may be minutes younger.
     sends = [_iso_ts(entry.get("sentAt"))] + [_iso_ts(x.get("sentAt")) for x in entry.get("attempts") or []
-                                               if isinstance(x, dict)]
+                                               if isinstance(x, dict) and not x.get("unsent")]
     sent = max((t for t in sends if t is not None), default=None)
     if sent is None or time.time() - sent < DEPLOY_START_WALL_S:
         return f"that START was sent under {DEPLOY_START_WALL_S}s ago, so its job may not show yet"
     rid = entry.get("requestId")
-    newest = next((x for x in reversed(entry.get("attempts") or []) if isinstance(x, dict)), {})
+    newest = next((x for x in reversed(entry.get("attempts") or []) if isinstance(x, dict) and not x.get("unsent")), {})
     if rid and newest.get("byId"):
         # A START still in its gates has no job yet; the runtime it was sent to reads STARTs by id.
         r = _gw("senpi.deploy.status", {"requestId": rid}, STATUS_RPC_MS, STATUS_WALL_S)
@@ -1527,6 +1527,9 @@ def _why_a_job_may_be_running(entry):
         if isinstance(start, dict) and start.get("requestId") == rid and start.get("outcome") == "pending":
             return (f"a START with request id {rid} is still running its checks (since "
                     f"{start.get('startedAt', '?')}), so its job may not show yet")
+        if r["kind"] != "ok" and not (r["kind"] == "refused" and _NO_DEPLOY_JOB.match(r["message"] or "")):
+            # The last job could be another deployment while this START still checks: stay open.
+            return _cli.Cause(f"the record of request id {rid} could not be read ({r['kind']})", r.get("rc"))
     payload, message, no_job = read_status(None)
     if payload is None and not no_job and _cli.sigkilled(message):
         return _cli.Cause(f"the read of the job record was {_cli.killed_note(message.rc)}", message.rc)
@@ -1922,6 +1925,9 @@ def start_deploy(pkg, a, log):
     # A START this run did not send (or that a gate refused) closes only an id this run MINTED. A
     # reused id belongs to an earlier START that may have been taken; it stays open until a reply
     # names a job.
+    if attempt_id and kind in ("budget_spent", "unknown_method", "cli_parse", "spawn_failed"):
+        # Definitely never dispatched: out of the close wait, the earlier unanswered START still in it.
+        _journal.mark_attempt(_journal.key(pkg.id, simulation), rid, attempt_id, unsent=True)
     if kind == "budget_spent":
         if not reused:
             _journal_resolve(pkg, rid, "not-sent", simulation)
@@ -1983,6 +1989,11 @@ def start_deploy(pkg, a, log):
         how = (f"the job record shows request id {rid_by} on job {deploy_id}" if rid_by else
                f"the gateway took job {deploy_id} for {pkg.id} after this command sent it")
         print(f"note: the START reply was lost, but {how}; following that job.", file=sys.stderr)
+        replay = adopted["job"].get("replay") if isinstance(adopted["job"].get("replay"), dict) else {}
+        if attempt_id and replay.get("attemptId") == attempt_id:
+            print(f"note: attempt {attempt_id} was answered with job {deploy_id} (started by attempt "
+                  f"{adopted['job']['meta'].get('attemptId') or 'not recorded'}): nothing new was started or "
+                  f"funded.", file=sys.stderr)
         if rid_by:
             _note_recovered_replay(a, adopted["job"], params, entry, changed, t0, reused, attempt_id)
         _journal_resolve(pkg, open_rid, deploy_id, simulation)
@@ -2069,7 +2080,7 @@ def status_by_request_id(rid, package, as_json, attempt=None):
     payload = r["payload"] if r["kind"] == "ok" and isinstance(r["payload"], dict) else None
     if payload is None:
         print(r["message"] or f"senpi.deploy.status: {r['kind']}", file=sys.stderr)
-        if r["kind"] == "refused" and _NO_DEPLOY_JOB.match(r["message"] or ""):
+        if attempt is None and r["kind"] == "refused" and _NO_DEPLOY_JOB.match(r["message"] or ""):
             print(f"  The runtime holds no record under request id {rid}: no job carries it and no START "
                   f"with it is running or kept a refusal (one answered before the runtime kept them, or "
                   f"over 50 refusals ago, leaves none).", file=sys.stderr)
@@ -2108,7 +2119,12 @@ def status_by_request_id(rid, package, as_json, attempt=None):
     snap = _job_snapshot(payload)
     if snap is not None and (snap.get("meta") or {}).get("requestId") == rid:
         meta = snap.get("meta") or {}
-        if attempt is not None and meta.get("attemptId") != attempt:
+        replay = payload.get("replay") if isinstance(payload.get("replay"), dict) else {}
+        if attempt is not None and replay.get("attemptId") == attempt and replay.get("requestId") == rid:
+            print(f"note: attempt {attempt} was answered with job {meta.get('deployId', '?')} (started by attempt "
+                  f"{meta.get('attemptId') or 'not recorded'}): that START started nothing new; this is the job's "
+                  f"report.", file=sys.stderr)
+        elif attempt is not None and meta.get("attemptId") != attempt:
             state = snap.get("state") or {}
             print(f"History: job {meta.get('deployId', '?')} under request id {rid} ({state.get('status', '?')}"
                   + (f", {state['overall']}" if state.get("overall") else "")
@@ -6083,6 +6099,11 @@ def _main(argv):
             print(f"error: `status` reads this agent's deploy-job record — it resolves and fetches no "
                   f"package, so --ref selects nothing. Nothing was read; re-run without it:\n"
                   f"  python3 {Path(__file__).name} status [<id>]", file=sys.stderr)
+            sys.exit(EXIT_INTERNAL)
+        if a.attempt is not None and a.by_request_id is None:
+            print(f"error: --attempt names one START of a request id, so it needs --request-id too (both are on "
+                  f"the START's follow-up line). Without it this would read the agent's last job, whatever it "
+                  f"is. Nothing was read.", file=sys.stderr)
             sys.exit(EXIT_INTERNAL)
         if a.by_request_id is not None:
             sys.exit(status_by_request_id(a.by_request_id, a.package, a.json, a.attempt))
