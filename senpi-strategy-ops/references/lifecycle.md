@@ -106,7 +106,9 @@ holds while any one is still in its checks or cannot be read. With no open reque
 by its id (the journal's `resolved` deploy id). With no journal entry at all, or no id kept, it reads the
 agent's last job, and only a job of this package in this world counts. A running job, or a read that
 fails, holds the teardown (`NOT torn down`, exit `2`; a killed read is the exit `9` stop), and the
-follow-up is to re-run the same close. A request that named no job (refused, never sent) reads nothing.
+follow-up re-runs the exact same command (a `--dry-run` preview stays a preview). A job read by its kept id
+counts as this package's also when it reports a take-live variant's package id. A START recorded or
+acknowledged while the close ran (the request record changed since the job check) also holds it. A request that named no job (refused, never sent) reads nothing.
 Then close reads `strategy_list` once more before it calls the package torn down: a strategy a deploy
 created after the first read (a finished job, or a lost reply's job) goes through the same live or
 simulation check and is closed, not reported as "nothing to close".

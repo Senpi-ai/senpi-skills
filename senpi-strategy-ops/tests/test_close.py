@@ -772,6 +772,8 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         self.closed = []
         self.rows = []
         self.sim_rows = []
+        self.live_reads = 0
+        self.on_live_read = None     # called with the count of each live-status inventory read
         self.unreadable = False
         # What `senpi.deploy.status` answers. Default: no deploy ever ran on this agent.
         self.job_status = _gw("refused", message="[NOT_FOUND] No deploy has been started on this agent.")
@@ -803,6 +805,10 @@ class MainPackagePollReportsClosed(unittest.TestCase):
             # The point of the test: HONOUR `statuses`, the way the real server-side filter does.
             if statuses is None and outer.unreadable:
                 return None                      # unreadable second read -> must fail closed
+            if statuses is not None:
+                outer.live_reads += 1
+                if outer.on_live_read is not None:
+                    outer.on_live_read(outer.live_reads)
             rows = list(outer.rows)
             if statuses is not None:
                 want = {str(s).upper() for s in statuses}
@@ -1204,8 +1210,42 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         self.jobs = {"dpl-mine": self._job("dpl-mine", "omega", "running")}
         out, code = self._run("omega")
         self.assertEqual(code, 2)
-        self.assertIn("re-run: close.py omega", out)
+        self.assertRegex(out, r"re-run: python3 \S*close\.py omega ")
         self.assertNotIn("deploy.py status ", out)
+
+    def test_a_held_preview_says_to_rerun_the_preview(self):
+        # Inline r4989742481: the follow-up keeps --dry-run, so following it never closes anything.
+        self._no_journal()
+        self.job_status = self._job("dpl-x", "omega", "running")
+        out, code = self._run("omega", "--dry-run")
+        self.assertEqual(code, 2)
+        nxt = [l for l in out.splitlines() if "Next:" in l]
+        self.assertTrue(nxt and "--dry-run" in nxt[0], out)
+
+    def test_a_take_live_variants_job_read_by_its_id_holds_the_base_packages_close(self):
+        # Review 6426126150: the journal is the base package's; the job reports the variant's id.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "running")}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("dpl-v", out)
+
+    def test_a_newer_start_acknowledged_during_the_reread_keeps_the_close_from_claiming_teardown(self):
+        # Review 6426126150: the job check saw dpl-j1 finished; while the inventory is read again a newer
+        # START is acknowledged with dpl-j2, still running.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-j1")
+        self.jobs = {"dpl-j1": self._job("dpl-j1", "omega", "done"), "dpl-j2": self._job("dpl-j2", "omega", "running")}
+
+        def newer_start(n):
+            if n == 2:
+                _journal.write("omega", {"packageId": "omega", "requestId": "dpl-req-20261219T000000Z-0000beef",
+                                         "sentAt": "2026-12-19T00:00:00Z", "resolved": "dpl-j2"})
+        self.on_live_read = newer_start
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertNotIn("nothing to close", out)
 
     def test_a_running_deploy_of_another_package_does_not_hold_this_close(self):
         _root, rid = self._seed_open_request()
