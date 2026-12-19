@@ -62,7 +62,8 @@ is that world's current inventory (`status.py [<id>] [--simulation]`, the packag
 `1`; recovery says the same and leaves the request open). Recovery's reads name the attempt the same
 way. `--attempt` needs `--request-id`; alone it is refused before any read. After a job is named, the
 follow-up also carries `--deploy-id J`: if the runtime kept no record of the attempt, that job is read by
-its id (read-only, only when it carries the request id; nothing is resolved). Another START's refusal, pending checks or job is printed as
+its id (read-only, only when it carries the request id; nothing is resolved; a killed read is the
+out-of-memory stop). `--deploy-id` needs `--request-id` and `--attempt`. Another START's refusal, pending checks or job is printed as
 history and the outcome stays unknown, `1`. Without `--attempt`, a refusal, one under a named package (a
 record names none), no record or an unreadable one, the outcome stays unknown, `1`. Else `deploy.py
 status` (the agent's last job). If status exits 9, out of memory, stop as that stop says; don't poll now.
@@ -84,7 +85,10 @@ under 100 s old or, sent to a runtime that reads STARTs by id, is still in its g
 cannot be read. A START the command budget will not send is never journaled; one never dispatched for
 another reason (no such method) is marked `unsent` and does not count (a mark that cannot be written is
 said: that close may wait up to 100 s); the earlier unanswered START still counts. Every
-read-update-write of an entry (mint, attempt, resolve) holds an exclusive lock on `<id>.json.lock`.
+read-update-write of an entry (mint, attempt, resolve) holds an exclusive lock on `<id>.json.lock`; a START's
+attempt is reserved in the same locked step as its request id, and every resolve is fenced by the newest
+attempt its caller saw, so a START that reserved after a check keeps the request open. A take-live of a
+variant (another package id) closes the entry it was named with (`requestedPackageDir`).
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
   returns the earlier job, nothing new starts, and the new parameters are judged NOT applied (never exit
   `0`, even when that job goes live). On a runtime that records the job's own terms, that verdict comes

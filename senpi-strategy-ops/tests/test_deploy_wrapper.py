@@ -912,6 +912,40 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
         self.assertIsNotNone(why)
         self.assertIn(f"request id {rid}", str(why))
 
+    def test_the_attempt_is_reserved_with_the_request_id(self):
+        # Review 6424132004: the id and this START's attempt land in one locked step, before START.
+        reserve = {"attemptId": "att-20261219T000000Z-0000aaaa", "sentAt": _iso(0), "budget": 30.0}
+        params = {"packageDir": str(self.pkg.dir), "budget": 30.0}
+        rid, reused, _entry, _changed, reserved = deploy._request_id_for(self.pkg, params, lambda m: None, True,
+                                                                        reserve=reserve)
+        self.assertFalse(reused)
+        self.assertTrue(reserved)
+        self.assertEqual(self._journal()["attempts"], [reserve])
+        retry = {**reserve, "attemptId": "att-20261219T000001Z-0000bbbb"}
+        rid2, reused, _entry, _changed, reserved = deploy._request_id_for(self.pkg, params, lambda m: None, True,
+                                                                         reserve=retry)
+        self.assertEqual((rid2, reused, reserved), (rid, True, True))
+        self.assertEqual([x["attemptId"] for x in self._journal()["attempts"]], [reserve["attemptId"], retry["attemptId"]])
+
+    def test_a_close_never_resolves_a_request_a_retry_reserved_after_its_check(self):
+        # Review 6424132004: every resolution is fenced by the newest attempt the closer saw.
+        import close
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid, age_s=600)
+        deploy._journal.record_attempt("spider", rid, {"attemptId": "att-20261201T000000Z-0000aaaa",
+                                                       "sentAt": "2026-12-01T00:00:00.000Z"})
+        real_why = deploy._why_a_job_may_be_running
+
+        def why_then_a_retry_reserves(entry):
+            deploy._journal.record_attempt("spider", rid, {"attemptId": "att-20261219T000000Z-0000bbbb", "sentAt": _iso(0)})
+            return None                         # the closer's check found nothing running
+
+        self.addCleanup(setattr, deploy, "_why_a_job_may_be_running", real_why)
+        deploy._why_a_job_may_be_running = why_then_a_retry_reserves
+        a = types.SimpleNamespace(dry_run=False, instance=None, simulation=False)
+        close._close_open_request(self.pkg, a)
+        self.assertIsNone(self._journal()["resolved"])
+
     def test_concurrent_journal_updates_of_one_entry_both_land(self):
         # Inline r4987347184: append, resolve and mint each read-update-write the whole entry.
         import threading
@@ -2352,6 +2386,25 @@ class StatusByRequestIdJournal(_JournalDir, unittest.TestCase):
         self.assertIn("not on record", err)
         self.assertIsNone(self._journal()["resolved"])              # read-only: it cannot be attributed
 
+    def test_an_oom_killed_fallback_read_is_the_oom_stop(self):
+        # Inline r4988249931
+        self._entry([self.A])
+        code, _out, _err, _fake = self._run([_refused(f"[NOT_FOUND] No outcome is available for attempt {self.A}."),
+                                             (-9, "", _cli.killed_note(-9))],
+                                            "--attempt", self.A, "--deploy-id", "dpl-a1b2c3d4")
+        self.assertEqual(code, _cli.EXIT_OOM)
+
+    def test_a_variant_job_resolves_the_request_of_the_package_it_was_named_with(self):
+        # Review 6424132004's question: the runtime took the simulation's variant (another package id).
+        self._entry([self.A])
+        job = _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider-v2", "requestId": self.RID,
+                                "startedAt": "2026-12-18T04:03:00.000Z", "attemptId": self.A,
+                                "requestedPackageDir": "/pkg/spider"},
+                       "state": {"status": "done", "overall": "live"}})
+        code, _out, _err, _fake = self._run([job], "--attempt", self.A)
+        self.assertEqual(code, 0)
+        self.assertIsNotNone(self._journal()["resolved"])
+
     def test_a_fallback_job_under_another_request_id_is_not_reported(self):
         self._entry([self.A])
         job = _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": "dpl-req-other"},
@@ -2526,6 +2579,17 @@ class StatusByRequestId(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("status.py 'my pkg' --simulation   ", err)
         self.assertNotIn("/data/workspace/strategies", err.split("Current inventory")[-1])
+
+    def test_a_deploy_id_without_request_id_and_attempt_is_refused_before_any_read(self):
+        # Inline r4988249925: a bare --deploy-id would read the last job and could resolve its entry.
+        for argv in (["--deploy-id", "dpl-a1b2c3d4"], ["--request-id", self.RID, "--deploy-id", "dpl-a1b2c3d4"]):
+            fake = FakeCli([])
+            _cli._spawn = fake
+            with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                deploy.main(["deploy.py", "status", *argv])
+            self.assertEqual(ctx.exception.code, 1, argv)
+            self.assertEqual(fake.calls, [])
 
     def test_an_attempt_without_a_request_id_is_refused_before_any_read(self):
         # Review r4987538924: it would read the agent's last job and could resolve an unrelated entry.

@@ -144,6 +144,29 @@ def mark_attempt(pkg_id, rid, attempt_id, **fields):
         return write(pkg_id, entry) if hit else False
 
 
+def newest_attempt(entry):
+    """The id of the newest attempt journaled in `entry` that was not marked unsent, "" when none: the
+    fence a caller passes to `resolve` after reading the entry."""
+    sent = [a for a in (entry or {}).get("attempts") or [] if isinstance(a, dict) and not a.get("unsent")]
+    return (sent[-1].get("attemptId") or "") if sent else ""
+
+
+def key_for_rid(rid):
+    """The journal key whose entry holds request id `rid`, or None."""
+    try:
+        files = sorted((_pkg.strategies_root() / REQUEST_DIR).glob("*.json"))
+    except OSError:
+        return None
+    for path in files:
+        try:
+            entry = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(entry, dict) and entry.get("requestId") == rid:
+            return path.name[: -len(".json")]
+    return None
+
+
 def find_by_rid(rid):
     """The entry (open or resolved) that holds request id `rid`, or None."""
     try:
@@ -162,8 +185,9 @@ def find_by_rid(rid):
 
 def resolve(pkg_id, rid, outcome, attempt=None):
     """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id. With
-    `attempt`, only if that is still the newest sent attempt journaled under it: a newer START that
-    appended its own attempt keeps the request open. Returns True when an entry was closed."""
+    `attempt`, only if that is still the newest sent attempt journaled under it ("" = the caller saw
+    none): a newer START that reserved its own attempt keeps the request open. Returns True when an
+    entry was closed."""
     with locked(pkg_id):
         entry = read(pkg_id)
         if not entry or entry.get("resolved") is not None:
@@ -171,6 +195,8 @@ def resolve(pkg_id, rid, outcome, attempt=None):
         if rid is not None and entry.get("requestId") != rid:
             return False
         sent = [a for a in entry.get("attempts") or [] if isinstance(a, dict) and not a.get("unsent")]
+        # The fence: `attempt` is the newest attempt the caller saw ("" for none); a START that reserved
+        # its attempt since keeps the request open.
         if attempt is not None and sent and sent[-1].get("attemptId") != attempt:
             return False
         entry.update(resolved=outcome, resolvedAt=utc_stamp(time.time()))

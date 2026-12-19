@@ -541,11 +541,17 @@ def _close_open_request(pkg, a, checked=False):
     # `--instance` closes one instance; the package's other instances may still be live.
     if pkg is None or a.dry_run or a.instance:
         return None
+    key = _journal.key(pkg.id, a.simulation)
+    # The fence: the newest attempt seen before the check. A START that reserves its attempt after it
+    # keeps the request open (`_journal.resolve` compares under the journal lock).
+    fence = getattr(a, "_journal_fence", None)
+    if not checked or fence is None:
+        fence = _journal.newest_attempt(_journal.read(key))
     if not checked:
         pending = _unanswered_start_may_be_running(pkg, a.simulation)
         if pending:
             return pending
-    _journal.resolve(_journal.key(pkg.id, a.simulation), None, "closed-by-close.py")
+    _journal.resolve(key, None, "closed-by-close.py", fence)
     return None
 
 
@@ -742,6 +748,8 @@ def main(argv):
             ever = _read_or_refuse(
                 _cli.strategies_for_or_none(mcp, skill_name=pkg.id, why=why, simulation=a.simulation), why, pkg.id,
                 a.simulation)
+            # The resolve that may follow is fenced by the newest attempt seen before this check.
+            a._journal_fence = _journal.newest_attempt(_journal.read(_journal.key(pkg.id, a.simulation)))
             pending = None if a.instance else _unanswered_start_may_be_running(pkg, a.simulation)
             if pending and _cli.sigkilled(pending[1]):
                 entry, why_open = pending

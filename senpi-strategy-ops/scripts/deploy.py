@@ -1500,8 +1500,17 @@ def resolve_seen_request(snap, attempt=None):
     attempt journaled under it: a newer START with the id keeps the request open."""
     meta = (snap or {}).get("meta") or {}
     if meta.get("requestId"):
-        _journal.resolve(_journal.key(meta.get("packageId"), meta.get("simulation") is True), meta["requestId"],
-                         meta.get("deployId") or "seen-by-status", attempt or meta.get("attemptId"))
+        key = _journal.key(meta.get("packageId"), meta.get("simulation") is True)
+        # A take-live of a variant runs under the variant's package id: the entry that holds the id is the
+        # one named with the dir the job records as requested (`requestedPackageDir`), and only that one.
+        named = meta.get("requestedPackageDir")
+        held = _journal.key_for_rid(meta["requestId"]) if named else None
+        if held and held != key:
+            entry = _journal.read(held) or {}
+            if _same_dir((entry.get("paramsKey") or {}).get("packageDir") or "", named):
+                key = held
+        _journal.resolve(key, meta["requestId"], meta.get("deployId") or "seen-by-status",
+                         attempt or meta.get("attemptId"))
 
 
 def _why_a_job_may_be_running(entry):
@@ -1547,14 +1556,19 @@ def _why_a_job_may_be_running(entry):
     return _cli.Cause("the job record could not be read", getattr(message, "rc", None))
 
 
-def _request_id_for(pkg, params, log, caps, verb="create", simulation=False, as_json=False):
-    """`_request_id_for_locked` under the journal entry's lock: the open-entry read, its reuse or
-    close, and a mint are one step against another deploy.py's append, resolve or mint. A runtime
+def _request_id_for(pkg, params, log, caps, verb="create", simulation=False, as_json=False, reserve=None):
+    """`_request_id_for_locked` under the journal entry's lock, plus `reserve` (this START's attempt
+    record): the open-entry read, its reuse or close, a mint, and this START's attempt are one step
+    against another deploy.py's append, resolve or mint, so no resolve can land between the id being
+    picked and the attempt being journaled. Returns `(rid, reused, entry, changed, reserved)`. A runtime
     without ids (`caps is False`) never mints here, and its one resolve takes the lock itself."""
     if caps is False:
-        return _request_id_for_locked(pkg, params, log, caps, verb, simulation, as_json)
-    with _journal.locked(_journal.key(pkg.id, simulation)):
-        return _request_id_for_locked(pkg, params, log, caps, verb, simulation, as_json)
+        return (*_request_id_for_locked(pkg, params, log, caps, verb, simulation, as_json), False)
+    jkey = _journal.key(pkg.id, simulation)
+    with _journal.locked(jkey):
+        rid, reused, entry, changed = _request_id_for_locked(pkg, params, log, caps, verb, simulation, as_json)
+        reserved = bool(rid and reserve) and _journal.record_attempt(jkey, rid, reserve)
+        return rid, reused, entry, changed, reserved
 
 
 def _request_id_for_locked(pkg, params, log, caps, verb="create", simulation=False, as_json=False):
@@ -1873,11 +1887,22 @@ def start_deploy(pkg, a, log):
     # journal; `main` always reads it for create/runtime.
     if not hasattr(a, "request_ids"):
         caps, rid, reused, entry, changed = False, None, False, None, False
+    # A START the budget will not send reserves nothing: no attempt to mark unsent, nothing to wait for.
+    left = _remaining()
+    will_send = left is None or min(float(DEPLOY_START_WALL_S), left - KILL_RESERVE_S) >= START_MIN_WALL_S
+    t_reserve = time.time()
+    attempt_id = _mint_attempt_id(t_reserve)
+    by_id_start = getattr(a, "request_ids", None) is True and _START_OUTCOME_BY_ID
+    reserved = False
+    if not hasattr(a, "request_ids"):
+        caps, rid, reused, entry, changed = False, None, False, None, False
     else:
         caps = a.request_ids
         verb = getattr(a, "cmd", None) if getattr(a, "cmd", None) in ("create", "runtime") else "create"
-        rid, reused, entry, changed = _request_id_for(pkg, params, log, caps, verb, simulation=simulation,
-                                                      as_json=getattr(a, "json", False))
+        reserve = ({"attemptId": attempt_id, "sentAt": _utc_ms(t_reserve), **_attempt_terms(params),
+                    **({"byId": True} if by_id_start else {})} if will_send else None)
+        rid, reused, entry, changed, reserved = _request_id_for(pkg, params, log, caps, verb, simulation=simulation,
+                                                                as_json=getattr(a, "json", False), reserve=reserve)
     for name in ("repeated_terminal", "repeated_changed", "repeated_unconfirmed"):
         _set(a, name, None)
     if rid:
@@ -1889,22 +1914,16 @@ def start_deploy(pkg, a, log):
     except AttributeError:
         pass
     t0 = time.time()
-    attempt_id = _mint_attempt_id(t0) if rid else None
+    attempt_id = attempt_id if rid else None
     _set(a, "attempt_id", attempt_id if rid_by and _START_OUTCOME_BY_ID else None)
     if attempt_id and rid_by and _START_OUTCOME_BY_ID:
         params["attemptId"] = attempt_id
     log("  starting the deploy job…" + _rid_tag(rid))
-    # A START the budget will not send is never journaled: no attempt to mark unsent, nothing to wait for.
-    left = _remaining()
-    will_send = left is None or min(float(DEPLOY_START_WALL_S), left - KILL_RESERVE_S) >= START_MIN_WALL_S
-    if rid and will_send:
-        # Before the wait: an outer exec deadline can kill this command before it prints anything after.
-        if not _journal.record_attempt(_journal.key(pkg.id, simulation), rid,
-                                       {"attemptId": attempt_id, "sentAt": _utc_ms(t0), **_attempt_terms(params),
-                                        **({"byId": True} if "attemptId" in params else {})}):
-            print(f"note: the request journal did not record this START (request id {rid}, attempt "
-                  f"{attempt_id}); the follow-up below reads it from the runtime by its attempt id.",
-                  file=sys.stderr)
+    if rid and will_send and not reserved:
+        # Reserved with the id, before the wait (an outer exec deadline can kill this command later).
+        print(f"note: the request journal did not record this START (request id {rid}, attempt "
+              f"{attempt_id}); the follow-up below reads it from the runtime by its attempt id.",
+              file=sys.stderr)
     if rid_by and will_send:
         follow = (f"status --request-id {rid_by} --attempt {attempt_id}" if _START_OUTCOME_BY_ID else "status")
         print(f"  (if this command is cut off before it answers, read this START's outcome with: python3 "
@@ -2153,6 +2172,10 @@ def status_by_request_id(rid, package, as_json, attempt=None, deploy_id=None):
         # job by its id (read-only; nothing is resolved, since the attempt cannot be tied to it here).
         print(r["message"], file=sys.stderr)
         snap, words, _no_job = read_status(deploy_id)
+        if snap is None and _cli.sigkilled(words):
+            return _cli.emit_oom("  " + _cli.oom_stop(
+                f"Job {deploy_id} was not read here: a job may still be running, so do not run create meanwhile.",
+                "the box is out of memory and the deploy's state is unknown"), as_json, {"requestId": rid, "deployId": deploy_id})
         meta = (snap or {}).get("meta") or {}
         if snap is not None and _job_snapshot(snap) is not None and meta.get("requestId") == rid:
             print(f"note: attempt {attempt} is not on record; job {deploy_id}, the job this START was answered "
@@ -6209,6 +6232,11 @@ def _main(argv):
             print(f"error: `status` reads this agent's deploy-job record — it resolves and fetches no "
                   f"package, so --ref selects nothing. Nothing was read; re-run without it:\n"
                   f"  python3 {Path(__file__).name} status [<id>]", file=sys.stderr)
+            sys.exit(EXIT_INTERNAL)
+        if a.deploy_id is not None and (a.by_request_id is None or a.attempt is None):
+            print(f"error: --deploy-id is the fallback of one START's exact read, so it needs --request-id and "
+                  f"--attempt too (the follow-up line gives all three). Alone it would read the agent's last job. "
+                  f"Nothing was read.", file=sys.stderr)
             sys.exit(EXIT_INTERNAL)
         if a.attempt is not None and a.by_request_id is None:
             print(f"error: --attempt names one START of a request id, so it needs --request-id too (both are on "
