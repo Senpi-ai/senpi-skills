@@ -54,7 +54,9 @@ the journal cannot record the attempt, START is not sent (`NOTHING WAS DISPATCHE
 could not see it. A close reads every sent attempt under one 40 s deadline; past it the request stays
 open (`pending`). An attempt a read found refused or finished is marked `settled` in the journal and
 not read again, so the next close gets past it (a refusal, a finished job, or a replay of a job whose
-report is gone; a dry run reads but marks nothing). A job with no attempt id settles the request only
+report is gone; a dry run reads but marks nothing). The job it was attributed to (its own, or the one its
+replay names) is kept with that mark, so a later close still checks where that job took its strategy
+(a take-live variant), never an unrelated latest job. A job with no attempt id settles the request only
 under the untagged rule below.
 If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the follow-up
 line until it shows that START's outcome: `deploy.py status --request-id <id> --attempt <A>` on a

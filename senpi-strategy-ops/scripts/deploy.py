@@ -1553,7 +1553,12 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
     if sent is None or time.time() - sent < DEPLOY_START_WALL_S:
         return f"that START was sent under {DEPLOY_START_WALL_S}s ago, so its job may not show yet"
     rid = entry.get("requestId")
-    # An attempt an earlier scan confirmed finished (`settled`) is not read again, so a retry gets past it.
+    # An attempt an earlier scan confirmed finished (`settled`) is not read again, so a retry gets past it;
+    # the job it was attributed to rides its checkpoint (`deployId`), so a close still checks where that job
+    # took its strategy, never an unrelated latest job.
+    for x in entry.get("attempts") or []:
+        if isinstance(x, dict) and x.get("settled") and isinstance(x.get("deployId"), str):
+            _note_seen_job(rid, x["deployId"])
     by_id = [x for x in reversed(entry.get("attempts") or [])
              if isinstance(x, dict) and not x.get("unsent") and not x.get("settled") and x.get("byId") and x.get("attemptId")]
     jkey = _journal.key(entry.get("packageId"), entry.get("simulation") is True)
@@ -1594,7 +1599,13 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
         else:
             finished = job_status if job_status in ("done", "interrupted") else None
         if finished and checkpoint:     # a dry run reads, never writes
-            _journal.mark_attempt(jkey, rid, att["attemptId"], settled=finished)
+            # The job this attempt is attributed to (its own, or the one its replay names) is kept with the
+            # checkpoint: a retry skips the attempt and must still know that job.
+            attributed = meta_att.get("deployId") if snap_att is not None and meta_att.get("requestId") == rid else None
+            if attributed is None and isinstance(start, dict) and start.get("outcome") == "repeated":
+                attributed = start.get("deployId")
+            _journal.mark_attempt(jkey, rid, att["attemptId"], settled=finished,
+                                  **({"deployId": attributed} if isinstance(attributed, str) else {}))
     left = end - time.monotonic()
     if left < 1:
         return out_of_time

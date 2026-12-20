@@ -1325,6 +1325,35 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         self.assertIn("close.py omega-variant-1", out)
         self.assertEqual(self.closed, [])
 
+    def test_a_retry_after_a_failed_latest_job_read_keeps_the_settled_attempts_variant_job(self):
+        # runtime#1240 review 6431464845: the exact read is checkpointed, the separate latest-job read fails;
+        # the retry skips the settled attempt and the latest job is another request's. The variant must hold.
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True})
+        variant_job = _gw("ok", payload={"meta": {"deployId": "dpl-v", "packageId": "omega-variant-1", "requestId": rid},
+                                         "state": {"status": "done", "overall": "live"}})
+        latest = {"answer": _gw("error", message="journal dpl-deadbeef could not be read")}
+
+        def _route(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            p = params or {}
+            if p.get("attemptId") == "att-a" or p.get("deployId") == "dpl-v":
+                return variant_job
+            return latest["answer"]
+        _cli.gateway_call = _route
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        _out, code = self._run("omega")
+        self.assertNotEqual(code, 0)                              # the failed latest read holds the first close
+        self.assertEqual(self.closed, [])
+        attempt = next(a for a in (_journal.read("omega") or {}).get("attempts", []) if a.get("attemptId") == "att-a")
+        self.assertEqual(attempt.get("settled"), "done")
+        self.assertEqual(attempt.get("deployId"), "dpl-v")       # the attribution is kept with the checkpoint
+        latest["answer"] = _gw("ok", payload={"meta": {"deployId": "dpl-x", "packageId": "omega", "requestId": "dpl-req-other"},
+                                              "state": {"status": "done", "overall": "live"}})
+        out, code = self._run("omega")                            # storage recovered; a newer, unrelated job is latest
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.assertEqual(self.closed, [])
+
     def test_a_start_acknowledged_during_a_sweep_that_closes_a_stranded_runtime_holds_the_teardown(self):
         # Review 6426389379: the sweep finds a stranded runtime, so the close takes the dispatch path.
         _root, rid = self._seed_open_request()
