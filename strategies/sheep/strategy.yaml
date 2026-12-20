@@ -7,7 +7,7 @@
 schema_version: 1
 
 id: sheep
-version: "1.2.3"
+version: "1.2.4"
 catalog:
   name: "Sheep — Triple-EMA Trend Follower"
   emoji: "🐑"
@@ -23,6 +23,7 @@ catalog:
   risk_level: conservative
   tier: starter
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   leverage_ceiling: 5  # _MAX_LEVERAGE in main/scanners/scan.py holds every signal at 5x or less; a simulation variant above it is refused
   max_slots: 1
   assets: ["BTC", "ETH", "SOL", "HYPE"]

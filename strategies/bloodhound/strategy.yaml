@@ -5,7 +5,7 @@ schema_version: 1
 
 id: bloodhound
 
-version: "1.2.0"
+version: "1.2.1"
 
 catalog:
   name: "Bloodhound — Chart-Pattern Scanner"
@@ -23,6 +23,7 @@ catalog:
   tier: starter
   time_horizon: swing
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 3
   tags: [pattern, chart-pattern, double-bottom, double-top, price-action, technical-analysis, structure, higher-high, scanner, dynamic-universe, dedup, multi-asset, long-short]
 

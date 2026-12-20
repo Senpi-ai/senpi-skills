@@ -8,7 +8,7 @@ schema_version: 1
 
 id: iguana
 
-version: "1.2.1"
+version: "1.2.2"
 
 catalog:
   name: "Iguana — XYZ Macro Index Trend"
@@ -25,6 +25,7 @@ catalog:
   risk_level: moderate
   tier: starter
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 1
   assets: ["xyz:SP500", "xyz:XYZ100"]
   tags: [sp500, xyz100, xyz, indices, index-fund, trend-following, macro, onboarding, 24-7, two-asset]
