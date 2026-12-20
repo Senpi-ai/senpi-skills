@@ -59,7 +59,8 @@ replay names) is kept with that mark, with the package it ran under, so a later 
 that job took its strategy (a take-live variant), also once the job's history is pruned, never an unrelated
 latest job. A take-live whose job history is gone and whose package was never recorded holds the close
 (`NOT torn down`) until the variant is closed by name. The variant is checked before the START is settled on
-every close path, also one that found and closed the named package's own strategies. A pruned replay that
+every close path, also one that found and closed the named package's own strategies, and after that path's
+START scan, so a variant job the scan is the first to find is checked too. A pruned replay that
 names its package scopes `status`'s inventory follow-up to that package. A job with no attempt id settles the request only
 under the untagged rule below.
 If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the follow-up

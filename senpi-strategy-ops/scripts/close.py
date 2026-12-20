@@ -543,7 +543,18 @@ def _package_status(overall, pending):
     return "pending" if pending and overall == "closed" else overall
 
 
-def _close_open_request(pkg, a, checked=False):
+def _variant_hold(pkg, variant_open, cmd_for, simulation=False):
+    """`(entry, why)` keeping the package's START request open on what `_variant_live_after_its_job` found."""
+    variant, job_id = variant_open
+    now = _journal.read(_journal.key(pkg.id, simulation)) or {}
+    return ({"requestId": now.get("requestId") or "(none)", "sentAt": now.get("sentAt"), "jobOnly": True},
+            (f"deploy job {job_id} took the variant {variant} live, and its strategy runs under {variant}, not "
+             f"{pkg.id}: close it with: {cmd_for(variant)}") if variant else
+            (f"deploy job {job_id} took {pkg.id} live from a simulation, its history is gone and the package it ran "
+             f"under was not recorded, so whether it left a variant live cannot be checked"))
+
+
+def _close_open_request(pkg, a, checked=False, variant_check=None):
     """Close the package's open START request (deploy journal) once this command ends with nothing of
     the package live: a close triggered now, or every strategy already terminal. A close that leaves
     something live, or that refused, keeps it open.
@@ -552,7 +563,9 @@ def _close_open_request(pkg, a, checked=False):
     `_unanswered_start_may_be_running`): a lost START can still be creating and funding wallets after
     the close of the ones already live, and the open entry is what makes the next poll refuse instead
     of reporting `closed`. Returns that `(entry, why)` when it kept the entry open, else None.
-    `checked=True` skips the read when the caller has just made it."""
+    `checked=True` skips the read when the caller has just made it. `variant_check` (a call returning
+    `_variant_hold`'s result or None) runs after that read and before the settle, so a take-live variant
+    the read itself discovered is checked too."""
     # `--instance` closes one instance; the package's other instances may still be live.
     if pkg is None or a.dry_run or a.instance:
         return None
@@ -566,6 +579,9 @@ def _close_open_request(pkg, a, checked=False):
         pending = _unanswered_start_may_be_running(pkg, a.simulation)
         if pending:
             return pending
+    held = variant_check() if variant_check is not None else None
+    if held:
+        return held
     outcome, entry = _journal.settle(key, None, "closed-by-close.py", fence)
     if outcome == "fenced":
         return (entry, f"a START with request id {entry.get('requestId', '?')} reserved its attempt after this close "
@@ -1053,19 +1069,12 @@ def main(argv):
     # accounted for, so close the entry and let the next deploy mint a new id. Not while its job may
     # still be running, though: it can go on to create and fund a wallet the close did not see.
     # A take-live variant the package's job left live is checked before the START is settled here too: its
-    # strategy runs under the variant's id, which this close's inventory did not read.
-    variant_open = (_variant_live_after_its_job(mcp, pkg, a.simulation, why)
-                    if pkg is not None and not a.dry_run and not a.instance and overall in ("closing", "closed") else None)
-    if variant_open:
-        variant, job_id = variant_open
-        now = _journal.read(_journal.key(pkg.id, a.simulation)) or {}
-        pending = ({"requestId": now.get("requestId") or "(none)", "sentAt": now.get("sentAt"), "jobOnly": True},
-                   (f"deploy job {job_id} took the variant {variant} live, and its strategy runs under {variant}, "
-                    f"not {pkg.id}: close it with: {cmd_for(variant)}") if variant else
-                   (f"deploy job {job_id} took {pkg.id} live from a simulation, its history is gone and the package it "
-                    f"ran under was not recorded, so whether it left a variant live cannot be checked"))
-    else:
-        pending = _close_open_request(pkg, a) if overall in ("closing", "closed") else None
+    # strategy runs under the variant's id, which this close's inventory did not read. The check runs after
+    # the START scan, so it covers a variant job that scan is the first to find.
+    def _variant_check():
+        found = _variant_live_after_its_job(mcp, pkg, a.simulation, why)
+        return _variant_hold(pkg, found, cmd_for, a.simulation) if found else None
+    pending = _close_open_request(pkg, a, variant_check=_variant_check) if overall in ("closing", "closed") else None
     if not pending and pkg is not None and journal_seen is not None and overall in ("closing", "closed"):
         # A sweep-found target took this path: a START recorded or acknowledged since the job check was
         # not read, so the teardown is not done.

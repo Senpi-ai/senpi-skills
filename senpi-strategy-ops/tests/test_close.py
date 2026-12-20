@@ -1367,6 +1367,24 @@ class MainPackagePollReportsClosed(unittest.TestCase):
             gone if (params or {}).get("deployId") == "dpl-v" else latest
         self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
 
+    def test_a_variant_the_start_scan_first_discovers_is_checked_before_the_close_settles(self):
+        # runtime#1240 review 6432275942: the take-live attempt is uncheckpointed; only the scan finds its variant job.
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True,
+                                               "fromSimulationId": "sim-1"})
+        variant_job = _gw("ok", payload={"meta": {"deployId": "dpl-v", "packageId": "omega-variant-1", "requestId": rid},
+                                         "state": {"status": "done", "overall": "live"}})
+        latest = _gw("ok", payload={"meta": {"deployId": "dpl-x", "packageId": "omega", "requestId": "dpl-req-other"},
+                                    "state": {"status": "done", "overall": "live"}})
+        _cli.gateway_call = lambda method, params=None, rpc_timeout_ms=None, timeout_s=None: \
+            variant_job if (params or {}).get("attemptId") == "att-a" or (params or {}).get("deployId") == "dpl-v" else latest
+        self.rows = [{"strategyId": "s1", "strategyWalletAddress": "0xabc", "status": "ACTIVE"}]
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        out, _code = self._run("omega")
+        self.assertEqual(self.closed, ["s1"])
+        self.assertIn("omega-variant-1", out)
+        self.assertIsNone((_journal.read("omega") or {}).get("resolved"))
+
     def test_a_close_that_finds_the_named_package_live_does_not_settle_the_start_while_its_variant_is_live(self):
         # runtime#1240 review 6431998595: the dispatch path settled the START before checking the variant.
         self._pruned_take_live_checkpoint(deployId="dpl-v", jobPackageId="omega-variant-1")
