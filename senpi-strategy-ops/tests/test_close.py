@@ -1367,6 +1367,15 @@ class MainPackagePollReportsClosed(unittest.TestCase):
             gone if (params or {}).get("deployId") == "dpl-v" else latest
         self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
 
+    def test_a_close_that_finds_the_named_package_live_does_not_settle_the_start_while_its_variant_is_live(self):
+        # runtime#1240 review 6431998595: the dispatch path settled the START before checking the variant.
+        self._pruned_take_live_checkpoint(deployId="dpl-v", jobPackageId="omega-variant-1")
+        self.rows = [{"strategyId": "s1", "strategyWalletAddress": "0xabc", "status": "ACTIVE"}]
+        out, _code = self._run("omega")
+        self.assertEqual(self.closed, ["s1"])                     # the named package's own strategy is closed
+        self.assertIn("omega-variant-1", out)
+        self.assertIsNone((_journal.read("omega") or {}).get("resolved"))   # the START stays open
+
     def test_a_settled_take_live_whose_job_history_is_gone_still_holds_with_its_recorded_variant(self):
         # runtime#1240 r4994348626: the checkpoint keeps the variant's package id; the pruned job no longer names it.
         self._pruned_take_live_checkpoint(deployId="dpl-v", jobPackageId="omega-variant-1")

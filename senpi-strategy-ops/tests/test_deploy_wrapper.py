@@ -2910,6 +2910,18 @@ class StatusByRequestId(unittest.TestCase):
             self.assertIn(f"status.py spider{flag}   ", err)
             self.assertIn("Current inventory in the", err)
 
+    def test_a_pruned_replay_that_names_its_package_scopes_the_follow_up_to_that_package(self):
+        # runtime#1240 review 6431998595: the replay record names the variant its job ran under.
+        code, _out, err, _fake = self._run([self._start(outcome="repeated", deployId="dpl-a1b2c3d4", attemptId=self.A,
+                                                        packageId="spider-variant-1", startedAt="2026-12-18T04:02:57.100Z",
+                                                        at="2026-12-18T04:02:58.000Z")],
+                                           "spider", "--attempt", self.A)
+        self.assertEqual(code, 1)
+        self.assertIn("status.py spider-variant-1   ", err)
+        self.assertNotIn("status.py spider   ", err)
+        self.assertNotIn("is not verified", err)
+        self.assertIn("ran under spider-variant-1", err)
+
     def test_a_pruned_replay_follow_up_passes_a_package_dir_as_one_quoted_id(self):
         # Inline r4987890764: status.py filters by package id.
         code, _out, err, _fake = self._run([self._start(outcome="repeated", deployId="dpl-a1b2c3d4", attemptId=self.A,

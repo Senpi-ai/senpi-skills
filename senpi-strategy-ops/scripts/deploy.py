@@ -2210,9 +2210,12 @@ def _replay_gone(start, rid, package=None):
     to `package` (unverified: the record names none) and to the record's world."""
     status_py = Path(__file__).with_name("status.py").name
     world = "simulation" if start.get("simulation") is True else "live"
-    pkg_id = Path(str(package).rstrip("/")).name if package else ""     # status.py filters by package id
+    # A replay record that names the package its job ran under (a take-live variant's) scopes the follow-up.
+    recorded = start.get("packageId") if isinstance(start.get("packageId"), str) and start.get("packageId") else None
+    pkg_id = recorded or (Path(str(package).rstrip("/")).name if package else "")     # status.py filters by package id
     target = " ".join(x for x in (shlex.quote(pkg_id) if pkg_id else "", "--simulation" if world == "simulation" else "") if x)
-    scope = (f" The package {pkg_id} is not verified: the replay record names no package." if pkg_id else "")
+    scope = (f" That job ran under {recorded}, as the replay record names it." if recorded else
+             f" The package {pkg_id} is not verified: the replay record names no package." if pkg_id else "")
     return (f"attempt {start.get('attemptId', '?')} was answered with job {start.get('deployId', '?')} (request id "
             f"{rid}, at {start.get('at', '?')}): that START started nothing new, and the job's own record is gone, "
             f"so its final report is no longer kept here.{scope}\n"
