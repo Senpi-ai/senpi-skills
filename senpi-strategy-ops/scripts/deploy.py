@@ -1531,11 +1531,16 @@ def resolve_seen_request(snap, attempt=None):
 # The deploy jobs `_why_a_job_may_be_running` saw for a request id in this process (`{rid: [deploy id]}`):
 # a close checks where such a job took its strategy, also when the journal kept no job id.
 SEEN_JOBS = {}
+# The package each such job ran under, when known (`{deploy id: package id}`): a take-live variant's job keeps
+# its variant here, so a close checks that variant also once the job's own history is pruned.
+SEEN_JOB_PACKAGES = {}
 
 
-def _note_seen_job(rid, deploy_id):
+def _note_seen_job(rid, deploy_id, package_id=None):
     if rid and deploy_id and deploy_id not in SEEN_JOBS.setdefault(rid, []):
         SEEN_JOBS[rid].append(deploy_id)
+    if deploy_id and isinstance(package_id, str) and package_id:
+        SEEN_JOB_PACKAGES[deploy_id] = package_id
 
 
 def _why_a_job_may_be_running(entry, checkpoint=True):
@@ -1554,11 +1559,11 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
         return f"that START was sent under {DEPLOY_START_WALL_S}s ago, so its job may not show yet"
     rid = entry.get("requestId")
     # An attempt an earlier scan confirmed finished (`settled`) is not read again, so a retry gets past it;
-    # the job it was attributed to rides its checkpoint (`deployId`), so a close still checks where that job
-    # took its strategy, never an unrelated latest job.
+    # the job it was attributed to rides its checkpoint (`deployId`, and the package it ran under,
+    # `jobPackageId`), so a close still checks where that job took its strategy, never an unrelated latest job.
     for x in entry.get("attempts") or []:
         if isinstance(x, dict) and x.get("settled") and isinstance(x.get("deployId"), str):
-            _note_seen_job(rid, x["deployId"])
+            _note_seen_job(rid, x["deployId"], x.get("jobPackageId"))
     by_id = [x for x in reversed(entry.get("attempts") or [])
              if isinstance(x, dict) and not x.get("unsent") and not x.get("settled") and x.get("byId") and x.get("attemptId")]
     jkey = _journal.key(entry.get("packageId"), entry.get("simulation") is True)
@@ -1589,10 +1594,13 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
         job_status = (snap_att or {}).get("state", {}).get("status")
         if snap_att is not None and meta_att.get("requestId") == rid:
             # This START's own job (or the one its replay names): it answers, whatever the last job is.
-            _note_seen_job(rid, meta_att.get("deployId"))
+            _note_seen_job(rid, meta_att.get("deployId"), meta_att.get("packageId"))
             if job_status == "running":
                 return (f"deploy job {meta_att.get('deployId', '?')} of request id {rid} is running, so it may "
                         f"still create its strategy")
+        if isinstance(start, dict) and start.get("outcome") == "repeated" and isinstance(start.get("deployId"), str):
+            # A pruned replay names its job (and the package it ran under) only in its own record.
+            _note_seen_job(rid, start["deployId"], start.get("packageId"))
         if isinstance(start, dict) and start.get("outcome") in ("refused", "repeated"):
             # A replay accounts for its START; the job it names is checked by the last-job read below.
             finished = "refused" if start["outcome"] == "refused" else "replayed"
@@ -1601,11 +1609,14 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
         if finished and checkpoint:     # a dry run reads, never writes
             # The job this attempt is attributed to (its own, or the one its replay names) is kept with the
             # checkpoint: a retry skips the attempt and must still know that job.
-            attributed = meta_att.get("deployId") if snap_att is not None and meta_att.get("requestId") == rid else None
+            own = snap_att is not None and meta_att.get("requestId") == rid
+            attributed = meta_att.get("deployId") if own else None
+            ran_under = meta_att.get("packageId") if own else None
             if attributed is None and isinstance(start, dict) and start.get("outcome") == "repeated":
-                attributed = start.get("deployId")
+                attributed, ran_under = start.get("deployId"), start.get("packageId")
             _journal.mark_attempt(jkey, rid, att["attemptId"], settled=finished,
-                                  **({"deployId": attributed} if isinstance(attributed, str) else {}))
+                                  **({"deployId": attributed} if isinstance(attributed, str) else {}),
+                                  **({"jobPackageId": ran_under} if isinstance(attributed, str) and isinstance(ran_under, str) else {}))
     left = end - time.monotonic()
     if left < 1:
         return out_of_time
@@ -1617,7 +1628,7 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
     snap = _job_snapshot(payload)
     status = (snap or {}).get("state", {}).get("status")
     if ((snap or {}).get("meta") or {}).get("requestId") == rid:
-        _note_seen_job(rid, snap["meta"].get("deployId"))
+        _note_seen_job(rid, snap["meta"].get("deployId"), snap["meta"].get("packageId"))
     if status in ("done", "interrupted"):
         return None
     if status == "running":

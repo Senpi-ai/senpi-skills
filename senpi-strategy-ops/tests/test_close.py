@@ -1354,6 +1354,36 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         self.assertIn("close.py omega-variant-1", out)
         self.assertEqual(self.closed, [])
 
+    def _pruned_take_live_checkpoint(self, **checkpoint):
+        """An open take-live request whose attempt an earlier close settled (`checkpoint`), the job's history
+        since pruned, and an unrelated finished job latest."""
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True,
+                                               "fromSimulationId": "sim-1", "settled": "done", **checkpoint})
+        gone = _gw("refused", message="[NOT_FOUND] No history is kept for deploy dpl-v on this agent: its journal was pruned or never written.")
+        latest = _gw("ok", payload={"meta": {"deployId": "dpl-x", "packageId": "omega", "requestId": "dpl-req-other"},
+                                    "state": {"status": "done", "overall": "live"}})
+        _cli.gateway_call = lambda method, params=None, rpc_timeout_ms=None, timeout_s=None: \
+            gone if (params or {}).get("deployId") == "dpl-v" else latest
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+
+    def test_a_settled_take_live_whose_job_history_is_gone_still_holds_with_its_recorded_variant(self):
+        # runtime#1240 r4994348626: the checkpoint keeps the variant's package id; the pruned job no longer names it.
+        self._pruned_take_live_checkpoint(deployId="dpl-v", jobPackageId="omega-variant-1")
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.assertEqual(self.closed, [])
+
+    def test_a_settled_take_live_whose_job_and_variant_are_both_unknown_holds_until_it_can_be_checked(self):
+        # runtime#1240 r4994348626: no package identity was kept (an older checkpoint): teardown stays open.
+        self._pruned_take_live_checkpoint(deployId="dpl-v")
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("NOT torn down", out)
+        self.assertIn("dpl-v", out)
+        self.assertEqual(self.closed, [])
+
     def test_a_start_acknowledged_during_a_sweep_that_closes_a_stranded_runtime_holds_the_teardown(self):
         # Review 6426389379: the sweep finds a stranded runtime, so the close takes the dispatch path.
         _root, rid = self._seed_open_request()

@@ -653,17 +653,27 @@ def _unanswered_start_may_be_running(pkg, simulation=False, checkpoint=True):
 def _variant_live_after_its_job(mcp, pkg, simulation, why):
     """`(variant, job id)` when the package's acknowledged job took a take-live variant live and finished,
     and that variant has an open strategy (or its strategies cannot be read): its strategy runs under the
-    variant's package id, which this close's inventory does not read. Else None."""
+    variant's package id, which this close's inventory does not read. `(None, job id)` when a take-live's job
+    can no longer be read and the package it ran under was never recorded: whether it left a variant live
+    cannot be checked. Else None."""
     import deploy  # lazy: only this branch needs the job-record reader
     entry = _journal.read(_journal.key(pkg.id, simulation)) or {}
     acked = _acknowledged_job(pkg, simulation)
+    # Only a take-live (`fromSimulationId`) can run under another package id.
+    take_live = bool((entry.get("paramsKey") or {}).get("fromSimulationId")) or any(
+        isinstance(x, dict) and x.get("fromSimulationId") for x in entry.get("attempts") or [])
     # The job the journal kept, and any job this run's START scan saw for the request (a lost reply's).
     ids = ([acked] if acked and acked.startswith("dpl-") else []) + deploy.SEEN_JOBS.get(entry.get("requestId"), [])
     for job_id in dict.fromkeys(ids):
         payload, _words, _no_job = _read_job(job_id)
         meta = ((deploy._job_snapshot(payload) if payload is not None else None) or {}).get("meta") or {}
-        variant = meta.get("packageId")
-        if variant in (None, str(pkg.id)) or (meta.get("simulation") is True) != bool(simulation):
+        # A job whose history is gone still names its package when a checkpoint or replay recorded it.
+        variant = meta.get("packageId") if payload is not None else deploy.SEEN_JOB_PACKAGES.get(job_id)
+        if variant is None:
+            if payload is None and take_live:
+                return None, job_id
+            continue
+        if variant == str(pkg.id) or (payload is not None and (meta.get("simulation") is True) != bool(simulation)):
             continue
         rows = _cli.strategies_for_or_none(mcp, skill_name=str(variant), statuses=LIVE_STATUSES, why=why, simulation=simulation)
         if rows is None or any(_cli.strategy_open(r) for r in rows):
@@ -703,6 +713,7 @@ def main(argv):
     _JOB_READS.clear()
     import deploy  # the START scan's record of the jobs it saw, per run
     deploy.SEEN_JOBS.clear()
+    deploy.SEEN_JOB_PACKAGES.clear()
     ap = argparse.ArgumentParser(description="Close strategies: stop runtime(s) → trigger strategy_close (no wait).")
     ap.add_argument("package", nargs="?", help="Strategy id (e.g. spider). Omit with --all.")
     ap.add_argument("--all", action="store_true",
@@ -919,6 +930,14 @@ def main(argv):
                           f"  Next: wait a minute, then re-run: {rerun}. Do not run `deploy.py create` meanwhile.")
                     sys.exit(2)
                 held_variant = None if targets else _variant_live_after_its_job(mcp, pkg, a.simulation, why)
+                if held_variant and held_variant[0] is None:
+                    job_id = held_variant[1]
+                    print(f"{hdr}: NOT torn down. Deploy job {job_id} took this package live from a simulation, its "
+                          f"history is gone and the package it ran under was not recorded, so whether it left a "
+                          f"variant live cannot be checked. Nothing was closed.\n"
+                          f"  Next: read the strategies live on this agent and close the variant by its name with "
+                          f"close.py <variant>; then re-run: {rerun}.")
+                    sys.exit(2)
                 if held_variant:
                     variant, job_id = held_variant
                     print(f"{hdr}: NOT torn down. Deploy job {job_id} took the variant {variant} live, and its "
