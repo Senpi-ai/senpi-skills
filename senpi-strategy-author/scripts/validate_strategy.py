@@ -92,6 +92,33 @@ def inert_entry_stop_offenders(doc):
     return out
 
 
+def _truthy_preset(value):
+    """The runtime's `isTruthyPreset` (`src/deploy/package.ts`): `true`, a nonzero number, a string that
+    is not blank, or a non-empty map or list. Anything else is no preset."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (dict, list)):
+        return bool(value)
+    return False
+
+
+def has_dsl_exit_block(doc):
+    """True iff the PARSED runtime.yaml ships a DSL exit: an `exit:` map with a truthy `dsl_preset` or an
+    `engine` that case-folds to `dsl`. The runtime's `hasDslExitBlock` reads the same two shapes, and
+    senpi-strategy-ops `_pkg.Instance.has_dsl` mirrors it, so author-green == deploy-green. A text search
+    cannot answer this: `exit:` with an empty body, a non-dsl engine, a top-level `dsl_preset:`, or a
+    `dsl_preset:` nested under some other block all match one and all deploy with no DSL exit."""
+    ex = doc.get("exit") if isinstance(doc, dict) else None
+    if not isinstance(ex, dict):
+        return False
+    engine = ex.get("engine")
+    return _truthy_preset(ex.get("dsl_preset")) or (isinstance(engine, str) and engine.lower() == "dsl")
+
+
 # Candles (market_get_asset_data) are keyed o/h/l/c/v; the long forms (open/high/low/close) don't exist,
 # so `candle.get("close")` is always None → the scan silently emits nothing. A file that reads a long key
 # with NO short-form counterpart anywhere is the bug (0 fleet false positives). volume/v is EXCLUDED —
@@ -1183,9 +1210,17 @@ def validate(pkg: Path) -> list:
         # Protection is not optional: every instance must ship a DSL exit block (the built-in
         # trailing stop-loss / two-phase exit). Downstream skills (senpi-portfolio / -strategy-ops)
         # treat a deployed strategy as risk-managed — a strategy with no DSL exit is a naked position.
-        if not re.search(r"^\s*(exit|dsl_preset)\s*:", rt_text, re.M):
-            errs.append(f"instance {name}: {rt_rel} has no DSL exit block (exit:/dsl_preset:) — "
-                        f"every strategy must ship built-in protection")
+        # Read from the parsed recipe, the way the runtime reads it (see has_dsl_exit_block).
+        if isinstance(rt_doc, dict) and "dsl_preset" in rt_doc:
+            # The runtime refuses this at load (`dsl_preset` must be nested under `exit:`): the DSL
+            # plugin reads only `exit.dsl_preset`, so a top-level one would protect nothing.
+            errs.append(f"instance {name}: {rt_rel} has `dsl_preset:` at the top level — nest it under "
+                        f"`exit:` (`exit:` → `dsl_preset:`); the runtime refuses a top-level "
+                        f"`dsl_preset`, and its DSL plugin reads only `exit.dsl_preset`")
+        elif not has_dsl_exit_block(rt_doc):
+            unread = " (the file does not parse as YAML)" if rt_doc is None else ""
+            errs.append(f"instance {name}: {rt_rel} has no DSL exit block{unread} — set `exit.dsl_preset` "
+                        f"or `exit.engine: dsl`; every strategy must ship built-in protection")
 
         # Self-describing is not optional: every instance needs a substantive top-level `description`.
         # The runtime REGISTERS it and senpi-portfolio reads it back (via `openclaw senpi runtime list
