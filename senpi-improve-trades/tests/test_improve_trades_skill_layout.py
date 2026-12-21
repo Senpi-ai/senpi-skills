@@ -350,7 +350,8 @@ DUPLICATED = {
         "You need the **runtime id**, which is the key the event log is addressed by. Get it from the runtime "
         "registry (`installed_runtimes.json`, the same source the engine reads for mandates — each entry's "
         "`id`) or from `senpi runtime list`.",
-        "the ROE it closed at — already at the REAL leverage, so quote it",
+        # 6b's exit rule (Senpi-ai/senpi-trading-runtime#1237): quote the fill; the mark is not the exit.
+        'say the exit is unknown and give the mark only as "last mark before the close"',
         "the full `DslState`, which already holds every number users ask for. Quote these rather than "
         "computing anything:",
         # guardrail 6b's timer rule; the reference words its subject "The three above".
