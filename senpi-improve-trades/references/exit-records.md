@@ -30,10 +30,12 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 nearest close), and every other close by time. The JSON does not say which, so call it **the matched fill**,
 not a confirmed one. To confirm it, read `execution_get_closed_position_details` with `closedOrderId` **as a
 string**: the stop's `slOrderId` for an `exchange_sl_hit`; for any other close, the closing order's id from
-its close event (`slOrderId` is not its id); an event with no order id: skip the call. Add `simulation: true`
+its close event (`slOrderId` is not its id). Skip the call if the selected id is unavailable. Add `simulation: true`
 for a simulated strategy. Use the lookup's figures only when it returns that close; otherwise they stay
-provisional. The lookup returns no ROE: if its price differs from `exitPrice`, recompute the ROE from that
-price, `entryPrice` and `leverage` (say how), or call the ROE unavailable — never keep the archived `exitROE`.
+provisional. The lookup returns no ROE: if its price differs from `exitPrice`, recompute the ROE on the
+archive basis — long `(price − entryPrice) / entryPrice × leverage`, short `(entryPrice − price) / entryPrice
+× leverage` (say so) — or call it unavailable when `entryPrice` or `leverage` is not a positive number. Never
+keep the archived `exitROE`.
 
 **`exitPrice` is `null` or missing** (an older runtime has no field): the archive has no matched fill.
 - A `dsl_deleted`, `position_increased`, `position_decreased` or `close_position_failed` row is a **DSL
