@@ -15,17 +15,28 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 | --- | --- |
 | `closeReason` | **why it closed** (vocabulary below) |
 | `phase` + `currentTierIndex` | **which rung was governing** at the close |
-| `exitPrice` / `exitROE` | **the exit** — the price the position really filled at (VWAP of the closing fills) and the ROE at that fill, at the REAL leverage. Quote these |
-| `realizedPnl` / `fees` | the venue's realized P&L for the trade (before fees) and its open + close fees, in $ |
-| `lastPrice` / `currentROE` | the **last mark DSL polled before the close** — NOT the exit. A stop fills at market, so the fill can be far past this mark |
+| `exitPrice` | **the exit** — the price the position really filled at (VWAP of the closing fills). Quote it |
+| `exitROE` | the ROE at that fill, from the archived entry and leverage (can differ from the venue's after a resize). `null` with a price present: give the price and say the ROE is unavailable |
+| `realizedPnl` / `fees` | the venue's realized P&L for the trade, **gross, before fees**, and its open + close fees, in $. Say "before fees" and give the fees beside it |
+| `lastPrice` / `currentROE` | the **last mark DSL recorded before the close** — NOT the exit. A stop fills at market, so the fill can be far past this mark. Before DSL's first poll it can still be the entry |
 
 …plus `entryPrice` / `elapsedMinutes` / `closedAt`.
 
-**Quote the fill, never the mark.** A real review quoted `currentROE` -10.1% on an ETH short whose stop
-filled at -16.2% (-$18.01): the loss read at about half its size. When `exitPrice` is `null` the runtime
-found no single matching fill (a `dsl_deleted` or resize row, or a trade older than the wallet's latest 100):
-say the exit is unknown and give the mark only as "last mark before the close".
-Older runtimes have no `exitPrice` field at all — treat that the same as `null`.
+**Quote the fill, never the mark.** Example: a short whose last mark read -10% ROE and whose stop filled at
+-16% ROE. Quoting the mark understates the loss by 6 ROE points.
+
+**Where the fill comes from.** The runtime matches the archive to the venue's closed trades: an
+`exchange_sl_hit` by the stop's order id, any other close by time (same coin and side, nearest close). A time
+match is the runtime's best match, not a confirmed one: when the user disputes a figure or it decides
+something, check it against the wallet's closed trades (`get_wallet_closed_trades`) before calling it final.
+
+**`exitPrice` is `null` or missing** (an older runtime has no field): the archive has no matched fill.
+- A `dsl_deleted`, `position_increased` or `position_decreased` row is a **DSL state change**, not
+  necessarily a close: the position can still be open, so never call it an exit.
+- Otherwise no single trade matched, the trade is older than the wallet's latest 100, or the history read
+  failed.
+
+In every case, say the exit is unknown and give the mark only as "last mark before the close".
 
 `currentTierIndex` is 0-based: say **Tier N = index + 1** (index 1 is Tier 2), and -1 means the ladder never
 armed (the hard stop governed), never "Tier 0".
