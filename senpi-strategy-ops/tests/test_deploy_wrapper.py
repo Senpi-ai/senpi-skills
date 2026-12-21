@@ -1801,6 +1801,20 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             deploy.main(["deploy.py", "status"])
 
+    def test_status_never_settles_a_request_without_the_runtimes_positive_settlement_signal(self):
+        # runtime#1240 r4999210467: a runtime that publishes `settlement` settles a START only on `settleable: true`.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        caps = {"deployStatusSettlement": True}
+        for withheld in ({"settleable": False, "why": "it recorded a LIVE strategy not confirmed closed: 7d3f (ACTIVE)"}, None):
+            self._seed_journal(rid)
+            self._status_cmd({"meta": {"deployId": "dpl-first", "packageId": "spider", "requestId": rid},
+                              "state": {"status": "interrupted"}, "capabilities": caps,
+                              **({"settlement": withheld} if withheld is not None else {})})
+            self.assertIsNone(self._journal()["resolved"], withheld)
+        self._status_cmd({"meta": {"deployId": "dpl-first", "packageId": "spider", "requestId": rid},
+                          "state": {"status": "interrupted"}, "capabilities": caps, "settlement": {"settleable": True}})
+        self.assertEqual(self._journal()["resolved"], "dpl-first")
+
     def test_status_closes_an_open_entry_whose_request_id_it_sees(self):
         rid = "dpl-req-20261028T000000Z-deadbeef"
         self._seed_journal(rid)
@@ -2646,6 +2660,17 @@ class StatusByRequestIdJournal(_JournalDir, unittest.TestCase):
         code, _out, _err, _fake = self._run([self._replayed_job()], "--attempt", self.A)
         self.assertEqual(code, 0)
         self.assertIsNone(self._journal()["resolved"])
+
+    def test_a_request_id_read_held_by_the_runtime_leaves_the_request_open(self):
+        # runtime#1240 r4999210467: the request-only read answers the job for display, `settleable: false`.
+        self._entry([self.A])
+        job = _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": self.RID,
+                                "startedAt": "2026-12-18T04:00:00.000Z", "attemptId": self.A},
+                       "state": {"status": "interrupted"}, "capabilities": {"deployStatusSettlement": True},
+                       "settlement": {"settleable": False, "why": "deploys/unexpected-live.json cannot be read"}})
+        code, _out, err, _fake = self._run([job])
+        self.assertIsNone(self._journal()["resolved"])
+        self.assertIn("unexpected-live.json cannot be read", err)
 
     def test_the_newest_attempts_report_resolves_the_request(self):
         self._entry([self.A])

@@ -1500,8 +1500,18 @@ def resolve_seen_request(snap, attempt=None):
     """`deploy.py status` closes an open journal entry when the job it read carries that entry's
     request id: the START is then accounted for. A different id, or none, leaves the entry open. The
     job's START (`attempt`: the replay's, else the job's own `meta.attemptId`) must still be the newest
-    attempt journaled under it: a newer START with the id keeps the request open."""
+    attempt journaled under it: a newer START with the id keeps the request open. A runtime that
+    publishes `deploy.capabilities.deployStatusSettlement` (on this same reply) settles only on its
+    positive `settlement.settleable: true`; anything else keeps the request open."""
     meta = (snap or {}).get("meta") or {}
+    caps = (snap or {}).get("capabilities")
+    if meta.get("requestId") and isinstance(caps, dict) and caps.get("deployStatusSettlement") is True:
+        settlement = (snap or {}).get("settlement")
+        if not (isinstance(settlement, dict) and settlement.get("settleable") is True):
+            why = settlement.get("why") if isinstance(settlement, dict) else None
+            print(f"note: request id {meta['requestId']} stays open: the runtime has not confirmed its START can be "
+                  f"settled ({why or 'this reply carries no settlement'}). Read status again later.", file=sys.stderr)
+            return
     if meta.get("requestId"):
         key = _journal.key(meta.get("packageId"), meta.get("simulation") is True)
         # A take-live of a variant runs under the variant's package id: the entry that holds the id is the
