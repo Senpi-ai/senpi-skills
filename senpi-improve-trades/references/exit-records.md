@@ -24,7 +24,7 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 **Quote the fill, never the mark.** A real review quoted `currentROE` -10.1% on an ETH short whose stop
 filled at -16.2% (-$18.01): the loss read at about half its size. When `exitPrice` is `null` the runtime
 found no single matching fill (a `dsl_deleted` or resize row, or a trade older than the wallet's latest 100):
-say **the exit is unknown**, and give `lastPrice` / `currentROE` only as "the last mark before the close".
+say the exit is unknown and give the mark only as "last mark before the close".
 Older runtimes have no `exitPrice` field at all — treat that the same as `null`.
 
 `currentTierIndex` is 0-based: say **Tier N = index + 1** (index 1 is Tier 2), and -1 means the ladder never
