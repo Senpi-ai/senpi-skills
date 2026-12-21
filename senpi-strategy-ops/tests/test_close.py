@@ -16,6 +16,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -577,6 +578,10 @@ class MainUploadedNameEndsInATemplateId(unittest.TestCase):
                             else os.environ.pop(k, None))
         self.closed, self.rows, self.sims, self.fetched = [], [], [], []
         outer = self
+        # The box's job record: no deploy has run here (a close with no journal receipt reads it).
+        self.addCleanup(setattr, _cli, "gateway_call", _cli.gateway_call)
+        _cli.gateway_call = lambda method, params=None, **kw: _gw(
+            "refused", message="[NOT_FOUND] No deploy has been started on this agent.")
 
         class _FakeMCP:
             def mcp_call(self, name, timeout=None, **kw):
@@ -767,17 +772,24 @@ class MainPackagePollReportsClosed(unittest.TestCase):
                       _cli.list_runtimes_or_none, _cli.run_cli, close._pkg.load, _cli.gateway_call)
         self.closed = []
         self.rows = []
+        self.sim_rows = []
+        self.live_reads = 0
+        self.on_live_read = None     # called with the count of each live-status inventory read
+        self.rows_by_skill = {}      # rows of other package ids (a take-live variant's)
         self.unreadable = False
         # What `senpi.deploy.status` answers. Default: no deploy ever ran on this agent.
         self.job_status = _gw("refused", message="[NOT_FOUND] No deploy has been started on this agent.")
         self.status_reads = 0
+        # Answers by job id (`senpi.deploy.status {deployId}`); a callable answer runs at read time.
+        self.jobs = {}
         outer = self
 
         def _fake_gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             if method != "senpi.deploy.status":
                 raise AssertionError(f"unexpected gateway call {method!r}")
             outer.status_reads += 1
-            return outer.job_status
+            answer = outer.jobs.get((params or {}).get("deployId"), outer.job_status)
+            return answer() if callable(answer) else answer
         _cli.gateway_call = _fake_gateway
 
         class _FakeMCP:
@@ -791,11 +803,15 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         def _fake_strategies_for(mcp, skill_name=None, strategy_id=None, wallet=None, timeout=15,
                                  statuses=None, why=None, simulation=False):
             if simulation:
-                return []                        # this package has no simulations
+                return list(outer.sim_rows)      # none unless a test opens one
             # The point of the test: HONOUR `statuses`, the way the real server-side filter does.
             if statuses is None and outer.unreadable:
                 return None                      # unreadable second read -> must fail closed
-            rows = list(outer.rows)
+            if statuses is not None:
+                outer.live_reads += 1
+                if outer.on_live_read is not None:
+                    outer.on_live_read(outer.live_reads)
+            rows = list(outer.rows_by_skill.get(skill_name, outer.rows))
             if statuses is not None:
                 want = {str(s).upper() for s in statuses}
                 rows = [s for s in rows if str(_cli.strategy_status(s) or "").upper() in want]
@@ -865,6 +881,24 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(deploy.start_deploy(pkg, args, lambda m: None), "dpl-new")
         return json.loads(sent[0][sent[0].index("--params") + 1])["requestId"]
+
+    def _seed_tagged_attempt_refused(self):
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True})
+        self.job_status = _gw("ok", payload={"requestId": rid, "start": {"requestId": rid, "outcome": "refused", "attemptId": "att-a",
+                                                                        "code": "E_X", "message": "[E_X] no"}})
+
+    def test_a_dry_run_reads_the_start_scan_but_writes_no_checkpoint(self):
+        # Inline r4989267967: a dry run must leave the journal as it found it.
+        self._seed_tagged_attempt_refused()
+        self._run("omega", "--dry-run")
+        self.assertGreaterEqual(self.status_reads, 1)
+        self.assertNotIn("settled", _journal.read("omega")["attempts"][0])
+
+    def test_a_real_close_checkpoints_what_the_same_scan_confirmed(self):
+        self._seed_tagged_attempt_refused()
+        self._run("omega")
+        self.assertEqual(_journal.read("omega")["attempts"][0].get("settled"), "refused")
 
     def test_a_triggered_close_closes_the_packages_open_deploy_request(self):
         # START lost → recovery missed → the user closes → redeploys: the reused id would hand the next
@@ -1026,13 +1060,582 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         self.assertIn("closed — 1 strategy, all CLOSED.", out)
         self.assertEqual(_journal.read("omega")["resolved"], "closed-by-close.py")
 
-    def test_no_open_request_reads_no_job_record(self):
+    def test_an_answered_start_with_no_running_job_closes_nothing_after_one_job_read(self):
         _root, rid = self._seed_open_request()
         _journal.resolve("omega", rid, "dpl-1")          # an answered START: nothing open
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-1", "packageId": "omega", "requestId": rid},
+                                             "state": {"status": "done", "overall": "live"}})
+        self.rows = []
+        out, code = self._run("omega")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing to close", out)
+        self.assertEqual(self.status_reads, 1)
+
+    def test_a_running_deploy_whose_start_status_already_settled_keeps_the_teardown_not_done(self):
+        # Review 6425525023's question: exact status saw the running job (settling the request); the
+        # close reads strategy_list before that job creates its strategy.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-run")
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-run", "packageId": "omega", "requestId": rid},
+                                             "state": {"status": "running", "phase": "create"}})
+        self.rows = []
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("NOT torn down", out)
+        self.assertIn("dpl-run", out)
+        self.assertNotIn("nothing to close", out)
+
+    @staticmethod
+    def _job(deploy_id, package, status, simulation=False):
+        return _gw("ok", payload={"meta": {"deployId": deploy_id, "packageId": package, "requestId": "dpl-req-x",
+                                           **({"simulation": True} if simulation else {})},
+                                  "state": {"status": status, **({"overall": "live"} if status == "done" else {})}})
+
+    def test_the_acknowledged_job_is_read_by_its_id_not_the_agents_last_job(self):
+        # Review 6425670591's question: the last job is another package's, while this package's own
+        # acknowledged deploy is still running.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-mine")
+        self.job_status = self._job("dpl-other", "other", "running")
+        self.jobs = {"dpl-mine": self._job("dpl-mine", "omega", "running")}
+        self.rows = []
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("dpl-mine", out)
+        self.assertIn("NOT torn down", out)
+
+    def test_a_deploy_that_finishes_after_the_inventory_read_has_its_strategy_closed(self):
+        # Inline r4989400138: the strategy appears between the inventory reads and the job read.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-done")
+
+        def done_and_now_live():
+            self.rows = [self._ACTIVE_ROW]
+            return self._job("dpl-done", "omega", "done")
+
+        self.jobs = {"dpl-done": done_and_now_live}
+        out, code = self._run("omega")
+        self.assertEqual(self.closed, ["s1"])
+        self.assertNotIn("nothing to close", out)
+
+    def test_an_unreadable_acknowledged_job_keeps_the_teardown_incomplete(self):
+        # Inline r4989400143: a timeout is not "no job".
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-run")
+        self.jobs = {"dpl-run": _gw("transport", message="gateway timeout after 30000ms")}
+        self.rows = []
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("dpl-run", out)
+        self.assertNotIn("nothing to close", out)
+
+    def test_a_killed_read_of_the_acknowledged_job_is_the_out_of_memory_stop(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-run")
+        self.jobs = {"dpl-run": {**_gw("transport", message="killed"), "rc": -9}}
+        self.rows = []
+        err = self._run_oom("omega")
+        self.assertIn("dpl-run", err)
+
+    def test_a_start_that_named_no_job_reads_no_job_record(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "refused")
         self.rows = []
         _out, code = self._run("omega")
         self.assertEqual(code, 0)
         self.assertEqual(self.status_reads, 0)
+
+    def _no_journal(self):
+        self._seed_open_request()
+        _journal.path_for("omega").unlink()
+
+    def _live_appears_when(self, deploy_id, status="done"):
+        def answer():
+            self.rows = [self._ACTIVE_ROW]
+            return self._job(deploy_id, "omega", status)
+        return answer
+
+    def test_a_strategy_found_on_the_reread_passes_the_world_check(self):
+        # Inline r4989510149: an open simulation of the package refuses the plain close.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-done")
+        self.jobs = {"dpl-done": self._live_appears_when("dpl-done")}
+        self.sim_rows = [{"strategyId": "sim1", "strategyWalletAddress": "0xsim", "status": "ACTIVE"}]
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            close.main(["close.py", "omega"])
+        self.assertIn("both live strategies and simulations", str(ctx.exception.code))
+        self.assertEqual(self.closed, [])
+
+    def test_an_explicit_live_close_takes_the_strategy_found_on_the_reread(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-done")
+        self.jobs = {"dpl-done": self._live_appears_when("dpl-done")}
+        self.sim_rows = [{"strategyId": "sim1", "strategyWalletAddress": "0xsim", "status": "ACTIVE"}]
+        self._run("omega", "--live")
+        self.assertEqual(self.closed, ["s1"])
+
+    def test_with_no_journal_a_running_deploy_of_the_package_still_holds_the_teardown(self):
+        # Inline r4989510153: no local receipt, the runtime still runs this package's deploy.
+        self._no_journal()
+        self.job_status = self._job("dpl-x", "omega", "running")
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("dpl-x", out)
+
+    def test_with_no_journal_an_unreadable_job_record_is_not_a_confirmed_no_job(self):
+        self._no_journal()
+        self.job_status = _gw("transport", message="gateway timeout after 30000ms")
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertNotIn("nothing to close", out)
+
+    def test_with_no_journal_another_packages_running_job_does_not_hold(self):
+        self._no_journal()
+        self.job_status = self._job("dpl-x", "other", "running")
+        _out, code = self._run("omega")
+        self.assertEqual(code, 0)
+
+    def test_a_lost_reply_whose_job_finished_after_the_inventory_read_has_its_strategy_closed(self):
+        # Review 6425793734: the START reply was lost (request open, no deploy id); its job finishes and
+        # creates the strategy between the inventory reads and the job check.
+        self._seed_open_request()
+        self.job_status = self._live_appears_when("dpl-lost")
+        out, _code = self._run("omega")
+        self.assertEqual(self.closed, ["s1"])
+        self.assertNotIn("nothing to close", out)
+
+    def test_a_held_close_points_at_repeating_the_same_check(self):
+        # Inline r4989510155: bare `deploy.py status` can show another package's job.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-mine")
+        self.job_status = self._job("dpl-other", "other", "done")
+        self.jobs = {"dpl-mine": self._job("dpl-mine", "omega", "running")}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertRegex(out, r"re-run: python3 \S*close\.py omega ")
+        self.assertNotIn("deploy.py status ", out)
+
+    def test_a_held_preview_says_to_rerun_the_preview(self):
+        # Inline r4989742481: the follow-up keeps --dry-run, so following it never closes anything.
+        self._no_journal()
+        self.job_status = self._job("dpl-x", "omega", "running")
+        out, code = self._run("omega", "--dry-run")
+        self.assertEqual(code, 2)
+        nxt = [l for l in out.splitlines() if "Next:" in l]
+        self.assertTrue(nxt and "--dry-run" in nxt[0], out)
+
+    def test_a_take_live_variants_job_read_by_its_id_holds_the_base_packages_close(self):
+        # Review 6426126150: the journal is the base package's; the job reports the variant's id.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "running")}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("dpl-v", out)
+
+    def test_a_newer_start_acknowledged_during_the_reread_keeps_the_close_from_claiming_teardown(self):
+        # Review 6426126150: the job check saw dpl-j1 finished; while the inventory is read again a newer
+        # START is acknowledged with dpl-j2, still running.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-j1")
+        self.jobs = {"dpl-j1": self._job("dpl-j1", "omega", "done"), "dpl-j2": self._job("dpl-j2", "omega", "running")}
+
+        def newer_start(n):
+            if n == 2:
+                _journal.write("omega", {"packageId": "omega", "requestId": "dpl-req-20261219T000000Z-0000beef",
+                                         "sentAt": "2026-12-19T00:00:00Z", "resolved": "dpl-j2"})
+        self.on_live_read = newer_start
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertNotIn("nothing to close", out)
+
+    def test_a_start_acknowledged_during_the_runtime_sweep_keeps_the_close_from_claiming_teardown(self):
+        # Inline r4989855088: a historical closed strategy, nothing live; a newer START is recorded with
+        # its job while the sweep reads the runtime inventory.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-1")
+        self.jobs = {"dpl-1": self._job("dpl-1", "omega", "done"), "dpl-2": self._job("dpl-2", "omega", "running")}
+        self.rows = [self._CLOSED_ROW]
+
+        def sweep_inventory(*_a, **_k):
+            _journal.write("omega", {"packageId": "omega", "requestId": "dpl-req-20261219T000000Z-0000beef",
+                                     "sentAt": "2026-12-19T00:00:00Z", "resolved": "dpl-2"})
+            return []
+        _cli.list_runtimes_or_none = sweep_inventory
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertNotIn("closed —", out)
+
+    def test_a_finished_take_live_variant_job_with_its_strategy_live_names_the_variant(self):
+        # Inline r4989855096: the job is done; only the variant's strategy is live.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "done")}
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.assertEqual(self.closed, [])
+
+    def test_a_running_take_live_variant_job_names_the_variant_in_its_hold(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "running")}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+
+    def _variant_command(self, out, lead):
+        line = next(l for l in out.splitlines() if lead in l)
+        return shlex.split(line.split(lead, 1)[1].split(" (")[0].rstrip("."))
+
+    def test_a_previews_running_variant_hold_keeps_the_preview_in_the_variant_command(self):
+        # Inline r4989967953 (running job)
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "running")}
+        out, code = self._run("omega", "--dry-run")
+        self.assertEqual(code, 2)
+        argv = self._variant_command(out, "close that with: ")
+        self.assertIn("omega-variant-1", argv)
+        self.assertIn("--dry-run", argv)
+        self.assertNotIn("omega", argv)
+
+    def test_a_previews_finished_variant_hold_keeps_the_preview_in_the_variant_command(self):
+        # Inline r4989967953 (finished job)
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-v")
+        self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "done")}
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        out, code = self._run("omega", "--dry-run")
+        self.assertEqual(code, 2)
+        argv = self._variant_command(out, "Next: ")
+        self.assertIn("omega-variant-1", argv)
+        self.assertIn("--dry-run", argv)
+
+    def test_a_lost_reply_whose_job_took_a_variant_live_holds_with_the_variant(self):
+        # Review 6426389379: the request is still open (reply lost); the exact read finds the variant's job done.
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True})
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-v", "packageId": "omega-variant-1", "requestId": rid},
+                                             "state": {"status": "done", "overall": "live"}})
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.assertEqual(self.closed, [])
+
+    def test_a_retry_after_a_failed_latest_job_read_keeps_the_settled_attempts_variant_job(self):
+        # runtime#1240 review 6431464845: the exact read is checkpointed, the separate latest-job read fails;
+        # the retry skips the settled attempt and the latest job is another request's. The variant must hold.
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True})
+        variant_job = _gw("ok", payload={"meta": {"deployId": "dpl-v", "packageId": "omega-variant-1", "requestId": rid},
+                                         "state": {"status": "done", "overall": "live"}})
+        latest = {"answer": _gw("error", message="journal dpl-deadbeef could not be read")}
+
+        def _route(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            p = params or {}
+            if p.get("attemptId") == "att-a" or p.get("deployId") == "dpl-v":
+                return variant_job
+            return latest["answer"]
+        _cli.gateway_call = _route
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        _out, code = self._run("omega")
+        self.assertNotEqual(code, 0)                              # the failed latest read holds the first close
+        self.assertEqual(self.closed, [])
+        attempt = next(a for a in (_journal.read("omega") or {}).get("attempts", []) if a.get("attemptId") == "att-a")
+        self.assertEqual(attempt.get("settled"), "done")
+        self.assertEqual(attempt.get("deployId"), "dpl-v")       # the attribution is kept with the checkpoint
+        latest["answer"] = _gw("ok", payload={"meta": {"deployId": "dpl-x", "packageId": "omega", "requestId": "dpl-req-other"},
+                                              "state": {"status": "done", "overall": "live"}})
+        out, code = self._run("omega")                            # storage recovered; a newer, unrelated job is latest
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.assertEqual(self.closed, [])
+
+    def _pruned_take_live_checkpoint(self, **checkpoint):
+        """An open take-live request whose attempt an earlier close settled (`checkpoint`), the job's history
+        since pruned, and an unrelated finished job latest."""
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True,
+                                               "fromSimulationId": "sim-1", "settled": "done", **checkpoint})
+        gone = _gw("refused", message="[NOT_FOUND] No history is kept for deploy dpl-v on this agent: its journal was pruned or never written.")
+        latest = _gw("ok", payload={"meta": {"deployId": "dpl-x", "packageId": "omega", "requestId": "dpl-req-other"},
+                                    "state": {"status": "done", "overall": "live"}})
+        _cli.gateway_call = lambda method, params=None, rpc_timeout_ms=None, timeout_s=None: \
+            gone if (params or {}).get("deployId") == "dpl-v" else latest
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+
+    def test_a_variant_the_start_scan_first_discovers_is_checked_before_the_close_settles(self):
+        # runtime#1240 review 6432275942: the take-live attempt is uncheckpointed; only the scan finds its variant job.
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True,
+                                               "fromSimulationId": "sim-1"})
+        variant_job = _gw("ok", payload={"meta": {"deployId": "dpl-v", "packageId": "omega-variant-1", "requestId": rid},
+                                         "state": {"status": "done", "overall": "live"}})
+        latest = _gw("ok", payload={"meta": {"deployId": "dpl-x", "packageId": "omega", "requestId": "dpl-req-other"},
+                                    "state": {"status": "done", "overall": "live"}})
+        _cli.gateway_call = lambda method, params=None, rpc_timeout_ms=None, timeout_s=None: \
+            variant_job if (params or {}).get("attemptId") == "att-a" or (params or {}).get("deployId") == "dpl-v" else latest
+        self.rows = [{"strategyId": "s1", "strategyWalletAddress": "0xabc", "status": "ACTIVE"}]
+        self.rows_by_skill = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+        out, _code = self._run("omega")
+        self.assertEqual(self.closed, ["s1"])
+        self.assertIn("omega-variant-1", out)
+        self.assertIsNone((_journal.read("omega") or {}).get("resolved"))
+
+    def test_a_close_that_finds_the_named_package_live_does_not_settle_the_start_while_its_variant_is_live(self):
+        # runtime#1240 review 6431998595: the dispatch path settled the START before checking the variant.
+        self._pruned_take_live_checkpoint(deployId="dpl-v", jobPackageId="omega-variant-1")
+        self.rows = [{"strategyId": "s1", "strategyWalletAddress": "0xabc", "status": "ACTIVE"}]
+        out, _code = self._run("omega")
+        self.assertEqual(self.closed, ["s1"])                     # the named package's own strategy is closed
+        self.assertIn("omega-variant-1", out)
+        self.assertIsNone((_journal.read("omega") or {}).get("resolved"))   # the START stays open
+
+    def test_a_settled_take_live_whose_job_history_is_gone_still_holds_with_its_recorded_variant(self):
+        # runtime#1240 r4994348626: the checkpoint keeps the variant's package id; the pruned job no longer names it.
+        self._pruned_take_live_checkpoint(deployId="dpl-v", jobPackageId="omega-variant-1")
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.assertEqual(self.closed, [])
+
+    def test_a_settled_take_live_whose_job_and_variant_are_both_unknown_holds_until_it_can_be_checked(self):
+        # runtime#1240 r4994348626: no package identity was kept (an older checkpoint): teardown stays open.
+        self._pruned_take_live_checkpoint(deployId="dpl-v")
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("NOT torn down", out)
+        self.assertIn("dpl-v", out)
+        self.assertEqual(self.closed, [])
+
+    def test_a_start_acknowledged_during_a_sweep_that_closes_a_stranded_runtime_holds_the_teardown(self):
+        # Review 6426389379: the sweep finds a stranded runtime, so the close takes the dispatch path.
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-1")
+        self.jobs = {"dpl-1": self._job("dpl-1", "omega", "done"), "dpl-2": self._job("dpl-2", "omega", "done")}
+        self.rows = [self._CLOSED_ROW]
+
+        def sweep(*_a, **_k):
+            _journal.write("omega", {"packageId": "omega", "requestId": "dpl-req-20261219T000000Z-0000beef",
+                                     "sentAt": "2026-12-19T00:00:00Z", "resolved": "dpl-2"})
+            return [("omega[1]", self._CLOSED_ROW)], []
+        self.addCleanup(setattr, close, "_sweep_targets", close._sweep_targets)
+        close._sweep_targets = sweep
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("pending", out)
+
+    def _sweep_finds_a_stranded_runtime(self, during=None):
+        def sweep(*_a, **_k):
+            if during is not None:
+                during()
+            return [("omega[1]", self._CLOSED_ROW)], []
+        self.addCleanup(setattr, close, "_sweep_targets", close._sweep_targets)
+        close._sweep_targets = sweep
+
+    def test_a_start_recorded_during_the_sweep_is_never_settled_by_its_close(self):
+        # Inline 5004718533: the late START's job finishes before the settle; the sweep handled only the inventory.
+        _root, rid = self._seed_open_request()
+        self.rows = [self._CLOSED_ROW]
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-late", "packageId": "omega", "requestId": rid},
+                                             "state": {"status": "done", "overall": "live"}})
+        self._sweep_finds_a_stranded_runtime(lambda: _journal.record_attempt(
+            "omega", rid, {"attemptId": "att-late", "sentAt": "2026-10-28T00:00:01.000Z"}))
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("pending", out)
+        self.assertIsNone(_journal.read("omega")["resolved"])
+
+    def test_a_sweeps_own_settlement_does_not_read_as_a_start_recorded_meanwhile(self):
+        # Inline 5004718533: no competing process; the close's own settle changes `resolved`.
+        _root, rid = self._seed_open_request()
+        self.rows = [self._CLOSED_ROW]
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-1", "packageId": "omega", "requestId": rid},
+                                             "state": {"status": "done", "overall": "live"}})
+        self._sweep_finds_a_stranded_runtime()
+        out, code = self._run("omega")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(_journal.read("omega")["resolved"], "closed-by-close.py")
+
+    def _take_live_open_request(self, settled=None):
+        """An open take-live request whose one tagged attempt is checkpointed as `settled` (None: not yet)."""
+        _root, rid = self._seed_open_request()
+        _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True,
+                                               "fromSimulationId": "sim-1", **({"settled": settled} if settled else {})})
+        return rid
+
+    def _route(self, by_attempt, by_deploy, latest):
+        def route(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            p = params or {}
+            if p.get("attemptId") == "att-a":
+                return by_attempt
+            if p.get("deployId") == "dpl-v":
+                return by_deploy
+            return latest
+        _cli.gateway_call = route
+
+    _UNRELATED_LATEST = _gw("ok", payload={"meta": {"deployId": "dpl-x", "packageId": "omega", "requestId": "dpl-req-other"},
+                                           "state": {"status": "done", "overall": "live"}})
+    _VARIANT_LIVE = {"omega-variant-1": [{"strategyId": "v1", "strategyWalletAddress": "0xv", "status": "ACTIVE"}]}
+
+    def test_a_checkpoint_settled_without_its_job_is_read_again_by_its_attempt(self):
+        # Inline 5004718555: a predecessor wrote only `settled`; the job is still kept and runs under the variant.
+        rid = self._take_live_open_request(settled="done")
+        job = _gw("ok", payload={"meta": {"deployId": "dpl-v", "packageId": "omega-variant-1", "requestId": rid},
+                                 "state": {"status": "done", "overall": "live"}})
+        self._route(job, job, self._UNRELATED_LATEST)
+        self.rows_by_skill = self._VARIANT_LIVE
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.assertEqual(self.closed, [])
+        self.assertIsNone(_journal.read("omega")["resolved"])
+
+    def _unattributed_take_live_holds(self, settled):
+        # The simulation record does not name the package either.
+        gone = _gw("refused", message="[NOT_FOUND] No START with request id x (attempt att-a) is recorded on this agent.")
+        self._take_live_open_request(settled=settled)
+        self._route(gone, gone, self._UNRELATED_LATEST)
+        out, code = self._run("omega")
+        self.assertEqual(code, 2, out)
+        self.assertIn("NOT torn down", out)
+        self.assertIn("variant", out)
+        self.assertIsNone(_journal.read("omega")["resolved"])
+
+    def test_a_settled_only_checkpoint_whose_job_is_pruned_keeps_the_teardown_pending(self):
+        # Inline 5004718555
+        self._unattributed_take_live_holds("done")
+
+    def test_a_take_live_whose_creator_job_is_pruned_without_a_checkpoint_keeps_the_teardown_pending(self):
+        # Inline 5004718555
+        self._unattributed_take_live_holds(None)
+
+    def test_an_unknown_variant_hold_in_a_preview_offers_no_live_close(self):
+        # Inline 5004718578
+        self._pruned_take_live_checkpoint(deployId="dpl-v")
+        out, code = self._run("omega", "--dry-run")
+        self.assertEqual(code, 2)
+        self.assertIn("NOT torn down", out)
+        lines = [l for l in out.splitlines() if "close.py" in l]
+        self.assertTrue(lines, out)
+        for line in lines:
+            for cmd in line.split("close.py")[1:]:
+                self.assertIn("--dry-run", cmd.split(";")[0], line)
+
+    def _acked_take_live(self, job):
+        _root, rid = self._seed_open_request()
+        entry = _journal.read("omega")
+        entry["paramsKey"]["fromSimulationId"] = "sim-1"
+        _journal.write("omega", entry)
+        _journal.resolve("omega", rid, "dpl-v")
+        self._route(job, job, self._UNRELATED_LATEST)
+        return rid
+
+    def test_an_older_receipt_clears_once_its_variant_is_confirmed_closed(self):
+        # Inline 5004718590: an acknowledgement that kept no package, its job since pruned. The simulation
+        # it took live names the package.
+        gone = _gw("refused", message="[NOT_FOUND] No history is kept for deploy dpl-v on this agent.")
+        self._acked_take_live(gone)
+        self.sim_rows = [{"strategyId": "sim-1", "skillName": "omega-variant-1", "status": "CLOSED"}]
+        self.rows_by_skill = self._VARIANT_LIVE
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+        self.rows_by_skill = {"omega-variant-1": [dict(self._VARIANT_LIVE["omega-variant-1"][0], status="CLOSED")]}
+        out, code = self._run("omega")
+        self.assertEqual(code, 0, out)
+
+    def test_a_receipts_variant_read_while_its_job_is_kept_survives_the_prune(self):
+        # Inline 5004718590: the close that reads the job keeps the package on the receipt.
+        job = _gw("ok", payload={"meta": {"deployId": "dpl-v", "packageId": "omega-variant-1", "requestId": "r"},
+                                 "state": {"status": "done", "overall": "live"}})
+        self._acked_take_live(job)
+        self.rows_by_skill = {"omega-variant-1": []}
+        _out, code = self._run("omega")
+        self.assertEqual(code, 0)
+        self.assertEqual(_journal.read("omega").get("jobPackageId"), "omega-variant-1")
+        gone = _gw("refused", message="[NOT_FOUND] No history is kept for deploy dpl-v on this agent.")
+        self._route(gone, gone, self._UNRELATED_LATEST)
+        self.rows_by_skill = self._VARIANT_LIVE
+        out, code = self._run("omega")
+        self.assertEqual(code, 2)
+        self.assertIn("close.py omega-variant-1", out)
+
+    _HELD = {"capabilities": {"deployStatusSettlement": True},
+             "settlement": {"settleable": False, "why": "it recorded a LIVE strategy not confirmed closed: 7d3f (ACTIVE)"}}
+
+    def test_the_runtimes_settlement_hold_keeps_an_acknowledged_jobs_teardown_pending(self):
+        # Inline 5004718601: the acknowledged-job route.
+        for held, want in ((self._HELD, 2), ({}, 0)):
+            _root, rid = self._seed_open_request()
+            _journal.resolve("omega", rid, "dpl-1")
+            self.jobs = {"dpl-1": _gw("ok", payload={"meta": {"deployId": "dpl-1", "packageId": "omega", "requestId": rid},
+                                                     "state": {"status": "done", "overall": "live"}, **held})}
+            out, code = self._run("omega")
+            self.assertEqual(code, want, out)
+            if held:
+                self.assertIn("7d3f", out)
+                self.assertIn("NOT torn down", out)
+
+    def test_the_runtimes_settlement_hold_keeps_a_legacy_latest_job_read_pending(self):
+        # Inline 5004718601: an untagged receipt read through the agent's latest job, and no receipt at all.
+        for held, want in ((self._HELD, None), ({}, "closed-by-close.py")):
+            _root, rid = self._seed_open_request()
+            self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-1", "packageId": "omega", "requestId": rid},
+                                                 "state": {"status": "done", "overall": "live"}, **held})
+            out, code = self._run("omega")
+            self.assertEqual(_journal.read("omega")["resolved"], want, out)
+            self.assertEqual(code, 2 if held else 0, out)
+        for held, want in ((self._HELD, 2), ({}, 0)):
+            self._no_journal()
+            self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-1", "packageId": "omega", "requestId": "dpl-req-x"},
+                                                 "state": {"status": "done", "overall": "live"}, **held})
+            out, code = self._run("omega")
+            self.assertEqual(code, want, out)
+
+    def test_a_running_deploy_of_another_package_does_not_hold_this_close(self):
+        _root, rid = self._seed_open_request()
+        _journal.resolve("omega", rid, "dpl-1")
+        self.job_status = _gw("ok", payload={"meta": {"deployId": "dpl-x", "packageId": "other", "requestId": "dpl-req-x"},
+                                             "state": {"status": "running", "phase": "create"}})
+        self.rows = []
+        _out, code = self._run("omega")
+        self.assertEqual(code, 0)
+
+    def test_a_checkpointed_job_the_runtime_now_holds_keeps_the_teardown_pending(self):
+        # Inline 5005670349: the attempt was checkpointed on an earlier close; by deploy id the job now withholds
+        # settlement, while an unrelated latest job finishes the START scan. Older runtimes keep the fallback.
+        for rows, held in (([], True), ([self._ACTIVE_ROW], True), ([], False)):
+            _root, rid = self._seed_open_request()
+            _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True,
+                                                   "settled": "interrupted", "deployId": "dpl-c", "jobPackageId": "omega"})
+            job = _gw("ok", payload={"meta": {"deployId": "dpl-c", "packageId": "omega", "requestId": rid},
+                                     "state": {"status": "interrupted"},
+                                     **(self._HELD if held else {})})
+            self.jobs, self.job_status, self.rows = {"dpl-c": job}, self._UNRELATED_LATEST, rows
+            out, code = self._run("omega")
+            if held:
+                self.assertEqual(code, 2, out)
+                self.assertIn("7d3f", out)
+                self.assertIsNone(_journal.read("omega")["resolved"], out)
+            else:
+                self.assertEqual(code, 0, out)
+                self.assertEqual(_journal.read("omega")["resolved"], "closed-by-close.py")
+
+    def test_a_variant_close_command_keeps_the_ref_whatever_its_spelling(self):
+        # Inline 5005670369: a ref equal to the package id is not the package argument.
+        for ref in (["--ref", "omega"], ["--ref=omega"]):
+            _root, rid = self._seed_open_request()
+            _journal.resolve("omega", rid, "dpl-v")
+            self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "done")}
+            self.rows_by_skill = self._VARIANT_LIVE
+            out, code = self._run("omega", *ref, "--dry-run")
+            self.assertEqual(code, 2)
+            argv = self._variant_command(out, "Next: ")
+            self.assertEqual(argv[2:], ["omega-variant-1", *ref, "--dry-run"], out)
 
     def test_a_close_that_leaves_something_live_or_refuses_keeps_the_request_open(self):
         # strategy_close submit fails → the strategy stays live (exit 2, "failed").
@@ -1335,6 +1938,83 @@ class CloseAllNeedsExpect(unittest.TestCase):
     def test_expect_without_all_is_refused(self):
         out, code = self._run("omega", "--expect", "1")
         self.assertIn("--expect goes with --all only", out)
+
+
+class TheDocumentedDirectRunRunsEveryClass(unittest.TestCase):
+    """Inline 5005670375: `python3 tests/test_close.py` (the module docstring) must reach the last classes too."""
+
+    def test_running_the_file_directly_finds_the_last_class(self):
+        import subprocess
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "CloseSaysSubmittedOnlyAfterTheCallReturns"],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertIn("Ran 2 tests", r.stderr)
+
+
+class CloseOutputSurvivesTheExecDeadline(unittest.TestCase):
+    """Review 6425138826's question: OpenClaw reads exec output through a pipe and, at its deadline,
+    returns what it read plus "Command timed out". A line close.py printed before the kill must be in it."""
+
+    def test_a_progress_line_printed_before_a_kill_reaches_the_pipe(self):
+        import signal
+        import subprocess
+        scripts = Path(close.__file__).resolve().parent
+        child = (
+            "import os, runpy, signal, sys, time\n"
+            f"sys.path.insert(0, {str(scripts)!r})\n"
+            "import _pkg\n"
+            "def load(_p):\n"
+            "    print('  [main] strategy_close(s1) — submitted, not waiting')\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    time.sleep(5)\n"
+            "_pkg.load = load\n"
+            "sys.argv = ['close.py', 'omega']\n"
+            f"runpy.run_path({str(scripts / 'close.py')!r}, run_name='__main__')\n"
+        )
+        r = subprocess.run([sys.executable, "-c", child], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=30, env={**os.environ, "PYTHONUNBUFFERED": ""})
+        self.assertEqual(r.returncode, -signal.SIGTERM)
+        self.assertIn("strategy_close(s1) — submitted", r.stdout.decode())
+
+
+class CloseSaysSubmittedOnlyAfterTheCallReturns(unittest.TestCase):
+    """Inline r4989267973: with line-buffered output, a kill between the log line and the MCP call must
+    not leave a close reported as submitted."""
+
+    def setUp(self):
+        self._orig = (close.MCPClient, _cli.list_runtimes_or_none)
+        self.addCleanup(lambda: (setattr(close, "MCPClient", self._orig[0]), setattr(_cli, "list_runtimes_or_none", self._orig[1])))
+        self.lines = []
+        outer = self
+
+        class _FakeMCP:
+            def mcp_call(self, name, timeout=None, **kw):
+                outer.lines.append(f"CALL {name}")
+                if outer.refuse:
+                    raise close.MCPError("strategy_close: upstream refused")
+                return {"success": True}
+        close.MCPClient = _FakeMCP
+        self.refuse = False
+
+    def _close(self):
+        row = {"strategyId": "s1", "strategyWalletAddress": "0xabc", "status": "ACTIVE"}
+        return close.close_one("main", row, [], False, self.lines.append)
+
+    def test_submitting_is_said_before_the_call_and_submitted_after_it(self):
+        rec = self._close()
+        self.assertEqual(rec["status"], "closing")
+        said = [i for i, l in enumerate(self.lines) if "strategy_close(s1)" in l]
+        call = self.lines.index("CALL strategy_close")
+        self.assertIn("submitting", self.lines[said[0]])
+        self.assertLess(said[0], call)
+        self.assertTrue(any(i > call and "submitted" in self.lines[i] for i in said))
+        self.assertFalse(any("triggered" in l for l in self.lines))
+
+    def test_a_failed_submit_never_says_submitted(self):
+        self.refuse = True
+        rec = self._close()
+        self.assertEqual(rec["status"], "failed")
+        self.assertFalse(any("submitted" in l for l in self.lines))
 
 
 if __name__ == "__main__":
