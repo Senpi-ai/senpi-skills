@@ -28,10 +28,10 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 **Where the fill comes from.** The runtime matches the archive to the venue's closed trades: an
 `exchange_sl_hit` by the stop's order id when the venue history has it, otherwise by time (same coin and side,
 nearest close), and every other close by time. The JSON does not say which, so call it **the matched fill**,
-not a confirmed one. To confirm an `exchange_sl_hit`, read `execution_get_closed_position_details` with
-`closedOrderId` set to the stop's `slOrderId` **as a string**, and use that record's figures. Any other close
-placed its own closing order, so `slOrderId` is not its id: without that order's id, the figures stay
-provisional.
+not a confirmed one. To confirm it, read `execution_get_closed_position_details` with `closedOrderId` **as a
+string**: the stop's `slOrderId` for an `exchange_sl_hit`; for any other close, the closing order's id from
+its close event (`slOrderId` is not its id). Add `simulation: true` for a simulated strategy. Use the
+lookup's figures only when it returns that close; otherwise they stay provisional.
 
 **`exitPrice` is `null` or missing** (an older runtime has no field): the archive has no matched fill.
 - A `dsl_deleted`, `position_increased`, `position_decreased` or `close_position_failed` row is a **DSL
