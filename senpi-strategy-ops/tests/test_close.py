@@ -1605,6 +1605,38 @@ class MainPackagePollReportsClosed(unittest.TestCase):
         _out, code = self._run("omega")
         self.assertEqual(code, 0)
 
+    def test_a_checkpointed_job_the_runtime_now_holds_keeps_the_teardown_pending(self):
+        # Inline 5005670349: the attempt was checkpointed on an earlier close; by deploy id the job now withholds
+        # settlement, while an unrelated latest job finishes the START scan. Older runtimes keep the fallback.
+        for rows, held in (([], True), ([self._ACTIVE_ROW], True), ([], False)):
+            _root, rid = self._seed_open_request()
+            _journal.record_attempt("omega", rid, {"attemptId": "att-a", "sentAt": "2026-10-28T00:00:00.000Z", "byId": True,
+                                                   "settled": "interrupted", "deployId": "dpl-c", "jobPackageId": "omega"})
+            job = _gw("ok", payload={"meta": {"deployId": "dpl-c", "packageId": "omega", "requestId": rid},
+                                     "state": {"status": "interrupted"},
+                                     **(self._HELD if held else {})})
+            self.jobs, self.job_status, self.rows = {"dpl-c": job}, self._UNRELATED_LATEST, rows
+            out, code = self._run("omega")
+            if held:
+                self.assertEqual(code, 2, out)
+                self.assertIn("7d3f", out)
+                self.assertIsNone(_journal.read("omega")["resolved"], out)
+            else:
+                self.assertEqual(code, 0, out)
+                self.assertEqual(_journal.read("omega")["resolved"], "closed-by-close.py")
+
+    def test_a_variant_close_command_keeps_the_ref_whatever_its_spelling(self):
+        # Inline 5005670369: a ref equal to the package id is not the package argument.
+        for ref in (["--ref", "omega"], ["--ref=omega"]):
+            _root, rid = self._seed_open_request()
+            _journal.resolve("omega", rid, "dpl-v")
+            self.jobs = {"dpl-v": self._job("dpl-v", "omega-variant-1", "done")}
+            self.rows_by_skill = self._VARIANT_LIVE
+            out, code = self._run("omega", *ref, "--dry-run")
+            self.assertEqual(code, 2)
+            argv = self._variant_command(out, "Next: ")
+            self.assertEqual(argv[2:], ["omega-variant-1", *ref, "--dry-run"], out)
+
     def test_a_close_that_leaves_something_live_or_refuses_keeps_the_request_open(self):
         # strategy_close submit fails → the strategy stays live (exit 2, "failed").
         _root, _rid = self._seed_open_request()
@@ -1908,8 +1940,15 @@ class CloseAllNeedsExpect(unittest.TestCase):
         self.assertIn("--expect goes with --all only", out)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
+class TheDocumentedDirectRunRunsEveryClass(unittest.TestCase):
+    """Inline 5005670375: `python3 tests/test_close.py` (the module docstring) must reach the last classes too."""
+
+    def test_running_the_file_directly_finds_the_last_class(self):
+        import subprocess
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "CloseSaysSubmittedOnlyAfterTheCallReturns"],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertIn("Ran 2 tests", r.stderr)
 
 
 class CloseOutputSurvivesTheExecDeadline(unittest.TestCase):
@@ -1976,3 +2015,7 @@ class CloseSaysSubmittedOnlyAfterTheCallReturns(unittest.TestCase):
         rec = self._close()
         self.assertEqual(rec["status"], "failed")
         self.assertFalse(any("submitted" in l for l in self.lines))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

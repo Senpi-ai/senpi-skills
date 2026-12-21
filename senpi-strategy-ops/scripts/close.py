@@ -560,11 +560,16 @@ def _cap(text):
     return text[:1].upper() + text[1:]
 
 
+def _settlement_words(pkg, job_id, withheld):
+    return f"the runtime has not confirmed deploy job {job_id} (for {pkg.id}) can be settled ({withheld})"
+
+
 def _variant_hold(pkg, variant_open, cmd_for, simulation=False):
     """`(entry, why)` keeping the package's START request open on what `_variant_live_after_its_job` found."""
-    variant, job_id = variant_open
+    variant, job_id, withheld = (tuple(variant_open) + (None,))[:3]
     now = _journal.read(_journal.key(pkg.id, simulation)) or {}
     return ({"requestId": now.get("requestId") or "(none)", "sentAt": now.get("sentAt"), "jobOnly": True},
+            _settlement_words(pkg, job_id, withheld) if withheld else
             (f"{_job_words(job_id)} took the variant {variant} live, and its strategy runs under {variant}, not "
              f"{pkg.id}: close it with: {cmd_for(variant)}") if variant else
             f"{_take_live_unknown(pkg, job_id)}, so whether it left a variant live cannot be checked")
@@ -704,8 +709,9 @@ def _variant_live_after_its_job(mcp, pkg, simulation, why, checkpoint=True):
     variant's package id, which this close's inventory does not read. `(None, job id | None)` when a take-live's
     package is unknown (its job's history is gone and no package was recorded, or an open request's take-live
     job was never found) and the simulation it took live does not name one either: whether it left a variant
-    live cannot be checked. Else None. `checkpoint` keeps a package read from the acknowledged job on the
-    receipt (`jobPackageId`); a dry run writes nothing."""
+    live cannot be checked. `(None, job id, why)` when the runtime withholds settlement of a finished job of the
+    request (`deploy.settlement_withheld`). Else None. `checkpoint` keeps a package read from the acknowledged
+    job on the receipt (`jobPackageId`); a dry run writes nothing."""
     import deploy  # lazy: only this branch needs the job-record reader
     key = _journal.key(pkg.id, simulation)
     entry = _journal.read(key) or {}
@@ -727,7 +733,14 @@ def _variant_live_after_its_job(mcp, pkg, simulation, why, checkpoint=True):
     unknown = None
     for job_id in dict.fromkeys(ids):
         payload, _words, _no_job = _read_job(job_id)
-        meta = ((deploy._job_snapshot(payload) if payload is not None else None) or {}).get("meta") or {}
+        snap = deploy._job_snapshot(payload) if payload is not None else None
+        meta = (snap or {}).get("meta") or {}
+        # The runtime's hold on a finished job of this request (a checkpoint skips its exact read), whatever
+        # package it ran under. A runtime without `deployStatusSettlement` withholds nothing.
+        withheld = deploy.settlement_withheld(snap) if ((snap or {}).get("state") or {}).get("status") in (
+            "done", "interrupted") and meta.get("deployId") in (None, job_id) else None
+        if withheld:
+            return None, job_id, withheld
         # A job whose history is gone still names its package when a checkpoint, replay or receipt recorded it.
         variant = meta.get("packageId") if payload is not None else deploy.SEEN_JOB_PACKAGES.get(job_id)
         if payload is not None and job_id == acked_id and take_live and checkpoint:
@@ -858,9 +871,21 @@ def main(argv):
     rerun = shlex.join(["python3", str(Path(__file__).resolve())] + list(argv[1:]))
 
     def cmd_for(name):
-        """This exact command (every flag, `--dry-run` included) with the package named `name` instead."""
-        return shlex.join(["python3", str(Path(__file__).resolve())]
-                          + [name if x == a.package else x for x in argv[1:]])
+        """This exact command (every flag, `--dry-run` included) with the package named `name` instead. Only the
+        package positional is replaced: an option value equal to it (`--ref omega`) stays."""
+        out, value_next, done = [], False, False
+        for x in argv[1:]:
+            if value_next:
+                value_next = False
+            elif x.startswith("-") and "=" not in x:
+                # An option that takes a value (argparse also takes a unique prefix of its name).
+                hits = {act for opt, act in ap._option_string_actions.items() if opt == x} or \
+                       {act for opt, act in ap._option_string_actions.items() if opt.startswith(x)}
+                value_next = len(hits) == 1 and next(iter(hits)).nargs is None and next(iter(hits)).const is None
+            elif not done and x == a.package:
+                x, done = name, True
+            out.append(x)
+        return shlex.join(["python3", str(Path(__file__).resolve())] + out)
     runtimes = None   # the inventory, read once (`--instance` reads it before targeting)
 
     both = a.all and not a.simulation and not a.live
@@ -1026,6 +1051,11 @@ def main(argv):
                     sys.exit(2)
                 held_variant = None if targets else _variant_live_after_its_job(mcp, pkg, a.simulation, why,
                                                                                 checkpoint=not a.dry_run)
+                if held_variant and len(held_variant) > 2:
+                    print(f"{hdr}: NOT torn down. Nothing of this package is live in strategy_list, but "
+                          f"{_settlement_words(pkg, held_variant[1], held_variant[2])}. Nothing was closed.\n"
+                          f"  Next: wait a minute, then re-run: {rerun}. Do not run `deploy.py create` meanwhile.")
+                    sys.exit(2)
                 if held_variant and held_variant[0] is None:
                     # The variant command is this one (`--dry-run` and world flags kept) naming the variant.
                     print(f"{hdr}: NOT torn down. {_cap(_take_live_unknown(pkg, held_variant[1]))}, so whether it left "

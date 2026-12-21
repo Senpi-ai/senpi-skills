@@ -210,9 +210,9 @@ def find_by_rid(rid):
     return None
 
 
-def resolve(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None):
-    """`resolve_detail(...) == "resolved"`."""
-    return resolve_detail(pkg_id, rid, outcome, attempt, job_untagged, job_started) == "resolved"
+def resolve(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None, package=None):
+    """`settle(...)`'s outcome is "resolved"."""
+    return settle(pkg_id, rid, outcome, attempt, job_untagged, job_started, package)[0] == "resolved"
 
 
 def resolve_detail(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None):
@@ -227,8 +227,9 @@ def _epoch(iso):
         return None
 
 
-def settle(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None):
-    """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id. With
+def settle(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None, package=None):
+    """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id. `package`, the
+    package the settling job runs under, is kept in the same write (`jobPackageId`, see `note_job_package`). With
     `attempt`, only if that is still the newest sent attempt journaled under it ("" = the caller saw
     none): a newer START that reserved its own attempt keeps the request open. `job_untagged` is a job
     that carries no attempt id (a runtime that does not read STARTs by attempt). It settles the entry
@@ -257,5 +258,6 @@ def settle(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=N
         elif attempt is not None and sent and sent[-1].get("attemptId") != attempt:
             return "fenced", entry
         seen = dict(entry)
-        entry.update(resolved=outcome, resolvedAt=utc_stamp(time.time()))
+        entry.update(resolved=outcome, resolvedAt=utc_stamp(time.time()),
+                     **({"jobPackageId": package} if isinstance(package, str) and package else {}))
         return ("resolved" if write(pkg_id, entry) else "write-failed"), seen

@@ -1544,8 +1544,14 @@ def resolve_seen_request(snap, attempt=None):
         # An untagged job (a runtime that does not read STARTs by attempt) settles the entry only when it
         # can be the newest sent attempt's (see `_journal.settle`).
         fence = attempt or meta.get("attemptId") or ""
-        _journal.resolve(key, meta["requestId"], meta.get("deployId") or "seen-by-status", fence,
-                         job_untagged=not fence, job_started=_iso_ts(meta.get("startedAt")))
+        # The package the job runs under (a take-live variant's id) rides the same fenced write.
+        package = meta.get("packageId") if meta.get("deployId") else None
+        outcome, _seen = _journal.settle(key, meta["requestId"], meta.get("deployId") or "seen-by-status", fence,
+                                         job_untagged=not fence, job_started=_iso_ts(meta.get("startedAt")),
+                                         package=package)
+        if outcome == "not-open":
+            # A receipt the START reply settled (cut off before its poll) gains the package too.
+            _journal.note_job_package(key, meta.get("deployId"), package)
 
 
 # The deploy jobs `_why_a_job_may_be_running` saw for a request id in this process (`{rid: [deploy id]}`):
@@ -1733,11 +1739,12 @@ def _request_id_for_locked(pkg, params, log, caps, verb="create", simulation=Fal
     return rid, False, None, False
 
 
-def _journal_resolve(pkg, rid, outcome, simulation=False, attempt=None):
+def _journal_resolve(pkg, rid, outcome, simulation=False, attempt=None, package=None):
     """Close the journal entry for `rid` (only if it is still the open one, and, with `attempt`, only
-    while that START's attempt is still the newest journaled under it)."""
+    while that START's attempt is still the newest journaled under it), keeping `package` (the package
+    the job runs under) in the same write."""
     if rid:
-        _journal.resolve(_journal.key(pkg.id, simulation), rid, outcome, attempt)
+        _journal.resolve(_journal.key(pkg.id, simulation), rid, outcome, attempt, package=package)
 
 
 def _rid_tag(rid):
@@ -2087,9 +2094,9 @@ def start_deploy(pkg, a, log):
                         pass
                 if payload.get("next"):
                     print(f"  {payload['next']}", file=sys.stderr)
-            _journal_resolve(pkg, open_rid, deploy_id, simulation, attempt_id)
-            if params.get("fromSimulationId"):
-                _journal.note_job_package(_journal.key(pkg.id, simulation), deploy_id, payload.get("packageId"))
+            # A take-live's receipt keeps the package its job runs under when the reply names it (a replay does).
+            _journal_resolve(pkg, open_rid, deploy_id, simulation, attempt_id,
+                             payload.get("packageId") if params.get("fromSimulationId") else None)
             return deploy_id
         print(f"{method} answered but named no deployId, so this script cannot follow the "
               "job.\n"
@@ -2181,7 +2188,8 @@ def start_deploy(pkg, a, log):
                   f"funded.", file=sys.stderr)
         if rid_by:
             _note_recovered_replay(a, adopted["job"], params, entry, changed, t0, reused, attempt_id)
-        _journal_resolve(pkg, open_rid, deploy_id, simulation, attempt_id)
+        _journal_resolve(pkg, open_rid, deploy_id, simulation, attempt_id,
+                         adopted["job"]["meta"].get("packageId") if params.get("fromSimulationId") else None)
         return deploy_id
     if not reads and _cli.is_sigkill(r.get("rc")):
         kills.append(r["rc"])
@@ -2284,6 +2292,9 @@ def status_by_request_id(rid, package, as_json, attempt=None, deploy_id=None):
         print(f"error: {attempt!r} is not an attempt id this script sends (att-<UTC stamp>-<8 hex>, as "
               f"its follow-up line prints it). Nothing was read.", file=sys.stderr)
         return EXIT_INTERNAL
+    # The selectors this read used, kept in any advice that names another package.
+    lookup = ["--request-id", rid, *(["--attempt", attempt] if attempt else []),
+              *(["--deploy-id", deploy_id] if deploy_id else [])]
     r = _gw("senpi.deploy.status", {"requestId": rid, **({"attemptId": attempt} if attempt else {})},
             STATUS_RPC_MS, STATUS_WALL_S)
     if _cli.is_sigkill(r["rc"]):
@@ -2306,7 +2317,7 @@ def status_by_request_id(rid, package, as_json, attempt=None, deploy_id=None):
         if snap is not None and _job_snapshot(snap) is not None and meta.get("requestId") == rid:
             print(f"note: attempt {attempt} is not on record; job {deploy_id}, the job this START was answered "
                   f"with or followed under request id {rid}, is reported instead.", file=sys.stderr)
-            check_status_package(package, snap)
+            check_status_package(package, snap, lookup)
             print_status(None, as_json, snap)
             return exit_code_for(snap)
         why = (f"job {deploy_id} carries request id {meta.get('requestId') or 'none'}, not {rid}" if snap is not None
@@ -2375,7 +2386,7 @@ def status_by_request_id(rid, package, as_json, attempt=None, deploy_id=None):
                   f"this id made it (attempt {meta.get('attemptId') or 'not recorded'}).", file=sys.stderr)
             print(unknown, file=sys.stderr)
             return EXIT_INTERNAL
-        check_status_package(package, snap)
+        check_status_package(package, snap, lookup)
         replayed = attempt if attempt is not None and replay.get("attemptId") == attempt else None
         resolve_seen_request(snap, replayed)
         print_status(None, as_json, snap)
@@ -2396,8 +2407,9 @@ def status_snapshot(deploy_id, why=None):
     return snap
 
 
-def check_status_package(arg, snap):
-    """Hold a `status <id>` to the snapshot it is about to print, or refuse.
+def check_status_package(arg, snap, lookup=None):
+    """Hold a `status <id>` to the snapshot it is about to print, or refuse. `lookup` is the exact read's
+    selectors (`--request-id R [--attempt A] [--deploy-id D]`), kept in the advice it prints.
 
     There is ONE deploy-job record per agent and it is not package-addressed: `status_snapshot(None)`
     answers with the LAST job whatever package it ran. Printing polar's report and polar's exit code
@@ -2421,7 +2433,9 @@ def check_status_package(arg, snap):
               file=sys.stderr)
         return
     if str(got) != want:
-        print(f"error: the last deploy job on this agent is {str(got)!r}, not {want!r} — refusing to "
+        # An exact lookup's advice keeps its selectors: bare `status <got>` reads the agent's latest job.
+        which = (f"the deploy job read for request id {lookup[1]}" if lookup else "the last deploy job on this agent")
+        print(f"error: {which} is {str(got)!r}, not {want!r} — refusing to "
               f"print it under a {want!r} prompt.\n"
               f"  There is one deploy-job record per agent; `status` is not package-addressed.\n"
               f"  NO DEPLOY STATE IS REPORTED HERE — this says nothing about {want}'s deploy, and "
@@ -2429,7 +2443,8 @@ def check_status_package(arg, snap):
               f"again (exit 1 here means the question could not be answered, not a transport blip).\n"
               f"  What {want} is doing right now:  python3 "
               f"{Path(__file__).with_name('status.py').name} {want}\n"
-              f"  The {got} job's report:          python3 {Path(__file__).name} status {got}",
+              f"  The {got} job's report:          "
+              + shlex.join(["python3", Path(__file__).name, "status", str(got), *(lookup or [])]),
               file=sys.stderr)
         raise SystemExit(EXIT_INTERNAL)
 

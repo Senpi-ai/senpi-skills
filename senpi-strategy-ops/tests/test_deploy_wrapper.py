@@ -2785,6 +2785,67 @@ class StatusByRequestIdJournal(_JournalDir, unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIsNone(self._journal()["resolved"])
 
+    def _writes(self):
+        writes = []
+        real = deploy._journal.write
+        self.addCleanup(setattr, deploy._journal, "write", real)
+        deploy._journal.write = lambda key, entry: (writes.append((key, dict(entry))), real(key, entry))[1]
+        return writes
+
+    def test_exact_status_keeps_the_effective_package_in_the_settlement_it_writes(self):
+        # Inline 5005670358: the settle and the package are one fenced write.
+        self._entry([self.A])
+        writes = self._writes()
+        job = _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider-v2", "requestId": self.RID,
+                                "startedAt": "2026-12-18T04:03:00.000Z", "attemptId": self.A,
+                                "requestedPackageDir": "/pkg/spider", "fromSimulationId": "simulation-x"},
+                       "state": {"status": "done", "overall": "live"}})
+        code, _out, _err, _fake = self._run([job], "--attempt", self.A)
+        self.assertEqual(code, 0)
+        self.assertEqual(self._journal()["resolved"], "dpl-a1b2c3d4")
+        self.assertEqual(self._journal().get("jobPackageId"), "spider-v2")
+        self.assertEqual([(k, e.get("resolved"), e.get("jobPackageId")) for k, e in writes],
+                         [("spider", "dpl-a1b2c3d4", "spider-v2")])
+
+    def test_status_enriches_a_take_live_receipt_settled_before_its_poll(self):
+        # Inline 5005670358: the fresh acknowledgement settled the receipt; the command was cut off before its poll.
+        self._entry([self.A])
+        deploy._journal.resolve("spider", self.RID, "dpl-a1b2c3d4", self.A)
+        code, _out, _err, _fake = self._run([self._variant_job(self.A, "/pkg/spider")], "--attempt", self.A)
+        self.assertEqual(code, 0)
+        self.assertEqual(self._journal().get("jobPackageId"), "spider-v2")
+
+    def _main(self, *argv):
+        fake = FakeCli(list(argv[-1]))
+        _cli._spawn = fake
+        err = io.StringIO()
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            deploy.main(["deploy.py", "status", *argv[:-1]])
+        return ctx.exception.code, err.getvalue()
+
+    def _advice(self, err):
+        line = next(l for l in err.splitlines() if "job's report:" in l)
+        return shlex.split(line.split("job's report:", 1)[1])
+
+    def test_a_package_mismatch_on_exact_status_keeps_the_exact_lookup_in_its_advice(self):
+        # Inline 5005670362: bare `status spider-v2` reads the agent's latest job, maybe another one.
+        self._entry([self.A])
+        code, err = self._main("spider", "--request-id", self.RID, "--attempt", self.A,
+                               [self._variant_job(self.A, "/pkg/spider")])
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(self._advice(err)[2:], ["status", "spider-v2", "--request-id", self.RID, "--attempt", self.A])
+
+    def test_a_package_mismatch_on_the_fallback_history_read_keeps_the_deploy_id_in_its_advice(self):
+        # Inline 5005670362
+        self._entry([self.A])
+        job = _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider-v2", "requestId": self.RID},
+                       "state": {"status": "done", "overall": "live"}})
+        code, err = self._main("spider", "--request-id", self.RID, "--attempt", self.A, "--deploy-id", "dpl-a1b2c3d4",
+                               [_refused("[NOT_FOUND] No outcome is available for attempt x."), job])
+        self.assertEqual(code, deploy.EXIT_INTERNAL)
+        self.assertEqual(self._advice(err)[2:], ["status", "spider-v2", "--request-id", self.RID, "--attempt", self.A,
+                                                 "--deploy-id", "dpl-a1b2c3d4"])
+
     def test_a_fallback_job_under_another_request_id_is_not_reported(self):
         self._entry([self.A])
         job = _status({"meta": {"deployId": "dpl-a1b2c3d4", "packageId": "spider", "requestId": "dpl-req-other"},

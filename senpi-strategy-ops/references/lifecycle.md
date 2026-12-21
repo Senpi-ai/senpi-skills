@@ -126,8 +126,12 @@ variant is found from the job the journal kept or any job of the request the STA
 reply's). An exact by-attempt read that returns that START's job running holds the close whatever the
 last job is, and a sweep-found close compares the request record under the lock before it settles. A finished
 job whose reply carries `capabilities.deployStatusSettlement` holds the close unless `settlement.settleable`
-is true (the runtime's `why` is quoted), on the acknowledged-job read and on an attributable latest-job
-read; `deploy.py status` likewise does not settle from such a reply. A request that named no job (refused, never sent) reads nothing.
+is true (the runtime's `why` is quoted), on the acknowledged-job read, on an attributable latest-job
+read and on a job a checkpoint or the START scan kept (read by its id, before any variant check);
+`deploy.py status` likewise does not settle from such a reply. A status read that settles a START keeps
+the package its job runs under in the same write, and adds it to a receipt the START reply already settled.
+A package mismatch on `status --request-id` names the job's report with the same `--request-id`,
+`--attempt` and `--deploy-id`. A request that named no job (refused, never sent) reads nothing.
 Then close reads `strategy_list` once more before it calls the package torn down: a strategy a deploy
 created after the first read (a finished job, or a lost reply's job) goes through the same live or
 simulation check and is closed, not reported as "nothing to close".
