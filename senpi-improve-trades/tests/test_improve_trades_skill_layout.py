@@ -55,7 +55,9 @@ ROUTER_NEEDLES = (
     "| what did I miss, compare to the market / the whales |", "whales: compose `senpi-smart-money`",
     "`no_strategies` → `senpi-market-pulse`, then `senpi-strategy-author`",
     "guardrail 5: judge it against its own mandate, all its wallets together, flat-by-design is not a loss",
-    "| `output-contract.md` |", "| the user picks a fix depth | *(none)* | `output-contract.md` (both menus) |",
+    "| `output-contract.md` |",
+    # 6b's exit rule (Senpi-ai/senpi-trading-runtime#1237): a follow-up about a close re-reads exit-records.md.
+    "`exit-records.md` (quote the fill, never the mark)", "| the user picks a fix depth | *(none)* | `output-contract.md` (both menus) |",
     "| where am I leaking, fees, maker vs taker | `telemetry` | `guardrails.md` hard rule 0;",
     "**Still true on every follow-up**",
     "mechanism not recorded on this build\", never a bug.",
