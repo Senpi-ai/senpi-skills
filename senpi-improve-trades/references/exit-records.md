@@ -26,17 +26,19 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 -16% ROE. Quoting the mark understates the loss by 6 ROE points.
 
 **Where the fill comes from.** The runtime matches the archive to the venue's closed trades: an
-`exchange_sl_hit` by the stop's order id, any other close by time (same coin and side, nearest close). A time
-match is the runtime's best match, not a confirmed one: when the user disputes a figure or it decides
-something, check it against the wallet's closed trades (`get_wallet_closed_trades`) before calling it final.
+`exchange_sl_hit` by the stop's order id when the venue history has it, otherwise by time (same coin and side,
+nearest close), and every other close by time. The JSON does not say which, so call it **the matched fill**,
+not a confirmed one. To confirm it, read `execution_get_closed_position_details({closedOrderId})` with the
+stop's `slOrderId`; with no order id to check, it stays the runtime's best match.
 
 **`exitPrice` is `null` or missing** (an older runtime has no field): the archive has no matched fill.
-- A `dsl_deleted`, `position_increased` or `position_decreased` row is a **DSL state change**, not
-  necessarily a close: the position can still be open, so never call it an exit.
-- Otherwise no single trade matched, the trade is older than the wallet's latest 100, or the history read
-  failed.
+- A `dsl_deleted`, `position_increased`, `position_decreased` or `close_position_failed` row is a **DSL
+  state change**, not necessarily a close: the position can still be open, so never call it an exit.
+- Otherwise no single trade matched, the trade is older than the wallet's latest 100, or the history was
+  unavailable (the read failed or ran past its time limit).
 
-In every case, say the exit is unknown and give the mark only as "last mark before the close".
+In every case, say the exit is unknown and give the mark only as "last mark before the close" — for a
+state-change row, "the last mark DSL recorded".
 
 `currentTierIndex` is 0-based: say **Tier N = index + 1** (index 1 is Tier 2), and -1 means the ladder never
 armed (the hard stop governed), never "Tier 0".

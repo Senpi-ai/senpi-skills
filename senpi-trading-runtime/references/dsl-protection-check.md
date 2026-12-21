@@ -65,7 +65,8 @@ Read the DSL line — `DSL: enabled=… activePositions=N …`:
 senpi dsl closes -r <id>                     # [-l N]
 ```
 Archived positions with the close **reason** (floor breach / tier / `hard_timeout` / `weak_peak_cut` /
-`dead_weight_cut`), the exit fill with its ROE and P&L before fees (`exitPrice` / `exitROE` / `realizedPnl`),
+`dead_weight_cut`), the matched exit fill with its P&L before fees and its ROE from the archived entry
+and leverage (`exitPrice` / `realizedPnl` / `exitROE`; a `null` ROE is unavailable, keep the price),
 and the last mark before the close (`lastPrice` / `currentROE`, never the exit). An older runtime shows only
 the last mark: say the exit is unknown.
 
