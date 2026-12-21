@@ -543,18 +543,41 @@ def _package_status(overall, pending):
     return "pending" if pending and overall == "closed" else overall
 
 
+def _take_live_unknown(pkg, job_id):
+    """The clause for a take-live whose package is unknown (`_variant_live_after_its_job`'s `(None, job_id)`)."""
+    if job_id:
+        return (f"deploy job {job_id} took {pkg.id} live from a simulation, its history is gone and the package it "
+                f"ran under was not recorded")
+    return (f"a START took {pkg.id} live from a simulation, and neither the job it ran nor the package that job ran "
+            f"under is recorded")
+
+
+def _job_words(job_id):
+    return f"deploy job {job_id}" if job_id else "a take-live START's job (not recorded)"
+
+
+def _cap(text):
+    return text[:1].upper() + text[1:]
+
+
 def _variant_hold(pkg, variant_open, cmd_for, simulation=False):
     """`(entry, why)` keeping the package's START request open on what `_variant_live_after_its_job` found."""
     variant, job_id = variant_open
     now = _journal.read(_journal.key(pkg.id, simulation)) or {}
     return ({"requestId": now.get("requestId") or "(none)", "sentAt": now.get("sentAt"), "jobOnly": True},
-            (f"deploy job {job_id} took the variant {variant} live, and its strategy runs under {variant}, not "
+            (f"{_job_words(job_id)} took the variant {variant} live, and its strategy runs under {variant}, not "
              f"{pkg.id}: close it with: {cmd_for(variant)}") if variant else
-            (f"deploy job {job_id} took {pkg.id} live from a simulation, its history is gone and the package it ran "
-             f"under was not recorded, so whether it left a variant live cannot be checked"))
+            f"{_take_live_unknown(pkg, job_id)}, so whether it left a variant live cannot be checked")
 
 
-def _close_open_request(pkg, a, checked=False, variant_check=None):
+def _moved_hold(pkg, simulation):
+    """`(entry, why)` for a START recorded or acknowledged after this close's job check."""
+    now = _journal.read(_journal.key(pkg.id, simulation)) or {}
+    return ({"requestId": now.get("requestId") or "(none)", "sentAt": now.get("sentAt"), "jobOnly": True},
+            f"a deploy START for {pkg.id} was recorded while this close ran, so its job was not checked")
+
+
+def _close_open_request(pkg, a, checked=False, variant_check=None, seen=None):
     """Close the package's open START request (deploy journal) once this command ends with nothing of
     the package live: a close triggered now, or every strategy already terminal. A close that leaves
     something live, or that refused, keeps it open.
@@ -565,7 +588,8 @@ def _close_open_request(pkg, a, checked=False, variant_check=None):
     of reporting `closed`. Returns that `(entry, why)` when it kept the entry open, else None.
     `checked=True` skips the read when the caller has just made it. `variant_check` (a call returning
     `_variant_hold`'s result or None) runs after that read and before the settle, so a take-live variant
-    the read itself discovered is checked too."""
+    the read itself discovered is checked too. `seen` (`_journal_state` at the inventory read) is compared
+    under the settle's lock: a START recorded or acknowledged since keeps the request open, unsettled."""
     # `--instance` closes one instance; the package's other instances may still be live.
     if pkg is None or a.dry_run or a.instance:
         return None
@@ -582,7 +606,10 @@ def _close_open_request(pkg, a, checked=False, variant_check=None):
     held = variant_check() if variant_check is not None else None
     if held:
         return held
-    outcome, entry = _journal.settle(key, None, "closed-by-close.py", fence)
+    with _journal.locked(key):
+        if seen is not None and _journal_state(pkg, a.simulation) != seen:
+            return _moved_hold(pkg, a.simulation)
+        outcome, entry = _journal.settle(key, None, "closed-by-close.py", fence)
     if outcome == "fenced":
         return (entry, f"a START with request id {entry.get('requestId', '?')} reserved its attempt after this close "
                        f"checked (attempt {_journal.newest_attempt(entry) or 'unknown'}), so it may be in its checks")
@@ -628,8 +655,9 @@ def _unanswered_start_may_be_running(pkg, simulation=False, checkpoint=True):
     With no open request, the job its START was answered with (`_acknowledged_job`) can still be running
     before it creates its strategy: it is read by its id (the agent's last job only when the journal
     kept no id, then only if it is this package's, in this world), and a running one, or a read that
-    fails, holds the teardown as `({"requestId", "sentAt", "jobOnly": True}, why)`. A killed read's
-    `why` is a `_cli.Cause`, for the out-of-memory stop."""
+    fails, holds the teardown as `({"requestId", "sentAt", "jobOnly": True}, why)`; so does a finished one
+    whose reply withholds settlement (`deploy.settlement_withheld`). A killed read's `why` is a `_cli.Cause`,
+    for the out-of-memory stop."""
     import deploy  # lazy: only this branch needs the job-record reader
     entry = _journal.read(_journal.key(pkg.id, simulation)) or {}
     if entry.get("packageId") == str(pkg.id) and entry.get("resolved") is None and entry.get("requestId"):
@@ -656,9 +684,13 @@ def _unanswered_start_may_be_running(pkg, simulation=False, checkpoint=True):
     # A job read by the exact id this package's journal kept is this package's, also when it reports
     # another package id (a take-live of a variant runs under the variant's); the last job must match.
     ours = meta.get("deployId") in (None, deploy_id) if deploy_id is not None else meta.get("packageId") == str(pkg.id)
-    if ((snap or {}).get("state") or {}).get("status") != "running" or not ours \
-            or (meta.get("simulation") is True) != bool(simulation):
+    if not ours or (meta.get("simulation") is True) != bool(simulation):
         return None
+    if ((snap or {}).get("state") or {}).get("status") != "running":
+        # A finished job the runtime still holds (an unconfirmed live wallet, incomplete evidence) is no teardown.
+        withheld = deploy.settlement_withheld(snap)
+        return (job, f"the runtime has not confirmed {which} (for {pkg.id}, request id {job['requestId']}) can be "
+                     f"settled ({withheld})") if withheld else None
     variant = meta.get("packageId") if deploy_id is not None and meta.get("packageId") not in (None, str(pkg.id)) else None
     if variant:
         job["variant"] = str(variant)
@@ -666,15 +698,19 @@ def _unanswered_start_may_be_running(pkg, simulation=False, checkpoint=True):
                  f"{f', taking variant {variant} live' if variant else ''}) is still running and may yet create its strategy")
 
 
-def _variant_live_after_its_job(mcp, pkg, simulation, why):
+def _variant_live_after_its_job(mcp, pkg, simulation, why, checkpoint=True):
     """`(variant, job id)` when the package's acknowledged job took a take-live variant live and finished,
     and that variant has an open strategy (or its strategies cannot be read): its strategy runs under the
-    variant's package id, which this close's inventory does not read. `(None, job id)` when a take-live's job
-    can no longer be read and the package it ran under was never recorded: whether it left a variant live
-    cannot be checked. Else None."""
+    variant's package id, which this close's inventory does not read. `(None, job id | None)` when a take-live's
+    package is unknown (its job's history is gone and no package was recorded, or an open request's take-live
+    job was never found) and the simulation it took live does not name one either: whether it left a variant
+    live cannot be checked. Else None. `checkpoint` keeps a package read from the acknowledged job on the
+    receipt (`jobPackageId`); a dry run writes nothing."""
     import deploy  # lazy: only this branch needs the job-record reader
-    entry = _journal.read(_journal.key(pkg.id, simulation)) or {}
+    key = _journal.key(pkg.id, simulation)
+    entry = _journal.read(key) or {}
     acked = _acknowledged_job(pkg, simulation)
+    rid = entry.get("requestId")
     # Only a take-live (`fromSimulationId`) can run under another package id.
     take_live = bool((entry.get("paramsKey") or {}).get("fromSimulationId")) or any(
         isinstance(x, dict) and x.get("fromSimulationId") for x in entry.get("attempts") or [])
@@ -682,24 +718,62 @@ def _variant_live_after_its_job(mcp, pkg, simulation, why):
     # itself, so this check needs no START scan to have run first (a close that found strategies to close).
     for x in entry.get("attempts") or []:
         if isinstance(x, dict) and x.get("settled") and isinstance(x.get("deployId"), str):
-            deploy._note_seen_job(entry.get("requestId"), x["deployId"], x.get("jobPackageId"))
+            deploy._note_seen_job(rid, x["deployId"], x.get("jobPackageId"))
+    acked_id = acked if acked and acked.startswith("dpl-") else None
+    if acked_id:
+        deploy._note_seen_job(rid, acked_id, entry.get("jobPackageId"))
     # The job the journal kept, and any job this run's START scan saw for the request (a lost reply's).
-    ids = ([acked] if acked and acked.startswith("dpl-") else []) + deploy.SEEN_JOBS.get(entry.get("requestId"), [])
+    ids = ([acked_id] if acked_id else []) + deploy.SEEN_JOBS.get(rid, [])
+    unknown = None
     for job_id in dict.fromkeys(ids):
         payload, _words, _no_job = _read_job(job_id)
         meta = ((deploy._job_snapshot(payload) if payload is not None else None) or {}).get("meta") or {}
-        # A job whose history is gone still names its package when a checkpoint or replay recorded it.
+        # A job whose history is gone still names its package when a checkpoint, replay or receipt recorded it.
         variant = meta.get("packageId") if payload is not None else deploy.SEEN_JOB_PACKAGES.get(job_id)
+        if payload is not None and job_id == acked_id and take_live and checkpoint:
+            _journal.note_job_package(key, acked_id, variant)
         if variant is None:
             if payload is None and take_live:
-                return None, job_id
+                unknown = unknown or job_id
             continue
         if variant == str(pkg.id) or (payload is not None and (meta.get("simulation") is True) != bool(simulation)):
             continue
         rows = _cli.strategies_for_or_none(mcp, skill_name=str(variant), statuses=LIVE_STATUSES, why=why, simulation=simulation)
         if rows is None or any(_cli.strategy_open(r) for r in rows):
             return str(variant), job_id
+    # An open take-live request with no job found for a START the runtime did not refuse.
+    if take_live and not ids and entry.get("resolved") is None and any(
+            isinstance(x, dict) and not x.get("unsent") and x.get("settled") != "refused" for x in entry.get("attempts") or []):
+        unknown = ""
+    if unknown is None:
+        return None
+    # The simulation a take-live started from names the package its job ran under (the runtime refuses any other).
+    variants = _simulation_packages(mcp, entry)
+    if variants is None:
+        return None, unknown or None
+    if checkpoint and acked_id and len(variants) == 1:
+        _journal.note_job_package(key, acked_id, next(iter(variants)))
+    for variant in sorted(variants - {str(pkg.id)}):
+        rows = _cli.strategies_for_or_none(mcp, skill_name=variant, statuses=LIVE_STATUSES, why=why, simulation=simulation)
+        if rows is None or any(_cli.strategy_open(r) for r in rows):
+            return variant, unknown or None
     return None
+
+
+def _simulation_packages(mcp, entry):
+    """The packages the simulations `entry`'s take-live STARTs named run under (their attribution), or None
+    when any of them cannot be read or names none."""
+    sims = {(entry.get("paramsKey") or {}).get("fromSimulationId")} | {
+        x.get("fromSimulationId") for x in entry.get("attempts") or []
+        if isinstance(x, dict) and not x.get("unsent") and x.get("settled") != "refused"}
+    out = set()
+    for sid in sorted(s for s in sims if isinstance(s, str) and s):
+        rows = _cli.strategies_for_or_none(mcp, strategy_id=sid, why=[], simulation=True)
+        skills = {_cli.strategy_skill_declared(r) for r in rows or [] if str(_cli.strategy_id_of(r) or "") == sid}
+        if len(skills) != 1 or None in skills:
+            return None
+        out |= skills
+    return out or None
 
 
 _JOB_READS = {}
@@ -950,18 +1024,18 @@ def main(argv):
                           f"job was not checked. Nothing was closed.\n"
                           f"  Next: wait a minute, then re-run: {rerun}. Do not run `deploy.py create` meanwhile.")
                     sys.exit(2)
-                held_variant = None if targets else _variant_live_after_its_job(mcp, pkg, a.simulation, why)
+                held_variant = None if targets else _variant_live_after_its_job(mcp, pkg, a.simulation, why,
+                                                                                checkpoint=not a.dry_run)
                 if held_variant and held_variant[0] is None:
-                    job_id = held_variant[1]
-                    print(f"{hdr}: NOT torn down. Deploy job {job_id} took this package live from a simulation, its "
-                          f"history is gone and the package it ran under was not recorded, so whether it left a "
-                          f"variant live cannot be checked. Nothing was closed.\n"
-                          f"  Next: read the strategies live on this agent and close the variant by its name with "
-                          f"close.py <variant>; then re-run: {rerun}.")
+                    # The variant command is this one (`--dry-run` and world flags kept) naming the variant.
+                    print(f"{hdr}: NOT torn down. {_cap(_take_live_unknown(pkg, held_variant[1]))}, so whether it left "
+                          f"a variant live cannot be checked. Nothing was closed.\n"
+                          f"  Next: find the variant's strategy (read-only): python3 {_cli.STATUS_PY}; then, for that "
+                          f"variant: {cmd_for('<variant>')}; then re-run: {rerun}.")
                     sys.exit(2)
                 if held_variant:
                     variant, job_id = held_variant
-                    print(f"{hdr}: NOT torn down. Deploy job {job_id} took the variant {variant} live, and its "
+                    print(f"{hdr}: NOT torn down. {_cap(_job_words(job_id))} took the variant {variant} live, and its "
                           f"strategy runs under {variant}, not {pkg.id}. Nothing was closed.\n"
                           f"  Next: {cmd_for(variant)}")
                     sys.exit(2)
@@ -1074,15 +1148,10 @@ def main(argv):
     def _variant_check():
         found = _variant_live_after_its_job(mcp, pkg, a.simulation, why)
         return _variant_hold(pkg, found, cmd_for, a.simulation) if found else None
-    pending = _close_open_request(pkg, a, variant_check=_variant_check) if overall in ("closing", "closed") else None
-    if not pending and pkg is not None and journal_seen is not None and overall in ("closing", "closed"):
-        # A sweep-found target took this path: a START recorded or acknowledged since the job check was
-        # not read, so the teardown is not done.
-        with _journal.locked(_journal.key(pkg.id, a.simulation)):
-            now = _journal.read(_journal.key(pkg.id, a.simulation)) or {}
-            if _journal_state(pkg, a.simulation) != journal_seen:
-                pending = ({"requestId": now.get("requestId") or "(none)", "sentAt": now.get("sentAt"), "jobOnly": True},
-                           f"a deploy START for {pkg.id} was recorded while this close ran, so its job was not checked")
+    # A sweep-found target took this path with `journal_seen` set: a START recorded or acknowledged since the job
+    # check was not read, so the settle compares against it first, under its lock.
+    pending = _close_open_request(pkg, a, variant_check=_variant_check, seen=journal_seen) \
+        if overall in ("closing", "closed") else None
     # The instances may be closed; the package's teardown is not done while its START request is open.
     overall = _package_status(overall, pending)
     out["status"] = overall

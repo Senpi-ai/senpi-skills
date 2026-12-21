@@ -57,8 +57,11 @@ not read again, so the next close gets past it (a refusal, a finished job, or a 
 report is gone; a dry run reads but marks nothing). The job it was attributed to (its own, or the one its
 replay names) is kept with that mark, with the package it ran under, so a later close still checks where
 that job took its strategy (a take-live variant), also once the job's history is pruned, never an unrelated
-latest job. A take-live whose job history is gone and whose package was never recorded holds the close
-(`NOT torn down`) until the variant is closed by name. The variant is checked before the START is settled on
+latest job. A take-live checkpoint marked finished with no job kept is read again by its attempt. A take-live's
+acknowledged job keeps its package on the receipt (`jobPackageId`, from the reply or the job read). With no
+package recorded and no job readable, the simulation the START took live names it (its attribution); when
+that cannot be read either, the close holds (`NOT torn down`): the follow-up finds the variant read-only and
+names this same command for it (`--dry-run` and world flags kept). The variant is checked before the START is settled on
 every close path, also one that found and closed the named package's own strategies, and after that path's
 START scan, so a variant job the scan is the first to find is checked too. A pruned replay that
 names its package scopes `status`'s inventory follow-up to that package. A job with no attempt id settles the request only
@@ -121,7 +124,10 @@ job names the variant in its hold, and once finished, a variant strategy still o
 package's close with the command for it (this same command with the variant named, `--dry-run` kept). The
 variant is found from the job the journal kept or any job of the request the START scan read (a lost
 reply's). An exact by-attempt read that returns that START's job running holds the close whatever the
-last job is, and the request record is compared again after a sweep-found close too. A request that named no job (refused, never sent) reads nothing.
+last job is, and a sweep-found close compares the request record under the lock before it settles. A finished
+job whose reply carries `capabilities.deployStatusSettlement` holds the close unless `settlement.settleable`
+is true (the runtime's `why` is quoted), on the acknowledged-job read and on an attributable latest-job
+read; `deploy.py status` likewise does not settle from such a reply. A request that named no job (refused, never sent) reads nothing.
 Then close reads `strategy_list` once more before it calls the package torn down: a strategy a deploy
 created after the first read (a finished job, or a lost reply's job) goes through the same live or
 simulation check and is closed, not reported as "nothing to close".

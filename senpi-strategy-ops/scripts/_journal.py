@@ -157,6 +157,20 @@ def mark_attempt(pkg_id, rid, attempt_id, **fields):
         return write(pkg_id, entry) if hit else False
 
 
+def note_job_package(pkg_id, deploy_id, package_id):
+    """Keep on `pkg_id`'s entry, settled with job `deploy_id`, the package that job runs under (`jobPackageId`):
+    a take-live of a variant runs under the variant's id, which a close checks after the job's history is pruned.
+    Returns True when written."""
+    if not (isinstance(deploy_id, str) and isinstance(package_id, str) and package_id):
+        return False
+    with locked(pkg_id):
+        entry = read(pkg_id)
+        if not entry or entry.get("resolved") != deploy_id or entry.get("jobPackageId") == package_id:
+            return False
+        entry["jobPackageId"] = package_id
+        return write(pkg_id, entry)
+
+
 def newest_attempt(entry):
     """The id of the newest attempt journaled in `entry` that was not marked unsent, "" when none: the
     fence a caller passes to `resolve` after reading the entry."""

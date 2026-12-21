@@ -170,6 +170,35 @@ class FromSimulation(unittest.TestCase):
         self._start(self._args())
         self.assertEqual(self.calls[0][0], "senpi.deploy.start")
 
+    def _answers(self, start, status):
+        def _gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            if method == "senpi.getHealthStatus":
+                return self.health
+            self.calls.append((method, dict(params or {})))
+            return start if method == "senpi.deploy.start" else status
+        _cli.gateway_call = _gateway
+
+    def test_a_take_live_acknowledgement_keeps_the_package_its_job_runs_under(self):
+        # Inline 5004718590: a close after the job's history is pruned still knows where its strategy runs.
+        self._answers(_gw("ok", payload={"deployId": "dpl-1"}),
+                      _gw("ok", payload={"meta": {"deployId": "dpl-1", "packageId": "omega-variant-1"},
+                                         "state": {"status": "done", "overall": "live"}}))
+        with contextlib.redirect_stderr(io.StringIO()):
+            deploy._poll_deploy(self._pkg(), self._args(from_simulation=SIMULATION_ID), lambda m: None)
+        entry = _journal.read("omega")
+        self.assertEqual(entry["resolved"], "dpl-1")
+        self.assertEqual(entry.get("jobPackageId"), "omega-variant-1")
+
+    def test_a_repeated_take_live_reply_keeps_the_package_it_names(self):
+        self._answers(_gw("ok", payload={"deployId": "dpl-1", "packageId": "omega-variant-1", "state": "running",
+                                         "repeated": True}), _gw("timeout"))
+        self._start_with(self._args(from_simulation=SIMULATION_ID))
+        self.assertEqual(_journal.read("omega").get("jobPackageId"), "omega-variant-1")
+
+    def _start_with(self, a):
+        with contextlib.redirect_stderr(io.StringIO()):
+            return deploy.start_deploy(self._pkg(), a, lambda m: None)
+
     def test_a_changed_simulation_id_is_a_changed_request(self):
         other = "simulation-99999999-2222-4333-8444-555555555555"
         self.assertNotEqual(deploy._params_key({"packageDir": "/p", "budget": 30.0, "fromSimulationId": other}),

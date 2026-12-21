@@ -1496,22 +1496,32 @@ def _refuse_changed_params(pkg, entry, params, why_open=None):
     raise SystemExit(EXIT_CODES["refused"])
 
 
+def settlement_withheld(snap):
+    """The runtime's why when a status reply publishing `deploy.capabilities.deployStatusSettlement` withholds
+    settlement (anything but `settlement.settleable: true`), else None. A runtime without the capability: None."""
+    caps = (snap or {}).get("capabilities")
+    if not (isinstance(caps, dict) and caps.get("deployStatusSettlement") is True):
+        return None
+    settlement = (snap or {}).get("settlement")
+    if isinstance(settlement, dict) and settlement.get("settleable") is True:
+        return None
+    return (settlement.get("why") if isinstance(settlement, dict) else None) or "this reply carries no settlement"
+
+
 def resolve_seen_request(snap, attempt=None):
     """`deploy.py status` closes an open journal entry when the job it read carries that entry's
     request id: the START is then accounted for. A different id, or none, leaves the entry open. The
     job's START (`attempt`: the replay's, else the job's own `meta.attemptId`) must still be the newest
     attempt journaled under it: a newer START with the id keeps the request open. A runtime that
     publishes `deploy.capabilities.deployStatusSettlement` (on this same reply) settles only on its
-    positive `settlement.settleable: true`; anything else keeps the request open."""
+    positive `settlement.settleable: true` (`settlement_withheld`)."""
     meta = (snap or {}).get("meta") or {}
-    caps = (snap or {}).get("capabilities")
-    if meta.get("requestId") and isinstance(caps, dict) and caps.get("deployStatusSettlement") is True:
-        settlement = (snap or {}).get("settlement")
-        if not (isinstance(settlement, dict) and settlement.get("settleable") is True):
-            why = settlement.get("why") if isinstance(settlement, dict) else None
-            print(f"note: request id {meta['requestId']} stays open: the runtime has not confirmed its START can be "
-                  f"settled ({why or 'this reply carries no settlement'}). Read status again later.", file=sys.stderr)
-            return
+    withheld = settlement_withheld(snap) if meta.get("requestId") else None
+    if withheld:
+        # The receipt is not read here: it may already be settled, or there may be none.
+        print(f"note: this status read did not settle request id {meta['requestId']}: the runtime has not confirmed "
+              f"its START can be settled ({withheld}). Read status again later.", file=sys.stderr)
+        return
     if meta.get("requestId"):
         key = _journal.key(meta.get("packageId"), meta.get("simulation") is True)
         # A take-live of a variant runs under the variant's package id: the entry that holds the id is the
@@ -1574,8 +1584,13 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
     for x in entry.get("attempts") or []:
         if isinstance(x, dict) and x.get("settled") and isinstance(x.get("deployId"), str):
             _note_seen_job(rid, x["deployId"], x.get("jobPackageId"))
+    # A take-live checkpoint that finished with no job kept (a predecessor wrote only `settled`) is read
+    # again: the job it ran names the package its strategy runs under.
+    take_live = bool((entry.get("paramsKey") or {}).get("fromSimulationId"))
     by_id = [x for x in reversed(entry.get("attempts") or [])
-             if isinstance(x, dict) and not x.get("unsent") and not x.get("settled") and x.get("byId") and x.get("attemptId")]
+             if isinstance(x, dict) and not x.get("unsent") and x.get("byId") and x.get("attemptId")
+             and (not x.get("settled") or (x["settled"] != "refused" and not isinstance(x.get("deployId"), str)
+                                           and (take_live or x.get("fromSimulationId"))))]
     jkey = _journal.key(entry.get("packageId"), entry.get("simulation") is True)
     end = time.monotonic() + JOB_SCAN_WALL_S
     out_of_time = (f"not every START with request id {rid} could be read within {JOB_SCAN_WALL_S}s, so one "
@@ -1639,6 +1654,10 @@ def _why_a_job_may_be_running(entry, checkpoint=True):
     status = (snap or {}).get("state", {}).get("status")
     if ((snap or {}).get("meta") or {}).get("requestId") == rid:
         _note_seen_job(rid, snap["meta"].get("deployId"), snap["meta"].get("packageId"))
+        withheld = settlement_withheld(snap) if status in ("done", "interrupted") else None
+        if withheld:
+            return (f"the runtime has not confirmed deploy job {snap['meta'].get('deployId', '?')} of request id {rid} "
+                    f"can be settled ({withheld})")
     if status in ("done", "interrupted"):
         return None
     if status == "running":
@@ -2069,6 +2088,8 @@ def start_deploy(pkg, a, log):
                 if payload.get("next"):
                     print(f"  {payload['next']}", file=sys.stderr)
             _journal_resolve(pkg, open_rid, deploy_id, simulation, attempt_id)
+            if params.get("fromSimulationId"):
+                _journal.note_job_package(_journal.key(pkg.id, simulation), deploy_id, payload.get("packageId"))
             return deploy_id
         print(f"{method} answered but named no deployId, so this script cannot follow the "
               "job.\n"
@@ -2656,7 +2677,12 @@ def _poll_deploy(pkg, a, log, why=None):
     poll_budget = getattr(a, "poll_budget", None)
     if poll_budget is None:
         poll_budget = POLL_BUDGET
-    return deploy_id, wait_for_terminal(deploy_id, poll_budget, log, why), poll_budget
+    snap = wait_for_terminal(deploy_id, poll_budget, log, why)
+    meta = (snap or {}).get("meta") or {}
+    if getattr(a, "from_simulation", None) and meta.get("deployId") == deploy_id:
+        # A take-live's receipt keeps the package its job runs under (a variant's own id).
+        _journal.note_job_package(_journal.key(pkg.id, getattr(a, "simulation", False)), deploy_id, meta.get("packageId"))
+    return deploy_id, snap, poll_budget
 
 
 def _unreadable_job(pkg, deploy_id, rid=None, why=None, as_json=False, attempt=None):

@@ -1797,9 +1797,24 @@ class RequestIdRetry(_JournalDir, unittest.TestCase):
 
     def _status_cmd(self, snap):
         _cli._spawn = FakeCli([_status(snap)])
+        err = io.StringIO()
         with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()), \
-                contextlib.redirect_stderr(io.StringIO()):
+                contextlib.redirect_stderr(err):
             deploy.main(["deploy.py", "status"])
+        return err.getvalue()
+
+    def test_a_withheld_settlement_says_this_read_did_not_settle_not_that_the_request_is_open(self):
+        # Inline 5004718622: the START reply may already have settled the receipt, or there is none.
+        rid = "dpl-req-20261028T000000Z-deadbeef"
+        self._seed_journal(rid)
+        deploy._journal.resolve("spider", rid, "dpl-first")
+        err = self._status_cmd({"meta": {"deployId": "dpl-first", "packageId": "spider", "requestId": rid},
+                                "state": {"status": "interrupted"}, "capabilities": {"deployStatusSettlement": True},
+                                "settlement": {"settleable": False, "why": "deploys/unexpected-live.json cannot be read"}})
+        self.assertNotIn("stays open", err)
+        self.assertIn("did not settle", err)
+        self.assertIn("unexpected-live.json cannot be read", err)
+        self.assertEqual(self._journal()["resolved"], "dpl-first")
 
     def test_status_never_settles_a_request_without_the_runtimes_positive_settlement_signal(self):
         # runtime#1240 r4999210467: a runtime that publishes `settlement` settles a START only on `settleable: true`.
