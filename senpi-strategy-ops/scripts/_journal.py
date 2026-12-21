@@ -107,8 +107,7 @@ def write(pkg_id, entry):
         os.replace(tmp, path)
         return True
     except OSError as e:
-        print(f"warning: could not write the deploy request journal {path} ({e}). The request id "
-              f"still goes on this START, but a later create will not find it.", file=sys.stderr)
+        print(f"warning: could not write the deploy request journal {path} ({e}).", file=sys.stderr)
         return False
 
 
@@ -127,14 +126,18 @@ def record_attempt(pkg_id, rid, attempt):
         if not entry or entry.get("requestId") != rid:
             return False
         attempts = [a for a in entry.get("attempts") or [] if isinstance(a, dict)]
-        entry["attempts"] = (attempts + [attempt])[-ATTEMPTS_KEEP:]
         # Every dir that asked under this id, kept past the attempt list's bound: a job whose creating
-        # attempt fell out of `attempts` is still matched to the dir it was named with.
-        first = (entry.get("paramsKey") or {}).get("packageDir")
-        dirs = [d for d in (entry.get("packageDirs") if "packageDirs" in entry else [first] if first else [])
-                if isinstance(d, str)]
-        if attempt.get("packageDir") and attempt["packageDir"] not in dirs:
-            dirs = dirs + [attempt["packageDir"]]
+        # attempt fell out of `attempts` is still matched to the dir it was named with. An entry from
+        # before `packageDirs` is seeded from its first dir and every attempt it still holds.
+        if "packageDirs" in entry:
+            seed = entry.get("packageDirs") or []
+        else:
+            seed = [(entry.get("paramsKey") or {}).get("packageDir")] + [a.get("packageDir") for a in attempts]
+        dirs = []
+        for d in seed + [attempt.get("packageDir")]:
+            if isinstance(d, str) and d and d not in dirs:
+                dirs.append(d)
+        entry["attempts"] = (attempts + [attempt])[-ATTEMPTS_KEEP:]
         entry["packageDirs"] = dirs[-PACKAGE_DIRS_KEEP:]
         return write(pkg_id, entry)
 
@@ -152,6 +155,20 @@ def mark_attempt(pkg_id, rid, attempt_id, **fields):
                 a.update(fields)
                 hit = True
         return write(pkg_id, entry) if hit else False
+
+
+def note_job_package(pkg_id, deploy_id, package_id):
+    """Keep on `pkg_id`'s entry, settled with job `deploy_id`, the package that job runs under (`jobPackageId`):
+    a take-live of a variant runs under the variant's id, which a close checks after the job's history is pruned.
+    Returns True when written."""
+    if not (isinstance(deploy_id, str) and isinstance(package_id, str) and package_id):
+        return False
+    with locked(pkg_id):
+        entry = read(pkg_id)
+        if not entry or entry.get("resolved") != deploy_id or entry.get("jobPackageId") == package_id:
+            return False
+        entry["jobPackageId"] = package_id
+        return write(pkg_id, entry)
 
 
 def newest_attempt(entry):
@@ -193,26 +210,54 @@ def find_by_rid(rid):
     return None
 
 
-def resolve(pkg_id, rid, outcome, attempt=None):
-    """`resolve_detail(...) == "resolved"`."""
-    return resolve_detail(pkg_id, rid, outcome, attempt) == "resolved"
+def resolve(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None, package=None):
+    """`settle(...)`'s outcome is "resolved"."""
+    return settle(pkg_id, rid, outcome, attempt, job_untagged, job_started, package)[0] == "resolved"
 
 
-def resolve_detail(pkg_id, rid, outcome, attempt=None):
-    """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id. With
+def resolve_detail(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None):
+    """`settle(...)`'s outcome alone."""
+    return settle(pkg_id, rid, outcome, attempt, job_untagged, job_started)[0]
+
+
+def _epoch(iso):
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def settle(pkg_id, rid, outcome, attempt=None, job_untagged=False, job_started=None, package=None):
+    """Close `pkg_id`'s entry if it is still open, and (with `rid`) only if it holds that id. `package`, the
+    package the settling job runs under, is kept in the same write (`jobPackageId`, see `note_job_package`). With
     `attempt`, only if that is still the newest sent attempt journaled under it ("" = the caller saw
-    none): a newer START that reserved its own attempt keeps the request open. Returns "resolved",
-    "not-open" (no entry, or already closed), "other-id", "fenced" (a newer attempt) or "write-failed"."""
+    none): a newer START that reserved its own attempt keeps the request open. `job_untagged` is a job
+    that carries no attempt id (a runtime that does not read STARTs by attempt). It settles the entry
+    only when it can be the newest sent attempt's: no attempt was sent tagged (`byId`, whose job would
+    carry its id), and the job started (`job_started`, epoch seconds) no earlier than that attempt was
+    reserved, or, with no start time, that attempt is the only one.
+
+    Returns `(outcome, entry)`: "resolved", "not-open" (no entry, or already closed), "other-id",
+    "fenced" (a newer attempt) or "write-failed", with the entry as read under the lock ({} if none)."""
     with locked(pkg_id):
         entry = read(pkg_id)
         if not entry or entry.get("resolved") is not None:
-            return "not-open"
+            return "not-open", entry or {}
         if rid is not None and entry.get("requestId") != rid:
-            return "other-id"
+            return "other-id", entry
         sent = [a for a in entry.get("attempts") or [] if isinstance(a, dict) and not a.get("unsent")]
+        if job_untagged:
+            if any(a.get("byId") for a in sent):
+                return "fenced", entry
+            reserved = _epoch(sent[-1].get("sentAt")) if sent else None
+            if sent and not (job_started is None and len(sent) == 1) and \
+                    (job_started is None or reserved is None or job_started < reserved):
+                return "fenced", entry
         # The fence: `attempt` is the newest attempt the caller saw ("" for none); a START that reserved
         # its attempt since keeps the request open.
-        if attempt is not None and sent and sent[-1].get("attemptId") != attempt:
-            return "fenced"
-        entry.update(resolved=outcome, resolvedAt=utc_stamp(time.time()))
-        return "resolved" if write(pkg_id, entry) else "write-failed"
+        elif attempt is not None and sent and sent[-1].get("attemptId") != attempt:
+            return "fenced", entry
+        seen = dict(entry)
+        entry.update(resolved=outcome, resolvedAt=utc_stamp(time.time()),
+                     **({"jobPackageId": package} if isinstance(package, str) and package else {}))
+        return ("resolved" if write(pkg_id, entry) else "write-failed"), seen

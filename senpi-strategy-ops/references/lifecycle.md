@@ -49,8 +49,23 @@ this): the runtime keeps it on that START's refusal, lists it on a pending recor
 the job it made (`meta.attemptId`). A record or job counts only when it carries THIS START's attempt id;
 another START's is history and the outcome stays unknown. Before START is sent, the attempt goes into
 the request journal (`attempts`: attempt id, send instant, budget, package dir, source simulation) and
-its exact follow-up is printed to stderr, so a command an outer exec deadline kills still leaves it; a
-journal that cannot record it is said, and the follow-up does not need it.
+its exact follow-up is printed to stderr, so a command an outer exec deadline kills still leaves it. If
+the journal cannot record the attempt, START is not sent (`NOTHING WAS DISPATCHED`, exit `1`): a close
+could not see it. A close reads every sent attempt under one 40 s deadline; past it the request stays
+open (`pending`). An attempt a read found refused or finished is marked `settled` in the journal and
+not read again, so the next close gets past it (a refusal, a finished job, or a replay of a job whose
+report is gone; a dry run reads but marks nothing). The job it was attributed to (its own, or the one its
+replay names) is kept with that mark, with the package it ran under, so a later close still checks where
+that job took its strategy (a take-live variant), also once the job's history is pruned, never an unrelated
+latest job. A take-live checkpoint marked finished with no job kept is read again by its attempt. A take-live's
+acknowledged job keeps its package on the receipt (`jobPackageId`, from the reply or the job read). With no
+package recorded and no job readable, the simulation the START took live names it (its attribution); when
+that cannot be read either, the close holds (`NOT torn down`): the follow-up finds the variant read-only and
+names this same command for it (`--dry-run` and world flags kept). The variant is checked before the START is settled on
+every close path, also one that found and closed the named package's own strategies, and after that path's
+START scan, so a variant job the scan is the first to find is checked too. A pruned replay that
+names its package scopes `status`'s inventory follow-up to that package. A job with no attempt id settles the request only
+under the untagged rule below.
 If none turns up it exits `1`: a job MAY BE RUNNING and a wallet may already be funded. Run the follow-up
 line until it shows that START's outcome: `deploy.py status --request-id <id> --attempt <A>` on a
 runtime with `deployStartOutcomeById` (read-only; it reads `senpi.deploy.status {requestId, attemptId}`, so
@@ -90,11 +105,36 @@ attempt is reserved in the same locked step as its request id, and every resolve
 attempt its caller saw (a START's own settlement by its own attempt), so a START that reserved after a
 check keeps the request open, and a close whose fence held, or whose journal write failed (said as such),
 reports the package teardown pending, not closed (the instances keep their own closed results). An untagged
-job (a runtime before attempts) settles only an entry with no attempts. A take-live of a variant (another
+job (a runtime without `deployStartOutcomeById`) settles the request only when it can be the newest sent
+attempt's: no attempt was sent tagged (`byId`), and the job's `startedAt` is no earlier than that attempt's
+`sentAt`. A job with no `startedAt` settles only an entry with one sent attempt; with two or more it is
+fenced. An entry with no sent attempts settles. A take-live of a variant (another
 package id) closes the entry named with the dir of the attempt that created it (`requestedPackageDir`), or,
 when that attempt fell out of the journal, any dir that asked under the id (`packageDirs`). The close guard
 reads every sent attempt by its own id, newest first, never the request alone (that read is job-first), and
-holds while any one is still in its checks or cannot be read.
+holds while any one is still in its checks or cannot be read. With no open request, a close that finds nothing live reads the job its START was answered with,
+by its id (the journal's `resolved` deploy id). With no journal entry at all, or no id kept, it reads the
+agent's last job, and only a job of this package in this world counts. A running job, or a read that
+fails, holds the teardown (`NOT torn down`, exit `2`; a killed read is the exit `9` stop), and the
+follow-up re-runs the exact same command (a `--dry-run` preview stays a preview). A job read by its kept id
+counts as this package's also when it reports a take-live variant's package id. A START recorded or
+acknowledged while the close ran (the request record changed since the job check, compared again under
+the journal lock at the final settlement, so also during the runtime sweep) also holds it. A variant's
+job names the variant in its hold, and once finished, a variant strategy still open holds the base
+package's close with the command for it (this same command with the variant named, `--dry-run` kept). The
+variant is found from the job the journal kept or any job of the request the START scan read (a lost
+reply's). An exact by-attempt read that returns that START's job running holds the close whatever the
+last job is, and a sweep-found close compares the request record under the lock before it settles. A finished
+job whose reply carries `capabilities.deployStatusSettlement` holds the close unless `settlement.settleable`
+is true (the runtime's `why` is quoted), on the acknowledged-job read, on an attributable latest-job
+read and on a job a checkpoint or the START scan kept (read by its id, before any variant check);
+`deploy.py status` likewise does not settle from such a reply. A status read that settles a START keeps
+the package its job runs under in the same write, and adds it to a receipt the START reply already settled.
+A package mismatch on `status --request-id` names the job's report with the same `--request-id`,
+`--attempt` and `--deploy-id`. A request that named no job (refused, never sent) reads nothing.
+Then close reads `strategy_list` once more before it calls the package torn down: a strategy a deploy
+created after the first read (a finished job, or a lost reply's job) goes through the same live or
+simulation check and is closed, not reported as "nothing to close".
 - **Other parameters.** Advertised: the open id is sent with the new parameters; a `repeated` reply
   returns the earlier job, nothing new starts, and the new parameters are judged NOT applied (never exit
   `0`, even when that job goes live). On a runtime that records the job's own terms, that verdict comes
