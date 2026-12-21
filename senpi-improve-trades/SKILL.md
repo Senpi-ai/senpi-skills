@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.26.6"
+  version: "1.26.7"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -539,9 +539,9 @@ otherwise it's just an asset the strategy was never designed to trade.
 **A CLOSED position — `senpi dsl closes --runtime <id> --json`** ("archived closes with reason and ROE").
 Each row is the answer *and* the details: `closeReason` (why it closed), `phase` + `currentTierIndex` (which
 rung was governing), `exitPrice` / `exitROE` / `realizedPnl` (the matched fill, its ROE on the archived
-entry, the $ P&L **before fees** — quote these; `null` ROE: unavailable, keep the price). `lastPrice` / `currentROE` are the last mark before the close, never the exit. No
-`exitPrice`: say the exit is unknown and give the mark only as "last mark before the close". Matching, nulls
-and resize rows: `references/exit-records.md`.
+entry, the $ P&L **before fees**; `null` ROE: keep the price). `lastPrice` / `currentROE` are a mark, never
+the exit. No `exitPrice`: say the exit is unknown and give the mark only as "last mark before the close"
+(a delete or resize row: "the last mark DSL recorded"). Details: `references/exit-records.md`.
 
 Translate `closeReason`, never paste the enum: `exchange_sl_hit`, `dsl_breach`, `hard_timeout`,
 `weak_peak_cut`, `dead_weight_cut` (what each means: `references/exit-records.md`).

@@ -15,7 +15,7 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 | --- | --- |
 | `closeReason` | **why it closed** (vocabulary below) |
 | `phase` + `currentTierIndex` | **which rung was governing** at the close |
-| `exitPrice` | **the exit** — the price the position really filled at (VWAP of the closing fills). Quote it |
+| `exitPrice` | **the matched fill** — the runtime's match for the exit (VWAP of the closing fills). Quote it as the matched fill, provisional until confirmed |
 | `exitROE` | the ROE at that fill, from the archived entry and leverage (can differ from the venue's after a resize). `null` with a price present: give the price and say the ROE is unavailable |
 | `realizedPnl` / `fees` | the venue's realized P&L for the trade, **gross, before fees**, and its open + close fees, in $. Say "before fees" and give the fees beside it |
 | `lastPrice` / `currentROE` | the **last mark DSL recorded before the close** — NOT the exit. A stop fills at market, so the fill can be far past this mark. Before DSL's first poll it can still be the entry |
@@ -28,8 +28,10 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 **Where the fill comes from.** The runtime matches the archive to the venue's closed trades: an
 `exchange_sl_hit` by the stop's order id when the venue history has it, otherwise by time (same coin and side,
 nearest close), and every other close by time. The JSON does not say which, so call it **the matched fill**,
-not a confirmed one. To confirm it, read `execution_get_closed_position_details({closedOrderId})` with the
-stop's `slOrderId`; with no order id to check, it stays the runtime's best match.
+not a confirmed one. To confirm an `exchange_sl_hit`, read `execution_get_closed_position_details` with
+`closedOrderId` set to the stop's `slOrderId` **as a string**, and use that record's figures. Any other close
+placed its own closing order, so `slOrderId` is not its id: without that order's id, the figures stay
+provisional.
 
 **`exitPrice` is `null` or missing** (an older runtime has no field): the archive has no matched fill.
 - A `dsl_deleted`, `position_increased`, `position_decreased` or `close_position_failed` row is a **DSL
