@@ -65,7 +65,9 @@ Read the DSL line — `DSL: enabled=… activePositions=N …`:
 senpi dsl closes -r <id>                     # [-l N]
 ```
 Archived positions with the close **reason** (floor breach / tier / `hard_timeout` / `weak_peak_cut` /
-`dead_weight_cut`) and realized ROE.
+`dead_weight_cut`), the exit fill with its ROE and P&L before fees (`exitPrice` / `exitROE` / `realizedPnl`),
+and the last mark before the close (`lastPrice` / `currentROE`, never the exit). An older runtime shows only
+the last mark: say the exit is unknown.
 
 ## The "stop never reached the exchange" alarm  (runtime with the event surface)
 
