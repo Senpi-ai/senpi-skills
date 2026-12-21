@@ -541,8 +541,8 @@ Each row is the answer *and* the details: `closeReason` (why it closed), `phase`
 rung was governing), `exitPrice` / `exitROE` / `realizedPnl` (the matched fill, its ROE on the archived
 entry, the $ P&L **before fees**; `null` ROE: say unavailable, keep the price). `lastPrice` / `currentROE`
 are a mark, never the exit. No `exitPrice`: say the exit is unknown and give the mark only as "last mark
-before the close" (a delete, resize or failed-close row: "the last mark DSL recorded"). See
-`references/exit-records.md`.
+before the close" (a delete, resize or failed-close row: "the last mark DSL recorded"). More:
+`exit-records.md`.
 
 Translate `closeReason`, never paste the enum: `exchange_sl_hit`, `dsl_breach`, `hard_timeout`,
 `weak_peak_cut`, `dead_weight_cut` (what each means: `references/exit-records.md`).
