@@ -9,7 +9,7 @@
 schema_version: 1
 
 id: osprey
-version: "1.1.5"
+version: "1.1.6"
 catalog:
   name: "Osprey — Cross-Venue Lag (Crypto -> XYZ Equity)"
   emoji: "🦅"
@@ -26,6 +26,7 @@ catalog:
   tier: advanced
   leverage_max: 10
   leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
+  leverage_ceiling: 10  # _MAX_LEVERAGE in main/scanners/scan.py holds every signal at 10x or less; a simulation variant above it is refused
   max_slots: 1
   assets: ["xyz:COIN", "xyz:MSTR"]
   tags: [xyz, coin, mstr, cross-venue-lag, cross-asset-lag, btc-proxy, crypto-equities, catch-up, let-winners-run]

@@ -7,7 +7,7 @@
 schema_version: 1
 
 id: dog
-version: "1.2.0"
+version: "1.2.1"
 
 catalog:
   name: "Dog — Contrarian Pup (4h Leader Exhaustion Fader)"
@@ -25,6 +25,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 10
+  leverage_ceiling: 10  # LEVERAGE_TIERS in main/scanners/scoring.py holds every signal at 10x or less; a simulation variant above it is refused
   max_slots: 1
   assets: ["BTC", "ETH", "SOL", "HYPE"]
   tags: [leader-momentum, contrarian, fade, exhaustion, funding-regime, multi-asset, btc, eth, sol, hype, conservative, let-winners-run]

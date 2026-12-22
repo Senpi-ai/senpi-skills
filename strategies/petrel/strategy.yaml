@@ -6,7 +6,7 @@
 schema_version: 1
 
 id: petrel
-version: "1.0.0"
+version: "1.0.1"
 
 catalog:
   name: "Petrel — Storm Sweep Fade"
@@ -24,6 +24,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 20
+  leverage_ceiling: 20  # _LEV_CEILING in main/scanners/scan.py holds every signal at 20x or less; a simulation variant above it is refused
   max_slots: 4
   assets: ["BTC", "ETH", "ZEC", "HYPE", "xyz:XYZ100", "xyz:ANT", "xyz:SP500", "xyz:SKHX", "SOL", "xyz:NVDA",
            "xyz:SOXL", "xyz:SNDK", "xyz:SILVER", "xyz:MU", "NEAR", "xyz:GOLD", "xyz:DRAM", "STRK", "XRP",
