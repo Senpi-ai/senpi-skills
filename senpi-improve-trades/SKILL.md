@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.26.2"
+  version: "1.26.9"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -41,7 +41,7 @@ binds on a follow-up; when a row names a reference, read it first.
 | master my week, analyze my strategies and trades, suggest improvements | **all steps in order** (`timing`→`strategies`→`telemetry`→`market`) | `output-contract.md` |
 | what did I miss, compare to the market / the whales | `market` (+ `telemetry` for the blocked cohort) | `guardrails.md` §4; whales: compose `senpi-smart-money` |
 | make more gains | `strategies` + `telemetry` | `guardrails.md` §2–3 |
-| shaken out, how my exits fire, why did it close, what is locked now | `strategies` + `telemetry`; `senpi dsl closes` / `inspect` (guardrail 6b) | `exit-records.md`, `sources.md` |
+| shaken out, how my exits fire, why did it close, what is locked now | `strategies` + `telemetry`; `senpi dsl closes` / `inspect` (guardrail 6b) | `exit-records.md` (quote the fill, never the mark), `sources.md` |
 | what my limits blocked | `telemetry` | `output-shape.md` |
 | where am I leaking, fees, maker vs taker | `telemetry` | `guardrails.md` hard rule 0; `output-shape.md`, `sources.md` |
 | walk me through my [asset] trade | *(none — `explain` CLI)* | `exit-records.md` |
@@ -538,7 +538,11 @@ otherwise it's just an asset the strategy was never designed to trade.
 
 **A CLOSED position — `senpi dsl closes --runtime <id> --json`** ("archived closes with reason and ROE").
 Each row is the answer *and* the details: `closeReason` (why it closed), `phase` + `currentTierIndex` (which
-rung was governing), `currentROE` (the ROE it closed at — already at the REAL leverage, so quote it).
+rung was governing), `exitPrice` / `exitROE` / `realizedPnl` (the matched fill, its ROE on the archived
+entry, the $ P&L **before fees**; `null` ROE: say unavailable, keep the price). `lastPrice` / `currentROE`
+are a mark, never the exit. No `exitPrice`: say the exit is unknown and give the mark only as "last mark
+before the close" (a delete, resize or failed-close row: "the last mark DSL recorded"). More:
+`exit-records.md`.
 
 Translate `closeReason`, never paste the enum: `exchange_sl_hit`, `dsl_breach`, `hard_timeout`,
 `weak_peak_cut`, `dead_weight_cut` (what each means: `references/exit-records.md`).
