@@ -77,7 +77,7 @@ synthesis — a multi-instance package names each `wallet_env` in the manifest i
 
 Two invariants fall out of this:
 1. **`scan()` is read-only + pure + single-pass.** On *any* error, `return []` — never crash.
-2. **You emit a sizing *intent* (`marginPct`), not dollars.** The runtime converts it to a dollar amount off the reconciled account value. Do **not** read the clearinghouse to size — that's the runtime's job in 3.0 (reading it to see what is held, for an add or a reduce, is fine). **`marginPct` is a PERCENT in (0,100]** — `10` = 10%, sized `(marginPct/100) × withdrawable` (not a fraction: `0.10` = 0.1%). **The per-signal sizing keys are `marginPct` and `leverage`, plus `addMarginMultiple` on an add** — any other top-level key outside the signal-key table (`scan-contract.md`) is dropped with a stderr warning and sizing falls back to the configured margin.
+2. **You emit a sizing *intent* (`marginPct`), not dollars.** The runtime converts it to a dollar amount off the reconciled account value. Do **not** read the clearinghouse to size — that's the runtime's job in 3.0 (reading it to see what is held, for an add or a reduce, is fine). **`marginPct` is a PERCENT in (0,100]** — `10` = 10%, sized `(marginPct/100) × withdrawable` (not a fraction: `0.10` = 0.1%). **The per-signal sizing keys are `marginPct` and `leverage`, plus `addMarginMultiple` on an add**; top-level `takeProfitRoePct` (a take profit, not sizing) is also read. Any other top-level key outside the signal-key table (`scan-contract.md`) is dropped with a stderr warning and sizing falls back to the configured margin.
 
 ## 4. The design space — the 7 decisions that define *any* strategy
 
@@ -243,7 +243,7 @@ actions:
     scanners: [<id>_signals]
     params: { order_type: FEE_OPTIMIZED_LIMIT, fee_optimized_limit_options: { ensure_execution_as_taker: true, execution_timeout_seconds: 30 } }
     context: [ { type: signal, scanner: <id>_signals } ]
-exit:   { engine: dsl, dsl_preset: { ... } }   # <-- a named preset (§7)
+exit:   { engine: dsl, dsl_preset: { ... } }   # <-- a named preset (§7); optional take_profit_roe_pct (§7)
 risk:   { guard_rails: { drawdown_halt_pct: 25, daily_loss_limit_pct: 15, cooldown_seconds: 3600, ... } }
 ```
 
@@ -289,6 +289,8 @@ Pick by how long the thesis needs to hold, from the table in SKILL.md decision 7
 Each preset's numbers (stop, rungs, time cuts) are in `dsl-presets.yaml`: read them there, then fit them.
 
 `max_loss_pct`/`retrace_threshold` are **ROE % (margin), not price %** (the engine divides by leverage). `parabolic_runner` is a scalpel — only when you've *already* identified the setup.
+
+**Take profit, only if the user wants one:** `exit.take_profit_roe_pct` under `exit:` (never inside `dsl_preset`). Rules: `senpi-trading-runtime/references/take-profit.md`.
 
 ## 8. Catalog — how users find you (a controlled vocabulary)
 
