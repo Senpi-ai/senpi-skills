@@ -26,9 +26,9 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 and whose stop filled at -16% ROE. Quoting the mark understates the loss by 6 ROE points.
 
 **Where the fill comes from.** The runtime matches the archive to the venue's closed trades: an
-`exchange_sl_hit` by the stop's order id, by time only when the history has no trade with that id; every other
-close by time (same coin and side). A trade two rows claim gives `null`; from runtime 3.0.589, so do two trades
-that fit one row by time. The JSON does not say which, so call it the
+`exchange_sl_hit` by the stop's order id when it can, otherwise by time (same coin and side), and every other
+close by time. A match it cannot make unique gives `null` (from runtime 3.0.589, also when two trades fit one
+row by time). The JSON does not say how a row was matched, so call it the
 **matched** exit, not a confirmed one. To confirm it, read `execution_get_closed_position_details` with `closedOrderId` **as a
 string**: the stop's `slOrderId` for an `exchange_sl_hit`; for any other close, the closing order's id from
 its close event (`slOrderId` is not its id). Skip the call if the selected id is unavailable. Add `simulation: true`
