@@ -15,19 +15,20 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 | --- | --- |
 | `closeReason` | **why it closed** (vocabulary below) |
 | `phase` + `currentTierIndex` | **which rung was governing** at the close |
-| `exitPrice` | **the position's average exit**, from the closed trade the runtime matched. After a partial reduce it averages every reduce with the final close, so it is **not the stop's price**: say "average exit". Provisional until confirmed |
-| `exitROE` | the whole position's ROE at that average exit, from the archived entry and leverage (can differ from the venue's after a resize). `null` with a price present: give the price and say the ROE is unavailable |
+| `exitPrice` | **the position's average exit**, from the closed trade the runtime matched. After a partial reduce it is the size-weighted average of every reduce and the final close, so it is **not the stop's price**: say "average exit". Provisional until confirmed |
+| `exitROE` | the runtime's ROE at that average exit, computed from the archived entry and leverage (after a resize it can differ from the venue's, and from the return over every leg). `null` with a price present: give the price and say the ROE is unavailable |
 | `realizedPnl` / `fees` | the realized P&L of the whole position, **gross, before fees**, and its open + close fees, in $. Say "before fees" and give the fees beside it |
 | `lastPrice` / `currentROE` | the **last mark DSL recorded before the close** — NOT the exit. A stop fills at market, so the fill can be far past this mark. Before DSL's first poll it can still be the entry |
 
 …plus `entryPrice` / `elapsedMinutes` / `closedAt`.
 
-**Quote the fill, never the mark.** Example: a short whose last mark read -10% ROE and whose stop filled at
--16% ROE. Quoting the mark understates the loss by 6 ROE points.
+**Quote the average exit, never the mark.** Example (one closing fill): a short whose last mark read -10% ROE
+and whose stop filled at -16% ROE. Quoting the mark understates the loss by 6 ROE points.
 
 **Where the fill comes from.** The runtime matches the archive to the venue's closed trades: an
-`exchange_sl_hit` by the stop's order id when the venue history has it, otherwise by time (same coin and side;
-two trades that fit give `null`), and every other close by time. The JSON does not say which, so call it the
+`exchange_sl_hit` by the stop's order id, by time only when the history has no trade with that id; every other
+close by time (same coin and side). A trade two rows claim gives `null`; from runtime 3.0.589, so do two trades
+that fit one row by time. The JSON does not say which, so call it the
 **matched** exit, not a confirmed one. To confirm it, read `execution_get_closed_position_details` with `closedOrderId` **as a
 string**: the stop's `slOrderId` for an `exchange_sl_hit`; for any other close, the closing order's id from
 its close event (`slOrderId` is not its id). Skip the call if the selected id is unavailable. Add `simulation: true`
