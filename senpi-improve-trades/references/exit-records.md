@@ -15,9 +15,9 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 | --- | --- |
 | `closeReason` | **why it closed** (vocabulary below) |
 | `phase` + `currentTierIndex` | **which rung was governing** at the close |
-| `exitPrice` | **the matched fill** — the runtime's match for the exit (VWAP of the closing fills). Quote it as the matched fill, provisional until confirmed |
-| `exitROE` | the ROE at that fill, from the archived entry and leverage (can differ from the venue's after a resize). `null` with a price present: give the price and say the ROE is unavailable |
-| `realizedPnl` / `fees` | the venue's realized P&L for the trade, **gross, before fees**, and its open + close fees, in $. Say "before fees" and give the fees beside it |
+| `exitPrice` | **the position's average exit**, from the closed trade the runtime matched. After a partial reduce it averages every reduce with the final close, so it is **not the stop's price**: say "average exit". Provisional until confirmed |
+| `exitROE` | the whole position's ROE at that average exit, from the archived entry and leverage (can differ from the venue's after a resize). `null` with a price present: give the price and say the ROE is unavailable |
+| `realizedPnl` / `fees` | the realized P&L of the whole position, **gross, before fees**, and its open + close fees, in $. Say "before fees" and give the fees beside it |
 | `lastPrice` / `currentROE` | the **last mark DSL recorded before the close** — NOT the exit. A stop fills at market, so the fill can be far past this mark. Before DSL's first poll it can still be the entry |
 
 …plus `entryPrice` / `elapsedMinutes` / `closedAt`.
@@ -26,9 +26,9 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 -16% ROE. Quoting the mark understates the loss by 6 ROE points.
 
 **Where the fill comes from.** The runtime matches the archive to the venue's closed trades: an
-`exchange_sl_hit` by the stop's order id when the venue history has it, otherwise by time (same coin and side,
-nearest close), and every other close by time. The JSON does not say which, so call it **the matched fill**,
-not a confirmed one. To confirm it, read `execution_get_closed_position_details` with `closedOrderId` **as a
+`exchange_sl_hit` by the stop's order id when the venue history has it, otherwise by time (same coin and side;
+two trades that fit give `null`), and every other close by time. The JSON does not say which, so call it the
+**matched** exit, not a confirmed one. To confirm it, read `execution_get_closed_position_details` with `closedOrderId` **as a
 string**: the stop's `slOrderId` for an `exchange_sl_hit`; for any other close, the closing order's id from
 its close event (`slOrderId` is not its id). Skip the call if the selected id is unavailable. Add `simulation: true`
 for a simulated strategy. Use the lookup's figures only when it returns that close; otherwise they stay
@@ -37,7 +37,7 @@ archive basis — long `(price − entryPrice) / entryPrice × leverage`, short 
 × leverage` (say so) — or call it unavailable when `entryPrice` or `leverage` is not a positive number. Never
 keep the archived `exitROE`.
 
-**`exitPrice` is `null` or missing** (an older runtime has no field): the archive has no matched fill.
+**`exitPrice` is `null` or missing** (an older runtime has no field): the archive has no matched trade.
 - A `dsl_deleted`, `position_increased`, `position_decreased` or `close_position_failed` row is a **DSL
   state change**, not necessarily a close: the position can still be open, so never call it an exit.
 - Otherwise no single trade matched, the trade is older than the wallet's latest 100, or the history was
