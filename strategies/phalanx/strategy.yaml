@@ -9,7 +9,7 @@
 schema_version: 1
 
 id: phalanx
-version: "1.6.1"
+version: "1.6.2"
 
 catalog:
   name: "Phalanx — Proven-Cohort Rotation"
@@ -27,6 +27,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 4
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   leverage_ceiling: 4  # _MAX_LEVERAGE in main/scanners/scan.py holds every signal at 4x or less; a simulation variant above it is refused
   max_slots: 3
   assets: []

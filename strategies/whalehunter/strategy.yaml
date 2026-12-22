@@ -7,7 +7,7 @@
 schema_version: 1
 
 id: whalehunter
-version: "1.3.2"
+version: "1.3.3"
 
 catalog:
   name: "WhaleHunter — Smart-Money Cohort Divergence"
@@ -24,6 +24,7 @@ catalog:
   risk_level: moderate
   tier: advanced
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 6
   assets: []
   tags: [smart-money, cohort, divergence, copy-trading, long-short, crowd-fade, hedged]

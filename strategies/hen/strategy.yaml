@@ -4,7 +4,7 @@
 schema_version: 1
 
 id: hen
-version: "1.2.0"
+version: "1.2.1"
 catalog:
   name: "Hen — The Basket Opener"
   emoji: "🐔"
@@ -21,6 +21,7 @@ catalog:
   tier: advanced
   time_horizon: swing
   leverage_max: 5
+  leverage_sizing: fixed  # every signal trades at the scanner's base leverage input, held under its cap; strategy facts report that base
   max_slots: 4
   assets: ["xyz:NVDA", "xyz:TSLA", "xyz:AAPL", "xyz:META", "xyz:MSFT", "xyz:GOOGL", "xyz:AMZN", "xyz:AMD", "xyz:MU", "xyz:INTC", "xyz:TSM", "xyz:ORCL"]
   tags: [session, market-open, pre-open, clock, opener, equities, xyz, big-tech, basket, nvda, tsla, aapl, long-short, breadth, companion-rooster]
