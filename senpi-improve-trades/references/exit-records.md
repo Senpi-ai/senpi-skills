@@ -15,9 +15,34 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 | --- | --- |
 | `closeReason` | **why it closed** (vocabulary below) |
 | `phase` + `currentTierIndex` | **which rung was governing** at the close |
-| `currentROE` | the ROE it closed at — already at the REAL leverage, so quote it |
+| `exitPrice` | **the matched fill** — the runtime's match for the exit (VWAP of the closing fills). Quote it as the matched fill, provisional until confirmed |
+| `exitROE` | the ROE at that fill, from the archived entry and leverage (can differ from the venue's after a resize). `null` with a price present: give the price and say the ROE is unavailable |
+| `realizedPnl` / `fees` | the venue's realized P&L for the trade, **gross, before fees**, and its open + close fees, in $. Say "before fees" and give the fees beside it |
+| `lastPrice` / `currentROE` | the **last mark DSL recorded before the close** — NOT the exit. A stop fills at market, so the fill can be far past this mark. Before DSL's first poll it can still be the entry |
 
-…plus `entryPrice` / `lastPrice` / `elapsedMinutes` / `closedAt`.
+…plus `entryPrice` / `elapsedMinutes` / `closedAt`.
+
+**Quote the fill, never the mark.** Example: a short whose last mark read -10% ROE and whose stop filled at
+-16% ROE. Quoting the mark understates the loss by 6 ROE points.
+
+**Where the fill comes from.** The runtime matches the archive to the venue's closed trades: an
+`exchange_sl_hit` by the stop's order id when the venue history has it, otherwise by time (same coin and side,
+nearest close), and every other close by time. The JSON does not say which, so call it **the matched fill**,
+not a confirmed one. To confirm it, read `execution_get_closed_position_details` with `closedOrderId` **as a
+string**: the stop's `slOrderId` for an `exchange_sl_hit`; for any other close, the closing order's id from
+its close event (`slOrderId` is not its id); an event with no order id: skip the call. Add `simulation: true`
+for a simulated strategy. Use the lookup's figures only when it returns that close; otherwise they stay
+provisional. The lookup returns no ROE: if its price differs from `exitPrice`, recompute the ROE from that
+price, `entryPrice` and `leverage` (say how), or call the ROE unavailable — never keep the archived `exitROE`.
+
+**`exitPrice` is `null` or missing** (an older runtime has no field): the archive has no matched fill.
+- A `dsl_deleted`, `position_increased`, `position_decreased` or `close_position_failed` row is a **DSL
+  state change**, not necessarily a close: the position can still be open, so never call it an exit.
+- Otherwise no single trade matched, the trade is older than the wallet's latest 100, or the history was
+  unavailable (the read failed or ran past its time limit).
+
+In every case, say the exit is unknown and give the mark only as "last mark before the close" — for a
+state-change row, "the last mark DSL recorded".
 
 `currentTierIndex` is 0-based: say **Tier N = index + 1** (index 1 is Tier 2), and -1 means the ladder never
 armed (the hard stop governed), never "Tier 0".
@@ -29,6 +54,12 @@ Translate `closeReason`, never paste the enum:
   fills at one timestamp and some overshoot past the floor. The most common DSL exit by far.
 - **`dsl_breach`** — the DSL's own floor broke and the runtime closed it via `closePosition`, honouring
   `exit.order_type`.
+- **`take_profit`** — the price was already past the strategy's take profit, so the runtime closed the
+  position at market itself. A target reached, not a stop. When the take-profit order fills on the exchange
+  instead, the app shows take profit, but the runtime's records read `manual_close`, or `closed_externally`
+  (`senpi-trading-runtime/references/take-profit.md`). No field marks that fill: a `manual_close` or
+  `closed_externally` at about the strategy's `take_profit_roe_pct` is likely the take profit, so do not call
+  it premature or blame a tier.
 - **`hard_timeout`** — the clock, regardless of PnL. OFF on penguin / pelican.
 - **`weak_peak_cut`** — never reached `min_value` ROE inside the window. A **death** cut, not a profit cut.
 - **`dead_weight_cut`** — stagnation cut.

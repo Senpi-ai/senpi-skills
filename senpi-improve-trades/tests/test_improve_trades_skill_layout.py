@@ -55,7 +55,9 @@ ROUTER_NEEDLES = (
     "| what did I miss, compare to the market / the whales |", "whales: compose `senpi-smart-money`",
     "`no_strategies` → `senpi-market-pulse`, then `senpi-strategy-author`",
     "guardrail 5: judge it against its own mandate, all its wallets together, flat-by-design is not a loss",
-    "| `output-contract.md` |", "| the user picks a fix depth | *(none)* | `output-contract.md` (both menus) |",
+    "| `output-contract.md` |",
+    # 6b's exit rule (Senpi-ai/senpi-trading-runtime#1237): a follow-up about a close re-reads exit-records.md.
+    "`exit-records.md` (quote the fill, never the mark)", "| the user picks a fix depth | *(none)* | `output-contract.md` (both menus) |",
     "| where am I leaking, fees, maker vs taker | `telemetry` | `guardrails.md` hard rule 0;",
     "**Still true on every follow-up**",
     "mechanism not recorded on this build\", never a bug.",
@@ -350,7 +352,8 @@ DUPLICATED = {
         "You need the **runtime id**, which is the key the event log is addressed by. Get it from the runtime "
         "registry (`installed_runtimes.json`, the same source the engine reads for mandates — each entry's "
         "`id`) or from `senpi runtime list`.",
-        "the ROE it closed at — already at the REAL leverage, so quote it",
+        # 6b's exit rule (Senpi-ai/senpi-trading-runtime#1237): quote the fill; the mark is not the exit.
+        'say the exit is unknown and give the mark only as "last mark before the close"',
         "the full `DslState`, which already holds every number users ask for. Quote these rather than "
         "computing anything:",
         # guardrail 6b's timer rule; the reference words its subject "The three above".
@@ -416,14 +419,14 @@ def test_sections_copied_into_a_reference_are_byte_identical():
 
 
 def test_the_close_reason_list_in_skill_md_names_the_vocabulary_in_exit_records():
-    # 6b names the five reasons inline; exit-records.md defines them. Same names, same order.
+    # 6b names the six reasons inline; exit-records.md defines them. Same names, same order.
     raw = _skill()
     line = raw.split("Translate `closeReason`, never paste the enum:", 1)[1].split("(what each means", 1)[0]
     inline = re.findall(r"`([a-z_]+)`", line)
     with open(os.path.join(SKILL_DIR, "references", "exit-records.md"), encoding="utf-8") as f:
         vocab = f.read().split("Translate `closeReason`, never paste the enum:", 1)[1].split("\n\n", 1)[0]
     defined = re.findall(r"(?m)^- \*\*`([a-z_]+)`\*\*", vocab)
-    assert inline == defined and len(inline) == 5, (inline, defined)
+    assert inline == defined and len(inline) == 6, (inline, defined)
 
 
 def test_the_copies_hold_the_base_replayed_rules_past_the_cut():

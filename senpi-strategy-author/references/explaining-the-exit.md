@@ -13,8 +13,13 @@ The parenthetical ("up for long, down for short") is doing real work on a short 
 climbs in **ROE** terms, but in **price** terms a short's floor sits above entry and falls as the
 trade wins (`roeToPriceFloor` branches on direction).
 
-**It is a stop-loss that follows, not profit-taking.** Nothing is sold on the way up; no rung ever
-closes a winner. If the user says "take profit at X", correct the framing before you set a number.
+**The DSL is a stop-loss that follows, not profit-taking.** Nothing is sold on the way up; no rung ever
+closes a winner. If the user says "take profit at X", that is a take profit, not a rung: set
+`exit.take_profit_roe_pct` (`senpi-trading-runtime/references/take-profit.md`). With one set, add after the
+sentence: *"When a position's gain on your margin (ROE) reaches your target, the whole position is sold,
+unless the stop closes it first. This covers every position of the strategy, including ones already
+open."* A `takeProfitRoePct` the scanner sends on a signal covers only the position that signal opens;
+say so.
 
 Field-by-field behaviour — close reasons, DSL events, how the exchange stop relates to the
 floor — is in [`dsl-configuration.md`](dsl-configuration.md).
@@ -58,15 +63,6 @@ chosen preset actually has — each row names the cut and its real duration, che
 | `mean_reversion` | flat-and-fading `weak_peak_cut 2h` · `hard_timeout 48h` closes it, winner or not |
 | `scalp` | flat-since-entry `dead_weight_cut 45m` · `hard_timeout 90m` closes it, winner or not |
 | `parabolic_runner` | `hard_timeout 336h` closes it, winner or not |
-
-## Previewing a ladder written in R
-
-Convert each rung to ROE first, then use the template above. With `max_loss_pct` 10 (1R = 10% ROE),
-`{trigger_r: 2, lock_r: 1}` reads as: "Up 20% (2R) → your stop moves to **+10%** (1R)." The stop sits at
-exactly `lock_r` R the moment the rung fires, then trails the best ROE and never drops below it: at +29% it
-is at +14.5%. Say the R and the ROE together, and say the ladder keeps its meaning if they change the max
-loss or the leverage. A `lock_r` of 0 is breakeven, which exits flat and still pays fees: offer a small
-positive lock instead, and build it only when the trader asks. The validator prints the converted ROE tiers.
 
 ## When the ladder doesn't fit — offer, don't just warn
 
