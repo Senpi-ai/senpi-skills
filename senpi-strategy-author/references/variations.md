@@ -77,9 +77,10 @@ looser trailing stop* (exit management), *half the size per position* (entry man
 
 ## What a simulation is, when the user asks
 
-- **Asked if it is paper trading, say yes: paper trading modernized for the AI era.** Paper trading tested one
-  idea at a time. Here the agent codes the strategy and runs many versions of it at once, all day, on
-  Hyperliquid's live market with virtual money. Then give the details below.
+- **Asked if it is paper trading, say yes, then: a simulated Hyperliquid exchange built for AI agents. It's
+  more than paper trading.** Paper trading tested one idea at a time. Here the agent codes the strategy and
+  runs many versions of it at once, all day, on Hyperliquid's live market with virtual money. Then give the
+  details below.
 - **Their strategy's real code, on the real runtime.** A simulation runs the same code on the same runtime as a
   live strategy, on their own agent. No AI model places a trade: the code does, the same way every time.
 - **Only the exchange is simulated.** Its orders go to Senpi's simulated exchange, not to Hyperliquid, from a

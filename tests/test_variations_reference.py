@@ -26,7 +26,10 @@ def test_the_agent_can_find_what_a_simulation_is():
     assert '"How does a simulation work?", "is it paper trading?": references/variations.md' in description
     reference = _read("senpi-strategy-author/references/variations.md")
     assert "## What a simulation is, when the user asks" in reference
-    assert "paper trading modernized for the AI era" in reference
+    assert (
+        "a simulated Hyperliquid exchange built for AI agents. It's more than paper trading."
+        in " ".join(reference.split())
+    )
     assert "Only the exchange is simulated" in reference
     assert "https://senpi.ai/resources/learn/how-simulated-orders-fill-on-senpi" in reference
 
