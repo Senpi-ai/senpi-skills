@@ -104,6 +104,77 @@ class CloseRuntimeDeleteConfirm(unittest.TestCase):
         self.assertEqual(self.closed, [])             # unreadable inventory ⇒ never flatten a maybe-live strategy
         self.assertEqual(len(self.deletes), 2)
 
+    _SIM = {"strategyId": "simulation-0f31c14a-82e2-41a0-8cd9-246d4611b608",
+            "strategyWalletAddress": "0x00000000000000001797993738220142c7a70f90", "status": "ACTIVE"}
+
+    def _sim_steps(self, strat, delete=lambda: _gw("ok", payload={"ok": True}), refuse=None, stays=False):
+        """Close one simulation whose runtime runs; the calls it made, in order, and its record."""
+        steps = []
+
+        def gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
+            steps.append((method, params))
+            return delete()
+
+        class Mcp:
+            def mcp_call(self, name, timeout=None, **kw):
+                steps.append((name, kw))
+                if refuse:
+                    raise refuse
+                return {"success": True}
+        _cli.gateway_call, close.MCPClient = gateway, Mcp
+        runtimes = [{"name": "pkg-main-simulation", "wallet": strat["strategyWalletAddress"]}]
+        _cli.list_runtimes_or_none = lambda why=None: runtimes if stays else []
+        try:
+            rec = close.close_one("main", strat, runtimes, False, lambda m: None)
+        except KeyboardInterrupt:
+            rec = None
+        return steps, rec
+
+    _SIM_CLOSE = ("strategy_close", {"strategyId": _SIM["strategyId"]})
+    _SIM_DELETE = ("senpi.deleteRuntime", {"id": "pkg-main-simulation", "refuseOpenSimulation": True})
+
+    def test_a_simulation_is_closed_before_its_runtime_is_deleted(self):
+        steps, rec = self._sim_steps(self._SIM)
+        self.assertEqual(steps, [self._SIM_CLOSE, self._SIM_DELETE])
+        self.assertEqual((rec["status"], rec["runtime"]), ("closing", "stopped"))
+
+    def test_a_run_cut_short_at_the_delete_has_already_closed_the_simulation(self):
+        def cut():
+            raise KeyboardInterrupt
+        steps, _ = self._sim_steps(self._SIM, delete=cut)
+        self.assertEqual(steps[0], self._SIM_CLOSE)
+
+    def test_a_refused_simulation_close_leaves_its_runtime_running(self):
+        steps, rec = self._sim_steps(self._SIM, refuse=close.MCPError("simulation service unavailable"))
+        self.assertEqual(steps, [self._SIM_CLOSE])
+        self.assertEqual(rec["status"], "failed")
+        self.assertIn("simulation service unavailable", rec["error"])
+
+    def test_a_simulation_whose_runtime_delete_fails_is_still_closing(self):
+        steps, rec = self._sim_steps(self._SIM, delete=lambda: _gw("error", message="CONFLICT"), stays=True)
+        self.assertEqual(steps, [self._SIM_CLOSE, self._SIM_DELETE])
+        self.assertEqual((rec["status"], rec["runtime"]), ("closing", "left to the lifecycle reaper"))
+
+    def test_a_simulation_delete_killed_for_memory_stops_and_says_it_is_closing(self):
+        killed = lambda: dict(_gw("unreadable", message=_cli.killed_note(-9)), rc=-9)
+        _, rec = self._sim_steps(self._SIM, delete=killed, stays=True)
+        self.assertEqual((rec["status"], rec["oom"]), ("closing", True))
+        self.assertIn("simulation is closing", rec["error"])
+
+    def test_a_paused_simulation_is_closed_too(self):
+        steps, rec = self._sim_steps({**self._SIM, "status": "PAUSED"})
+        self.assertEqual(steps, [self._SIM_CLOSE, self._SIM_DELETE])
+        self.assertEqual(rec["status"], "closing")
+
+    def test_a_re_run_on_a_closing_simulation_only_deletes_the_runtime(self):
+        steps, rec = self._sim_steps({**self._SIM, "status": "CLOSING_POSITIONS"})
+        self.assertEqual(steps, [self._SIM_DELETE])
+        self.assertEqual(rec["status"], "closing")
+
+    def test_a_live_strategy_still_stops_its_runtime_first(self):
+        steps, _ = self._sim_steps({"strategyId": "s1", "strategyWalletAddress": "0xabc", "status": "ACTIVE"})
+        self.assertEqual([name for name, _ in steps], ["senpi.deleteRuntime", "strategy_close"])
+
     def _killed(self, rc, message=None):
         def fake_gateway(method, params=None, rpc_timeout_ms=None, timeout_s=None):
             self.deletes.append((params, rpc_timeout_ms, timeout_s))
