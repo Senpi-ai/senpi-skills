@@ -208,7 +208,8 @@ def _signed_notional(p):
 
 def cohort_bias(client, addrs, meta, label):
     """Aggregate a cohort's NET positioning per coin: bias = net/gross in [-1,+1]
-    (+1 = all long, -1 = all short), plus long/short member counts. Batched."""
+    (+1 = all long, -1 = all short), plus long/short member counts and `largest_share`, the
+    biggest single position's share of the gross. Batched."""
     per = {}
     for i in range(0, len(addrs), STATE_BATCH):
         batch = addrs[i:i + STATE_BATCH]
@@ -230,13 +231,15 @@ def cohort_bias(client, addrs, meta, label):
                 sn = _signed_notional(p) if coin else 0.0
                 if not coin or sn == 0:
                     continue
-                d = per.setdefault(coin, {"net": 0.0, "gross": 0.0, "n_long": 0, "n_short": 0})
+                d = per.setdefault(coin, {"net": 0.0, "gross": 0.0, "largest": 0.0, "n_long": 0, "n_short": 0})
                 d["net"] += sn
                 d["gross"] += abs(sn)
+                d["largest"] = max(d["largest"], abs(sn))
                 d["n_long" if sn > 0 else "n_short"] += 1
     for d in per.values():
         d["bias"] = round(d["net"] / d["gross"], 3) if d["gross"] > 0 else 0.0
         d["members"] = d["n_long"] + d["n_short"]
+        d["largest_share"] = round(d["largest"] / d["gross"], 3) if d["gross"] > 0 else 0.0
         d["net"] = round(d["net"], 2)
     return per
 
@@ -253,7 +256,7 @@ def smart_conviction(smart_per):
         if d["members"] >= MIN_MEMBERS and abs(d["bias"]) >= LEAN_THRESHOLD:
             out.append({"asset": coin, "bias": d["bias"], "direction": _dir(d["bias"]),
                         "members": d["members"], "n_long": d["n_long"], "n_short": d["n_short"],
-                        "net_usd": d["net"]})
+                        "net_usd": d["net"], "largest_share": d["largest_share"]})
     out.sort(key=lambda x: abs(x["bias"]) * x["members"], reverse=True)
     return out
 
@@ -274,8 +277,9 @@ def divergences(smart_per, crowd_per):
                 "asset": coin, "gap": gap, "opposite_sides": opposite,
                 "smart_bias": sd["bias"], "smart_direction": _dir(sd["bias"]),
                 "smart_members": sd["members"], "smart_net_usd": sd["net"],
+                "smart_largest_share": sd["largest_share"],
                 "crowd_bias": cd["bias"], "crowd_direction": _dir(cd["bias"]),
-                "crowd_members": cd["members"],
+                "crowd_members": cd["members"], "crowd_largest_share": cd["largest_share"],
             })
     out.sort(key=lambda x: (x["opposite_sides"], abs(x["gap"])), reverse=True)
     return out

@@ -20,12 +20,11 @@ market. That's why their positioning is information.
 - **+1** = every dollar the cohort holds in that coin is long. **−1** = every dollar short. **0** =
   evenly split / no conviction.
 
-But bias alone lies. **Always pair it with `members`:**
-- −0.9 across **40** wallets = a strong, broad conviction. Lead with it.
-- −0.3 across **6** wallets = weak and thin. Mention it, don't headline it.
+But bias alone lies. **Always pair it with `members`** (how many of the cohort's wallets hold the coin)
+**and `largest_share`** (how much of the cohort's gross on it the largest one holds). How far the read
+carries, and whether the two cohorts can be compared on it, is your judgment, with those figures beside it.
 
-A high bias on few members is noise; a moderate bias on many members is a real lean. The engine only
-surfaces coins with ≥ `MIN_MEMBERS` for exactly this reason.
+The engine only surfaces coins with ≥ `MIN_MEMBERS` (5). Each cohort is a sample of at most 150 wallets.
 
 ## 3. Divergence is the core signal
 
