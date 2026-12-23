@@ -197,11 +197,12 @@ One `simulation_list` call answers a list question. Read every page (`cursor` = 
 
 | Question | Read |
 |---|---|
-| how are they doing, rank, best, winning, paused | `simulation_list` (`sort`, `status`); quote its order and `return_display` |
+| how are they doing, rank, best, winning, paused | `simulation_list` (`sort`, `status`); quote its order and each `return_display`, Sharpe, max drawdown, profit factor and trades |
 | compare the variants of a group | `simulation_list {group_id}`; quote each row's `settings_diff` |
 | which costs the most | `simulation_list`; quote `credits_per_day` |
 | which never traded | `simulation_list {sort: "trades", direction: "asc"}` (`min_trades` drops the thin ones) |
 | total simulations P&L, value, credits per day | `simulation_counts` (`pnl`, `account_value`, `net_funded`, `credits_per_day`) |
 
-`sort` takes `return`, `sharpe`, `max_drawdown`, `win_rate`, `profit_factor` or `trades`; `direction` (`asc` or `desc`) flips it; `group_id`, `limit` and `cursor` narrow and page it. A row with `too_few_trades` is too early to judge; give `started_at` when age matters.
+`sort` takes `return`, `sharpe`, `max_drawdown`, `win_rate`, `profit_factor` or `trades`; `direction` (`asc` or `desc`) flips it; `group_id`, `limit` and `cursor` narrow and page it. Rows with `too_few_trades` come last under `sharpe`, `max_drawdown`, `win_rate` and `profit_factor`; give `started_at` when age matters.
+`funded` in status output is the funding amount, not current value.
 One named simulation's history is the only case for `strategy_get_pnl_and_account_value_history`.
