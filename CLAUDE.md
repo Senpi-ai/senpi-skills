@@ -76,7 +76,7 @@ The word "strategy" is overloaded in Senpi and the wrong path is the most common
 - **Strategic** — "Help me pick a strategy", "What should I trade?", "Recommend a strategy", "Build a
   strategy", a thesis, "trade for me", or anything needing a DSL exit → **`senpi-strategy-author`**
   (builds it with the user from scratch, or from a template when they want one and it fits; then
-  proposes the design plus three to ten variations to simulate before live). Browsing, or a named template → **`senpi-strategy-discover`** (the picker over
+  proposes the design plus 5 to 12 variations to simulate before live). Browsing, or a named template → **`senpi-strategy-discover`** (the picker over
   `catalog.json`; the pick deploys as their fork). A
   NAMED strategy to install/monitor/close ("deploy spider") → **`senpi-strategy-ops`**.
 - **Ambiguous** — ask the user before acting. A single disambiguation question costs nothing.

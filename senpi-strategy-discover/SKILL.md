@@ -3,7 +3,7 @@ name: senpi-strategy-discover
 description: >-
   Find the Senpi template that best fits the user's idea, as the BASE of their own
   strategy: they fork it and make it theirs (a lever shifted, a rule of their own)
-  before it goes live, usually by simulating 3 to 10 variations of it first. Use it when
+  before it goes live, usually by simulating 5 to 12 variations of it first. Use it when
   the user wants a template: they ask to browse ("show me your templates", "a
   ready-made fund"), name one, or choose a template start in senpi-strategy-author.
   Strategy asks ("what should I trade?", "recommend a strategy", "trade for me")
@@ -17,7 +17,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "2.66.2"
+  version: "2.69.0"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -122,8 +122,9 @@ they want, rank the eligible set, and recommend in a natural voice. It must neve
 - **Every pick gets made theirs.** Ops' walkthrough ends on what they want to change (a lever, a rule of
   their own); unchanged only if they decline. Never dead-end: no fit → build it with them (author).
 - **After a pick, ask how they want to start.** Simulate it first (recommended): the pick as it is, the control,
-  next to three to ten variations of its settings, on the live market with virtual money, so real money goes to
-  the one that did best. Or live as it is. Their call, unless they already asked for live (author's Start here).
+  next to 5 to 12 variations of its settings, side by side on the live market with virtual money; keep the best,
+  and only then put real money on that one. Or live as it is. Their call, unless they already asked for live
+  (author's Start here).
   "Simulate first" is that test, and you build it: `deploy.py plan <id>` alone is one simulation.
 
 ## How to run the engine
