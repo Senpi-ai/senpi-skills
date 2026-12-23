@@ -689,6 +689,10 @@ Per strategy:
    (runtime gone → skip; status closing/closed → skip re-submit) — which reports `closed` once the
    strategy leaves the active set (or drops out of `strategy_list`).
 
+**An open simulation is closed the other way round: 2, then 1.** It is sent also while `PAUSED`. A run that
+is cut short then leaves a closing simulation, never one that runs and bills with no runtime. `runtime: left to
+the lifecycle reaper` in the `--json` answer means the runtime removes it by itself within minutes.
+
 Close **always** closes the strategy (it never just stops the runtime). `--instance` scopes which instance(s)
 to close.
 

@@ -19,6 +19,8 @@ close too):
                Nothing live but an unanswered deploy START whose job may still run also refuses.
   2. TRIGGER — submit MCP strategy_close(<strategyId>) — flattens ALL positions + closes the strategy
                (returns funds). Submit only; no poll.
+  An open SIMULATION goes the other way round, 2 then 1: a run cut short must never leave a simulation
+  running, and billing, with no runtime.
   → reports `closing`. strategy_close is async, so POLL by re-running `close.py <id>`: it's idempotent
     (runtime already gone → skip; status already closing/closed → skip re-submit) and reports `closed`
     once the strategy leaves the active set.
@@ -336,10 +338,11 @@ def _runtime_gone(name, why=None):
 DELETE_RPC_MS, DELETE_WALL_S = 90000, 100
 
 
-def _delete_runtime(rname, log, label):
+def _delete_runtime(rname, log, label, refuse_open=False):
     """`senpi.deleteRuntime` by id (the handler ignores `address` when `id` is given). Its answer is
     not trusted either way; `_runtime_gone` decides."""
-    r = _cli.gateway_call("senpi.deleteRuntime", {"id": rname}, rpc_timeout_ms=DELETE_RPC_MS,
+    params = {"id": rname, "refuseOpenSimulation": True} if refuse_open else {"id": rname}
+    r = _cli.gateway_call("senpi.deleteRuntime", params, rpc_timeout_ms=DELETE_RPC_MS,
                           timeout_s=DELETE_WALL_S)
     msg = " ".join(str(r["message"] or "").split())
     kill = _cli.killed_note(r["rc"]) if isinstance(r["rc"], int) else ""
@@ -435,8 +438,47 @@ def _sweep_targets(mcp, pkg, why, rerun, as_json, simulation=False, runtimes=Non
             for i, s in enumerate(stranded)], runtimes
 
 
+def _submit_close(rec, sid, log, label):
+    """Send `strategy_close` (no wait). False, with the error on `rec`, when it was refused."""
+    log(f"  [{label}] strategy_close({sid}) — submitting…")
+    try:
+        MCPClient().mcp_call("strategy_close", timeout=SUBMIT_TIMEOUT, strategyId=sid)
+    except MCPError as e:
+        rec["status"] = "failed"
+        rec["error"] = f"strategy_close submit: {e}"
+        return False
+    log(f"  [{label}] strategy_close({sid}) — submitted, not waiting")
+    return True
+
+
+def _close_simulation(rec, sid, status0, rname, log, label):
+    """Close an open simulation, THEN delete its runtime: the reverse of a live strategy.
+
+    A run cut short between the two (the agent kills it, the box runs out of memory) used to leave a
+    simulation RUNNING and billing with no runtime. Closed first, it leaves at worst a runtime, which
+    the runtime's own lifecycle check removes within minutes. The runtime cannot re-enter meanwhile:
+    a closing simulation takes no opens. A PAUSED one is closed too, or it would resume with no
+    runtime at the next top-up. `refuseOpenSimulation` keeps the delete off a simulation still open."""
+    if "CLOSING" not in status0 and not _submit_close(rec, sid, log, label):
+        rec["runtime"] = "left running" if rname else "not_found"
+        return rec
+    rec["status"] = "closing"
+    rec["runtime"] = "not_found"
+    if rname:
+        why = []
+        r = _delete_runtime(rname, log, label, refuse_open=True)
+        gone = _runtime_gone(rname, why)
+        rec["runtime"] = "stopped" if gone else "left to the lifecycle reaper"
+        if not gone and _cli.sigkilled(r, why):
+            rec["error"] = _cli.oom_stop("The simulation is closing, and its runtime is removed by itself.",
+                                         "the simulation is closing")
+            rec.update(_cli.oom_fields())
+    return rec
+
+
 def close_one(label, strat, runtimes, dry_run, log, rerun=None, sweep=False):
-    """Stop the runtime (FIRE — no confirm-wait) + TRIGGER strategy_close, then return immediately. The
+    """Stop the runtime (FIRE — no confirm-wait) + TRIGGER strategy_close, then return immediately (an open
+    simulation: `_close_simulation`, the other order). The
     agent polls by re-running close.py (idempotent: runtime already gone → skip; status closing/closed →
     skip re-submit). Thread-safe: uses the pre-fetched `runtimes` list and its OWN MCP client, so instances
     run in parallel. sid + wallet come from the strategy record, not the runtime. `rerun` is the exact
@@ -452,6 +494,7 @@ def close_one(label, strat, runtimes, dry_run, log, rerun=None, sweep=False):
     status0 = str(_cli.strategy_status(strat) or "").upper()
     rt = next((r for r in runtimes if _cli.wallet_match(_cli.runtime_wallet(r), wallet)), None)
     rname = _cli.runtime_name(rt) if rt else None
+    simulation = _cli.is_simulation_address(wallet)
     rec = {"instance": label, "strategy_id": sid, "wallet": wallet, "runtime_id": rname,
            "strategy_status": status0 or None}
 
@@ -459,6 +502,8 @@ def close_one(label, strat, runtimes, dry_run, log, rerun=None, sweep=False):
         rec["plan"] = ([f"senpi.deleteRuntime {{\"id\": \"{rname}\"}}"] if rt else ["(no live runtime)"])
         rec["plan"] += ([f"strategy_close({sid})  (trigger, no wait)"] if status0 not in _CLOSED
                         else ["(already closed)"])
+        if simulation and status0 not in _CLOSED:
+            rec["plan"].reverse()
         rec["status"] = "planned"
         return rec
 
@@ -471,6 +516,9 @@ def close_one(label, strat, runtimes, dry_run, log, rerun=None, sweep=False):
         return rec
     if status0 in _CLOSED:
         log(f"  [{label}] strategy is already {status0}, but its runtime {rname!r} still runs")
+
+    if simulation and status0 not in _CLOSED:
+        return _close_simulation(rec, sid, status0, rname, log, label)
 
     # 1. stop the runtime if one is live. Trust `senpi.listRuntimes` (the authoritative inventory), NOT
     #    the delete's answer: the delete rides the flaky gateway AND answers an error when the runtime
@@ -525,15 +573,8 @@ def close_one(label, strat, runtimes, dry_run, log, rerun=None, sweep=False):
 
     # 2. TRIGGER close (no wait). Only submit while still ACTIVE — once triggered it leaves ACTIVE, so a
     #    re-run won't re-submit. Own MCP client → safe to run instances concurrently.
-    if status0 == "ACTIVE" or not status0:
-        log(f"  [{label}] strategy_close({sid}) — submitting…")
-        try:
-            MCPClient().mcp_call("strategy_close", timeout=SUBMIT_TIMEOUT, strategyId=sid)
-        except MCPError as e:
-            rec["status"] = "failed"
-            rec["error"] = f"strategy_close submit: {e}"
-            return rec
-        log(f"  [{label}] strategy_close({sid}) — submitted, not waiting")
+    if (status0 == "ACTIVE" or not status0) and not _submit_close(rec, sid, log, label):
+        return rec
     rec["status"] = "closing"   # handed off — agent polls (re-run close.py, or strategy_list) until closed
     return rec
 
