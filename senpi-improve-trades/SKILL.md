@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.26.9"
+  version: "1.26.10"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -537,11 +537,11 @@ otherwise it's just an asset the strategy was never designed to trade.
 **The runtime archives every close with its reason.** There is nothing to deduce.
 
 **A CLOSED position — `senpi dsl closes --runtime <id> --json`** ("archived closes with reason and ROE").
-Each row is the answer *and* the details: `closeReason` (why it closed), `phase` + `currentTierIndex` (which
-rung was governing), `exitPrice` / `exitROE` / `realizedPnl` (the matched fill, its ROE on the archived
-entry, the $ P&L **before fees**; `null` ROE: say unavailable, keep the price). `lastPrice` / `currentROE`
-are a mark, never the exit. No `exitPrice`: say the exit is unknown and give the mark only as "last mark
-before the close" (a delete, resize or failed-close row: "the last mark DSL recorded"). More:
+Each row has `closeReason` (why it closed), `phase` + `currentTierIndex` (which rung was governing),
+`exitPrice` / `exitROE` / `realizedPnl` (the position's average exit, not the stop's price after a partial
+reduce; its ROE; the $ P&L **before fees**; `null` ROE: say unavailable, keep the price). `lastPrice` /
+`currentROE` are a mark, never the exit. No `exitPrice`: say the exit is unknown and give the mark only as
+"last mark before the close" (a delete, resize or failed-close row: "the last mark DSL recorded"). More:
 `exit-records.md`.
 
 Translate `closeReason`, never paste the enum: `exchange_sl_hit`, `dsl_breach`, `hard_timeout`,
