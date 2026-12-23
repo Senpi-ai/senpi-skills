@@ -222,7 +222,8 @@ create a second one to get past this. A refusal's "nothing was created" is about
    `deploy.py runtime <pkg>` **without `--budget`**. It adopts the wallet and cannot fund a new one. If another instance
    has no wallet, this refuses, asks for a budget and installs nothing, so the exits are still off. Tell the user that
    now, and ask which they want: fund the missing instance, with an amount they name, or close the open position.
-   Never add `--budget` on your own: it creates and funds the missing instance.
+   Never add `--budget` on your own, not even the first deploy's: it creates and funds the missing instance.
+   `--budget` is the whole package's: the instance gets `--budget` × its `funding_share`. Say that figure to the user.
 3. **No instance has a wallet yet:** re-run the same `create` with the budget the user confirmed.
 
 `create` and `runtime` act on the whole package. While any instance shows `NO ENTRY SCANNERS`, run neither.
