@@ -202,6 +202,27 @@ The verb always passes the instance directory — and so does a hand-run `runtim
 which derives it from the file. Only a **content** install (`runtime create -c <yaml>` with no
 `--runtime-yaml-dir`) has nothing to resolve against. Install from the file, or use the verb.
 
+### `[E_VALIDATE_ORDER_TIMEOUT_OUT_OF_RANGE]`
+
+An open or close action sets `execution_timeout_seconds` outside 1 to 300. The Senpi MCP takes only a whole number
+in that range, so it refuses every `FEE_OPTIMIZED_LIMIT` order that carries the value. `MARKET` orders and entries
+whose signal sets `entry.limit_price` go out without it.
+**The fix:** in the `runtime.yaml` and action the refusal names, set a whole number from 1 to 300, or remove the
+value (remove it when every signal sets `entry.limit_price`: nothing uses it). Tell the user the old and new value.
+Then run `openclaw senpi validate <instance-dir>` and re-run the same `deploy.py` command.
+**Never close the wallet or create a second one to get past this.** The check may have read only the package, so
+"nothing was created" is about that run: the strategy may already have a funded wallet, and the re-run adopts it.
+**A live strategy whose runtime is gone: do this at once.** Until a runtime is installed again, its exits do not run.
+Which of the two happened is in the install step, so read it:
+- **Refused:** nothing was installed and the exits are still off. Fix, validate, re-run.
+- **Installed, with a warning that names this timeout:** newer runtimes do this when the wallet holds an open
+  position. The exits run again, but orders that carry the value are still refused. Correct the value and apply it
+  with `deploy.py update` ([`editing-a-live-strategy.md`](editing-a-live-strategy.md)); re-running `create` or
+  `runtime` does not apply an edit to a running strategy.
+
+A simulation variant refused for this never started: quote it again with `entry.execution_timeout_seconds` from
+1 to 300.
+
 ### `[E_UNIVERSE_NOT_LIVE]`
 
 The package hardcodes instrument(s) it intends to TRADE that are not live on Hyperliquid. (An
