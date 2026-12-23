@@ -215,10 +215,12 @@ Then run `openclaw senpi validate <instance-dir>` and re-run the same `deploy.py
 **A live strategy whose runtime is gone: do this at once.** Until a runtime is installed again, its exits do not run.
 The deploy report says which of these happened:
 - **Refused:** nothing was installed and the exits are still off. Fix, validate, re-run.
-- **Installed, with a warning that names this timeout:** newer runtimes do this when the wallet holds an open
+- **Installed, with a warning that names this timeout:** newer runtimes can do this when the wallet holds an open
   position. The exits run again, but orders that carry the value are still refused. Correct the value and apply it
   with `deploy.py update` ([`editing-a-live-strategy.md`](editing-a-live-strategy.md)); re-running `create` or
   `runtime` does not apply an edit to a running strategy.
+- **The install step failed, but says the runtime is running and its exits run:** only the entry scanners did not
+  start. Never delete that runtime: it is what watches the position. Fix the cause the step names, and the timeout.
 
 A simulation variant refused for this never started: quote it again with `entry.execution_timeout_seconds` from
 1 to 300.
