@@ -202,6 +202,46 @@ The verb always passes the instance directory — and so does a hand-run `runtim
 which derives it from the file. Only a **content** install (`runtime create -c <yaml>` with no
 `--runtime-yaml-dir`) has nothing to resolve against. Install from the file, or use the verb.
 
+### `[E_VALIDATE_ORDER_TIMEOUT_OUT_OF_RANGE]`
+
+An open or close action sets `execution_timeout_seconds` outside 1 to 300. The Senpi MCP takes only a whole number
+in that range, so it refuses every `FEE_OPTIMIZED_LIMIT` order that carries the value. `MARKET` orders and entries
+whose signal sets `entry.limit_price` go out without it.
+**Fix the value first:** in the `runtime.yaml` and action the refusal names, set a whole number from 1 to 300, or
+remove the value (for an open action, remove it if all of its signals set `entry.limit_price`). Tell the user the old
+and new value. Then run `openclaw senpi validate <instance-dir>`.
+**Then run `deploy.py verify <pkg>` (read-only) and go by what each instance already has.** Never close a wallet or
+create a second one to get past this. A refusal's "nothing was created" is about that run only.
+
+1. **It has a runtime, running or showing `NO ENTRY SCANNERS`: update it in place.** Run
+   `deploy.py update <pkg> --id <runtime_id>`, show the user the plan, then add `--apply`
+   ([`editing-a-live-strategy.md`](editing-a-live-strategy.md)). Do not use `create` or `runtime` for this. They skip a
+   running runtime, so the bad value stays. They delete one that shows `NO ENTRY SCANNERS`, and an open position loses
+   its exits.
+2. **Its wallet is live and it has no runtime: its exits are off, so do this at once.** Run
+   `deploy.py runtime <pkg>` **without `--budget`**. It adopts the wallet and cannot fund a new one. If another instance
+   has no wallet, this refuses, asks for a budget and installs nothing, so the exits are still off. Tell the user that
+   now, and ask which they want: fund the missing instance, with an amount they name, or close the open position.
+   Never add `--budget` on your own, not even the first deploy's: it creates and funds the missing instance.
+   `--budget` is the whole package's: the instance gets `--budget` × its `funding_share`. Say that figure to the user.
+3. **No instance has a wallet yet:** re-run the same `create` with the budget the user confirmed.
+
+`create` and `runtime` act on the whole package. While any instance shows `NO ENTRY SCANNERS`, run neither.
+
+**Are the exits running?** The deploy report says:
+- **Refused:** no, if the runtime was gone. Nothing was installed.
+- **Installed, with a warning that names this timeout:** yes. Newer runtimes can do this when the wallet holds an open
+  position. Orders that carry the value are still refused, so do step 1.
+- **The install step failed, but says the runtime is running and its exits run:** yes. Only the entry scanners did not
+  start. Keep that runtime and do step 1, then fix the cause the step names. `update` can succeed while the scanners are
+  still down: check with `status.py <id>`. If you cannot fix the cause, leave the runtime running and tell the user that
+  the exits run and nothing new opens.
+
+**A simulation variant refused for this never started.** The setting `entry.execution_timeout_seconds` changes only the
+first `OPEN_POSITION` action. If the refusal names that action, quote again with the setting from 1 to 300. If it names
+a close or a later open, fix that action in the variant's own `runtime.yaml` (for a catalog strategy, in the user's own
+copy), validate, then quote again.
+
 ### `[E_UNIVERSE_NOT_LIVE]`
 
 The package hardcodes instrument(s) it intends to TRADE that are not live on Hyperliquid. (An
