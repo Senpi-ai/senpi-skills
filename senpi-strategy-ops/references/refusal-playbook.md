@@ -213,7 +213,7 @@ Then run `openclaw senpi validate <instance-dir>` and re-run the same `deploy.py
 **Never close the wallet or create a second one to get past this.** The check may have read only the package, so
 "nothing was created" is about that run: the strategy may already have a funded wallet, and the re-run adopts it.
 **A live strategy whose runtime is gone: do this at once.** Until a runtime is installed again, its exits do not run.
-Which of the two happened is in the install step, so read it:
+The deploy report says which of these happened:
 - **Refused:** nothing was installed and the exits are still off. Fix, validate, re-run.
 - **Installed, with a warning that names this timeout:** newer runtimes do this when the wallet holds an open
   position. The exits run again, but orders that carry the value are still refused. Correct the value and apply it
