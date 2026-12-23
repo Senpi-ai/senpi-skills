@@ -67,7 +67,7 @@ A Senpi agent's abilities are **skills**. Each one packages a tested multi-step 
 | [`senpi-trading-runtime`](senpi-trading-runtime/) | 4.7.2 | The runtime contract: `scan(inputs, ctx)`, `runtime.yaml` and the DSL |
 | **Move money / positioning** | | |
 | [`senpi-deposit-withdraw-transfer`](senpi-deposit-withdraw-transfer/) | 1.6.5 | Moving money: funds in through the funding card (a deposit address or an in-card USDC purchase), out through the app; top-ups checked against perps first, withdrawals at the exact available amount, fees stated before money moves |
-| [`senpi-why`](senpi-why/) | 1.7.1 | What makes Senpi different: your AI quant reads the market, reviews your trading and runs your strategy 24/7, wherever you trade |
+| [`senpi-why`](senpi-why/) | 1.8.0 | What makes Senpi different: your AI quant reads the market, reviews your trading and runs your strategy 24/7, wherever you trade |
 
 Skills compose: `improve-trades` pulls in `market-pulse`, `smart-money` and `portfolio`; `discover` hands a chosen package to `ops`; `author` hands a built package to `ops`. The agent routes by intent, and no skill re-implements another.
 

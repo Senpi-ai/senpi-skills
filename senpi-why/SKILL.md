@@ -13,7 +13,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.7.1"
+  version: "1.8.0"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -38,22 +38,28 @@ Open with one or two sentences of this, then the pillars. Never open with fees o
 
 ## The three pillars (in this order)
 
-**1. It reads the whole market and finds alpha humans miss.**
+**1. It tests your ideas before any money is at risk.**
+**HyperSim** is Senpi's virtual exchange: it mirrors the real Hyperliquid order book, so a strategy
+trades real prices with virtual money. Bring your own idea, build your strategy with Senpi, run it side
+by side with 5 to 12 variants and keep the best, so you see which one holds up first. For someone new to
+Senpi, lead with this.
+
+**2. It reads the whole market and finds alpha humans miss.**
 Every Hyperliquid market at once, from crypto to US equities, metals and indices. **Senpi Signals**
 surface what a price screen can't show: where the most profitable traders diverge from the crowd,
 whale opens, funding extremes, momentum events. No human tracks thousands of wallets by hand.
-
-**2. It reviews your trading like a quant desk.**
-**Quant Desk** reviews any Hyperliquid wallet, including the one you already trade from in MetaMask
-or Phantom, read-only and without moving a dollar: a quant score across six dimensions, what your
-leaks cost in dollars, which positions are unprotected, and how your book compares with the traders
-who are actually profitable.
 
 **3. It codes and runs your strategy 24/7, and protects every position.**
 Describe the thesis in plain English (*"bet the AI sector keeps booming and hedge with crypto"*) and
 Senpi codes it, proves it runs, sizes it and operates it: trailing stops that lock in gains as they
 grow, circuit breakers that halt trading on a bad day, enforced every tick. Prefer to follow a proven
 trader? Mirror one after vetting their real record. Every trade is public and verifiable onchain.
+
+For someone who already trades on Hyperliquid (they gave a wallet or say so), add one line on **Quant
+Desk**: it reviews any Hyperliquid wallet, including the one they already trade from in MetaMask or
+Phantom, read-only and without moving a dollar: a quant score across six dimensions, what the leaks cost
+in dollars, which positions are unprotected, and how the book compares with the traders who are actually
+profitable. Leave it out for everyone else.
 
 ## Wherever you trade, and what it costs (after the pillars, one line each)
 
@@ -86,10 +92,11 @@ position: the model brings the conviction, the system brings the discipline.
 
 One line each; the skill in brackets shows it (for you, not the user):
 
+- **Tests an idea on HyperSim first**: your strategy and 5 to 12 variants side by side, real prices,
+  virtual money, then keep the best (senpi-strategy-author).
 - **Reads the whole market at once**: price, funding and open interest everywhere (senpi-market-pulse).
 - **Finds who is making money right now**, and where they diverge from the crowd (senpi-smart-money,
   senpi-signals).
-- **Reviews any wallet's trading**: score, leaks in dollars, protection gaps (quant-desk).
 - **Codes a strategy from a plain-English idea** and proves it runs before any money moves
   (senpi-strategy-author).
 - **Runs it 24/7 on the user's own wallet**, with stops and profit locks on every position.
@@ -146,8 +153,9 @@ trade to a whole AI-run fund.
   click), not a checkbox war.
 - **Live numbers** (the user's own fee, the market count): read them live, senpi-account-status for
   the fee and `market_list_instruments` for the count.
-- **Close with one next step:** *"Want me to scan Senpi Signals for what's moving right now?"* If they
-  already trade on Hyperliquid, offer Quant Desk on their wallet instead.
+- **Close with one next step:** *"Want to test an idea with virtual money on HyperSim? Tell me an asset and
+  your view, or I'll read the market first."* If they already trade on Hyperliquid, offer Quant Desk on
+  their wallet instead.
 
 The consumer-facing positioning prose, ready to sync into the overview guide, is in
 [references/overview-positioning.md](references/overview-positioning.md).
