@@ -78,7 +78,7 @@ if __name__ == "__main__":
         ck("live: market_facts present", all("market_facts" in c for c in r["candidates"]))
         ck("live: user_context returned", "user_context" in r["meta"])
         signals = [f for c in r["candidates"] for f in c["market_facts"]
-                   if f.get("price_change_24h_pct") is not None or f.get("trend")]
+                   if f.get("price_change_24h_pct") is not None or f.get("trend_pct") is not None]
         ck("live: market read carries real signal (not all-null)", len(signals) > 0,
            f"facts={[c['market_facts'] for c in r['candidates']]}")
 

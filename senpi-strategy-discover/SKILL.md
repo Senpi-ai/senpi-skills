@@ -191,7 +191,7 @@ Each candidate is a flat record. You rank on the soft fields; you narrate from t
 | `belief_plain`, `archetype_label` | belief match (ride trends vs fade vs copy …) |
 | `risk_level`, `time_horizon`, `tier` | risk / horizon / newcomer match |
 | `direction`, `wallet_count`, `funding_split` | direction match · `wallet_count` > 1 means it is already a multi-wallet fund (skip stacking); `funding_split` is on every card ([1.0] when single-wallet) |
-| `market_facts` | the live "why now" for your lead |
+| `market_facts` | the live "why now" for your lead. `trend_pct` is the change over the last six 4-hour closes; whether that is up, down or flat for this asset is your read |
 | `caveats` | honesty — surface **verbatim** |
 | `min_budget` | the **computed** minimum to run the design (`min_budget.py`; also carries `wallet_count`) — the smallest budget where every wallet funds and its smallest slot clears the $12 bumped notional; NOT a recommendation. Size the actual budget from the user's funds (`meta.user_context.budget`); see Layer 3 |
 | `variants` | ids of the card's eligible variant siblings, folded into it — offer one only per *Variant families* below; the card's `theme_score`/`theme_hits` are the family's best |
