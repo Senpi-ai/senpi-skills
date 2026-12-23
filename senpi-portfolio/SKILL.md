@@ -21,7 +21,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.40.11"
+  version: "1.41.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -356,7 +356,7 @@ from memory. If the fee read fails, say the number is gross and why.
 trade; only a fill on the strategy wallet (`positions`, `closed`) is. Never narrate a shadow run as
 "live", "running" or "a trade". A simulation (virtual money, run by the runtime) is the exception for
 one word: while it runs it is "running", never "live" ("live" means real money), in a status column too.
-**A list question about simulations** (how are they doing, best, compare, paused, costs, never traded) is ONE `simulation_list` call: `sort` (default `return`, best first; or `sharpe`, `max_drawdown`, `win_rate`, `profit_factor`, `trades`), `status`. Read every page (`cursor` = `next_cursor` until it is null), then answer: page 1 is not all of them. Quote its order and `return_display`, name the measure, flag `too_few_trades` (too early to judge), give `started_at` when age matters, never guess "too new". Variants, costs, never traded, total P&L: `references/output-fields.md`. Never a per-wallet script or loop. **Only an error is a failed read: "I couldn't read X"**, never 0, $0, 0 trades or the $1,000 start. An empty list means none match: say so, quoting its `counts`. `funded` in status output is the funding amount, not current value.
+**A list question about simulations** (how are they doing, best, compare, paused, costs, never traded; "my strategies" with only Hypersims) is ONE `simulation_list` call: `sort` (default `return`, best first; or `sharpe`, `max_drawdown`, `win_rate`, `profit_factor`, `trades`), `status`. Read every page (`cursor` = `next_cursor` until it is null), then answer: page 1 is not all of them. Quote its order and each `return_display`, Sharpe, max drawdown, profit factor and trades, name the measure, flag `too_few_trades`, give `started_at` when age matters, never guess "too new". "Best" is your read of these. Variants, costs, never traded, total P&L: `references/output-fields.md`. Never a per-wallet script or loop. **Only an error is a failed read: "I couldn't read X"**, never 0, $0, 0 trades or the $1,000 start. An empty list means none match: say so, quoting its `counts`.
 **A simulation's return, Sharpe, max drawdown, win rate, profit factor or trades** come
 from Senpi, not from you: for ONE named simulation (never a list; list rows carry no wallet: `strategy_get` with its `id`) call `strategy_get_pnl_and_account_value_history` with `strategy_wallet` = its wallet and
 quote its `simulation_metrics` as written (the figures the app shows, over the simulation's whole life). Never
@@ -472,9 +472,9 @@ directly.)
 - **Don't infer "wiped out" from a low balance.** Check `total_funded` / `total_withdrawn` — a
   strategy can show a small balance because profits were withdrawn (`netFunded` can be negative). That
   is not a loss.
-- **"Current / my strategies" = ACTIVE only — never CLOSED.** If you ever reach for `strategy_list` directly, pass `status: ["ACTIVE"]` — a bare call returns CLOSED/PAUSED
-  too and they must not be presented as current. Mention PAUSED strategies only if relevant, clearly
-  labeled "paused," never as active.
+- **"Current / my strategies" = ACTIVE only — never CLOSED.** In `strategy_list`, pass `status: ["ACTIVE"]`: a bare call returns
+  CLOSED/PAUSED too. This engine doesn't read PAUSED ones, which can still hold positions
+  (`status: ["PAUSED"]`): label them "paused," never active.
 - **If the engine's own signals disagree, STOP and re-run — do NOT narrate through it.** A `reconciles:
   false` in `totals`, or the `money` and `strategies` steps reporting a different strategy count/set, means
   the numbers didn't tie out. Re-run the step fresh and reconcile BEFORE you say a word — above all before

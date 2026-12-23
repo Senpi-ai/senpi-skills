@@ -535,7 +535,10 @@ def test_simulations_are_running_and_best_ranks_by_return():
     assert _norm("while it runs it is \"running\", never \"live\" (\"live\" means real money), in a status column too.") in skill
     assert _norm("is ONE `simulation_list` call: `sort` (default `return`, best first;") in skill
     assert _norm("Read every page (`cursor` = `next_cursor` until it is null), then answer: page 1 is not all of them.") in skill
-    assert _norm("flag `too_few_trades` (too early to judge), give `started_at` when age matters") in skill
+    assert _norm("each `return_display`, Sharpe, max drawdown, profit factor and trades, name the measure") in skill
+    assert _norm("flag `too_few_trades`, give `started_at` when age matters") in skill
+    assert _norm('"Best" is your read of these.') in skill
+    assert _norm('"my strategies" with only Hypersims) is ONE `simulation_list` call') in skill
     assert _norm("Never a per-wallet script or loop.") in skill
     assert "never worked out from account value" not in skill
     version = re.search(r'^  version: "([0-9.]+)"', SKILL, re.M).group(1)
@@ -561,6 +564,10 @@ def test_how_many_simulations_calls_the_counts_tool_and_never_counts_rows():
     assert '"How many simulations": simulation_counts.' in SKILL.split("license:")[0], "the trigger must be in the description"
     rule = "call `simulation_counts` and quote its `counts`; never count rows from `strategy_list`"
     assert rule in _norm(SKILL)
+
+
+def test_paused_strategies_can_hold_positions_and_are_not_in_the_engines_read():
+    assert _norm('This engine doesn\'t read PAUSED ones, which can still hold positions (`status: ["PAUSED"]`)') in _norm(SKILL)
 
 
 def test_a_failed_read_is_never_zero_or_the_budget():
