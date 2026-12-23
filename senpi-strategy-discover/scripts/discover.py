@@ -812,15 +812,11 @@ def _pct(mark, prev):
         return None
 
 
-def _candle_trend(candles):
-    """Coarse 24h direction from 4h closes: 'up'/'down'/'flat'."""
+def _candle_change(candles):
+    """Percent change over the last six 4h closes (~24h). Up, down or flat for this asset is the model's read."""
     try:
         closes = [float(x["c"]) for x in candles if x.get("c")]
-        if len(closes) < 4:
-            return None
-        recent, past = closes[-1], closes[-min(7, len(closes))]  # ~24h on 4h candles
-        chg = (recent - past) / past * 100 if past else 0
-        return "up" if chg > 1.5 else ("down" if chg < -1.5 else "flat")
+        return _pct(closes[-1], closes[-min(7, len(closes))]) if len(closes) >= 4 else None
     except (TypeError, ValueError, KeyError):
         return None
 
@@ -866,7 +862,7 @@ def fetch_market_map(client, assets):
                 "asset": a,
                 "price_change_24h_pct": _pct(ctx.get("markPx"), ctx.get("prevDayPx")),
                 "funding": _funding_sign(ctx.get("funding")),
-                "trend": _candle_trend(candles),
+                "trend_pct": _candle_change(candles),
                 "oi_trend": oiv.get("oi_trend"),        # richer when authenticated
                 "funding_regime": regime,               # market-wide; when available
             }

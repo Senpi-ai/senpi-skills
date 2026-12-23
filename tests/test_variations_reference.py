@@ -56,5 +56,5 @@ def test_a_catalog_pick_simulated_first_gets_the_test_not_one_simulation():
     discover = " ".join(_read("senpi-strategy-discover/SKILL.md").split())
     assert '"Simulate first" is that test, and you build it: `deploy.py plan <id>` alone is one simulation.' in discover
     ops = _read("senpi-strategy-ops/SKILL.md")
-    assert "(as is + 3–10 variations you pick, each a `--variant`)" in ops
+    assert "(as is + 5–12 variations you pick, each a `--variant`)" in ops
     assert '("simulate Hawk with $50"; "simulate it first" is the test above)' in ops

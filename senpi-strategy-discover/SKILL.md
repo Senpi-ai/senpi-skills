@@ -3,7 +3,7 @@ name: senpi-strategy-discover
 description: >-
   Find the Senpi template that best fits the user's idea, as the BASE of their own
   strategy: they fork it and make it theirs (a lever shifted, a rule of their own)
-  before it goes live, usually by simulating 3 to 10 variations of it first. Use it when
+  before it goes live, usually by simulating 5 to 12 variations of it first. Use it when
   the user wants a template: they ask to browse ("show me your templates", "a
   ready-made fund"), name one, or choose a template start in senpi-strategy-author.
   Strategy asks ("what should I trade?", "recommend a strategy", "trade for me")
@@ -17,7 +17,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "2.66.2"
+  version: "2.69.0"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -122,8 +122,9 @@ they want, rank the eligible set, and recommend in a natural voice. It must neve
 - **Every pick gets made theirs.** Ops' walkthrough ends on what they want to change (a lever, a rule of
   their own); unchanged only if they decline. Never dead-end: no fit → build it with them (author).
 - **After a pick, ask how they want to start.** Simulate it first (recommended): the pick as it is, the control,
-  next to three to ten variations of its settings, on the live market with virtual money, so real money goes to
-  the one that did best. Or live as it is. Their call, unless they already asked for live (author's Start here).
+  next to 5 to 12 variations of its settings, side by side on the live market with virtual money; keep the best,
+  and only then put real money on that one. Or live as it is. Their call, unless they already asked for live
+  (author's Start here).
   "Simulate first" is that test, and you build it: `deploy.py plan <id>` alone is one simulation.
 
 ## How to run the engine
@@ -190,7 +191,7 @@ Each candidate is a flat record. You rank on the soft fields; you narrate from t
 | `belief_plain`, `archetype_label` | belief match (ride trends vs fade vs copy …) |
 | `risk_level`, `time_horizon`, `tier` | risk / horizon / newcomer match |
 | `direction`, `wallet_count`, `funding_split` | direction match · `wallet_count` > 1 means it is already a multi-wallet fund (skip stacking); `funding_split` is on every card ([1.0] when single-wallet) |
-| `market_facts` | the live "why now" for your lead |
+| `market_facts` | the live "why now" for your lead. `trend_pct` is the change over the last six 4-hour closes; whether that is up, down or flat for this asset is your read |
 | `caveats` | honesty — surface **verbatim** |
 | `min_budget` | the **computed** minimum to run the design (`min_budget.py`; also carries `wallet_count`) — the smallest budget where every wallet funds and its smallest slot clears the $12 bumped notional; NOT a recommendation. Size the actual budget from the user's funds (`meta.user_context.budget`); see Layer 3 |
 | `variants` | ids of the card's eligible variant siblings, folded into it — offer one only per *Variant families* below; the card's `theme_score`/`theme_hits` are the family's best |

@@ -4677,7 +4677,7 @@ def render_plan(name, design, trades, variants, quotes, books=(), running=False,
 PLAN_ONE_NOTE = ("This plan is one simulation, with nothing beside it to compare. If the user chose simulating "
                  "before going live (\"simulate first\", \"simulate it first\", said with their pick or in "
                  "answer to \"go live now, or simulate first?\"), they get the test instead, the strategy as it "
-                 "is next to three to ten variations: do not show this plan. `deploy.py settings {ref}` lists "
+                 "is next to 5 to 12 variations: do not show this plan. `deploy.py settings {ref}` lists "
                  "its settings; pick the variations, one change each, and run plan again with --design, "
                  "--trades, one --variant each and --variant 'Control|-|the strategy as it is'.\n"
                  "If they asked to simulate this strategy (\"simulate {ref}\", \"simulate {ref} with $50\"), "
@@ -6271,7 +6271,7 @@ def _main(argv):
     pp.add_argument("--trades", default=None, help="How often it should trade, in plain words (required with --variant).")
     pp.add_argument("--variant", action="append", metavar="LABEL|KEY=VALUE[;KEY=VALUE]|WHAT IT TESTS",
                     help="One variation: a label, every setting it changes (';' between them), and what it "
-                         "tests. Three to ten, by how much the design left open.")
+                         "tests. 5 to 12, by how much the design left open.")
     pp.add_argument("--budget", type=float, default=None, help="The budget the user named, in USD.")
     pp.add_argument("--budget-choices", default=None,
                     help="Two to four budgets to offer as choices (e.g. 100,500,1000), each quoted.")

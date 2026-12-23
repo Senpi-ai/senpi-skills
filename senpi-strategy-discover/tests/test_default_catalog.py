@@ -103,6 +103,17 @@ class _LiveShapedClient:
         return {"data": {}}
 
 
+def test_market_facts_give_the_change_in_percent_not_a_trend_label():
+    fact = discover.fetch_market_map(_LiveShapedClient(), ["BTC"])[0]["BTC"]
+    assert fact["trend_pct"] == 5.94        # 107 against 101, the seventh close from the end
+    assert "trend" not in fact
+
+
+def test_candle_change_needs_four_closes():
+    assert discover._candle_change([{"c": c} for c in ("100", "100", "100", "101")]) == 1.0
+    assert discover._candle_change([{"c": c} for c in ("100", "100", "101")]) is None
+
+
 def test_live_enriched_themed_output_degrades_instead_of_failing_closed(monkeypatch, capsys):
     """Production adds market_facts + user_context on top of the --no-market size; an over-budget default
     result must trim (facts, then bottom candidates), never print zero candidates with exit 1."""

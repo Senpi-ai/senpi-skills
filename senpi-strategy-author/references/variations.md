@@ -1,15 +1,15 @@
 # Variations to simulate: picking them, wording them, reading them
 
-The test plan is how a strategy earns real money: the strategy as designed (the control) plus three to ten variations, run as
+The test plan is how a strategy earns real money: the strategy as designed (the control) plus 5 to 12 variations, run as
 simulations on virtual money, then the best one taken live. Offer it unprompted once a design exists (built
 here, or a template the user picked). Skip it when they asked to go live, or to take a simulation live. It
 is a recommendation, never a gate: they can take it live as it is at any point.
 
 ## How many
 
-The strategy as designed, which is the control, plus three to ten variations, by how much the design left open:
-about three when one or two settings are in question, up to ten when its scoring, its scanner thresholds, its
-entries and its exits each leave something open. When they name a number ("test 10 versions"), that is the number.
+The strategy as designed, which is the control, plus 5 to 12 variations. Where in that range is your call, by how
+much the design left open. The plan gives what the batch uses in credits an hour and a day, and the user decides how
+many run. When they name a number ("test 10 versions"), that is the number.
 Every variation of a catalog strategy goes in ONE `plan`: it splits them into batches and quotes them all; relay
 it; on the yes, ONE `start-plan` starts them all. Never quote or start a batch at a time, and never run `plan` again
 after the yes. A package of their own takes at most 19 in its plan: offer the rest after that plan's yes. Each
@@ -30,6 +30,9 @@ cause. When the user asks for a variation that changes several things ("leverage
 score"), it keeps every one: all its settings go in its one `--variant`, `;` between them
 (`maxLeverage=3;scanner.inputs.minScore=3`). Never drop a setting they asked for: the simulation would not be
 what they said yes to.
+
+Variations can also come from what others run on Discover: `simulation_public_list` by `asset` or `strategy`, then
+`simulation_public_get` for a run's settings before you take one from it. The user chooses.
 
 | Area | Examples | What it tests |
 |---|---|---|
@@ -101,8 +104,9 @@ looser trailing stop* (exit management), *half the size per position* (entry man
 
 - **Time first.** A strategy that trades about once a week needs weeks of running before a ranking means
   anything. Say when it is worth looking; never set a timer to look for them.
-- **Rank as senpi-strategy-ops ranks simulations** (its return is already after fees), with the trade count
-  and the drawdown beside it: a variation with two trades has proved little.
+- **List them as senpi-strategy-ops lists simulations** (its return is already after fees): each one's return,
+  Sharpe, max drawdown, profit factor and trade count. "Best" is your read of those figures, unless the user names
+  a measure.
 - **Recommend, then take it live on their yes.** Ops takes that simulation live as it ran
   (`--from-simulation`), with a real-money budget asked then. A simulated result is a record of a simulation,
   never money made and never a promise of live returns.

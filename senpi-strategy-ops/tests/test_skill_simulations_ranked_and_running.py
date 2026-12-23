@@ -1,7 +1,7 @@
-"""A user's "best" simulations are ranked by return unless they name another measure, and a simulation
-is called running, never live: live means real money. Agent chat once answered a batch with "Both
-simulations are live" over a "🟢 Live" column, and the box's own reads answer `live` for a running
-simulation."""
+"""A list of simulations comes sorted by return unless the user names another measure, with each one's
+figures; which is best is the model's read of them. A simulation is called running, never live: live
+means real money. Agent chat once answered a batch with "Both simulations are live" over a "🟢 Live"
+column, and the box's own reads answer `live` for a running simulation."""
 
 import re
 import unittest
@@ -28,8 +28,12 @@ class ListQuestionIsOneCall(unittest.TestCase):
             self.assertIn(f"`{measure}`", RULE)
         self.assertIn("say which measure ranks them", RULE)
 
+    def test_each_ones_figures_are_quoted_and_best_is_the_models_read(self):
+        self.assertIn("each `return_display`, Sharpe, max drawdown, profit factor and trades", RULE)
+        self.assertIn('"Best" is your read of these.', RULE)
+
     def test_too_few_trades_and_start_time_are_reported(self):
-        self.assertIn("`too_few_trades` (too early to judge)", RULE)
+        self.assertIn("name the ones with `too_few_trades` and", RULE)
         self.assertIn("give `started_at` when age matters", RULE)
 
     def test_no_per_wallet_loop(self):
