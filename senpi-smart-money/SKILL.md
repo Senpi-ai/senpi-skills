@@ -12,7 +12,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "1.8.2"
+  version: "1.9.0"
   platform: senpi
   exchange: hyperliquid
 ---
@@ -48,8 +48,8 @@ surfacing.
   Don't invent positioning the engine didn't measure.
 - **Lead with the divergence.** Where smart money and the crowd are on opposite sides is the
   highest-signal section — open there or put it first after the headline lean.
-- **Read the conviction, not just the direction.** A −0.9 bias across 40 wallets is a very different
-  statement than −0.3 across 6. Always cite `members` and `bias` together.
+- **Read the conviction, not just the direction.** Always cite `bias`, `members` and `largest_share` together: how far
+  the read carries is your judgment, with those counts beside it.
 - **Distinguish all-time positioning from near-term flow.** Cohorts are the *all-time* proven
   positioning; the Leaderboard/Hyperfeed layer is the *last-4h* momentum. Say which is which — and
   flag when they agree (conviction) or conflict (the proven money is fading what's hot, or vice
@@ -73,9 +73,11 @@ every slice into one dict — the same output the engine always produced.
 - Returns one JSON doc: `{cohorts, smart_leaning, divergences, near_term, meta}` (a step prints only its
   own slice + the persisted headline for context).
 - `smart_leaning` — where the proven cohort is most net-directional: `{asset, direction, bias,
-  members, n_long, n_short, net_usd}`, sorted by conviction. **The headline.**
+  members, n_long, n_short, net_usd, largest_share}`, sorted by conviction. **The headline.**
+  `largest_share` = the largest single wallet's share of the cohort's gross on that coin (0–1).
 - `divergences` — smart vs crowd on the same coin: `{asset, opposite_sides, gap, smart_direction,
-  smart_bias, smart_members, crowd_direction, crowd_bias, crowd_members}`, sorted opposite-sides
+  smart_bias, smart_members, smart_largest_share, crowd_direction, crowd_bias, crowd_members,
+  crowd_largest_share}`, sorted opposite-sides
   first. **The core signal.**
 - `near_term` — the Leaderboard/Hyperfeed 4h layer (`concentration`, `hot_traders`,
   `momentum_events`: short `rows` lists + source counts) **or `null`** if Hyperfeed is down; a `null`

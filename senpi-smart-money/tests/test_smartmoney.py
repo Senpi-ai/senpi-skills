@@ -60,6 +60,22 @@ def test_divergence_opposite_sides():
     assert h["smart_members"] >= 5 and h["crowd_members"] >= 5
 
 
+def test_largest_share_is_the_biggest_positions_part_of_the_cohorts_gross():
+    res = _result()
+    leaning = {x["asset"]: x for x in res["smart_leaning"]}
+    assert leaning["HYPE"]["largest_share"] == 0.236    # 11,000 of 46,700
+    assert leaning["BTC"]["largest_share"] == 0.235     # 72,000 of 307,000
+    h = {x["asset"]: x for x in res["divergences"]}["HYPE"]
+    assert (h["smart_largest_share"], h["crowd_largest_share"]) == (0.236, 0.231)   # crowd: 6,000 of 26,000
+
+
+def test_largest_share_counts_longs_and_shorts_together():
+    states = {"traders": [{"openPositions": [{"coin": "ETH", "szi": s, "positionValue": v}]}
+                          for s, v in ((1, 9000), (-1, 500), (-1, 500))]}
+    per = smartmoney.cohort_bias(_Client({"discovery_get_trader_state": states}), ["0x1", "0x2", "0x3"], {}, "smart")
+    assert (per["ETH"]["members"], per["ETH"]["bias"], per["ETH"]["largest_share"]) == (3, 0.8, 0.9)
+
+
 def test_near_term_present_when_healthy():
     res = _result()
     assert res["meta"]["near_term_available"] is True
