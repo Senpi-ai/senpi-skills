@@ -11,18 +11,17 @@ reviews your trading, codes your strategy and runs it around the clock with the 
 gets sharper about you with every trade. **What Cursor and Claude are for code, Senpi is for
 trading.**
 
-### 1. It reads the whole market and finds alpha humans miss
+### 1. It tests your ideas before any money is at risk
+
+HyperSim is Senpi's virtual exchange: it mirrors the real Hyperliquid order book, so a strategy trades
+real prices with virtual money. Bring your own idea, build your strategy with Senpi, run it side by side
+with 5 to 12 variants and keep the best, so you see which one holds up first.
+
+### 2. It reads the whole market and finds alpha humans miss
 
 Every Hyperliquid market at once, from crypto to US equities, metals and indices. Senpi Signals
 surface what a price screen can't show: where the most profitable traders diverge from the crowd,
 whale opens, funding extremes and momentum events. No human tracks thousands of wallets by hand.
-
-### 2. It reviews your trading like a quant desk
-
-Quant Desk reviews any Hyperliquid wallet, including the one you already trade from in MetaMask or
-Phantom, read-only and without moving a dollar: a quant score across six dimensions, what your leaks
-cost in dollars, which positions are unprotected, and how your book compares with the traders who
-are actually profitable.
 
 ### 3. It codes and runs your strategy 24/7, and protects every position
 
@@ -31,6 +30,13 @@ Senpi codes it, proves it runs, sizes it and operates it: trailing stops that lo
 grow, circuit breakers that halt trading on a bad day, enforced every tick. Its own model, Senpi
 Samurai, is the first tuned specifically for Hyperliquid. Prefer to follow a proven trader? Mirror
 one after vetting their real record. Every trade is public and verifiable onchain.
+
+### If you already trade on Hyperliquid
+
+Quant Desk reviews any Hyperliquid wallet, including the one you already trade from in MetaMask or
+Phantom, read-only and without moving a dollar: a quant score across six dimensions, what your leaks
+cost in dollars, which positions are unprotected, and how your book compares with the traders who
+are actually profitable.
 
 ### Wherever you trade
 
