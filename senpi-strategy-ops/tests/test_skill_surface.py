@@ -104,7 +104,10 @@ TAXONOMY = REPO / "docs" / "error-code-taxonomy.md"
 # the user names another measure. Agent chat answered a started batch with "Both simulations are live"
 # over a "Live" column, because the box's reads answer `live` for a running simulation. One line beside
 # Running variations, where the batch report it governs is written.
-BODY_BUDGET = {"senpi-strategy-ops": 366, "senpi-strategy-author": 432}
+# author 432 -> 438 (2026-12-24): stage 10, the replay before a launch. Scanners with a rule no market could meet
+# passed validate, launched, and never traded. The body keeps when to run it and what each result means for the
+# user; how to read one is in references/scanner-replay.md.
+BODY_BUDGET = {"senpi-strategy-ops": 366, "senpi-strategy-author": 438}
 
 
 def _skill_body(path):
