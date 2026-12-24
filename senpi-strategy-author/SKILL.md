@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.35.2"
+  version: "3.36.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -239,7 +239,7 @@ the user sees a live build log and can catch a wrong turn early. A stage is a *b
 
 **First, lay out the plan** in one short beat, so the user knows what's coming: *"Here's what I'll build
 for `<id>`, in order: the scoring math → the scanner → the runtime config (thesis + DSL + risk gates) →
-the catalog entry, then unit-test → lint → `senpi validate` → hand to ops."* Then tick through it, reporting each:
+the catalog entry, then unit-test → lint → `senpi validate` → replay 4 weeks → hand to ops."* Then tick through it, reporting each:
 
 1. **Confirm the spec.** Replay name + thesis + all 7 + opening constraints → get a "yes." **The name is
    theirs**: ask what they want to call it — suggest one, take theirs; `id` is its lowercase slug and
@@ -311,8 +311,8 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
    and checks each emitted signal against the runtime's own wire schema — **no wallet, no funding, no
    deploy.** Three outcomes:
    - **PASS** (exit 0) — the code loads, a real tick ran, it read live data, and its signals would be
-     accepted. *Now* propose the test plan (`deploy.py plan`, **Start here**), not a deposit or a live
-     deploy; hand to ops for live only when they choose live.
+     accepted. Go to stage 10, then propose the test plan (`deploy.py plan`, **Start here**), not a
+     deposit or a live deploy; hand to ops for live only when they choose live.
    - **UNPROVEN** (exit 2) — it ran cleanly and **established nothing**: zero successful reads. **This
      is NOT a pass.** Usually a gate inside `scan()` (a session/time-of-day check) that returned
      early — have it consult `ctx.dry_run` so validation can see a real read.
@@ -340,6 +340,16 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
    point re-establishes what the gate establishes: **you are the last check before real money.** A
    tiny deploy to "smoke-test" is no longer the way to find out whether it runs — that spends that
    money to learn what this command tells you for free.
+
+10. **Replay — would it have signalled? `senpi replay <the same dir>`,** once per instance, after every PASS on
+   scanner code you wrote or changed and before you quote or launch anything. It runs the scanner over the last
+   4 weeks in up to 10 minutes (say so first; wait for it, never start a second). Tell the user in a sentence or two:
+   - **SIGNALS** → how many times and when last. Never a profit claim. Go on.
+   - **NEVER SIGNALS** → say why, from its "What stopped the scans" and "Looked for" lines. Code at fault: fix it,
+     validate, replay again (twice at most). Rules just strict: say how close it came, and offer to loosen or keep them.
+   - **THE SCAN FAILS** → fix the line it names. **CAN'T BE REPLAYED** → say what is missing, go on as you would have.
+   **It is advice, never a gate:** whatever it says, the user can launch, and their call wins. Each verdict, with
+   wording: [`references/scanner-replay.md`](references/scanner-replay.md).
 
 ## Wallets & concurrency — a new strategy NEVER blocks an existing one
 
