@@ -544,7 +544,7 @@ are a mark, never the exit. No `exitPrice`: say the exit is unknown and give the
 before the close" (a delete, resize or failed-close row: "the last mark DSL recorded"). More:
 `exit-records.md`.
 
-Translate `closeReason`, never paste the enum: `exchange_sl_hit`, `dsl_breach`, `hard_timeout`,
+Translate `closeReason`, never paste the enum: `exchange_sl_hit`, `dsl_breach`, `take_profit`, `hard_timeout`,
 `weak_peak_cut`, `dead_weight_cut` (what each means: `references/exit-records.md`).
 
 **`hard_timeout`, `weak_peak_cut` and `dead_weight_cut` are TIMERS, not reactions to price, and none is

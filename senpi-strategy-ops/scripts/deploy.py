@@ -4310,7 +4310,10 @@ _quoted_proposal_id = None
 
 def _plan_quote_batches(ref, variants, budget, local, forked_from, design_label, legs, baseline=None, parent=None):
     """`_plan_quote`'s answer for the batches split for `legs` books, and the book count the quote named
-    (None when it named none)."""
+    (None when it named none).
+
+    A runtime with `simulationProposals` gets one `proposalId` on every batch of the pass; it is left in
+    `_quoted_proposal_id` when the pass would start a simulation, else None."""
     global _quoted_proposal_id
     _quoted_proposal_id = None
     _kind, caps = _deploy_capabilities(False)

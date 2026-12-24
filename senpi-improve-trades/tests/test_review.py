@@ -570,6 +570,30 @@ def test_dsl_close_reason_mix_buckets_terminals_and_premature():
     assert "ETH" in prem
 
 
+def test_a_take_profit_close_is_never_a_premature_exit():
+    """A `take_profit` close is the strategy's take profit reaching its target, so it never joins the 'shaken
+    out too early' cohort that points at the DSL tiers, even at a low tier with a small peak ROE. Negative
+    control: the same tier and ROE under a premature terminal, or under tier_breach, stay premature."""
+    tp = {"terminal": "take_profit", "tier_index": 0, "high_water_roe": 3.0}
+    assert review._is_premature_exit(tp) is False
+    assert review._is_premature_exit(dict(tp, terminal="max_retrace")) is True
+    assert review._is_premature_exit(dict(tp, terminal="tier_breach")) is True
+    mix = review._dsl_close_reason_mix([{"asset": "SOL", "exit_reason": tp}])
+    assert mix["overall"]["premature_exits"] == 0 and mix["premature_exit_samples"] == []
+    assert mix["overall"]["by_terminal"].get("take_profit") == 1
+
+
+def test_premature_note_names_the_exchange_filled_take_profit():
+    """A take-profit order that fills on the exchange closes as manual_close or closed_externally, and the
+    exit record has no field that marks it, so the rule still counts a low-tier small-ROE one as premature.
+    The note tells the reader which of those closes is likely the take profit."""
+    fill = {"terminal": "manual_close", "tier_index": 0, "high_water_roe": 4.0}
+    mix = review._dsl_close_reason_mix([{"asset": "SOL", "exit_reason": fill}])
+    assert mix["overall"]["premature_exits"] == 1
+    note = mix["premature_note"]
+    assert "manual_close" in note and "closed_externally" in note and "take_profit_roe_pct" in note
+
+
 def test_blocked_summary_tallies_reason_codes_by_strategy():
     """'What did my own limits block?' — blocked_summary tallies missed_signals by reason_code, overall +
     by strategy_label. HYPE/no_slots + AVAX/risk_gate_max_drawdown, both on kodiak."""

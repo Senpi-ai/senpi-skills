@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.36.0"
+  version: "3.36.1"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -51,8 +51,8 @@ much risk). Your job is to draw those out, one question at a time, and compile t
 > position (or a set) — "go long HYPE", "buy BTC 5x", "short SOFTBANK" — do **not** just place it. Ask which
 > of two different products they want:
 > - **(A) A DSL-protected strategy** — a named, supervised Runtime 3.0 strategy that manages a trailing stop
->   + profit-lock ladder. → **author it here.** The path for anything the user wants *managed* or persistent.
-> - **(B) A plain position with a standard take-profit / stop-loss** — a one-off via raw `create_position`
+>   + profit-lock ladder, plus a take profit if they want one (`exit.take_profit_roe_pct`). → **author it here.** The path for anything the user wants *managed* or persistent.
+> - **(B) A one-off position with a static take-profit / stop-loss** — via raw `create_position`
 >   (it carries `stopLoss` / `takeProfit`), placed in a **discretionary wallet, NOT a strategy wallet.**
 >
 > **Either way, NEVER open into an existing scanner-managed strategy's wallet.** A hand-placed position in a
@@ -218,7 +218,7 @@ For each: ask the question with its options (through `ask_user_question` when it
    gains it follows behind, locking more of the gain in. It never sells while the trade is still going
    your way."* It is **a stop-loss that follows, not profit-taking**: nothing is sold on the way up and
    no rung ever closes a winner — a rung only raises the price at which a REVERSAL closes you. Users
-   hear "lock 30% at +20%" as *sell 30% at +20%*. Say it every time.
+   hear "lock 30% at +20%" as *sell 30% at +20%*. Say it every time. To sell at a target, add a take profit (`senpi-trading-runtime/references/take-profit.md`).
    **Default posture — let winners run.** On leverage a stop sized in ROE is a tiny price move: 6% of
    margin at 4× is 1.5% of price, inside normal noise, and it stops winners out before they become
    winners. So state every stop and every rung **in price terms at the chosen leverage**, keep the
@@ -239,16 +239,16 @@ the user sees a live build log and can catch a wrong turn early. A stage is a *b
 
 **First, lay out the plan** in one short beat, so the user knows what's coming: *"Here's what I'll build
 for `<id>`, in order: the scoring math → the scanner → the runtime config (thesis + DSL + risk gates) →
-the catalog entry, then unit-test → lint → `senpi validate` → replay 4 weeks → hand to ops."* Then tick through it, reporting each:
+the catalog entry, then unit-test → lint → `senpi validate` → hand to ops."* Then tick through it, reporting each:
 
 1. **Confirm the spec.** Replay name + thesis + all 7 + opening constraints → get a "yes." **The name is
    theirs**: ask what they want to call it — suggest one, take theirs; `id` is its lowercase slug and
    `catalog.name` their words. The catalog's names are ours; the user's strategy carries the user's name. *("You said
-   rotate the cohort every 3 days — that's in.")* Nothing is written before this yes.
+   rotate the cohort every 3 days — that's in.")* Nothing is written before this yes. **Ask for the yes through `ask_user_question` when it is in your tools**, after the replay, and do not also write the question: `question` "Build `<id>` as specced?", `options` `build` "Build it" and `change` "Change something", `allow_text: true` (they type the change or their own name); without it, ask in one line of text. The user deciding every choice themselves ("decide the rest yourself") skips the questions, never this yes.
    **Part of that replay is an EXIT PREVIEW — the ladder as outcomes, never as YAML.** Each rung is
    **floor ROE = the best ROE the trade ever reached × `lock_hw_pct` ÷ 100**, at the highest tier whose
    `trigger_pct` has been passed. Lead with the downside floor, climb, then give the preset's clocks, if
-   any, by what they do (a timeout closes whatever is still open when it runs out, winner or not). A ladder in R (`trigger_r`/`lock_r`, 1R = `max_loss_pct`) previews the same way: see the R section of the reference below.
+   any, by what they do (a timeout closes whatever is still open when it runs out, winner or not).
    Template, worked example and the wording for each mismatch: [`references/explaining-the-exit.md`](references/explaining-the-exit.md).
    **Sanity-check the ladder first and say so when it doesn't fit** — never silently build what the user
    can't get; offer a concrete alternative, not a warning: **first rung above ~40% ROE** (most trades never
@@ -311,8 +311,8 @@ the catalog entry, then unit-test → lint → `senpi validate` → replay 4 wee
    and checks each emitted signal against the runtime's own wire schema — **no wallet, no funding, no
    deploy.** Three outcomes:
    - **PASS** (exit 0) — the code loads, a real tick ran, it read live data, and its signals would be
-     accepted. Go to stage 10, then propose the test plan (`deploy.py plan`, **Start here**), not a
-     deposit or a live deploy; hand to ops for live only when they choose live.
+     accepted. *Now* propose the test plan (`deploy.py plan`, **Start here**), not a deposit or a live
+     deploy; hand to ops for live only when they choose live.
    - **UNPROVEN** (exit 2) — it ran cleanly and **established nothing**: zero successful reads. **This
      is NOT a pass.** Usually a gate inside `scan()` (a session/time-of-day check) that returned
      early — have it consult `ctx.dry_run` so validation can see a real read.
@@ -340,16 +340,6 @@ the catalog entry, then unit-test → lint → `senpi validate` → replay 4 wee
    point re-establishes what the gate establishes: **you are the last check before real money.** A
    tiny deploy to "smoke-test" is no longer the way to find out whether it runs — that spends that
    money to learn what this command tells you for free.
-
-10. **Replay — would it have signalled? `senpi replay <the same dir>`,** once per instance, after every PASS on
-   scanner code you wrote or changed and before you quote or launch anything. It runs the scanner over the last
-   4 weeks in up to 10 minutes (say so first; wait for it, never start a second). Tell the user in a sentence or two:
-   - **SIGNALS** → how many times and when last. Never a profit claim. Go on.
-   - **NEVER SIGNALS** → say why, from its "What stopped the scans" and "Looked for" lines. Code at fault: fix it,
-     validate, replay again (twice at most). Rules just strict: say how close it came, and offer to loosen or keep them.
-   - **THE SCAN FAILS** → fix the line it names. **CAN'T BE REPLAYED** → say what is missing, go on as you would have.
-   **It is advice, never a gate:** whatever it says, the user can launch, and their call wins. Each verdict, with
-   wording: [`references/scanner-replay.md`](references/scanner-replay.md).
 
 ## Wallets & concurrency — a new strategy NEVER blocks an existing one
 
@@ -382,7 +372,7 @@ makes one new wallet per instance). Authoring just designs the package; **concur
   otherwise validation sees a tick that read nothing, which is reported as **UNPROVEN** and is not a
   pass. Returning `[]` is fine; returning `[]` *without having read* proves nothing about the scanner.
 - **Emit a `marginPct` *intent*, not dollars** — top-level, not inside `data{}`. The runtime sizes the
-  dollars off the live account; don't read the clearinghouse to size. **Adding to or reducing a held position is supported**: a signal with `intent: "add"` or `intent: "reduce"`; `senpi-trading-runtime/references/position-scaling.md`.
+  dollars off the live account; don't read the clearinghouse to size. **Adding to or reducing a held position is supported**: a signal with `intent: "add"` or `intent: "reduce"` (+ `reducePct`), turned on under `risk.position_scaling`. Keys and rules: `senpi-trading-runtime/references/position-scaling.md`.
 - **Pure thesis math in `scoring.py`** (no I/O, no MCP, no clock) so it unit-tests. Put the computed **score into the emitted `data`** — it is the signal's audit trail; the runtime's log line prints `score 0` for every emit fleet-wide, so never verify it from there. **`data{}` records, it never instructs**: a `stop_price` emitted there does NOT bind — the floor is the instance's `exit.dsl_preset`, so express the intended stop as a preset ([signal-data-does-not-bind.md](references/signal-data-does-not-bind.md)).
 - **Memory = `ctx.state`** (`.last()/.recent()/.append()`); set `state_history_max_count` > 0. Cohort
   rotation, dedup, and first-seen ledgers all live here. **Editing a LIVE scanner is an instant, unvalidated production change** (the scaffold re-reads it each tick) and **the universe must be bounded by the thesis**, never by a scoring condition: [creating-a-strategy.md](references/creating-a-strategy.md#bound-the-universe-to-the-thesis).

@@ -327,14 +327,11 @@ def input_spelling_offenders(src, declared):
     return sorted(set(out))
 
 
-def scanner_code(pkg: Path, by_recipe=None):
+def scanner_code(pkg: Path):
     """({file: [inputs keys of each scanner that runs it]}, [outside]) for the code external_scanners run, the
     path resolved as the runtime does (runtime.yaml dir / path / entrypoint). A scanner's entrypoint carries only
     the scanners whose entrypoint it is; a helper on the path carries every scanner on that path. Other
-    scanners/ modules carry []. `outside` lists configured scanner paths that leave the package.
-    When `by_recipe` is a dict it is filled with {resolved runtime.yaml: {resolved scanner folder: [files]}}:
-    the files inside the package each configured scanner folder holds (tests/ excluded), its entrypoint
-    included."""
+    scanners/ modules carry []. `outside` lists configured scanner paths that leave the package."""
     root = pkg.resolve()
     files, entry, outside = {}, {}, []
 
@@ -358,17 +355,12 @@ def scanner_code(pkg: Path, by_recipe=None):
                 continue
             ins = set(sc["inputs"]) if isinstance(sc.get("inputs"), dict) else set()
             ep = inside(d / str(sc.get("entrypoint") or "scan.py"), f"{name}: {sc.get('entrypoint')}")
-            mine = by_recipe.setdefault(rt.resolve(), {}).setdefault(d, set()) if by_recipe is not None else set()
             if ep is not None:
                 entry.setdefault(ep, []).append(ins)
-                if ep.is_file():
-                    mine.add(ep)
             for f in (sorted(d.rglob("*.py")) if d.is_dir() else []):
                 r = inside(f, f"{name}: {f.relative_to(d)}")
                 if r is not None:
                     files.setdefault(r, []).append(ins)
-                    if "tests" not in r.relative_to(root).parts:
-                        mine.add(r)
     out = {}
     for f, sets in files.items():
         if "tests" not in f.relative_to(root).parts:
@@ -380,10 +372,6 @@ def scanner_code(pkg: Path, by_recipe=None):
         r = inside(f, f"{f.relative_to(pkg)}")
         if r is not None and "scanners" in r.relative_to(root).parts and "tests" not in r.relative_to(root).parts:
             out.setdefault(r, [])
-    if by_recipe is not None:
-        for folders in by_recipe.values():
-            for d in folders:
-                folders[d] = sorted(folders[d])
     return out, sorted(set(outside))
 
 
@@ -472,248 +460,37 @@ def direction_literal_offenders(src):
 # A signal with `intent: "add"` or `intent: "reduce"` runs only when `risk.position_scaling.allow_add` /
 # `allow_reduce` is true; a rule-mode OPEN_POSITION action answers it `add_not_enabled` / `reduce_not_enabled`
 # otherwise. The block is read only under `risk:`; at the top level or under `risk.guard_rails` it loads and is
-# ignored. The runtime reads `intent` and `reducePct` off the top-level candidate, never out of `data`. A string
-# counts as an intent only where it reaches an intent value outside `data`: the value of an `"intent"` key, an
-# `intent=` keyword, `x["intent"] = ...`, a name bound to one of those, or the argument a call passes to a
-# parameter used as one. A name resolves as Python resolves it: in its own function, then the enclosing
-# functions, then module level, where the modules of one scanner folder are judged together. A `reducePct` key,
-# keyword or item outside `data` means a reduce. `data` covers a value written there, a name bound to it, and
-# what a function called there returns. An intent value that is no constant (a call, `inputs[...]`) is
-# reported apart, as a warning.
+# ignored. An intent is often computed (a variable, a constant, a helper's argument, a name from another
+# module), so scanner code that names `intent` and holds an "add" / "reduce" string uses that intent; a
+# `reducePct` means a reduce. The modules of one scanner folder are judged together.
 _SCALING_INTENTS = {"add", "reduce"}
-_MODULE = "module"
-_FLOW_COMPS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-_FLOW_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda) + _FLOW_COMPS
 
 
-def _intent_flow(*srcs):
-    """(intents, opaque) for the scanner modules `srcs` taken together: the `add` / `reduce` intents they emit,
-    and (index into `srcs`, line) of each intent value that resolves to no constant. Source that does not
-    parse is skipped (the runtime's import check reports it)."""
-    where, scope_of, nodes = {}, {}, []
-    parent, binds, params, declared, funcs, calls = {}, {}, {}, {}, {}, {}
-
-    def bind(scope, name, value=None):
-        binds.setdefault(scope, {}).setdefault(name, [])
-        if value is not None:
-            binds[scope][name].append(value)
-
-    def bind_target(scope, t):
-        if isinstance(t, ast.Name):
-            bind(scope, t.id)
-        elif isinstance(t, (ast.Tuple, ast.List)):
-            for x in t.elts:
-                bind_target(scope, x)
-        elif isinstance(t, ast.Starred):
-            bind_target(scope, t.value)
-
-    def visit(n, scope, i):
-        where[id(n)] = i
-        scope_of[id(n)] = scope
-        nodes.append(n)
-        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
-            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
-                if isinstance(t, ast.Name):
-                    bind(scope, t.id, n.value)
-                else:
-                    bind_target(scope, t)
-        elif isinstance(n, ast.NamedExpr):
-            s = scope
-            while isinstance(s, _FLOW_COMPS):
-                s = parent[id(s)]
-            bind(s, n.target.id, n.value)
-        elif isinstance(n, (ast.AugAssign, ast.For, ast.AsyncFor)):
-            bind_target(scope, n.target)
-        elif isinstance(n, ast.withitem) and n.optional_vars is not None:
-            bind_target(scope, n.optional_vars)
-        elif isinstance(n, ast.ExceptHandler) and n.name:
-            bind(scope, n.name)
-        elif isinstance(n, (ast.Global, ast.Nonlocal)):
-            declared.setdefault(scope, {}).update({x: type(n) for x in n.names})
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            bind(scope, n.name)
-            for x in n.decorator_list:
-                visit(x, scope, i)
-        if isinstance(n, _FLOW_SCOPES):
-            parent[id(n)] = scope
-            a = getattr(n, "args", None)
-            if a is not None:
-                for d in a.defaults + [d for d in a.kw_defaults if d is not None]:
-                    visit(d, scope, i)
-                pos = a.posonlyargs + a.args
-                skip = 1 if pos and pos[0].arg in ("self", "cls") else 0
-                defaults = dict(zip([p.arg for p in pos][len(pos) - len(a.defaults):], a.defaults))
-                defaults.update({p.arg: d for p, d in zip(a.kwonlyargs, a.kw_defaults) if d is not None})
-                fname = getattr(n, "name", None)
-                own = params.setdefault(id(n), {})
-                for j, p in enumerate(pos):
-                    own[p.arg] = (fname, j - skip, defaults.get(p.arg))
-                for p in a.kwonlyargs:
-                    own[p.arg] = (fname, None, defaults.get(p.arg))
-                for p in (a.vararg, a.kwarg):
-                    if p is not None:
-                        own[p.arg] = (None, None, None)
-            if hasattr(n, "name"):
-                funcs.setdefault(n.name, []).append(n)
-            if isinstance(n, _FLOW_COMPS):
-                for k, g in enumerate(n.generators):
-                    visit(g.iter, scope if k == 0 else n, i)
-                    bind_target(n, g.target)
-                    for x in [g.target] + g.ifs:
-                        visit(x, n, i)
-                for x in ([n.key, n.value] if isinstance(n, ast.DictComp) else [n.elt]):
-                    visit(x, n, i)
-                return
-            body = n.body if isinstance(n.body, list) else [n.body]
-            for x in body + ([n.returns] if getattr(n, "returns", None) else []):
-                visit(x, n, i)
-            return
-        if isinstance(n, ast.ClassDef):
-            for x in n.bases + n.keywords + n.body:
-                visit(x, scope, i)
-            return
-        if isinstance(n, ast.Call):
-            f = n.func
-            calls.setdefault(f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None,
-                             []).append(n)
-        for x in ast.iter_child_nodes(n):
-            visit(x, scope, i)
-
-    for i, src in enumerate(srcs):
-        try:
-            tree = ast.parse(src)
-        except SyntaxError:
-            continue
-        for x in tree.body:
-            visit(x, _MODULE, i)
-
-    def key(scope):
-        return scope if scope == _MODULE else id(scope)
-
-    def resolve(name, scope):
-        """The scope (a function node, or the module level) that binds `name` as read in `scope`, or None."""
-        while scope != _MODULE:
-            kind = declared.get(scope, {}).get(name)
-            if kind is ast.Global:
-                break
-            if kind is None and (name in params.get(id(scope), {}) or name in binds.get(scope, {})):
-                return scope
-            scope = parent[id(scope)]
-        return _MODULE if name in binds.get(_MODULE, {}) else None
-
-    def sources(e):
-        """The expressions a name or a module attribute takes: its assignments, and as a parameter its default
-        and call arguments."""
-        if isinstance(e, ast.Attribute):
-            return list(binds.get(_MODULE, {}).get(e.attr, []))
-        scope = resolve(e.id, scope_of[id(e)])
-        if scope is None:
-            return []
-        out = list(binds.get(scope, {}).get(e.id, []))
-        if scope != _MODULE and e.id in params.get(id(scope), {}):
-            fn, j, default = params[id(scope)][e.id]
-            out += [default] if default is not None else []
-            for c in calls.get(fn, []) if fn else []:
-                if j is not None and 0 <= j < len(c.args) and not isinstance(c.args[j], ast.Starred):
-                    out.append(c.args[j])
-                out += [kw.value for kw in c.keywords if kw.arg == e.id]
-        return out
-
-    def strings(k):
-        """The strings a dict key or a subscript index can hold."""
-        if isinstance(k, ast.Constant):
-            return {k.value}
-        if isinstance(k, (ast.Name, ast.Attribute)):
-            return {v.value for v in sources(k) if isinstance(v, ast.Constant)}
-        return set()
-
-    def fields(field):
-        """(container, value) for each value written to `field`: a dict key, a call keyword, an item assignment."""
-        out = []
-        for n in nodes:
-            if isinstance(n, ast.Dict):
-                out += [(n, v) for k, v in zip(n.keys, n.values) if k is not None and field in strings(k)]
-            elif isinstance(n, ast.Call):
-                out += [(n, kw.value) for kw in n.keywords if kw.arg == field]
-            elif isinstance(n, ast.Assign):
-                out += [(t.value, n.value) for t in n.targets
-                        if isinstance(t, ast.Subscript) and field in strings(t.slice)]
-        return out
-
-    # `data`: every node of a value written there, the names bound to it, and what a function called there
-    # returns.
-    in_data, data_names, seen = set(), set(), set()
-    todo = [v for _, v in fields("data")]
-    while todo:
-        e = todo.pop()
-        if id(e) in seen:
-            continue
-        seen.add(id(e))
-        if isinstance(e, ast.Name):
-            scope = resolve(e.id, scope_of[id(e)])
-            if scope is not None:
-                data_names.add((key(scope), e.id))
-                todo += sources(e)
-            continue
-        for x in ast.walk(e):
-            in_data.add(id(x))
-        if isinstance(e, ast.Call):
-            f = e.func
-            for fn in funcs.get(f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None,
-                                []):
-                todo += [r.value for x in fn.body for r in ast.walk(x)
-                         if isinstance(r, ast.Return) and r.value is not None and scope_of.get(id(r)) is fn]
-
-    def outside_data(c):
-        if isinstance(c, ast.Name):
-            scope = resolve(c.id, scope_of[id(c)])
-            return scope is None or (key(scope), c.id) not in data_names
-        return id(c) not in in_data
-
-    found, opaque, seen = set(), set(), set()
-    todo = [v for c, v in fields("intent") if outside_data(c)]
-    while todo:
-        e = todo.pop()
-        if id(e) in seen:
-            continue
-        seen.add(id(e))
-        if isinstance(e, ast.Constant):
-            found.add(e.value)
-        elif isinstance(e, ast.IfExp):
-            todo += [e.body, e.orelse]
-        elif isinstance(e, ast.BoolOp):
-            todo += e.values
-        elif isinstance(e, (ast.Name, ast.Attribute)) and sources(e):
-            todo += sources(e)
-        else:
-            opaque.add((where[id(e)], e.lineno))
-    intents = found & _SCALING_INTENTS
-    if any(outside_data(c) for c, _ in fields("reducePct")):
-        intents.add("reduce")
-    return intents, sorted(opaque)
+def _named(n, name):
+    """Whether node `n` names `name` in code: a string constant, a variable, a parameter or a keyword."""
+    return ((isinstance(n, ast.Constant) and n.value == name) or (isinstance(n, ast.Name) and n.id == name)
+            or (isinstance(n, ast.arg) and n.arg == name) or (isinstance(n, ast.keyword) and n.arg == name))
 
 
 def scaling_intents(*srcs):
-    """The intents (`add`, `reduce`) the scanner modules `srcs` emit, taken together. Comments and docstrings
+    """The intents (`add`, `reduce`) the scanner modules `srcs` use, taken together. Comments and docstrings
     never count; source that does not parse yields none (the runtime's import check reports it)."""
-    return sorted(_intent_flow(*srcs)[0])
-
-
-def _read(f):
-    return f.read_text(errors="replace")
-
-
-def records_state(*srcs):
-    """Whether any of the modules `srcs` calls `<x>.state.append(...)`."""
+    nodes = []
     for src in srcs:
         try:
             tree = ast.parse(src)
         except SyntaxError:
             continue
-        if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "append"
-               and isinstance(n.func.value, ast.Attribute) and n.func.value.attr == "state" for n in ast.walk(tree)):
-            return True
-    return False
+        docstrings = {id(b[0].value) for b in (getattr(n, "body", None) for n in ast.walk(tree))
+                      if isinstance(b, list) and b and isinstance(b[0], ast.Expr)
+                      and isinstance(b[0].value, ast.Constant) and isinstance(b[0].value.value, str)}
+        nodes += [n for n in ast.walk(tree) if id(n) not in docstrings]
+    found = set()
+    if any(_named(n, "intent") for n in nodes):
+        found = {n.value for n in nodes if isinstance(n, ast.Constant) and n.value in _SCALING_INTENTS}
+    if any(_named(n, "reducePct") for n in nodes):
+        found.add("reduce")
+    return sorted(found)
 
 
 def scaling_switch_errors(rt_doc, intents):
@@ -1159,8 +936,6 @@ def validate(pkg: Path) -> list:
                             f"(not {val})")
             for msg in inert_entry_stop_offenders(rt_doc):
                 errs.append(f"instance {name}: {msg}")
-            for msg in r_ladder_check(rt_doc)[0]:
-                errs.append(f"instance {name}: {msg}")
 
         # data_retention: Runtime 3.0 uses data_retention_seconds (integer 3600–604800);
         # the v2 data_retention_hours field is deprecated. (See senpi-trading-runtime/references/runtime-yaml.md.)
@@ -1365,8 +1140,7 @@ def validate(pkg: Path) -> list:
                         f"`{{k: v for k, v in {{...}}.items() if v is not None}}`.")
     # API-shape mistakes that tick clean and do nothing — every file a configured external_scanner runs
     # (its own `path`, not only scanners/), plus any other scanners/ module.
-    by_recipe = {}
-    code, outside = scanner_code(pkg, by_recipe)
+    code, outside = scanner_code(pkg)
     for o in outside:
         errs.append(f"scanner {o}: resolves outside the package — a sim runs only the package's own files. "
                     f"Put the scanner code inside the package and point `path`/`entrypoint` at it")
@@ -1417,8 +1191,11 @@ def validate(pkg: Path) -> list:
     # add / reduce intents against the switch of the recipe whose scanners emit them
     for rt, rt_doc in _runtime_docs(pkg):
         intents = set()
-        for files in by_recipe.get(rt.resolve(), {}).values():
-            intents.update(scaling_intents(*(_read(py) for py in files)))
+        for sc in (rt_doc.get("scanners") or []):
+            if isinstance(sc, dict) and sc.get("type") == "external_scanner":
+                sdir = rt.parent / str(sc.get("path") or "scanners")
+                if sdir.is_dir():
+                    intents.update(scaling_intents(*(py.read_text() for py in sorted(sdir.rglob("*.py")))))
         for intent, switch, misplaced in scaling_switch_errors(rt_doc, intents):
             where = (f" Your `position_scaling` block sits at {misplaced}, where it loads and is ignored: "
                      f"move it under `risk:`." if misplaced else "")
@@ -1495,145 +1272,24 @@ def _preset_max_loss(name):
         return None
 
 
-def _js_number(v):
-    """What the runtime's `Number()` reads from a YAML value: a finite number or a numeric string, else None."""
-    if isinstance(v, bool):
-        return None
-    try:
-        n = float(v) if isinstance(v, (int, float, str)) else None
-    except ValueError:
-        return None
-    return n if n is not None and n == n and abs(n) != float("inf") else None
-
-
-def _first(d, *keys):
-    """The first of `keys` that `d` sets to a non-null value (the runtime's `a ?? b`)."""
-    return next((d[k] for k in keys if d.get(k) is not None), None)
-
-
 def resolved_max_loss_pct(rt_doc):
     """The hard-stop ROE % this recipe will enforce, or None when it cannot be told from the file.
-    Same order the runtime reads it in: `dsl_preset.phase1.max_loss_pct`, then `dsl_preset.max_loss_pct`
-    (parse-phase.ts `phase1.max_loss_pct ?? presetMaxLossPct`); a named preset is looked up in
-    `references/dsl-presets.yaml`. Only `dsl_preset` is read: the runtime refuses these keys under `exit`."""
-    ex = rt_doc.get("exit") if isinstance(rt_doc, dict) else None
-    pre = ex.get("dsl_preset") if isinstance(ex, dict) else None
-    if isinstance(pre, str):
-        return _preset_max_loss(pre)
-    if not isinstance(pre, dict):
-        return None
-    p1 = pre.get("phase1") if isinstance(pre.get("phase1"), dict) else {}
-    own = p1.get("max_loss_pct")
-    return _js_number(own) if own is not None else _num(pre.get("max_loss_pct"))
-
-
-_EXIT_ONLY_UNDER_PRESET = ("max_loss_pct", "phase1", "phase2", "tiers")
-
-
-def _tier_ladder(pre):
-    """(where, tiers) — the one inline ladder the runtime loads from a `dsl_preset` map: `phase2.tiers`
-    when it has any, else the legacy `tiers` on the preset root. A named preset has none."""
-    if not isinstance(pre, dict):
-        return None
-    p2 = pre.get("phase2")
-    for where, tiers in (("exit.dsl_preset.phase2.tiers", p2.get("tiers") if isinstance(p2, dict) else None),
-                         ("exit.dsl_preset.tiers", pre.get("tiers"))):
-        if isinstance(tiers, list) and tiers:
-            return where, tiers
-    return None
-
-
-def _r_tier_errors(where, t):
-    """The runtime's refusals (parse-tiers.ts `parseTier`) for one tier written with `trigger_r`."""
-    errs = []
-    if _first(t, "trigger_pct", "triggerPct") is not None:
-        errs.append(f"[tiers] {where}: a tier carries both `trigger_pct` and `trigger_r` — use one")
-    tr = _js_number(t["trigger_r"])
-    if tr is None or tr <= 0:
-        errs.append(f"[tiers] {where}: `trigger_r` must be a number > 0 (found {t['trigger_r']!r})")
-    hw = _first(t, "lock_hw_pct", "lockHwPct")
-    if (t.get("lock_r") is not None) == (hw is not None):
-        errs.append(f"[tiers] {where}: a `trigger_r` tier needs exactly one of `lock_r` or `lock_hw_pct`")
-    elif hw is not None:
-        n = _js_number(hw)
-        if n is None or not 0 <= n <= 100:
-            errs.append(f"[tiers] {where}: `lock_hw_pct` must be a number in [0, 100] (found {hw!r})")
-    else:
-        lr = _js_number(t["lock_r"])
-        if lr is None or lr < 0:
-            errs.append(f"[tiers] {where}: `lock_r` must be a number >= 0 (found {t['lock_r']!r})")
-        elif tr is not None and lr > tr:
-            errs.append(f"[tiers] {where}: `lock_r` {lr:g} is above `trigger_r` {tr:g} — a tier cannot "
-                        f"lock more than it has reached")
-    return errs
-
-
-def r_ladder_check(rt_doc):
-    """(errors, converted) for the exit's tiers written in R, mirroring the runtime's refusals.
-    1R = `max_loss_pct` ROE; the runtime converts at load: trigger_pct = trigger_r × max_loss_pct,
-    lock_hw_pct = lock_r ÷ trigger_r × 100. `converted` is [(where, [(trigger_pct, lock_hw_pct)])] for
-    the ladder when it is entirely valid R tiers. `max_loss_pct` must be explicit, never the default."""
+    Same order the runtime resolves it in (senpi-trading-runtime/references/runtime-yaml.md:
+    `dsl_preset.max_loss_pct` → `phase1.max_loss_pct`); a named preset is looked up in
+    `references/dsl-presets.yaml`."""
     ex = rt_doc.get("exit") if isinstance(rt_doc, dict) else None
     if not isinstance(ex, dict):
-        return [], []
-    errs = []
+        return None
     pre = ex.get("dsl_preset")
-    ladder = _tier_ladder(pre)
-    if ladder is None:
-        return errs, []
-    where, tiers = ladder
-    rows = [t for t in tiers if isinstance(t, dict)]
-    r_rows = [t for t in rows if t.get("trigger_r") is not None]
-    for t in rows:
-        if t.get("trigger_r") is None and t.get("lock_r") is not None:
-            errs.append(f"[tiers] {where}: `lock_r` on a `trigger_pct` tier — write the trigger as "
-                        f"`trigger_r` too, or the lock as `lock_hw_pct`")
-        elif t.get("trigger_r") is not None:
-            errs += _r_tier_errors(where, t)
-    if not r_rows:
-        return errs, []
-    for key in _EXIT_ONLY_UNDER_PRESET:
-        if key in ex:
-            errs.append(f"[tiers] exit.{key}: not a key of `exit` — the runtime refuses it "
-                        f"(UNKNOWN_DSL_CONFIG_KEY); put it under `exit.dsl_preset`")
-    if len(r_rows) != len(rows) and any(_first(t, "trigger_pct", "triggerPct") is not None
-                                        for t in rows if t.get("trigger_r") is None):
-        errs.append(f"[tiers] {where}: mixes `trigger_pct` and `trigger_r` tiers in one ladder — "
-                    f"write every tier in ROE % or every tier in R")
-    triggers = [_js_number(t["trigger_r"]) for t in r_rows]
-    if all(n is not None for n in triggers) and any(b <= a for a, b in zip(triggers, triggers[1:])):
-        errs.append(f"[tiers] {where}: tiers must be sorted ascending by `trigger_r`")
-    if not isinstance(pre.get("phase1"), dict):
-        errs.append(f"[tiers] exit.dsl_preset.phase1: the runtime refuses a `dsl_preset` with no `phase1` "
-                    f"block (INVALID_PRESET_CONFIG); `phase1: {{enabled: false, max_loss_pct: N}}` keeps phase 1 off")
-    ml = resolved_max_loss_pct(rt_doc)
-    if ml is None:
-        errs.append(f"[tiers] {where}: trigger_r/lock_r need an initial stop: set max_loss_pct "
-                    f"(1R = max_loss_pct ROE)")
-    elif not 0 < ml <= 100:
-        errs.append(f"[tiers] {where}: `max_loss_pct` must be > 0 and <= 100 (found {ml:g})")
-    if errs:
-        return errs, []
-    return errs, [(where, [
-        (_js_number(t["trigger_r"]) * ml,
-         _js_number(t["lock_r"]) / _js_number(t["trigger_r"]) * 100 if t.get("lock_r") is not None
-         else _js_number(_first(t, "lock_hw_pct", "lockHwPct")))
-        for t in r_rows])]
-
-
-def r_ladder_notes(pkg: Path) -> list:
-    """Info lines: each R ladder as the ROE % tiers the runtime will load."""
-    out = []
-    for name, rt in _instances(pkg):
-        try:
-            rt_doc = yaml.safe_load(rt.read_text()) or {}
-        except Exception:  # noqa: BLE001 — validate() reports unparseable YAML
-            continue
-        ml = resolved_max_loss_pct(rt_doc)
-        for where, rows in r_ladder_check(rt_doc)[1]:
-            tiers = ", ".join(f"trigger_pct {t:g} / lock_hw_pct {lk:g}" for t, lk in rows)
-            out.append(f"instance {name}: {where} in R, 1R = {ml:g}% ROE, loads as {tiers}")
-    return out
+    if isinstance(pre, str):
+        return _preset_max_loss(pre)
+    for scope in ((pre if isinstance(pre, dict) else {}), ex):
+        v = _num(scope.get("max_loss_pct"))
+        if v is None and isinstance(scope.get("phase1"), dict):
+            v = _num(scope["phase1"].get("max_loss_pct"))
+        if v is not None:
+            return v
+    return None
 
 
 def max_leverage(rt_doc):
@@ -1762,19 +1418,11 @@ def _instances(pkg: Path):
             if isinstance(i, dict) and i.get("runtime")]
 
 
-def _recipe_scanner_files(pkg: Path) -> dict:
-    """{resolved runtime.yaml: {scanner folder: [files]}}, the contained inventory scanner_code() builds."""
-    by_recipe = {}
-    scanner_code(pkg, by_recipe)
-    return by_recipe
-
-
 def warnings(pkg: Path) -> list:
     """Advisory findings for a package — never errors, never the exit code. Each names its fix, and
     each is worded to be RELAYED to the user, because every one of them is something the user will
     otherwise discover from their fills."""
     out = []
-    scanner_folders = _recipe_scanner_files(pkg)
     for name, rt in _instances(pkg):
         try:
             rt_doc = yaml.safe_load(rt.read_text()) or {}
@@ -1783,28 +1431,6 @@ def warnings(pkg: Path) -> list:
         if not isinstance(rt_doc, dict):
             continue
         tag = f"instance {name}"
-
-        # [scaling] per scanner folder: an intent value the validator can not resolve to a constant while a
-        # switch is off, and a reduce with no ctx.state record (the same rule then fires every tick).
-        off = [switch for _, switch, _ in scaling_switch_errors(rt_doc, _SCALING_INTENTS)]
-        for files in scanner_folders.get(rt.resolve(), {}).values():
-            srcs = [_read(f) for f in files]
-            intents, opaque = _intent_flow(*srcs)
-            if opaque and off:
-                at = ", ".join(f"{files[i].relative_to(pkg.resolve())}:{line}" for i, line in opaque)
-                out.append(
-                    f"{tag}: [scaling] {at} sets `intent` from a value the validator can not tell (not a "
-                    f"constant). If it can be \"add\" or \"reduce\", the runtime runs it only with "
-                    f"{' / '.join(f'`risk.position_scaling.{o}: true`' for o in off)} (otherwise "
-                    f"`add_not_enabled` / `reduce_not_enabled`). Turn on the switch for each intent it can take, "
-                    f"or write the intent as a constant")
-            if "reduce" in intents and not records_state(*srcs):
-                out.append(
-                    f"{tag}: [reduce] a scanner in {files[0].parent.relative_to(pkg.resolve())} emits "
-                    f"`intent: \"reduce\"` and no module there calls `ctx.state.append` — with no record of "
-                    f"the reduce already sent, the rule fires again every tick and shrinks the position toward "
-                    f"the venue minimum. Record each reduce in ctx.state by asset "
-                    f"(senpi-trading-runtime/references/position-scaling.md)")
 
         # [exec] fee options under an order type that never reads them: the runtime forwards
         # `fee_optimized_limit_options` only for FEE_OPTIMIZED_LIMIT, so under MARKET (the default when
@@ -1908,8 +1534,6 @@ def main(argv):
             n = len(man.get("instances") or [])
             label = f"{n} instance(s)" if n else "flat single-instance"
             print(f"✓ {pkg.name} v{man.get('version')} ({label})")
-        for note in r_ladder_notes(pkg):
-            print(f"  ℹ {note}")
         # Advisory, under the verdict, whatever the verdict was: the exit code is the errors' alone.
         warns = warnings(pkg)
         if warns:

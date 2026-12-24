@@ -71,34 +71,6 @@ senpi validate strategies/spider/swing        # an instance dir — the target i
 senpi validate ./my-strategy --stage import   # fast, offline, no credentials — NOT the gate
 ```
 
-## `senpi replay` — would the scanner have signalled? (advice, never a gate)
-
-Runs a strategy's scanner over the last 4 weeks, one scan every 5 minutes (or at its own interval when that is
-longer), on past candles and funding from Hyperliquid. The runtime runs it in the sandbox, one replay at a time;
-starting a deploy, a simulation or a validation stops it. It records nothing, and no deploy reads it.
-
-| Command | What it does | Options |
-|---|---|---|
-| `replay [target]` | The target is what `senpi validate` takes: the directory that holds one `runtime.yaml` | `--scanner <name>` · `--days <1-28>` (default 28) · `--budget <usd>` (what the made-up account holds, default 1000) · `--max-minutes <n>` (default 10, at most 30, fetching included) · `--json` |
-
-Exit code `0` for **every** verdict · `3` a wrong request · `1` the runtime did not answer.
-
-| Verdict | JSON `verdict` | It means |
-|---|---|---|
-| SIGNALS | `signals` | At least one signal the runtime would accept. `setups` counts one that lasts several scans once |
-| NEVER SIGNALS | `never_signals` | Every scan ran, every value it used was real, none signalled. `stopped_by` lists the checks that stopped it, `absent_keys` the fields it looked for that no answer has |
-| THE SCAN FAILS | `scan_fails` | No signal, and scans raised, or their reads failed. `failures` has the line |
-| CAN'T BE REPLAYED | `not_replayable` | `reason` says why. It is **not** silence |
-
-It can't replay a scanner that uses open interest, the order book, the leader board, trader positions or rankings,
-smart-money or cross-asset flows, market-wide funding, a data source outside Senpi, an open position, or more than
-256 MB. A scanner that reads candles of 30 minutes or shorter covers 17 days, since 5-minute history goes no further back;
-the output gives the dates it covered. The account is flat throughout.
-
-```bash
-senpi replay /data/workspace/strategies/<id>
-```
-
 ## `senpi deploy` — take a strategy package live (the deploy path)
 
 One verb, run as a **detached job**: reconcile → funds preflight → wallet create+fund (carrying the

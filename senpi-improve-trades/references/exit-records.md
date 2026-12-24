@@ -30,12 +30,10 @@ answered *"Exit mechanism: undetermined"* because one command timed out, while t
 nearest close), and every other close by time. The JSON does not say which, so call it **the matched fill**,
 not a confirmed one. To confirm it, read `execution_get_closed_position_details` with `closedOrderId` **as a
 string**: the stop's `slOrderId` for an `exchange_sl_hit`; for any other close, the closing order's id from
-its close event (`slOrderId` is not its id). Skip the call if the selected id is unavailable. Add `simulation: true`
+its close event (`slOrderId` is not its id); an event with no order id: skip the call. Add `simulation: true`
 for a simulated strategy. Use the lookup's figures only when it returns that close; otherwise they stay
-provisional. The lookup returns no ROE: if its price differs from `exitPrice`, recompute the ROE on the
-archive basis — long `(price − entryPrice) / entryPrice × leverage`, short `(entryPrice − price) / entryPrice
-× leverage` (say so) — or call it unavailable when `entryPrice` or `leverage` is not a positive number. Never
-keep the archived `exitROE`.
+provisional. The lookup returns no ROE: if its price differs from `exitPrice`, recompute the ROE from that
+price, `entryPrice` and `leverage` (say how), or call the ROE unavailable — never keep the archived `exitROE`.
 
 **`exitPrice` is `null` or missing** (an older runtime has no field): the archive has no matched fill.
 - A `dsl_deleted`, `position_increased`, `position_decreased` or `close_position_failed` row is a **DSL
@@ -56,6 +54,12 @@ Translate `closeReason`, never paste the enum:
   fills at one timestamp and some overshoot past the floor. The most common DSL exit by far.
 - **`dsl_breach`** — the DSL's own floor broke and the runtime closed it via `closePosition`, honouring
   `exit.order_type`.
+- **`take_profit`** — the price was already past the strategy's take profit, so the runtime closed the
+  position at market itself. A target reached, not a stop. When the take-profit order fills on the exchange
+  instead, the app shows take profit, but the runtime's records read `manual_close`, or `closed_externally`
+  (`senpi-trading-runtime/references/take-profit.md`). No field marks that fill: a `manual_close` or
+  `closed_externally` at about the strategy's `take_profit_roe_pct` is likely the take profit, so do not call
+  it premature or blame a tier.
 - **`hard_timeout`** — the clock, regardless of PnL. OFF on penguin / pelican.
 - **`weak_peak_cut`** — never reached `min_value` ROE inside the window. A **death** cut, not a profit cut.
 - **`dead_weight_cut`** — stagnation cut.

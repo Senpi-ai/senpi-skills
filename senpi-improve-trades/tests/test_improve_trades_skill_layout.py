@@ -419,14 +419,14 @@ def test_sections_copied_into_a_reference_are_byte_identical():
 
 
 def test_the_close_reason_list_in_skill_md_names_the_vocabulary_in_exit_records():
-    # 6b names the five reasons inline; exit-records.md defines them. Same names, same order.
+    # 6b names the six reasons inline; exit-records.md defines them. Same names, same order.
     raw = _skill()
     line = raw.split("Translate `closeReason`, never paste the enum:", 1)[1].split("(what each means", 1)[0]
     inline = re.findall(r"`([a-z_]+)`", line)
     with open(os.path.join(SKILL_DIR, "references", "exit-records.md"), encoding="utf-8") as f:
         vocab = f.read().split("Translate `closeReason`, never paste the enum:", 1)[1].split("\n\n", 1)[0]
     defined = re.findall(r"(?m)^- \*\*`([a-z_]+)`\*\*", vocab)
-    assert inline == defined and len(inline) == 5, (inline, defined)
+    assert inline == defined and len(inline) == 6, (inline, defined)
 
 
 def test_the_copies_hold_the_base_replayed_rules_past_the_cut():

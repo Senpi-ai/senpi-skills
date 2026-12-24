@@ -8,8 +8,6 @@ __pycache__/
 */.build/
 *.deploy.runtime.yaml
 .deploy-state.json
-# deploy.py's request-id journal and its locks (written under the strategies root, tests included)
-.deploy-requests/
 
 # local tool state
 .codex/
