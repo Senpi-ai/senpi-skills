@@ -337,19 +337,15 @@ the catalog entry, then unit-test → lint → `senpi validate` → replay 4 wee
 
    **Never tell the user a strategy is ready, and never hand it to ops, unless `senpi validate`
    returned PASS.** `verify` reports `live` for a scanner that reads nothing, so nothing after this
-   point re-establishes what the gate establishes: **you are the last check before real money.** A
-   tiny deploy to "smoke-test" is no longer the way to find out whether it runs — that spends that
-   money to learn what this command tells you for free.
+   point re-establishes what the gate establishes: **you are the last check before real money.**
+   Never "smoke-test" with a tiny deploy.
 
 10. **Replay — would it have signalled? `senpi replay <the same dir>`,** once per instance, after every PASS on
-   scanner code you wrote or changed and before you quote or launch anything. It runs the scanner over the last
-   4 weeks in up to 10 minutes (say so first; wait for it, never start a second). Tell the user in a sentence or two:
-   - **SIGNALS** → how many times and when last. Never a profit claim. Go on.
-   - **NEVER SIGNALS** → say why, from its "What stopped the scans" and "Looked for" lines. Code at fault: fix it,
-     validate, replay again (twice at most). Rules just strict: say how close it came, and offer to loosen or keep them.
-   - **THE SCAN FAILS** → fix the line it names. **CAN'T BE REPLAYED** → say what is missing, go on as you would have.
-   **It is advice, never a gate:** whatever it says, the user can launch, and their call wins. Each verdict, with
-   wording: [`references/scanner-replay.md`](references/scanner-replay.md).
+   scanner code you wrote or changed, before you quote or launch. It runs the last 4 weeks in up to 10 minutes: say so,
+   wait, never start a second. **SIGNALS** → tell the user how many and when last, never a profit claim. **NEVER SIGNALS**
+   → say why, from its own lines: code at fault, fix, validate and replay (twice at most); rules just strict, say how close
+   it came and let them choose. **CAN'T BE REPLAYED** is not silence: say what is missing. **Advice, never a gate:** the
+   user can launch whatever it says. How to read each result: [`references/scanner-replay.md`](references/scanner-replay.md).
 
 ## Wallets & concurrency — a new strategy NEVER blocks an existing one
 
