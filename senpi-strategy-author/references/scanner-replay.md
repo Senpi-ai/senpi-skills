@@ -5,75 +5,98 @@ It exists because a scanner with a mistake looks the same as a quiet market: it 
 error, and never trades. Run it after `senpi validate` passes and before you quote or launch.
 
 It is advice. **Never refuse, delay or re-ask for a launch because of it.** Tell the user what it found once, then
-do what they choose.
+do what they choose. A user who does not want to wait for it goes straight on to the usual quote or launch.
+
+**Report what it saw, then what you checked.** A replay shows what happened in one period on a made-up, empty account.
+It does not say why, and it does not prove a bug. Call something a mistake only after you have read the code or the
+tool's reply and can say which line and why. Give the dates and the pace it printed, not "4 weeks" or "every 5 minutes".
 
 ## SIGNALS
 
 Say how many setups, over how many days, and the last one:
 
-> "I ran it over the last 4 weeks: it would have signalled 14 times, last on BTC, long, yesterday at 14:05 UTC.
-> That says it can trade, not that it would have made money."
+> "I ran it on the 28 days to today: it would have signalled 14 times, last on BTC, long, yesterday at 14:05 UTC.
+> That says it can signal, not that it would have made money."
 
 - **Few setups** (one or two in 4 weeks): say so, so a quiet first week is no surprise.
-- **Very many** (dozens a day): say so too. It will hit the slot and daily-entry limits, and pay fees.
+- **Very many** (dozens a day): say how often it signalled. Actual entries and fees depend on the strategy's limits and fills.
 - "The replay stopped early" still counts: the signals it found are real for the dates it gives.
 
 ## NEVER SIGNALS
 
-Every read was answered and nothing came out. Find out which of the two it is before you speak:
+The main run finished with every read answered, and no signal the runtime would accept came out. Its lines say where to look:
 
 1. **"What stopped the scans"** lists the checks in the order the code meets them. One that "stopped every scan or
-   coin that reached it" is where the scan ends. `closest` shows how near it came: the value, then what it needed.
-2. **"Looked for ... it is never there"** is a field the code reads in a place that does not have it. Nearly always a mistake.
-3. **"Read ..."** gives how many candles each read returned. A check that needs more than that can never pass.
+   coin that reached it" is where the scan ends. `closest` is the nearest the two sides came **in this replay**: the
+   value, then what it was compared with. It is not a limit on what the value can reach.
+2. **"Looked for ... it is never there"** is a field the code reads in a place that did not have it.
+3. **"Read ..."** gives how many candles each read returned.
+4. **"can't be told"** or **"no time left"**: the follow-up run that finds the cause did not finish. The cause is
+   unknown. Say that, and go on. One run with `--max-minutes 30` can find it, if the user wants to wait.
 
-**The code is wrong** when a check can't pass on any market. The ones seen most:
+Now check the code. Three outcomes:
 
-| What the replay shows | The mistake |
+**It can't pass on any market, and you can show why.** Look for these, and confirm each one before you say it:
+
+| What the replay shows | What to confirm first |
 |---|---|
-| A looked-for key that is never there | Read one level too high or too low, or misspelled |
-| `len(candles) < 370`, closest 143 | Asks for more candles than the tool returns: 5m gives 12 hours, 1h 7 days, 4h 30 days, 1d 90 days |
-| `score < min_score`, closest 4 against 7, on every scan | The points can't add up to the minimum |
-| `time.time() > DEADLINE`, against a number like 150 | A deadline compared with the clock, not with the time since the scan started |
+| A looked-for key that is never there | Call the tool once: is the key somewhere else in the reply? |
+| `len(candles) < 370`, closest 143 | What the tool returns at most: 5m gives 12 hours, 1h 7 days, 4h 30 days, 1d 90 days |
+| `score < min_score`, closest 4 against 7 | Add up every point the scoring code can give. Only a total under 7 is a mistake |
+| `time.time() > DEADLINE`, against a number like 150 | The deadline is compared with the clock, not with the time since the scan started |
 | A breakout test that never passes | The high it must break includes the candle being tested |
 
-Say it plainly, fix it, validate, replay again:
+> "It gave no signal in the 17 days I could replay. I checked why: it asks for 370 five-minute candles and the tool
+> returns 144, so it stops on every scan. That's my mistake. I'm fixing it and running it again."
 
-> "It never signalled in 4 weeks, and that's my mistake: it asks for 370 five-minute candles and the data only goes
-> back 144, so it gives up on every scan. I'm fixing that and running it again."
+**It could pass, and the market did not get there.** That is a strict rule, not a bug. Say how close it came, and let them choose:
 
-Two rounds at most. If it is still silent, tell the user what stops it and let them choose.
+> "It gave no signal in the last 28 days. The best score was 4 and it needs 7. The code can reach 7: that takes a drop
+> of 7% in an hour, and the largest was 5%. We can lower it, or keep it as a rare setup and go on. Your call."
 
-**The rules are strict** when the check could pass and the market did not get there. Say how close it came, and let them choose:
-
-> "It never signalled in 4 weeks. The code works: the best score was 6 and it needs 7. We can lower it to 6, or keep
-> it as a rare setup and launch it as it is. Your call."
+**You can't tell.** Say what stopped it and that you don't know whether it is a mistake, and let them choose.
 
 Never loosen a rule the user chose without asking.
 
 ## THE SCAN FAILS
 
-At least one scan raised an error, or its reads failed, and there was no signal. It names the line. Fix it, validate
-and replay again: the same line would fail in a live run.
+There was no usable signal, and the replay gives the reason. Tell the user that reason first. It is one of these:
 
-## CAN'T BE REPLAYED
+| It says | What to check before you edit |
+|---|---|
+| Scans failed, with an error and a line | Read that line. What in the past data set it off, and can it happen live? |
+| Reads failed | Call the same tool once now. If it answers, the failure may be the replay's own, so don't edit for it |
+| The scanner does not load | `senpi validate` shows the same. Fix the import it names |
+| Every signal would be refused, with the runtime's reason and no line | Compare the signal the code returns with `signal_data_schema` and the signal fields. `senpi validate` passes when its one scan returns no signal |
 
-This is **not** silence, so never report it as "it didn't signal". Say what is missing and go on as you would have:
+> "On the past 28 days it did find setups, but the runtime would have refused every one: `score` must be a number and
+> the code sends text. I checked the scanner and it does. Shall I fix that?"
+
+If you confirm a mistake in code you wrote, fix it, validate and replay again. If you can't confirm one, say so and go on.
+
+## CAN'T BE REPLAYED, or no result at all
+
+This is **not** silence and **not** a bug, so never report it as "it didn't signal" or "the code is wrong". Say in one
+line what the replay said, then go on to the usual quote or launch:
 
 > "I can't replay this one: it uses open interest, and there's no history of that here. It passed its live check, so
 > it's ready to simulate."
 
 | Reason | What to do |
 |---|---|
-| It uses data a replay doesn't have | Go on. Do not take the read out just to make a replay work |
+| It uses data a replay doesn't have, or its candles go back under 7 days | Go on. Do not take the read out just to make a replay work |
 | It ran out of time | Go on, or once with `--max-minutes 30` if the user wants to wait |
-| Memory, or it reads too much | Tell the user: a simulation of it may need a bigger memory class |
-| A launch or a check started on the box | Run it again when that is done |
-| Hyperliquid did not answer | Once more in a few minutes, then go on |
+| Memory, or it reads too much | Tell the user: a simulation of it may need a bigger memory class. Go on |
+| A launch or a check started on the box | Go on, or once more when that is done |
+| Hyperliquid did not answer | Go on, or once more in a few minutes |
+| The command ended with an exit other than 0 | It gave no verdict. Read the error: a wrong option or path you correct once; anything else, go on |
+| No `replay` command on this box | Skip the stage and say nothing about it |
+
+**At most two more runs in all**, counting every reason on this page together. After that, tell the user what you know and go on.
 
 ## Limits to be honest about
 
-- Its account holds no position, so rules for adding, reducing or closing are not tested.
-- One scan every 5 minutes, even when the strategy scans faster.
+- Its account is made up and holds no position, so rules for adding, reducing or closing are not tested.
+- It scans every 5 minutes when the strategy scans faster. A slower one is rounded up to the next 5 minutes, so every 7 becomes every 10.
+- Candles of 5, 15 or 30 minutes cover about 17 days, not 28.
 - Market names and leverage limits are today's.
-- With a runtime that has no `replay` command, skip this step and say nothing about it.

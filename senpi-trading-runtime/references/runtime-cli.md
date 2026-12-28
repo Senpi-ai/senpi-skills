@@ -73,27 +73,36 @@ senpi validate ./my-strategy --stage import   # fast, offline, no credentials �
 
 ## `senpi replay` — would the scanner have signalled? (advice, never a gate)
 
-Runs a strategy's scanner over the last 4 weeks, one scan every 5 minutes (or at its own interval when that is
-longer), on past candles and funding from Hyperliquid. The runtime runs it in the sandbox, one replay at a time;
-starting a deploy, a simulation or a validation stops it. It records nothing, and no deploy reads it.
+Runs a strategy's scanner over the last 4 weeks, one scan every 5 minutes, on past candles and funding from Hyperliquid.
+A slower scanner runs at its own interval, rounded up to the next 5 minutes (7 becomes 10). The runtime runs it in the
+sandbox, one at a time; a second waits its turn, and its time limit starts then.
+
+A deploy, a simulation, or a validation the runtime runs (any code that is not the catalog's own) stops a running replay. A
+validation of unchanged catalog code runs in the CLI and leaves it running.
+
+It writes no deployment proof, and no deploy reads its verdict. The runtime keeps the result for 30 minutes and the price
+history for about an hour, for the next replay.
 
 | Command | What it does | Options |
 |---|---|---|
 | `replay [target]` | The target is what `senpi validate` takes: the directory that holds one `runtime.yaml` | `--scanner <name>` · `--days <1-28>` (default 28) · `--budget <usd>` (what the made-up account holds, default 1000) · `--max-minutes <n>` (default 10, at most 30, fetching included) · `--json` |
 
-Exit code `0` for **every** verdict · `3` a wrong request · `1` the runtime did not answer.
+Exit code `0` for **every** verdict. Any other code means there is no verdict, so read the error text: `3` is an option
+that is not a number above 0; `1` is a request the runtime turned down (`--days 29`, a folder or scanner that does not
+exist, a recipe it can't read) or a runtime that did not answer.
 
 | Verdict | JSON `verdict` | It means |
 |---|---|---|
 | SIGNALS | `signals` | At least one signal the runtime would accept. `setups` counts one that lasts several scans once |
-| NEVER SIGNALS | `never_signals` | Every scan ran, every value it used was real, none signalled. `stopped_by` lists the checks that stopped it, `absent_keys` the fields it looked for that no answer has |
-| THE SCAN FAILS | `scan_fails` | No signal, and scans raised, or their reads failed. `failures` has the line |
+| NEVER SIGNALS | `never_signals` | The main run finished with every read answered, and gave no signal the runtime would accept, on a made-up account with no position. It does not say the code is wrong. `stopped_by` lists the checks that stopped it, `absent_keys` the fields it looked for that no answer had. Both come from follow-up runs that may not finish: `no_explanation` then says why, and the cause is unknown |
+| THE SCAN FAILS | `scan_fails` | No usable signal: scans raised or their reads failed (`failures`, with the line when there is one), the scanner did not load, or the runtime would refuse every signal (`refusal`, no line) |
 | CAN'T BE REPLAYED | `not_replayable` | `reason` says why. It is **not** silence |
 
 It can't replay a scanner that uses open interest, the order book, the leader board, trader positions or rankings,
 smart-money or cross-asset flows, market-wide funding, a data source outside Senpi, an open position, or more than
-256 MB. A scanner that reads candles of 30 minutes or shorter covers 17 days, since 5-minute history goes no further back;
-the output gives the dates it covered. The account is flat throughout.
+256 MB. Nor one whose candles go back under 7 days, as 1- and 3-minute ones do. A scanner that reads 5-, 15- or 30-minute
+candles covers about 17 days: the newest candle is rebuilt from 5-minute ones, and those go no further back. Report the
+dates and the pace the output prints. The account is flat throughout.
 
 ```bash
 senpi replay /data/workspace/strategies/<id>
