@@ -77,11 +77,11 @@ Runs a strategy's scanner over the last 4 weeks, one scan every 5 minutes, on pa
 A slower scanner runs at its own interval, rounded up to the next 5 minutes (7 becomes 10). The runtime runs it in the
 sandbox, one at a time; a second waits its turn, and its time limit starts then.
 
-A deploy, a simulation, or a validation the runtime runs (any code that is not the catalog's own) stops a running replay. A
-validation of unchanged catalog code runs in the CLI and leaves it running.
+A deploy, a simulation, or a validation the runtime runs (any code that is not the catalog's own) ends a running replay and
+any waiting one. A validation of unchanged catalog code runs in the CLI and leaves it running.
 
 It writes no deployment proof, and no deploy reads its verdict. The runtime keeps the result for 30 minutes and the price
-history for about an hour, for the next replay.
+history for about an hour, for the next replay. A replay ends about 2 minutes after the command that asked for it is gone.
 
 | Command | What it does | Options |
 |---|---|---|
@@ -94,7 +94,7 @@ exist, a recipe it can't read) or a runtime that did not answer.
 | Verdict | JSON `verdict` | It means |
 |---|---|---|
 | SIGNALS | `signals` | At least one signal the runtime would accept. `setups` counts one that lasts several scans once |
-| NEVER SIGNALS | `never_signals` | The main run finished with every read answered, and gave no signal the runtime would accept, on a made-up account with no position. It does not say the code is wrong. `stopped_by` lists the checks that stopped it, `absent_keys` the fields it looked for that no answer had. Both come from follow-up runs that may not finish: `no_explanation` then says why, and the cause is unknown |
+| NEVER SIGNALS | `never_signals` | Two full runs, one just before each 5-minute mark and one on it, had every read answered and gave no signal the runtime would accept, on a made-up account with no position. It does not say the code is wrong. `stopped_by` lists the checks that stopped it, `absent_keys` the fields it looked for that no answer had. Both come from a third run that may not finish: `no_explanation` then says why, and the cause is unknown |
 | THE SCAN FAILS | `scan_fails` | No usable signal: scans raised or their reads failed (`failures`, with the line when there is one), the scanner did not load, or the runtime would refuse every signal (`refusal`, no line) |
 | CAN'T BE REPLAYED | `not_replayable` | `reason` says why. It is **not** silence |
 

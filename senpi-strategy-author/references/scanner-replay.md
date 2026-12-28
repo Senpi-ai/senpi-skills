@@ -4,6 +4,9 @@
 It exists because a scanner with a mistake looks the same as a quiet market: it runs, finds nothing, logs no
 error, and never trades. Run it after `senpi validate` passes and before you quote or launch.
 
+A package with several instances takes one replay each, one after the other. Tell the user the total before you start: 4
+instances can take up to 40 minutes. If that is too long, replay the one they pick and say which you left out.
+
 It is advice. **Never refuse, delay or re-ask for a launch because of it.** Tell the user what it found once, then
 do what they choose. A user who does not want to wait for it goes straight on to the usual quote or launch.
 
@@ -24,7 +27,8 @@ Say how many setups, over how many days, and the last one:
 
 ## NEVER SIGNALS
 
-The main run finished with every read answered, and no signal the runtime would accept came out. Its lines say where to look:
+Two full runs, one just before each 5-minute mark and one on it, had every read answered, and no signal the runtime would
+accept came out. If either is cut short, the answer is CAN'T BE REPLAYED instead. The lines say where to look:
 
 1. **"What stopped the scans"** lists the checks in the order the code meets them. One that "stopped every scan or
    coin that reached it" is where the scan ends. `closest` is the nearest the two sides came **in this replay**: the
@@ -41,13 +45,13 @@ Now check the code. Three outcomes:
 | What the replay shows | What to confirm first |
 |---|---|
 | A looked-for key that is never there | Call the tool once: is the key somewhere else in the reply? |
-| `len(candles) < 370`, closest 143 | What the tool returns at most: 5m gives 12 hours, 1h 7 days, 4h 30 days, 1d 90 days |
+| `len(candles) < 370`, closest 144 | What the tool returns at most, the one still open included: 145 of 5m, 97 of 15m, 169 of 1h, 181 of 4h, 91 of 1d |
 | `score < min_score`, closest 4 against 7 | Add up every point the scoring code can give. Only a total under 7 is a mistake |
 | `time.time() > DEADLINE`, against a number like 150 | The deadline is compared with the clock, not with the time since the scan started |
 | A breakout test that never passes | The high it must break includes the candle being tested |
 
 > "It gave no signal in the 17 days I could replay. I checked why: it asks for 370 five-minute candles and the tool
-> returns 144, so it stops on every scan. That's my mistake. I'm fixing it and running it again."
+> returns 145, so it stops on every scan. That's my mistake. I'm fixing it and running it again."
 
 **It could pass, and the market did not get there.** That is a strict rule, not a bug. Say how close it came, and let them choose:
 
@@ -85,7 +89,7 @@ line what the replay said, then go on to the usual quote or launch:
 | Reason | What to do |
 |---|---|
 | It uses data a replay doesn't have, or its candles go back under 7 days | Go on. Do not take the read out just to make a replay work |
-| It ran out of time | Go on, or once with `--max-minutes 30` if the user wants to wait |
+| It ran out of time, in either run | Go on, or once with `--max-minutes 30` if the user wants to wait |
 | Memory, or it reads too much | Tell the user: a simulation of it may need a bigger memory class. Go on |
 | A launch or a check started on the box | Go on, or once more when that is done |
 | Hyperliquid did not answer | Go on, or once more in a few minutes |

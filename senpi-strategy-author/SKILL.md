@@ -341,8 +341,8 @@ the catalog entry, then unit-test → lint → `senpi validate` → replay 4 wee
    Never "smoke-test" with a tiny deploy.
 
 10. **Replay — would it have signalled? `senpi replay <the same dir>`,** once per instance, after a PASS on new or changed
-   scanner code or `inputs`, before you quote or launch. It runs for up to 10 minutes by default, plus any replay ahead of it: say so,
-   wait once, and if the user would rather not wait, go on. Then say what it reported, with the dates it prints, before any cause:
+   scanner code or `inputs`, before you quote or launch. Each run takes up to 10 minutes by default, plus any replay ahead of it. Say the total
+   first (4 instances: up to 40) and wait once; if that is too long for the user, replay the instance they pick, or go on. Then say what it reported, with the dates it prints, before any cause:
    - **SIGNALS** → how many and when last, never a profit claim. **THE SCAN FAILS** → the reason it gives, with or without a line.
    - **NEVER SIGNALS** → what stopped it and how near it came, or that the cause is unknown. A rule that could still pass is the user's call.
    - **CAN'T BE REPLAYED**, an exit other than 0, an interrupted run → no answer and no bug found: why in one line, then go on.
