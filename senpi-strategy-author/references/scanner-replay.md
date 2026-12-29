@@ -102,5 +102,5 @@ line what the replay said, then go on to the usual quote or launch:
 
 - Its account is made up and holds no position, so rules for adding, reducing or closing are not tested.
 - It scans every 5 minutes when the strategy scans faster. A slower one is rounded up to the next 5 minutes, so every 7 becomes every 10.
-- Candles of 5, 15 or 30 minutes cover about 17 days, not 28.
+- 5-minute candles cover about 17 days, not 28, and so do 15- and 30-minute ones most of the time. Go by the dates it prints.
 - Market names and leverage limits are today's.

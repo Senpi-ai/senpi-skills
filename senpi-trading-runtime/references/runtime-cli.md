@@ -101,7 +101,8 @@ exist, a recipe it can't read) or a runtime that did not answer.
 It can't replay a scanner that uses open interest, the order book, the leader board, trader positions or rankings,
 smart-money or cross-asset flows, market-wide funding, a data source outside Senpi, an open position, or more than
 256 MB. Nor one whose candles go back under 7 days, as 1- and 3-minute ones do. A scanner that reads 5-, 15- or 30-minute
-candles covers about 17 days: the newest candle is rebuilt from 5-minute ones, and those go no further back. Report the
+candles usually covers about 17 days: a candle still open is rebuilt from 5-minute ones, and those go no further back. One
+that only scans as its own candles close, such as a 15-minute scanner on 15-minute candles, can cover all 28. Report the
 dates and the pace the output prints. The account is flat throughout.
 
 ```bash
