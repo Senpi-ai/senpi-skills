@@ -22,7 +22,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Senpi
-  version: "3.35.2"
+  version: "3.39.0"
   platform: senpi
   exchange: hyperliquid
   requires:
@@ -239,7 +239,7 @@ the user sees a live build log and can catch a wrong turn early. A stage is a *b
 
 **First, lay out the plan** in one short beat, so the user knows what's coming: *"Here's what I'll build
 for `<id>`, in order: the scoring math → the scanner → the runtime config (thesis + DSL + risk gates) →
-the catalog entry, then unit-test → lint → `senpi validate` → hand to ops."* Then tick through it, reporting each:
+the catalog entry, then unit-test → lint → `senpi validate` → replay 4 weeks → hand to ops."* Then tick through it, reporting each:
 
 1. **Confirm the spec.** Replay name + thesis + all 7 + opening constraints → get a "yes." **The name is
    theirs**: ask what they want to call it — suggest one, take theirs; `id` is its lowercase slug and
@@ -311,8 +311,8 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
    and checks each emitted signal against the runtime's own wire schema — **no wallet, no funding, no
    deploy.** Three outcomes:
    - **PASS** (exit 0) — the code loads, a real tick ran, it read live data, and its signals would be
-     accepted. *Now* propose the test plan (`deploy.py plan`, **Start here**), not a deposit or a live
-     deploy; hand to ops for live only when they choose live.
+     accepted. Go to stage 10, then propose the test plan (`deploy.py plan`, **Start here**), not a
+     deposit or a live deploy; hand to ops for live only when they choose live.
    - **UNPROVEN** (exit 2) — it ran cleanly and **established nothing**: zero successful reads. **This
      is NOT a pass.** Usually a gate inside `scan()` (a session/time-of-day check) that returned
      early — have it consult `ctx.dry_run` so validation can see a real read.
@@ -337,9 +337,17 @@ the catalog entry, then unit-test → lint → `senpi validate` → hand to ops.
 
    **Never tell the user a strategy is ready, and never hand it to ops, unless `senpi validate`
    returned PASS.** `verify` reports `live` for a scanner that reads nothing, so nothing after this
-   point re-establishes what the gate establishes: **you are the last check before real money.** A
-   tiny deploy to "smoke-test" is no longer the way to find out whether it runs — that spends that
-   money to learn what this command tells you for free.
+   point re-establishes what the gate establishes: **you are the last check before real money.**
+   Never "smoke-test" with a tiny deploy.
+
+10. **Replay — would it have signalled? `senpi replay <the same dir>`,** once per instance, after a PASS on new or changed
+   scanner code or `inputs`, before you quote or launch. Each run takes up to 10 minutes by default, plus any replay ahead of it. Say the total
+   first (4 instances: up to 40) and wait once; if that is too long for the user, replay the instance they pick, or go on. Then say what it reported, with the dates it prints, before any cause:
+   - **SIGNALS** → how many and when last, never a profit claim. **THE SCAN FAILS** → the reason it gives, with or without a line.
+   - **NEVER SIGNALS** → what stopped it and how near it came, or that the cause is unknown. A rule that could still pass is the user's call.
+   - **CAN'T BE REPLAYED**, an exit other than 0, an interrupted run → no answer and no bug found: why in one line, then go on.
+   None of these proves a bug: check the code or the tool's reply before you call it one or edit. At most two more runs in all. No `replay` command: skip
+   this stage. **Advice, never a gate:** go on to the usual quote or launch. Each result: [`references/scanner-replay.md`](references/scanner-replay.md).
 
 ## Wallets & concurrency — a new strategy NEVER blocks an existing one
 
@@ -396,8 +404,8 @@ a choice: ask again with one recommended value and its basis ("I'd use $X becaus
 nothing until they answer.
 
 Same references; usually no rebuild: tune `runtime.yaml` `inputs` (universe/thresholds/sizing), swap
-the `dsl_preset`, adjust `risk.guard_rails`, or change the `scoring.py` math. Re-validate, then
-re-smoke-test if you touched `scan.py`/`runtime.yaml` — on the runtime (`senpi validate`, or a floor-budget wallet), **never by scheduling agent turns to watch it**: an `openclaw cron` job is a model call every time it fires, and a 5-minute one is 288 a day — [`references/shadow-testing.md`](references/shadow-testing.md).
+the `dsl_preset`, adjust `risk.guard_rails`, or change the `scoring.py` math. Re-validate (stage 9), then replay (stage 10) if you
+touched scanner code or `inputs`. Seeing real fills is a launch, with its usual yes. **Never test by scheduling agent turns to watch it**: an `openclaw cron` job is a model call every time it fires, and a 5-minute one is 288 a day — [`references/shadow-testing.md`](references/shadow-testing.md).
 **Describe the edit in the values you actually wrote:** re-read the file and quote
 `max_entries_per_day`, `slots` and the thresholds from it — never a number you expect it to produce.
 **Count your own edits:** several configs on one strategy in an hour means it has not run long enough
@@ -406,7 +414,7 @@ to judge — say so *before* applying the next one; whether to keep tuning is th
 **Forking a template before it goes live** (the bespoke-edit route): edit the copy ops made under the
 user's name at the durable root `deploy.py where` prints (`/data/workspace/strategies/<template>-<user>/`;
 `id` / `catalog.name` / `forked_from` / linkage already set — the mechanics are ops' walkthrough reference),
-never the template's own fetched directory and never a directory inside a skill; same gate, hand ops the
+never the template's own fetched directory and never a directory inside a skill; same gate, same replay, hand ops the
 directory. **Execution options are part of the edit:** `validate_strategy.py` refuses an entry the executor
 cannot place (`[exec]` — a maker-only entry, an order type the runtime does not know, a `LIMIT` open) and
 warns on fee options the order type ignores.

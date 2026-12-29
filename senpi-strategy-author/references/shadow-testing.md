@@ -10,9 +10,9 @@ it never sees fills, slippage, funding or the DSL. A one-shot offline backtest o
 fine — no scheduler, no model call per tick, no venue contact — as long as it never wires to a trade tool
 and follows [the rules below](#an-offline-backtest--the-rules).
 When the user asks to paper trade, offer a simulation. When they ask to "watch it on a timer", say plainly
-why not. Then offer the two real tests below; "shadow" means exactly one thing here — the `senpi validate` run.
+why not. Then offer the real tests below; "shadow" means exactly one thing here — the `senpi validate` run.
 
-## Two real tests, cheapest first
+## Three real tests, cheapest first
 
 **1. A tick with no wallet — `senpi validate`.** One real scan against live, read-only market
 data: no wallet, no funding, no model call. It prints what the scanner *would have emitted* and
@@ -25,7 +25,11 @@ senpi validate /data/workspace/strategies/<id>      # the dir holding that runti
 `PASS` = the code runs and read real data. `UNPROVEN` = it returned before reading anything (an
 out-of-session gate that ignores `ctx.dry_run`, say) — not a pass, and not a signal either.
 
-**2. A live run at the floor — the `$10` wallet.** When the user wants to see fills, deploy with the
+**2. The last 4 weeks — `senpi replay`.** The same scanner on past candles and funding: would it have signalled,
+and if not, which check stopped it. No wallet, no funding, no model call. It says nothing about profit:
+[`scanner-replay.md`](scanner-replay.md).
+
+**3. A live run at the floor — the `$10` wallet.** When the user wants to see fills, deploy with the
 minimum budget (a little over $10 per wallet; ops has the exact figure) through
 `senpi-strategy-ops` — never a raw MCP create. The runtime then supervises it every
 `interval_seconds` at **zero model cost**: the scanner, sizing, execution, the DSL exit and the risk
@@ -33,7 +37,7 @@ gates all run inside the runtime process. There is nothing left for the agent to
 
 ## An offline backtest — the rules
 
-A replay you write yourself is only as honest as its clock. Each rule below is a way a hand-written
+For "would it have signalled?", run `senpi replay` instead of writing one. A backtest you write yourself is only as honest as its clock. Each rule below is a way a hand-written
 backtest has already produced a confident, wrong recommendation for a live strategy.
 
 - **Decide on what was known at that moment.** Walk events in entry-time order. A gate at an entry
